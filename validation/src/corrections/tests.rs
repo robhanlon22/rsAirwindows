@@ -628,14 +628,18 @@ fn mono_tape_keeps_the_drive_before_emphasis() {
     let drive = "inputSampleL *= inputGain;";
     let head = "hdbA[hdb_freq] = hz;\nhdbB[hdb_b2] = (1.0 - K / hdbB[hdb_reso] + K * K) * norm;";
     let windows = ["avg","post"].map(|bank|format!("if (slewsing > 31) {{}} if (slewsing > 15) {{}} if (slewsing > 7) {{}} if (slewsing > 3) {{}} if (slewsing > 1) {{{bank}2L[avgPos%2] = darkSampleL;}}")).join("\n");
+    let emphasis = ["Enc","Dec"].map(|phase|format!(
+        "iir{phase}L = (iir{phase}L * (1.0 - iir{phase}Freq)) + (inputSampleL * iir{phase}Freq);"
+    )).join("\n");
     let original = format!(
-        "{windows}\nfabs(lastDarkL-inputSampleL)*0.12*overallscale\n{head}\n{drive}\n//begin Left\n\t\t{drive}"
+        "{emphasis}\n{windows}\nfabs(lastDarkL-inputSampleL)*0.12*overallscale\n{head}\n{drive}\n//begin Left\n\t\t{drive}"
     );
     let mut corrected = original.clone();
     correct_au("ToTape9Mono", &mut corrected).expect("duplicate gain");
     assert!(corrected.ends_with(&format!("{drive}\n//begin Left")));
     assert_eq!(corrected.matches("moveHead(hdb").count(), 2);
     assert!(!corrected.contains("hdb_sR"));
+    assert_eq!(corrected.matches("PoleDelay signal(").count(), 2);
     assert!(correct_au("ToTape9Mono", &mut corrected).is_err());
     let mut duplicate_drive = format!("{original}\n//begin Left\n\t\t{drive}");
     assert!(correct_au("ToTape9Mono", &mut duplicate_drive).is_err());

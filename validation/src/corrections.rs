@@ -203,8 +203,8 @@ fn resize_envelope(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn correct_filters(name: &str, source: &mut String) -> io::Result<()> {
-    // Retain the small positive cutoff floor, but discharge stored energy
-    // when the control is exactly zero. The cascades use alternating banks.
+    // The drive models taper the release into their closed cutoff.
+    // The cascades retain a small floor and use alternating banks.
     let poles: &[&str] = match name {
         "Dirt" | "Edge" => &[""],
         "Highpass2" | "Lowpass2" => &["A", "B", "C", "D", "E", "F", "G", "H"],
@@ -215,14 +215,19 @@ fn correct_filters(name: &str, source: &mut String) -> io::Result<()> {
             let state = format!("iirSample{pole}{channel}");
             let marker = format!("{state} = ({state} *");
             check_occurrences(name, source, &marker, 1)?;
-            let closed = if pole.is_empty() {
-                "iirAmount == 0.0".to_owned()
+            let correction = if pole.is_empty() {
+                format!(
+                    "if(iirAmount<2.e-5) {{
+                    const double d=1.-iirAmount/2.e-5;
+                    {state}=fabs({state})<1.e-30 ? 0. : {state}*(1.-d*d/128.);
+                }}
+                {marker}"
+                )
             } else {
-                format!("iirAmount == 0.0 || offset{channel} <= 0.0000001")
+                format!(
+                    "{state} = iirAmount == 0.0 || offset{channel} <= 0.0000001 ? (fabs({state}) < 1e-30 ? 0.0 : {state} * (127.0 / 128.0)) : ({state} *"
+                )
             };
-            let correction = format!(
-                "{state} = {closed} ? (fabs({state}) < 1e-30 ? 0.0 : {state} * (127.0 / 128.0)) : ({state} *"
-            );
             *source = source.replace(&marker, &correction);
         }
     }

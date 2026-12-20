@@ -13,13 +13,10 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
 .with_rate_dependent_latency(latency, 99);
 
 // At unity ratio the original window has 200 frames less its two
-// endpoints. Round each side of that span independently on the host.
+// endpoints. Only the reported latency needs a whole host frame.
 pub(super) const HALF: u32 = 99;
 pub(super) const MAX_SPAN: u32 = 2 * ((HALF * 192000 + 22050) / 44100);
-pub(super) fn span(window: f64) -> u32 {
-    ((window * 200.) as u32).saturating_sub(2).min(HALF * 2)
-}
 
 pub(super) fn latency(rate: f64) -> u32 {
-    ((f64::from(span(1.) / 2) * airwindows_dsp::math::scale(rate)).round() as u32).min(MAX_SPAN / 2)
+    ((f64::from(HALF) * airwindows_dsp::math::scale(rate)).round() as u32).min(MAX_SPAN / 2)
 }

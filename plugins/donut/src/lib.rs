@@ -29,7 +29,7 @@ struct Modulation {
 struct Channel {
     peak: f64,
     level: f64,
-    envelope: bezi::Envelope,
+    envelope: bezi::FractionalEnvelope,
     filter: Filter,
 }
 

@@ -16,10 +16,12 @@ impl Tuning {
             + 0.5
             + drive * 0.5;
         let level = drive * 2.0 - 1.0;
+        let warped = (std::f64::consts::PI * frequency).tan();
         Self {
             level: if level > 0.0 { level * 2.0 } else { level },
             drive,
-            coefficients: THREE.map(|scale| Coefficients::tune::<Bandpass>(frequency, q * scale)),
+            coefficients: THREE
+                .map(|scale| Coefficients::from_warped::<Bandpass>(warped, q * scale)),
         }
     }
 }

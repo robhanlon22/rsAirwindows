@@ -149,24 +149,19 @@ impl<const N: usize> Default for Cut<N> {
 
 impl<const N: usize> Cut<N> {
     #[inline]
-    fn process(
+    fn process<const CONSOLE: bool>(
         &mut self,
         dry: [f64; 2],
         target: f64,
         highpass: bool,
         rate: f64,
         warp: f64,
-        console: Option<f64>,
+        mix: f64,
     ) -> [f64; 2] {
-        let active = if highpass { target > 0. } else { target < 1. };
         let audible = self.cutoff.audible();
-        let step = if let Some(mix) = console {
-            // Follow the cutoff to the endpoint through the outgoing
-            // fade. Freezing one frame earlier depends on host rounding.
-            self.cutoff.weighted(Some([target]), mix, rate)
-        } else {
-            self.cutoff.advance(active.then_some([target]), rate)
-        };
+        // Follow the cutoff to the endpoint through the outgoing
+        // fade. Freezing one frame earlier depends on host rounding.
+        let step = self.cutoff.weighted(Some([target]), mix, rate);
         let Some(([frequency], wet)) = step else {
             if audible {
                 self.poles.fill([Pole::default(); 2]);
@@ -177,7 +172,7 @@ impl<const N: usize> Cut<N> {
         let mut low = dry;
         let mut residual = dry;
         for [left, right] in &mut self.poles {
-            if console.is_some() {
+            if CONSOLE {
                 low[0] = tuning.console_cut(left, low[0]);
                 low[1] = tuning.console_cut(right, low[1]);
             } else {
@@ -207,9 +202,28 @@ impl StereoCuts {
 
     #[inline]
     pub fn process_at(&mut self, frame: [f64; 2], [low, high]: [f64; 2], rate: f64) -> [f64; 2] {
+        self.weighted(
+            frame,
+            [low, high],
+            [f64::from(low < 1.), f64::from(high > 0.)],
+            rate,
+        )
+    }
+
+    /// Use the same audible range as the cabinet's direct path.
+    pub fn weighted(
+        &mut self,
+        frame: [f64; 2],
+        [low, high]: [f64; 2],
+        mix: [f64; 2],
+        rate: f64,
+    ) -> [f64; 2] {
         let warp = (44100. - rate) / (44100. + rate);
-        let frame = self.high.process(frame, high, true, rate, warp, None);
-        self.low.process(frame, low, false, rate, warp, None)
+        let frame = self
+            .high
+            .process::<false>(frame, high, true, rate, warp, mix[1]);
+        self.low
+            .process::<false>(frame, low, false, rate, warp, mix[0])
     }
 
     pub(crate) fn console(
@@ -219,24 +233,12 @@ impl StereoCuts {
         mix: [f64; 2],
         rate: f64,
     ) -> [f64; 2] {
-        let frame = self.high.process(frame, high, true, rate, 0., Some(mix[1]));
-        self.low.process(frame, low, false, rate, 0., Some(mix[0]))
+        let frame = self
+            .high
+            .process::<true>(frame, high, true, rate, 0., mix[1]);
+        self.low
+            .process::<true>(frame, low, false, rate, 0., mix[0])
     }
-}
-
-// One 10-bit increment on a 32-stage control. Join the two responses
-// only in that small neighborhood of each integer. At the integer
-// itself the original pole count is exact, including both endpoints.
-fn stage_fraction(distance: f64) -> f64 {
-    let t = (distance * 32.).min(1.);
-    t * t * (3. - 2. * t)
-}
-
-/// A loop whose limit is a fractional depth runs one extra pole as
-/// soon as that limit exceeds an integer.
-pub fn ceiling_depth(depth: f64) -> f64 {
-    let whole = depth.floor();
-    whole + stage_fraction(depth - whole)
 }
 
 /// The two ConsoleX3 filter banks have independent depth controls.
@@ -252,8 +254,7 @@ impl VariableCut {
     pub(crate) fn prepare(&mut self, depth: f64, frames: usize, quiet: usize) {
         // ConsoleX3 casts its depth to an integer before looping,
         // so the transition is immediately *below* each integer.
-        let whole = depth.ceil();
-        self.requested = whole - stage_fraction(whole - depth);
+        self.requested = crate::stages::floor_depth(depth);
         self.depth.prepare(
             &mut self.poles,
             self.requested.ceil() as usize,
@@ -365,7 +366,7 @@ impl Bank {
         let depth = 3.0 + frequency * 32.0;
         self.frequency = frequency;
         self.weight = 1.0 / depth;
-        self.requested = ceiling_depth(depth);
+        self.requested = crate::stages::ceiling_depth(depth);
         let count = (self.requested.ceil() as usize).min(self.poles.len());
         self.depth
             .prepare(&mut self.poles, count, frames, [quiet], |pole, _, gain| {

@@ -13,16 +13,36 @@ use std::marker::PhantomData;
 pub type Smoothed<T> = crate::ramp::Continuous<T, 4, 0b1111, Cutoff>;
 
 #[derive(Debug, Default)]
-pub struct Cutoff;
+pub struct Cutoff {
+    recent: [f64; 3],
+    surrounding: f64,
+}
 
 impl crate::ramp::Retarget<4> for Cutoff {
-    fn retarget(gains: &mut crate::ramp::Gains<4>, old: &[f32; 4], new: &[f32; 4]) {
-        // A full-range cut after an impulse must not spend two milliseconds
-        // in the high-drive region. Keep at most 1/16 travel above a large
-        // downward edit. Ordinary sweeps keep both ramps uninterrupted.
-        if old[1] - new[1] > 0.0625 {
+    fn observe(&mut self, left: &[f64], right: &[f64]) {
+        if left.is_empty() {
+            return;
+        }
+        // Distinguish a single impulse just before the edit from a
+        // zero crossing in ongoing audio. Keep the two samples before
+        // that impulse across arbitrary one-frame callback boundaries.
+        self.surrounding = math::peak([self.recent[0], self.recent[1], left[0], right[0]]);
+        let count = left.len().min(3);
+        self.recent.copy_within(count.., 0);
+        for i in 0..count {
+            let j = left.len() - count + i;
+            self.recent[3 - count + i] = math::peak([left[j], right[j]]);
+        }
+    }
+
+    fn retarget(&self, gains: &mut crate::ramp::Gains<4>, old: &[f32; 4], new: &[f32; 4]) {
+        // Suppress a high-drive tail following an isolated impulse.
+        // Projecting the cutoff on live input would splice two
+        // responses at the very first sample of a large downward edit.
+        if old[1] - new[1] > 0.0625 && self.surrounding < 1. / 32768. {
             let top = f64::from(new[1]) + 0.0625;
-            gains.remap(1, |v| v.min(top));
+            let live = math::smoothstep(self.surrounding * 32768.);
+            gains.remap(1, |v| v.min(top) + (v - top).max(0.) * live);
         }
     }
 }

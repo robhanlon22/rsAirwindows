@@ -89,7 +89,8 @@ impl Kernel<10> for State {
         let low = f64::from(params[7]).powf(4.);
         let trim = f64::from(params[9]);
         let amount = f64::from(params[0]);
-        let poles = (amount.powf(3.0) * 20.0) as usize;
+        let depth = airwindows_dsp::stages::floor_depth(amount.powf(3.0) * 20.0);
+        let poles = depth.ceil() as usize;
         let threshold = 1.0 - (amount * 0.9).powf(2.0);
         let speed = (f64::from(params[8]) * 180.0 + 20.0) * scale;
         let frequency = 0.9 / scale;
@@ -120,13 +121,23 @@ impl Kernel<10> for State {
                 )
             };
             let frame = self.noise.high_gain_input(*l, *r);
-            let frame = self.selection.process(poles, rate, frame, |stage, frame| {
-                let mut frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                for (ch, x) in frame.iter_mut().enumerate() {
-                    *x = compressor[ch].process(*x, threshold, speed);
-                }
-                frame
-            });
+            let frame =
+                self.selection
+                    .process_fractional(depth, rate, frame, |stage, frame, weight| {
+                        let mut frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                        for (ch, x) in frame.iter_mut().enumerate() {
+                            let detector = &mut compressor[ch];
+                            let previous = *detector;
+                            *x = detector.process(*x, threshold, speed);
+                            if weight < 1. {
+                                detector.gain =
+                                    previous.gain + (detector.gain - previous.gain) * weight;
+                                detector.speed =
+                                    previous.speed + (detector.speed - previous.speed) * weight;
+                            }
+                        }
+                        frame
+                    });
             let output = std::array::from_fn(|ch| {
                 let sample = frame[ch]
                     .clamp(-std::f64::consts::FRAC_PI_2, std::f64::consts::FRAC_PI_2)

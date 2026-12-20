@@ -1,5 +1,26 @@
 //! Track idle time for cascades with a variable number of active stages.
 
+// One 10-bit increment on a 32-stage control. Join the two responses
+// only in that small neighborhood of each integer. At the integer
+// itself the original pole count is exact, including both endpoints.
+fn stage_fraction(distance: f64) -> f64 {
+    crate::math::smoothstep(distance * 32.)
+}
+
+/// A loop whose limit is a fractional depth runs one extra pole as
+/// soon as that limit exceeds an integer.
+pub fn ceiling_depth(depth: f64) -> f64 {
+    let whole = depth.floor();
+    whole + stage_fraction(depth - whole)
+}
+
+/// Stages selected by truncation join just below the integer, so
+/// exact depths and the original maximum both stay unchanged.
+pub fn floor_depth(depth: f64) -> f64 {
+    let whole = depth.ceil();
+    whole - stage_fraction(whole - depth)
+}
+
 /// Crossfade complete cascade outputs, never the input of a downstream
 /// pole. Level i is the fraction routed through at least i + 1 stages.
 /// These fractions remain ordered even when the request reverses, so the
@@ -57,7 +78,7 @@ impl<const N: usize> Selection<N> {
     /// slope as its neighbors. Advance the integer span first so that
     /// earlier stages never receive less weight than later stages.
     #[inline]
-    pub(crate) fn fractional(&mut self, depth: f64, rate: f64) -> usize {
+    pub fn fractional(&mut self, depth: f64, rate: f64) -> usize {
         let whole = depth as usize;
         let target = depth - whole as f64;
         if target == 0. || whole >= N {
@@ -129,20 +150,46 @@ impl<const N: usize> Selection<N> {
         &mut self,
         requested: usize,
         rate: f64,
-        mut input: [f64; 2],
+        input: [f64; 2],
         mut stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
         map: impl Fn(usize, [f64; 2]) -> [f64; 2],
     ) -> [f64; 2] {
-        let end = self.advance(requested, rate);
+        self.advance(requested, rate);
+        self.taps(input, |i, frame, _| stage(i, frame), map)
+    }
+
+    /// Process a fractional final stage. A detector shared across
+    /// stages can use the third argument to advance only in proportion
+    /// to the fraction of audio passing through that stage.
+    #[inline]
+    pub fn process_fractional(
+        &mut self,
+        depth: f64,
+        rate: f64,
+        input: [f64; 2],
+        stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.fractional(depth, rate);
+        self.taps(input, stage, |_, frame| frame)
+    }
+
+    #[inline]
+    fn taps(
+        &self,
+        mut input: [f64; 2],
+        mut stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
+        map: impl Fn(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        let end = self.end;
         for i in 0..self.full {
-            input = stage(i, input);
+            input = stage(i, input, 1.);
         }
         if self.full == end {
             return map(end, input);
         }
         let mut output = map(self.full, input).map(|x| x * self.weight(self.full));
         for i in self.full..end {
-            input = stage(i, input);
+            input = stage(i, input, self.through[i]);
             let weight = self.weight(i + 1);
             if weight > 0. {
                 let tap = map(i + 1, input);

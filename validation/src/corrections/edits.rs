@@ -221,8 +221,8 @@ fn feedback(name: &str) -> &'static [Edit] {
             ),
         ],
         "Dirt" | "Edge" => &[(
-            "if (iirAmount < 0.00000001)",
-            "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
+            "if (iirAmount < 0.00000001) iirAmount = 0.00000001;",
+            "",
         )],
         "TakeCare" => &[(
             "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);",
@@ -1664,6 +1664,13 @@ fn levels(name: &str) -> &'static [Edit] {
                 "inputSampleR = directR + (effxct",
             ),
         ],
+        "SingleEndedTriode" => &[(
+            "inputSampleR /= intensity;",
+            "inputSampleR /= intensity;
+            const double engaged=consoleEngagement(A);
+            inputSampleL = drySampleL*(1.-engaged) + inputSampleL*engaged;
+            inputSampleR = drySampleR*(1.-engaged) + inputSampleR*engaged;",
+        )],
         "Huge" => &[
             (
                 "inputSampleR *= huge;",

@@ -18,7 +18,7 @@ fn clear_subnormal(value: f64) -> f64 {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Compression {
     threshold: f64,
     trigger: f64,
@@ -117,7 +117,7 @@ impl Default for Pop {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Settings {
     compressor: Compression,
     gate_threshold: f64,

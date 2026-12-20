@@ -43,7 +43,8 @@ impl Kernel<10> for State {
     ) {
         let scale = math::scale(rate);
         let guitar::Deluxe { gains, drive, pad } = guitar::Deluxe::from_bands(params);
-        let poles = (drive * 11.0) as usize;
+        let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
+        let poles = depth.ceil() as usize;
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
         self.eq.prepare(poles, left, right, |_| {});
@@ -51,10 +52,12 @@ impl Kernel<10> for State {
             let gains = self.bands.follow(gains, rate);
             let [drive, pad] = self.levels.follow([drive, pad], rate);
             let frame = self.noise.high_gain_input(*l, *r);
-            let frame = self.selection.process(poles, rate, frame, |stage, frame| {
-                let frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                frame.map(|x| saturate(x * drive))
-            });
+            let frame = self
+                .selection
+                .process_fractional(depth, rate, frame, |stage, frame, _| {
+                    let frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                    frame.map(|x| saturate(x * drive))
+                });
             let output = std::array::from_fn(|ch| self.clip[ch].process(frame[ch] * pad));
             [*l, *r] = self.noise.output(output, precision);
         }

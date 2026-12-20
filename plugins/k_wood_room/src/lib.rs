@@ -6,14 +6,14 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, noise,
     reverb::{
-        Clock, PositionedEarly,
+        CaptureFade, Clock, PositionedEarly,
         matrix::{LateMatrix, Topology},
         render::Accumulator,
     },
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 const LATE_DELAYS: [[usize; 6]; 6] = [
     [154, 832, 109, 685, 33, 12],
@@ -24,7 +24,7 @@ const LATE_DELAYS: [[usize; 6]; 6] = [
     [291, 11, 372, 574, 100, 598],
 ];
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct Band {
     sampler: Accumulator,
     lowpass: [f64; 2],
@@ -49,7 +49,7 @@ struct State {
     early: PositionedEarly,
     late: LateMatrix,
     room: Band,
-    filter: Band,
+    filter: CaptureFade<Band>,
     noise: noise::Stereo,
 }
 
@@ -65,16 +65,25 @@ impl Default for State {
     }
 }
 impl State {
-    fn reflect(&mut self, input: [f64; 2], regen: f64, level: f64, clock: &Clock) -> [f64; 2] {
+    fn reflect(
+        &mut self,
+        input: [f64; 2],
+        regen: f64,
+        level: f64,
+        clock: Clock,
+        rate: f64,
+    ) -> [f64; 2] {
         let early = self.early.first_reflection(input);
         let residual = std::array::from_fn(|ch| input[ch] - early[ch]);
         let late = self
             .late
             .process(residual, regen, 0.001953125, Topology::Householder);
-        if let Some(frame) = self.filter.accumulate(late, clock) {
-            self.filter.sampler.push(frame);
-        }
-        let filtered = self.filter.output(clock, 0.125);
+        let filtered = self.filter.render(clock, rate, |filter, clock| {
+            if let Some(frame) = filter.accumulate(late, clock) {
+                filter.sampler.push(frame);
+            }
+            filter.output(clock, 0.125)
+        });
         std::array::from_fn(|ch| filtered[ch] + early[ch] * level)
     }
 }
@@ -106,7 +115,7 @@ impl Kernel<6> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let frame = self.noise.input(*l, *r);
             if let Some(input) = self.room.accumulate(frame, &rate) {
-                let response = self.reflect(input, regen, level, &filter);
+                let response = self.reflect(input, regen, level, filter, rate.ticks_per_second());
                 self.room.sampler.push(response);
             }
             let output = self.room.output(&rate, -0.25);

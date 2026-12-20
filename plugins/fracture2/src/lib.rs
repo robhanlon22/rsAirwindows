@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 5, 0b11101>, metadata::METADATA);
+type Effect = ramp::Continuous<State, 5, 0b11101>;
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 
 // Each stage roughly squares the phase. Retain the last representable
 // phase if another stage would overflow and make the final sine undefined.
@@ -71,6 +72,53 @@ impl Kernel<5> for State {
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, shaped, controls.wet), precision);
+        }
+    }
+}
+
+#[test]
+fn every_fracture_step_fades_between_the_two_complete_waves() {
+    // The high orders can rotate phase by many cycles on adjacent
+    // samples. Measure the selector against both held waveforms.
+    for rate in [44100., 48000., 192000.] {
+        for order in 1..=8 {
+            let edge = order as f32 / 8.;
+            let below = edge.next_down();
+            for (from, to) in [(below, edge), (edge, below)] {
+                let run = |initial, target| {
+                    let mut fx = Effect::default();
+                    let settings = |fracture| [0.75, fracture, 0.91, 0.8, 0.95];
+                    let mut left = [0.; 400];
+                    let mut right = [0.; 400];
+                    for (i, (l, r)) in left.iter_mut().zip(&mut right).enumerate() {
+                        *l = 0.59 * (0.357 * i as f64 + 0.64).sin();
+                        *r = -0.37 * (0.117 * i as f64 + 0.23).cos();
+                    }
+                    fx.render(
+                        Precision::Double,
+                        rate,
+                        &settings(initial),
+                        &mut left[..8],
+                        &mut right[..8],
+                    );
+                    fx.render(
+                        Precision::Double,
+                        rate,
+                        &settings(target),
+                        &mut left[8..],
+                        &mut right[8..],
+                    );
+                    [left, right]
+                };
+                let (a, b, switched) = (run(from, from), run(to, to), run(from, to));
+                for ch in 0..2 {
+                    for i in 8..400 {
+                        let mix = ((i - 7) as f64 * 500. / rate).min(1.);
+                        let expected = a[ch][i] * (1. - mix) + b[ch][i] * mix;
+                        assert!((switched[ch][i] - expected).abs() < 2e-14);
+                    }
+                }
+            }
         }
     }
 }

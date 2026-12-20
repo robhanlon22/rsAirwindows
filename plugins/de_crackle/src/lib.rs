@@ -11,7 +11,7 @@ use airwindows_dsp::{
     Kernel, Precision,
     delay::{FractionalTap, History},
     filters::angle::{Pole, Tuning},
-    math, noise,
+    math, noise, ramp,
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
@@ -73,9 +73,9 @@ struct Settings {
     filter: Tuning,
     reference: Tuning,
     threshold: f64,
-    near: usize,
-    far: usize,
-    trigger: usize,
+    near: f64,
+    far: f64,
+    trigger: f64,
     output: usize,
     preview: FractionalTap,
     release: f64,
@@ -91,11 +91,19 @@ impl Settings {
         // Keep the output centered at the longest lookahead. Resize the
         // detector around that sample without changing the audio delay.
         let output = metadata::latency(rate) as usize;
-        let span = metadata::span(window);
-        let middle = span / 2;
-        let before = ((0.5 + window.powf(3.)).min(0.999) * f64::from(span)) as u32;
-        let frames = |ticks: u32| (f64::from(ticks) * scale).round() as usize;
-        let near = output - frames(span - middle);
+        let center = output as f64;
+        let half = (window * 100. - 1.).max(0.);
+        let radius = (half * scale).min(center);
+        let near = center - radius;
+        // The original trigger moves from the playback head to one
+        // tick inside the widest window. Join the integer half-window
+        // positions, retaining the original timing at every percent.
+        let lead = |n: f64| {
+            let position = (n + 1.) / 100.;
+            ((0.5 + position.powf(3.)).min(0.999) * (n * 2.)).floor() - n
+        };
+        let lo = half.floor();
+        let before = lead(lo) + (lead(lo + 1.) - lead(lo)) * (half - lo);
         // Both six-stage filters update position twice. The rectifier
         // has the same transfer at zero angle feedback.
         let filter = Tuning::new((filter * 0.618 + 0.1).powf(2.), 1., rate);
@@ -105,10 +113,10 @@ impl Settings {
             reference,
             threshold: (threshold * 0.618).powf(2.0) - 0.1,
             near,
-            far: output + frames(middle),
-            trigger: output - frames(before - middle),
+            far: center + radius,
+            trigger: (center - before * scale).max(near),
             output,
-            preview: FractionalTap::new((output as f64 - scale).max(near as f64)),
+            preview: FractionalTap::new((center - scale).max(near)),
             // The target peaks at one. Its entire descent lasts the
             // original number of seconds, including at maximum Window.
             release: ((1. - window).powf(2.) * 0.2).max(0.005) / scale,
@@ -130,14 +138,21 @@ struct State {
 }
 
 impl State {
+    fn magnitude(&self, age: f64, value: impl Fn(Frame) -> f64) -> f64 {
+        let i = age as usize;
+        let x = value(self.history.at(i)).abs();
+        let y = value(self.history.at((i + 1).min(HISTORY - 1))).abs();
+        x + (y - x) * age.fract()
+    }
+
     fn process(&mut self, raw: [f64; 2], settings: &Settings, rate: f64) -> [f64; 2] {
         // The normal Surface path follows the full repair behind the
         // click monitor. Advance both controls through the lookahead.
-        let listen = settings.wet == 0.;
-        let monitor = self.monitor.advance(listen, rate);
+        let listen = 1. - ramp::engagement(settings.wet);
+        let monitor = self.monitor.toward(listen, rate);
         let wet = self
             .mix
-            .at_rate(if listen { 1. } else { settings.wet }, rate);
+            .at_rate(listen + (1. - listen) * settings.wet, rate);
         let filtered = std::array::from_fn(|i| {
             self.channels[i]
                 .poles
@@ -156,19 +171,21 @@ impl State {
             level,
             recorded: true,
         });
-        let near = self.history.at(settings.near);
-        if !near.recorded {
+        if !self.history.at(settings.near as usize).recorded {
             // A negative threshold can trigger even on silence. Start the
             // detector when the first real frame enters the window.
             return [0.; 2];
         }
-        let background = near.level.max(self.history.at(settings.far).level);
+        // Interpolate magnitudes. A signed read would make the
+        // detector blind between two samples of opposite polarity.
+        let level = |age| self.magnitude(age, |x| x.level);
+        let background = level(settings.near).max(level(settings.far));
         let reference: [f64; 2] =
             std::array::from_fn(|ch| settings.preview.read(|i| self.history.at(i).raw[ch]));
         let output = self.history.at(settings.output);
-        let peak = self.history.at(settings.trigger).raw;
+        let peak = [0, 1].map(|ch| self.magnitude(settings.trigger, |x| x.raw[ch]));
         let strength =
-            peak.map(|x| ((x.abs() - settings.threshold - background).max(0.0) * 16.0).powf(3.0));
+            peak.map(|x| ((x - settings.threshold - background).max(0.0) * 16.0).powf(3.0));
         let volume = background.max(reference[0].abs().max(reference[1].abs())) + 0.001;
         std::array::from_fn(|i| {
             let linked = strength[i].max(strength[1 - i] * 0.618);
@@ -227,13 +244,13 @@ mod tests {
             for n in 0..=2048 {
                 let window = n as f32 / 2048.;
                 let s = Settings::new(rate, [0.5, window, 1., 0., 1.]);
-                assert!(s.near <= s.trigger && s.trigger <= s.output);
+                assert!(s.near <= s.trigger && s.trigger <= s.output as f64);
                 let age = s.preview.read(|i| i as f64);
-                assert!(s.near as f64 <= age + 1e-9 && age <= s.output as f64 + 1e-9);
-                assert!(s.output <= s.far && s.far < HISTORY);
+                assert!(s.near <= age + 1e-9 && age <= s.output as f64 + 1e-9);
+                assert!(s.output as f64 <= s.far && s.far < HISTORY as f64);
                 assert_eq!(s.output, metadata::METADATA.latency_at(rate) as usize);
-                let span = f64::from(metadata::span(f64::from(window))) * rate / 44100.;
-                assert!(((s.far - s.near) as f64 - span).abs() <= 1.);
+                let span = (f64::from(window) * 200. - 2.).max(0.) * rate / 44100.;
+                assert!(((s.far - s.near) - span).abs() <= 1.);
                 assert!(s.release > 0.);
             }
         }

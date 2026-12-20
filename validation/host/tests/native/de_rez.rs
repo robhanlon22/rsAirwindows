@@ -76,9 +76,13 @@ fn slow_downrez_still_holds_the_current_capture() {
         let mut left = [0.];
         let mut right = left;
         render(&mut p, 44_100., &active, &mut left, &mut right);
-        // The next crossing keeps the accumulated fraction of a cycle.
+        // The next crossing still keeps the accumulated fraction of
+        // a cycle. The first fast tick changes trim and crossfades
+        // from that slow point toward the new one-tick read.
         let phase = 4096. / 999999.;
-        let held = 1. - phase;
+        let old_trim = 999999. / 1000000.;
+        let trim = old_trim + (0.5 - old_trim) / 88.;
+        let held = (0.5 * phase * 87. + 0.5 * (1. - phase) / trim) / 88.;
         assert!((left[0] - held).abs() < 1e-6 && (right[0] + held).abs() < 1e-6);
     }
 }

@@ -86,6 +86,21 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn guitar(name: &str, source: &mut String, deluxe: bool) -> io::Result<()> {
+    let depth = match name {
+        "ChimeyGuitar" => "pow(A,2)*20.0",
+        "ChimeyGuitar2" => "pow(A,3.0)*20.0",
+        _ if deluxe => "drive*11.0",
+        _ => "drive*10.0",
+    };
+    replace(
+        name,
+        source,
+        &format!("int poles = (int)({depth});"),
+        1,
+        &format!(
+            "const double requestedDepth=floorDepth({depth}); const int poles=int(ceil(requestedDepth));"
+        ),
+    )?;
     let header = "for (int x = 0; x < poles; x++) {";
     blocks(
         name,
@@ -94,8 +109,9 @@ fn guitar(name: &str, source: &mut String, deluxe: bool) -> io::Result<()> {
         if deluxe { 1 } else { 2 },
         |i, body| {
             let sides = if deluxe { "LR" } else { ["L", "R"][i] };
-            let mut code =
-                String::from("{ static StageFade<20> taps; taps.select(poles,stageRate);\n");
+            let mut code = String::from(
+                "{ static StageFade<20> taps; taps.select(requestedDepth,stageRate);\n",
+            );
             for ch in sides.chars() {
                 check_occurrences(
                     name,
@@ -116,8 +132,26 @@ fn guitar(name: &str, source: &mut String, deluxe: bool) -> io::Result<()> {
                     .expect("write to string");
                 }
             }
-            writeln!(&mut code, "for (int x=0; x<taps.end; ++x) {{{body}")
+            code.push_str("for (int x=0; x<taps.end; ++x) {");
+            if name == "ChimeyGuitar" {
+                code.push_str(
+                    "double fullStep = bezRez; double bezRez = fullStep*taps.through[x];",
+                );
+            } else if name == "ChimeyGuitar2" {
+                writeln!(&mut code, "double comp=muComp{sides},speed=muSpd{sides};")
+                    .expect("write to string");
+            }
+            code.push_str(body);
+            if name == "ChimeyGuitar2" {
+                writeln!(
+                    &mut code,
+                    "if (taps.through[x]<1.) {{
+                    muComp{sides}=comp+(muComp{sides}-comp)*taps.through[x];
+                    muSpd{sides}=speed+(muSpd{sides}-speed)*taps.through[x];
+                }}"
+                )
                 .expect("write to string");
+            }
             for ch in sides.chars() {
                 writeln!(&mut code, "result{ch} += inputSample{ch}*taps.tap(x+1);")
                     .expect("write to string");
@@ -221,7 +255,7 @@ fn console_depth(name: &str, source: &mut String) -> io::Result<()> {
             1,
             &format!(
                 "const double raw{bank}=pow({q}*3.0,3.0)+1.;
-            const double depth{bank}=ceil(raw{bank})-stageFraction(ceil(raw{bank})-raw{bank});
+            const double depth{bank}=floorDepth(raw{bank});
             const int {bank}poles=int(ceil(depth{bank}));"
             ),
         )?;
@@ -335,7 +369,7 @@ fn variable_depth(name: &str, source: &mut String) -> io::Result<()> {
         |_, body| {
             Ok(format!(
                 "static StageFade<33> depth;
-         depth.select(stages,getSampleRate());
+         depth.select(floorDepth(pow(B,2)*32.+1.),getSampleRate());
          static ControlRamp gain;
          int length = int(getSampleRate()*0.002);
          double driveTarget = source;
@@ -389,16 +423,16 @@ fn sub_tight(source: &mut String) -> io::Result<()> {
             double left[16] = {{}}, right[16] = {{}}, trim = 0.;
             int skipped[16] = {{}}, previous = 0;
          }};
-         static Path state[2];
-         static SettingFade select;
-         select.follow(subStages,getSampleRate());
+         struct Head {{ Path high,low; bool split=false; }};
+         static Head state[2];
+         static SettingBlend<double> select;
+         double request = floorDepth(fmax(1.,pow(B,2)*16.));
+         select.follow(request,getSampleRate());
          if (select.start) state[1] = state[0];
          if (select.promote) state[0] = state[1];
-         int request = subStages;
-         double target = subTrim;
+         double baseTrim=subTrim;
          auto extract = [&](Path& path, int subStages) {{
             double *subL = path.left, *subR = path.right;
-            if (request == subStages) path.trim = target;
             double subTrim = path.trim;
             for (int n=0; n<16; ++n) {{
                 if (n>=subStages) {{
@@ -429,9 +463,29 @@ fn sub_tight(source: &mut String) -> io::Result<()> {
         1,
         "return std::array<double,2>{{subSampleL*16.,subSampleR*16.}};
          };
-         auto bass = extract(state[0],select.a);
+         auto blend = [&](Head& dest,double order) {
+             int n=int(ceil(order));
+             if(dest.high.previous!=n && dest.split) {
+                 if(n<dest.high.previous) dest.high=dest.low;
+                 dest.split=false;
+             }
+             double part=n-order;
+             if(part>0. && !dest.split) dest.low=dest.high;
+             dest.split=part>0.;
+             if(request==order) {
+                 dest.high.trim=dest.split?pow((A*0.3)+(pow(B,2)*0.2),n):baseTrim;
+                 dest.low.trim=baseTrim;
+             }
+             auto result=extract(dest.high,n);
+             if(dest.split) {
+                auto lower=extract(dest.low,n-1);
+                for(int c=0;c<2;++c) result[c]=result[c]*(1.-part)+lower[c]*part;
+             }
+             return result;
+         };
+         auto bass = blend(state[0],select.a);
          if (select.a != select.b) {
-             auto next = extract(state[1],select.b);
+             auto next = blend(state[1],select.b);
              for (int i=0; i<2; ++i) bass[i] += (next[i]-bass[i])*select.mix;
          }
          inputSampleL -= bass[0];

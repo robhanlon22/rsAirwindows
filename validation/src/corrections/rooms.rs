@@ -26,6 +26,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         _ => Ok(()),
     }?;
     match name {
+        "DeBez" | "kCathedral5" | "kStation" | "kAlienSpaceship" | "kWoodRoom" => {
+            capture_fade(name, source)
+        }
         "Cans" | "CansAW" | "Galactic2" => {
             // Restore the output clamp after the host-rate mix.
             let start = if name == "Galactic2" {
@@ -55,6 +58,65 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+// Preserve both original capture algorithms. A change of integer
+// division forks the source array, including the partially filled sum.
+fn capture_fade(name: &str, source: &mut String) -> io::Result<()> {
+    let (step, rate, bit, last) = if name == "DeBez" {
+        (
+            "rez",
+            "44100.",
+            "double bit=bits;",
+            "bezF[bez_AvgOutSampR] = CBARfreq;",
+        )
+    } else {
+        let end = if name == "kWoodRoom" {
+            "inputSampleR = bezF[bez_IIRR] = (inputSampleR*derezFreq)+(bezF[bez_IIRR]*(1.0-derezFreq));"
+        } else {
+            "bezF[bez_AvgOutSampR] = CBARfreq;"
+        };
+        ("derezFreq", "44100.*derez/(stepped?1.+derez:1.)", "", end)
+    };
+    let save = if name == "DeBez" {
+        "double bits=bit;"
+    } else {
+        ""
+    };
+    let first = unique_offset(name, source, &format!("bezF[bez_cycle] += {step};"))?;
+    let end = unique_offset(name, source, last)? + last.len();
+    let body = source
+        .get(first..end)
+        .ok_or_else(|| super::source_changed(name, "capture order"))?;
+    source.replace_range(
+        first..end,
+        &format!(
+            r"{{
+            static MenuFade selector;
+            static std::array<double,bez_total> histories[2];
+            if(selector.from<0) std::copy_n(bezF,bez_total,histories[0].begin());
+            static double variable, movingTrim;
+            if(!steppedFreq) {{variable={step};movingTrim=bezFreqTrim;}}
+            selector.prepare(steppedFreq?bezFreqFraction:0,{rate},histories);
+            const double leftIn=inputSampleL, rightIn=inputSampleR;
+            {save}
+            auto run=[&](int period,int slot)->MenuFade::Frame {{
+                auto &bezF=histories[slot];
+                const bool steppedFreq=period>0;
+                const double {step}=period?1./period:variable;
+                const double bezFreqTrim=period?1.-{step}*(period/(period+1.)):movingTrim;
+                double inputSampleL=leftIn,inputSampleR=rightIn;
+                {bit}
+                {body}
+                return {{inputSampleL,inputSampleR}};
+            }};
+            auto y=run(selector.from,0);
+            if(selector.from!=selector.to) y=selector.blend(y,run(selector.to,1));
+            inputSampleL=y[0];inputSampleR=y[1];
+        }}"
+        ),
+    );
+    Ok(())
 }
 
 fn galactic2(name: &str, source: &mut String) -> io::Result<()> {
@@ -558,6 +620,7 @@ fn grain(name: &str, source: &mut String) -> io::Result<()> {
         struct Voice {{
             Grain g{{}};
             int t[171]={{}},pitchCounter=2,increment=1,dutyCycle=1;
+            bool resetWear=false;
             double wearL[11]={{}},wearR[11]={{}},wearLPrev=0.,wearRPrev=0.;
         }};
         static Voice voices[2];
@@ -566,6 +629,7 @@ fn grain(name: &str, source: &mut String) -> io::Result<()> {
         static ControlRamp mix;
         auto configure = [&](Voice& v) {{
             bool retune=v.g.taps!=rangeDirect || v.g.scale!=scaleDirect;
+            v.resetWear=retune && v.g.taps!=0;
             v.g=target;
             if (retune) {{
                 int count;
@@ -587,7 +651,20 @@ fn grain(name: &str, source: &mut String) -> io::Result<()> {
     let stop = unique_offset(name, source, last)? + last.len();
     let end = unique_offset(name, source, "drySampleL *= dryness;")?;
     let record = &source[write..motion];
-    let taps = &source[motion..stop];
+    let mut taps = source[motion..stop].to_owned();
+    replace(
+        name,
+        &mut taps,
+        "inputSampleR = bufferR;",
+        1,
+        "inputSampleR = bufferR;
+        if(v.resetWear) {
+            for (auto &x:wearL) x=0.;
+            for (auto &x:wearR) x=0.;
+            wearLPrev=inputSampleL; wearRPrev=inputSampleR;
+            v.resetWear=false;
+        }",
+    )?;
     let next = format!(
         "if (clock.tick(inputSampleL,inputSampleR,getSampleRate())) {{
             {record}
@@ -1021,7 +1098,38 @@ fn subdivision(name: &str, source: &mut String) -> io::Result<()> {
             } else {
                 "double drySampleR = inputSampleR;"
             };
-            on_clock(name, source, start, end)
+            on_clock(name, source, start, end)?;
+            if matches!(
+                name,
+                "kCathedral5"
+                    | "kStation"
+                    | "kAlienSpaceship"
+                    | "kGuitarHall2"
+                    | "kWoodRoom"
+                    | "kBeyond"
+                    | "kCathedral4"
+                    | "kCosmos"
+            ) {
+                let law = if name == "kWoodRoom" {
+                    "pow(early,2.)"
+                } else {
+                    "early"
+                };
+                let tick = "uint32_t &fpdL=randL,&fpdR=randR;";
+                replace(
+                    name,
+                    source,
+                    tick,
+                    1,
+                    &format!(
+                        "{tick}
+                    static GainRamp send;
+                    const double early=float(send.follow(D,88));
+                    const double earlyLoudness={law};"
+                    ),
+                )?;
+            }
+            Ok(())
         }
     }
 }

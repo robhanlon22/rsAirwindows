@@ -10,9 +10,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug)]
 struct State {
     noise: noise::Stereo,
-    clock: airwindows_dsp::resample::Parallel<(f64, f64, usize, bool)>,
+    clock: airwindows_dsp::resample::Parallel<(f64, f64, f64, bool)>,
     levels: airwindows_dsp::ramp::Gains<2>,
-    offset: airwindows_dsp::ramp::Crossfade<usize>,
+    offset: airwindows_dsp::ramp::Crossfade<f64>,
     // The comparison spans up to 17 frames at 44.1 kHz.
     history: History<[f64; 2], 128>,
     gain: f64,
@@ -66,7 +66,7 @@ impl Kernel<3> for State {
         let [compression, sharp, wet] = params.map(f64::from);
         let drive = 1.0 + compression.powf(3.0);
         let trim = drive * drive;
-        let offset = (sharp.powf(7.0) * 16.0 + 1.0) as usize;
+        let offset = airwindows_dsp::stages::floor_depth(sharp.powf(7.0) * 16.0 + 1.0);
         self.clock.start_at_zero(rate);
         for (l, r) in left.iter_mut().zip(right) {
             // The upstream noise guard can persist after the source stops.
@@ -86,7 +86,7 @@ impl Kernel<3> for State {
                 let quiet = quiet && sample[0].abs().max(sample[1].abs()) < f64::from(f32::EPSILON);
                 let past_hold = self.silence.advance_while(quiet) > 0;
                 self.history.push(sample);
-                let prior = self.offset.render(offset, 44100., |i| self.history.at(i));
+                let (first, next, amount) = self.offset.advance(offset, 44100.);
                 // Apply one trim to both samples so the detector only
                 // sees differences in the audio when the knob moves.
                 self.gain = if trim == 1. {
@@ -101,12 +101,34 @@ impl Kernel<3> for State {
                 } else if past_hold {
                     math::release_to_unity(self.gain)
                 } else {
-                    detect(
-                        self.gain,
-                        sample.map(|x| x * trim),
-                        prior.map(|x| x * trim),
-                        trim,
-                    )
+                    // Interpolating audio inside the sine detector
+                    // sweeps it through many lobes during a tap change.
+                    // Blend the bounded, linked gain responses instead.
+                    let current = sample.map(|x| x * trim);
+                    let at = |i| {
+                        detect(
+                            self.gain,
+                            current,
+                            self.history.at(i).map(|x| x * trim),
+                            trim,
+                        )
+                    };
+                    let response = |delay: f64| {
+                        let tap = delay as usize;
+                        let fraction = delay - tap as f64;
+                        let value = at(tap);
+                        if fraction == 0. {
+                            value
+                        } else {
+                            value * (1. - fraction) + at(tap + 1) * fraction
+                        }
+                    };
+                    let gain = response(first);
+                    if first == next {
+                        gain
+                    } else {
+                        gain * (1. - amount) + response(next) * amount
+                    }
                 };
                 self.clock
                     .push(sample.map(|x| x * trim * (self.gain - 1.) * wet));

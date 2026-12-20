@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, noise, propagation,
-    reverb::ultralight::{FixedDelay, Predelay, RoomClock, delay_lengths, feedback},
+    reverb::ultralight::{Damping, FixedDelay, Predelay, RoomClock, delay_lengths, feedback},
 };
 
 airwindows_dsp::plugin!(
@@ -40,21 +40,15 @@ fn diffuse(row: Row) -> Row {
 #[derive(Default)]
 struct Feedback {
     taps: Row,
-    highs: Row,
-    lows: Row,
+    damping: Damping<1>,
 }
 
 impl Feedback {
     fn damp(&mut self, solid: usize, reflect: usize) {
-        for i in 4 - solid..4 {
-            self.highs[i] *= 0.25;
-            self.taps[i] -= self.highs[i] * 0.125;
-            self.highs[i] += self.taps[i];
-        }
-        for i in 0..reflect {
-            self.taps[i] = (self.taps[i] + self.lows[i]) * 0.5;
-            self.lows[i] = self.taps[i];
-        }
+        let mut taps = self.taps.map(|x| [x]);
+        self.damping.lows(&mut taps, 4 - solid..4, 0.25, 0.125, 1.);
+        self.damping.highs(&mut taps, 0..reflect);
+        self.taps = taps.map(|[x]| x);
     }
 }
 
@@ -154,14 +148,14 @@ impl Kernel<8> for State {
             let dry = self.noise.input(admitted[0], admitted[1]);
             if let Some(input) = self.clock.accumulate(dry, step) {
                 let mono = (input[0] + input[1]) * 0.5;
-                let [delayed] = self.pre.process([mono], lengths);
-                let input = if bypass_pre { mono } else { delayed };
+                let [input] = self.pre.process([mono], lengths, bypass_pre);
                 // Damping zero auditions the predelay. Drain the old room
                 // at the longest finite decay without charging it again.
-                let room = self.reflect(if damping == 0 { 0. } else { input }, decay);
+                let blend = self.monitor.advance(damping == 0, sample_rate.min(48000.));
+                let damping = self.feedback.damping.decay(decay);
+                let room = self.reflect(input * (1. - blend as f32), damping);
                 self.feedback.damp(solid, reflect);
                 let room = position(room, back, ceiling);
-                let blend = self.monitor.advance(damping == 0, sample_rate.min(48000.));
                 self.clock
                     .push(room.map(|x| (f64::from(input) * blend + x * (1. - blend)) as f32));
             }

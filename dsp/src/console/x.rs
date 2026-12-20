@@ -92,12 +92,20 @@ impl Cuts {
 #[derive(Debug, Default)]
 struct EqBand {
     band: parametric::Band,
+    settings: Option<[f64; 3]>,
     driven: bool,
     tuning: parametric::Tuning,
 }
 
 impl EqBand {
     fn tune(&mut self, frequency: f64, drive: f64, resonance: f64) {
+        // Several internal ticks share a host frame. A pan or
+        // compressor sweep need not redesign all twelve sections.
+        let settings = [frequency, drive, resonance];
+        if self.settings == Some(settings) {
+            return;
+        }
+        self.settings = Some(settings);
         // A neutral band with empty history produces zero. Once driven,
         // keep ticking it even after the control returns to neutral.
         self.driven |= drive != 0.5;
@@ -181,6 +189,7 @@ pub struct Mixer {
     faders: Faders,
     top_db: [Discontinuity; 2],
     level: crate::ramp::Control,
+    dynamics: Option<([f32; 16], f64, [pop::Settings; 2])>,
 }
 
 impl Mixer {
@@ -192,22 +201,7 @@ impl Mixer {
             fire,
             stone,
             range,
-            fc_threshold,
-            sc_threshold,
-            fc_ratio,
-            sc_ratio,
-            fc_attack,
-            sc_attack,
-            fc_release,
-            sc_release,
-            fg_threshold,
-            sg_threshold,
-            fg_ratio,
-            sg_ratio,
-            fg_sustain,
-            sg_sustain,
-            fg_release,
-            sg_release,
+            ..,
             tr_freq,
             treble,
             tr_reso,
@@ -248,19 +242,29 @@ impl Mixer {
         self.faders.stone.set(stone * 2.0);
         self.faders.pan.set(pan);
         self.faders.output.set(fader * 2.0);
+        // The compressor and gate each interleave four pairs of
+        // Fire/Stone controls. Fader and EQ edits often leave both intact.
+        let keys = std::array::from_fn(|i| params[i + 6]);
+        let [fire, stone] = match self.dynamics {
+            Some((prior, hz, settings)) if hz == rate && prior == keys => settings,
+            _ => {
+                let values = keys.map(f64::from);
+                let settings = std::array::from_fn(|i| {
+                    pop::Settings::new(
+                        std::array::from_fn(|j| values[i + j * 2]),
+                        std::array::from_fn(|j| values[i + 8 + j * 2]),
+                        scale,
+                    )
+                });
+                self.dynamics = Some((keys, rate, settings));
+                settings
+            }
+        };
         Block {
             air: air::Tuning::new(scale),
             range: 1.0 - range.powf(2.0) / scale,
-            fire: pop::Settings::new(
-                [fc_threshold, fc_ratio, fc_attack, fc_release],
-                [fg_threshold, fg_ratio, fg_sustain, fg_release],
-                scale,
-            ),
-            stone: pop::Settings::new(
-                [sc_threshold, sc_ratio, sc_attack, sc_release],
-                [sg_threshold, sg_ratio, sg_sustain, sg_release],
-                scale,
-            ),
+            fire,
+            stone,
             // Retain the high-rate gain, not a second expansion of the
             // head delay, inside the 96 kHz console.
             top_db: Drive::new(Drive::top(top_db, rate).gain * scale, 1.),
@@ -371,6 +375,34 @@ mod tests {
             for (l, r, ramp) in crate::ramp::frames(&mut left[..n], &mut right[..n]) {
                 let frame = strip.process([*l, *r], ramp, &block);
                 assert!(frame.iter().all(|x| x.is_finite()), "block {i}");
+            }
+        }
+    }
+
+    #[test]
+    fn retuning_one_control_matches_rebuilding_both_dynamics_bands_and_all_eq() {
+        let mut cached = super::Mixer::default();
+        let mut full = super::Mixer::default();
+        let mut params = [0.5; 37];
+        for rate in [44100., 96000., 48000.] {
+            for i in 0..37 {
+                params[i] = if rate == 96000. { 0.13 } else { 0.71 };
+                for _ in 0..3 {
+                    full.dynamics = None;
+                    for eq in [
+                        &mut full.treble,
+                        &mut full.high_mid,
+                        &mut full.low_mid,
+                        &mut full.bass,
+                    ] {
+                        eq.settings = None;
+                    }
+                    let run = |m: &mut super::Mixer| {
+                        let block = m.prepare(rate, &params);
+                        m.process_buss([0.32, -0.27], crate::ramp::Ramp::END, &block, |x| x)
+                    };
+                    assert_eq!(run(&mut cached), run(&mut full), "{i} at {rate}");
+                }
             }
         }
     }

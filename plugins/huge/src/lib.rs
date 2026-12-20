@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, noise, ramp};
 
 // Compare each harmonic with its predecessor on the chosen design grid.
 impl airwindows_dsp::resample::Direct<2> for State {
@@ -65,16 +65,32 @@ impl Channel {
     fn limit_by_slew(&mut self, harmonics: [f64; 6], threshold: f64, step: f64) {
         for (i, harmonic) in harmonics.iter().enumerate() {
             let slew = (*harmonic - self.previous[i]).abs();
-            self.limits[i] += if slew < threshold { step } else { -step };
+            let headroom = threshold - slew;
+            let change = ramp::engagement(headroom.abs() * 20.) * step;
+            self.limits[i] += change.copysign(headroom);
         }
         self.previous = harmonics;
-        // A recovered harmonic opens all the lower orders. An overload
-        // suppresses that harmonic and every order above it.
-        if let Some(i) = self.limits.iter().rposition(|&x| x > 1.0) {
-            self.limits[..=i].fill(1.0);
+
+        // Saturating one harmonic also resets its neighbours. A single
+        // bit of roundoff at step=1/2 must not reset the entire ladder.
+        // Keep the full link outside one MIDI increment of overflow.
+        let mut lift: f64 = 0.;
+        for x in self.limits.iter_mut().rev() {
+            if *x > 1. {
+                lift = lift.max(ramp::engagement((*x - 1.) * 2.5));
+                *x = 1.;
+            } else {
+                *x = *x * (1. - lift) + lift;
+            }
         }
-        if let Some(i) = self.limits.iter().position(|&x| x < 0.0) {
-            self.limits[i..].fill(0.0);
+        let mut cut: f64 = 0.;
+        for x in &mut self.limits {
+            if *x < 0. {
+                cut = cut.max(ramp::engagement(-*x * 2.5));
+                *x = 0.;
+            } else {
+                *x *= 1. - cut;
+            }
         }
     }
 

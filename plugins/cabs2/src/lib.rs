@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::angle, noise};
+use airwindows_dsp::{Kernel, Precision, filters::angle, noise, ramp};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -33,7 +33,9 @@ impl airwindows_dsp::resample::Direct<2> for State {
         } else {
             h * (1. - h.powi(21)) / (21. * (1. - h))
         };
-        let gain = pole(low.max(0.002)).powi(13) * (1. - removed);
+        let wet = ramp::engagement(1. - low);
+        let gain = (pole(low.max(0.002)).powi(13) * wet + (1. - wet))
+            * (1. - ramp::engagement(high) * removed);
         input.map(|x| x * gain)
     }
 }
@@ -49,9 +51,10 @@ impl Kernel<2> for State {
     ) {
         let [low, high] = params.map(f64::from);
         let cutoffs = [low.max(0.002), high.powf(3.)];
+        let mix = [ramp::engagement(1. - low), ramp::engagement(high)];
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = self.cuts.process_at(dry, cutoffs, sample_rate);
+            let frame = self.cuts.weighted(dry, cutoffs, mix, sample_rate);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

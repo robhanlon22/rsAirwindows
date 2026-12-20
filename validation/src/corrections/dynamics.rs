@@ -661,7 +661,13 @@ fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> 
 
 fn overheads(source: &mut String) -> io::Result<()> {
     let name = "Overheads";
-    replace(name, source, "16.0 * overallscale", 1, "16.0")?;
+    replace(
+        name,
+        source,
+        "int offset = (pow(B,7) * 16.0 * overallscale)+1;",
+        1,
+        "const double offset=floorDepth(pow(B,7)*16.+1.);",
+    )?;
     replace(name,source,"double inputSampleR = *in2;",1,
         "double inputSampleR = *in2;
          static unsigned quiet = 0;
@@ -676,12 +682,12 @@ fn overheads(source: &mut String) -> io::Result<()> {
         "ovhCount--;",
         1,
         "static ParallelCorrection<4> clock(getSampleRate());clock.origin=clock.half;
-         static SettingFade sharp;
+         static SettingBlend<double> sharp;
          double analysisL=drySampleL, analysisR=drySampleR;
          const double direct=1.-wet+ovhTrim*wet;
          if (clock.capture(analysisL,analysisR,{drySampleL*direct,drySampleR*direct},{ovhTrim,wet,double(offset),double(silent)})) {
              const double ovhTrim=clock.controls[0],wet=clock.controls[1];
-             const int offset=int(clock.controls[2]);
+             const double offset=clock.controls[2];
              quiet = clock.controls[3] && fmax(fabs(analysisL),fabs(analysisR)) < std::numeric_limits<float>::epsilon() ? std::min(quiet+1,2049u) : 0;
              sharp.follow(offset,44100.);
              ovhCount--;",
@@ -702,24 +708,33 @@ fn overheads(source: &mut String) -> io::Result<()> {
             source,
             &format!("inputSample{ch} - {}", tap("offset")),
             1,
-            &format!(
-                "analysis{ch}*ovhTrim - ({}*(1.-sharp.mix)+{}*sharp.mix)*ovhTrim",
-                tap("sharp.a"),
-                tap("sharp.b")
-            ),
+            &format!("analysis{ch}*ovhTrim - {}*ovhTrim", tap("offset")),
         )?;
     }
     replace(name,source,"double ovhClamp = sin(",1,
         "if (ovhTrim==1. || quiet>2048) {
              double difference=ovhGain-1.;
              ovhGain=fabs(difference)<1.e-12 ? 1. : 1.+difference*(ovhTrim==1. ? 47./48. : 127./128.);
-         } else { double ovhClamp = sin(")?;
+         } else {
+            const double prior=ovhGain;
+            auto detect=[&](int offset){
+                double ovhGain=prior;
+                double ovhClamp = sin(")?;
     replace(
         name,
         source,
         "inputSampleL *= ovhGain; inputSampleR *= ovhGain;",
         1,
-        "    }
+        "       return ovhGain;
+            };
+            auto at=[&](double delay){
+                int i=int(delay);
+                double part=delay-i;
+                double gain=detect(i);
+                return part==0.?gain:gain*(1.-part)+detect(i+1)*part;
+            };
+            ovhGain=at(sharp.a)*(1.-sharp.mix)+at(sharp.b)*sharp.mix;
+         }
              clock.wet.push_back({analysisL*ovhTrim*(ovhGain-1.)*wet,analysisR*ovhTrim*(ovhGain-1.)*wet});
          }
          double originalL,originalR;

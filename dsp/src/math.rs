@@ -3,6 +3,14 @@ pub fn scale(sample_rate: f64) -> f64 {
     (1.0 / 44100.0) * sample_rate
 }
 
+/// Join two responses with zero slope at both endpoints.
+/// Values outside the unit interval select one endpoint exactly.
+#[inline]
+pub fn smoothstep(x: f64) -> f64 {
+    let t = x.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 /// Largest magnitude across the channels of a single frame.
 #[inline]
 pub(crate) fn peak<const N: usize>(frame: [f64; N]) -> f64 {
@@ -106,11 +114,27 @@ impl Lowpass {
 
     #[inline]
     pub fn process(self, state: &mut f64, input: f64) -> f64 {
-        if self.warp == 0. || 1. - self.amount == 1. {
-            *state = one_pole(*state, input, self.amount);
-            return *state;
+        if self.amount < NEAR_DC {
+            // Include the release in the feedback factor *before*
+            // substituting the all-pass. Releasing the delay memory
+            // per host frame would shorten the tail at high rates.
+            let depth = 1. - self.amount / NEAR_DC;
+            let retain = 1. - depth * depth * (3. - 2. * depth) / 128.;
+            let b = (1. - self.amount) * retain;
+            let previous = if state.abs() < 1e-30 { 0. } else { *state };
+            let output =
+                (previous * b * (1. - self.warp) + input * self.amount) / (1. - self.warp * b);
+            *state = output + self.warp * (output - previous);
+            return output;
         }
-        let previous = release_near_dc(*state, self.amount);
+        self.follow(state, input)
+    }
+
+    /// A detector gain keeps its value in silence. It holds
+    /// at zero bandwidth and must approach that hold continuously.
+    #[inline]
+    pub(crate) fn follow(self, state: &mut f64, input: f64) -> f64 {
+        let previous = *state;
         let output = previous * (1. - self.weight) + input * self.weight;
         *state = output + self.warp * (output - previous);
         output
@@ -228,7 +252,25 @@ impl WetDry {
 
 #[cfg(test)]
 mod tests {
-    use super::Soar;
+    use super::{Lowpass, Soar};
+
+    #[test]
+    fn near_dc_releases_audio_and_holds_the_level_at_design_speed() {
+        let reference = (127_f64 / 128.).powi(147);
+        for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+            for amount in [0., f64::from(f32::MIN_POSITIVE), 1e-9] {
+                let mut audio = 1.;
+                let mut gain = 1.;
+                let pole = Lowpass::new(amount, rate);
+                for _ in 0..(rate / 300.) as usize {
+                    pole.process(&mut audio, 0.);
+                    pole.follow(&mut gain, 0.);
+                }
+                assert!((audio - reference).abs() < 2e-6, "{rate} Hz: {audio}");
+                assert!((gain - 1.).abs() < 2e-7, "{rate} Hz: {gain}");
+            }
+        }
+    }
 
     #[test]
     fn soar_preserves_sign_and_stops_at_zero() {

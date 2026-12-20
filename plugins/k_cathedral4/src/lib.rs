@@ -12,7 +12,7 @@ use airwindows_dsp::{
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 const LATE: [[usize; 6]; 6] = [
     [102, 444, 1196, 273, 655, 99],

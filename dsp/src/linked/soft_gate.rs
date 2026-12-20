@@ -72,9 +72,8 @@ impl Dynamics<3> for SoftGate {
             if self.gate < 1.0 {
                 // The gate is also the low-pass coefficient. It can close
                 // before the stored sample has followed the input to zero.
-                self.previous[i] = if s.rate == 44100. {
-                    let filtered = self.previous[i] + diff[i] * self.gate;
-                    self.memory[i] = crate::math::release_near_dc(filtered, self.gate);
+                self.previous[i] = if s.rate == 44100. && self.gate >= crate::math::NEAR_DC {
+                    self.memory[i] = self.previous[i] + diff[i] * self.gate;
                     self.memory[i]
                 } else {
                     crate::math::Lowpass::new(self.gate, s.rate)
@@ -99,13 +98,13 @@ mod tests {
             for floor in [0.0_f64, 1e-8] {
                 let mut gate = SoftGate::default();
                 let settings = gate.prepare::<N>(rate, &[1., 1., 0.]);
-                for _ in 0..4096 {
+                for _ in 0..(4096. * rate / 44100.) as usize {
                     gate.process(input, &settings);
                 }
                 let quiet = input.map(|x| floor.copysign(x));
                 let initial = gate.process(quiet, &settings);
                 assert!(initial.iter().all(|x| x.abs() > 0.01));
-                for _ in 0..4096 {
+                for _ in 0..(4096. * rate / 44100.) as usize {
                     gate.process(quiet, &settings);
                 }
                 let tail = gate.process(quiet, &settings);

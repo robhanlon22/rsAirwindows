@@ -114,6 +114,18 @@ fn speaker(name: &str, source: &mut String) -> io::Result<()> {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     speaker(name, source)?;
+    if matches!(name, "BigAmp" | "MidAmp" | "LilAmp") {
+        for ch in ['L', 'R'] {
+            let skew = format!("skew{ch} *= inputSample{ch};");
+            replace(
+                name,
+                source,
+                &skew,
+                1,
+                &format!("{skew} skew{ch} *= consoleEngagement(A);"),
+            )?;
+        }
+    }
     // Capture the original dry samples first. CrickBass has no dry branch.
     if matches!(
         name,

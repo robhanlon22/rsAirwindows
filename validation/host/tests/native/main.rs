@@ -5,6 +5,7 @@ use airwindows_catalog::CATALOG;
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
 
+mod adjacent;
 mod automation;
 mod bass;
 mod catalog;
@@ -43,6 +44,7 @@ mod precision;
 mod rates;
 mod resonators;
 mod retuning;
+mod room_edits;
 mod silent_filters;
 mod startup;
 mod subsonic;

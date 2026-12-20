@@ -1,6 +1,9 @@
 //! Ultralight delay lines, predelay taps and the stereo feedback network.
 
+use crate::ramp::{Control, Switch};
 use std::{array, ops::Range};
+
+const RATE: f64 = 48000.;
 
 type Frame = [f32; 2];
 type Lanes = [Frame; 4];
@@ -50,25 +53,61 @@ impl RoomClock {
     }
 }
 
-/// Predelay with a variable length. The room uses fixed lines.
-pub type Delay<const CHANNELS: usize = 2> = super::VariableDelay<[f32; CHANNELS]>;
+/// Retune two reads of a single recording. A shortened allpass must
+/// use the same delayed value for the subtraction and the output,
+/// even when the new length would have wrapped the old cursor.
+#[derive(Debug)]
+pub struct Delay<const CHANNELS: usize = 2> {
+    history: super::VariableDelay<[f32; CHANNELS]>,
+    heads: crate::ramp::Crossfade<usize>,
+}
 
 impl<const CHANNELS: usize> Delay<CHANNELS>
 where
     [f32; CHANNELS]: Default,
 {
-    pub fn allpass(&mut self, input: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
-        // A shortened all-pass can read behind the cursor before wrapping.
-        let cursor = self.line.write;
-        let next = if cursor >= length {
-            cursor - length
-        } else {
-            cursor + 1
+    pub fn new(maximum: usize) -> Self {
+        Self {
+            history: super::VariableDelay::new(maximum),
+            heads: Default::default(),
+        }
+    }
+
+    pub fn reset(&mut self) {
+        self.history.reset();
+        self.heads = Default::default();
+    }
+
+    #[inline]
+    fn read(&mut self, input: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
+        let (a, b, mix) = self.heads.advance(length, RATE);
+        let tap = |age| {
+            if age == 0 {
+                input
+            } else {
+                self.history.past(age)
+            }
         };
-        let delayed = self.read(next);
-        let write = array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
-        let output = self.push(write, length);
-        array::from_fn(|ch| write[ch] * 0.5 + output[ch])
+        let old = tap(a);
+        if a == b {
+            return old;
+        }
+        let new = tap(b);
+        array::from_fn(|ch| old[ch] + (new[ch] - old[ch]) * mix as f32)
+    }
+
+    pub fn push(&mut self, input: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
+        let delayed = self.read(input, length);
+        self.history.record(input);
+        delayed
+    }
+
+    pub fn allpass(&mut self, input: [f32; CHANNELS], length: usize) -> [f32; CHANNELS] {
+        debug_assert!(length > 0);
+        let delayed = self.read(input, length);
+        let write: [f32; CHANNELS] = array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
+        self.history.record(write);
+        array::from_fn(|ch| write[ch] * 0.5 + delayed[ch])
     }
 }
 
@@ -107,18 +146,19 @@ impl<const CHANNELS: usize> FixedDelay<CHANNELS> {
 }
 
 impl FixedDelay<2> {
-    fn excite(&mut self, input: Frame, feedback: Frame, furnished: bool) -> Frame {
-        if !furnished {
+    fn excite(&mut self, input: Frame, feedback: Frame, coefficient: f32) -> Frame {
+        if coefficient == 0. {
             return self.process(array::from_fn(|ch| input[ch] + feedback[ch]));
         }
         // Here the feedback enters between the two halves of the all-pass.
         let delayed = self.samples[self.next()];
         let write = array::from_fn(|ch| {
-            let sample = (f64::from(input[ch]) - f64::from(delayed[ch]) * 0.5) as f32;
+            let sample =
+                (f64::from(input[ch]) - f64::from(delayed[ch]) * f64::from(coefficient)) as f32;
             sample + feedback[ch]
         });
         let output = self.process(write);
-        array::from_fn(|ch| write[ch] * 0.5 + output[ch])
+        array::from_fn(|ch| write[ch] * coefficient + output[ch])
     }
 }
 
@@ -142,6 +182,7 @@ pub fn delay_lengths(control: f32) -> [usize; 4] {
 pub struct Predelay<const CHANNELS: usize> {
     lines: [Delay<CHANNELS>; 4],
     previous: [[f32; CHANNELS]; 4],
+    bypass: crate::ramp::Switch,
 }
 
 impl<const CHANNELS: usize> Default for Predelay<CHANNELS>
@@ -151,7 +192,8 @@ where
     fn default() -> Self {
         let maximum = delay_lengths(1.0);
         Self {
-            lines: maximum.map(|length| Delay::with_span(length, maximum[3] + 1)),
+            lines: maximum.map(Delay::new),
+            bypass: Default::default(),
             previous: [[0.0; CHANNELS]; 4],
         }
     }
@@ -166,9 +208,15 @@ where
             line.reset();
         }
         self.previous = [[0.0; CHANNELS]; 4];
+        self.bypass = Default::default();
     }
 
-    pub fn process(&mut self, input: [f32; CHANNELS], lengths: [usize; 4]) -> [f32; CHANNELS] {
+    pub fn process(
+        &mut self,
+        input: [f32; CHANNELS],
+        lengths: [usize; 4],
+        bypass: bool,
+    ) -> [f32; CHANNELS] {
         // Q, R and S each consume the next line's *previous* output.
         let [q, r, s, t] = lengths;
         let [_, last_r, last_s, last_t] = self.previous;
@@ -178,7 +226,8 @@ where
             self.lines[2].allpass(last_t, s),
             self.lines[3].push(input, t),
         ];
-        self.previous[0]
+        let mix = self.bypass.advance(bypass, RATE) as f32;
+        array::from_fn(|ch| input[ch] * mix + self.previous[0][ch] * (1. - mix))
     }
 }
 
@@ -199,12 +248,72 @@ pub fn feedback(sample: f32) -> f32 {
     crate::clip::soft_limit(f64::from(sample), 0.5) as f32
 }
 
+/// A disabled wall keeps observing the return behind a closed gain.
+/// The two stereo rooms use opposite filter orders. The mono room
+/// has the same response and control timing with one value per lane.
+#[derive(Debug)]
+pub struct Damping<const N: usize> {
+    low_pass: [[f32; N]; 4],
+    high_pass: [[f32; N]; 4],
+    treble: [Switch; 4],
+    bass: [Switch; 4],
+    decay: Control,
+}
+
+impl<const N: usize> Default for Damping<N> {
+    fn default() -> Self {
+        Self {
+            low_pass: [[0.; N]; 4],
+            high_pass: [[0.; N]; 4],
+            treble: Default::default(),
+            bass: Default::default(),
+            decay: Default::default(),
+        }
+    }
+}
+
+impl<const N: usize> Damping<N> {
+    pub fn decay(&mut self, target: f32) -> f32 {
+        self.decay.at_rate(f64::from(target), RATE) as f32
+    }
+
+    pub fn highs(&mut self, taps: &mut [[f32; N]; 4], lanes: Range<usize>) {
+        for (lane, row) in taps.iter_mut().enumerate() {
+            let mix = self.treble[lane].advance(lanes.contains(&lane), RATE) as f32;
+            for (x, state) in row.iter_mut().zip(&mut self.low_pass[lane]) {
+                *state = (*x + *state) * 0.5;
+                *x = *x * (1. - mix) + *state * mix;
+            }
+        }
+    }
+
+    pub fn lows(
+        &mut self,
+        taps: &mut [[f32; N]; 4],
+        lanes: Range<usize>,
+        memory: f32,
+        amount: f32,
+        gain: f32,
+    ) {
+        for (lane, row) in taps.iter_mut().enumerate() {
+            let mix = self.bass[lane].advance(lanes.contains(&lane), RATE) as f32;
+            for (x, state) in row.iter_mut().zip(&mut self.high_pass[lane]) {
+                *state *= memory;
+                let filtered = *x - *state * amount;
+                *state += filtered;
+                *x = *x * (1. - mix) + filtered * gain * mix;
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 pub struct Room {
     delays: [[FixedDelay; 4]; 4],
     feedback: Lanes,
-    low_pass: Lanes,
-    high_pass: Lanes,
+    damping: Damping<2>,
+    furnishing: [Switch; 4],
+    gain: Control,
 }
 
 impl Room {
@@ -212,8 +321,9 @@ impl Room {
         Self {
             delays: lengths.map(|row| row.map(FixedDelay::new)),
             feedback: [[0.0; 2]; 4],
-            low_pass: [[0.0; 2]; 4],
-            high_pass: [[0.0; 2]; 4],
+            damping: Default::default(),
+            furnishing: Default::default(),
+            gain: Default::default(),
         }
     }
 
@@ -222,15 +332,18 @@ impl Room {
             line.reset();
         }
         self.feedback = [[0.0; 2]; 4];
-        self.low_pass = [[0.0; 2]; 4];
-        self.high_pass = [[0.0; 2]; 4];
+        self.damping = Default::default();
+        self.furnishing = Default::default();
+        self.gain = Default::default();
     }
 
     /// Return the unscaled sum so each output path can keep its precision.
     pub fn process(&mut self, input: Frame, decay: f32, furnished: usize) -> Frame {
+        let decay = self.damping.decay(decay);
         let mut taps = array::from_fn(|lane| {
             let feedback = self.feedback[lane].map(|x| feedback(x * decay));
-            self.delays[0][lane].excite(input, feedback, lane < furnished)
+            let coefficient = self.furnishing[lane].advance(lane < furnished, RATE) as f32 * 0.5;
+            self.delays[0][lane].excite(input, feedback, coefficient)
         });
         for row in &mut self.delays[1..] {
             taps = diffuse(taps);
@@ -242,28 +355,14 @@ impl Room {
         sum(taps)
     }
 
-    // Each version uses different lane ranges and applies the two filters
-    // in a different order. Inactive histories retain their last values.
     pub fn damp_highs(&mut self, lanes: Range<usize>) {
-        for lane in lanes {
-            for ch in 0..2 {
-                let sample = &mut self.feedback[lane][ch];
-                *sample = (*sample + self.low_pass[lane][ch]) * 0.5;
-                self.low_pass[lane][ch] = *sample;
-            }
-        }
+        self.damping.highs(&mut self.feedback, lanes);
     }
 
     pub fn damp_lows(&mut self, lanes: Range<usize>, memory: f32, amount: f32, gain: f32) {
-        for lane in lanes {
-            for ch in 0..2 {
-                let history = &mut self.high_pass[lane][ch];
-                *history *= memory;
-                self.feedback[lane][ch] -= *history * amount;
-                *history += self.feedback[lane][ch];
-                self.feedback[lane][ch] *= gain;
-            }
-        }
+        let gain = self.gain.at_rate(f64::from(gain), RATE) as f32;
+        self.damping
+            .lows(&mut self.feedback, lanes, memory, amount, gain);
     }
 }
 
@@ -299,35 +398,43 @@ mod tests {
     }
 
     #[test]
-    fn a_shorter_mono_predelay_reads_the_old_tail_before_wrapping() {
-        let mut delay = Delay::<1>::new(10);
-        for _ in 0..10 {
-            delay.push([0.0], 10);
+    fn shorter_allpasses_blend_before_both_halves_of_the_filter() {
+        for channels in [1, 2] {
+            let mut delay = Delay::new(10);
+            for tick in 0..19 {
+                let x = tick as f32;
+                delay.push([x, if channels == 1 { 0. } else { -x }], 10);
+            }
+            // The old cursor would have wrapped and exposed an unrelated
+            // slot. Both operations see the same interpolated history.
+            let tap = 9. + (16. - 9.) / 96.;
+            let expected = (1. - tap * 0.5) * 0.5 + tap;
+            let scale = if channels == 1 { 0. } else { -1. };
+            let output = delay.allpass([1., scale], 3);
+            assert_eq!(output, [expected, scale * expected]);
+            assert_eq!(delay.history.past(1)[0], 1. - tap * 0.5);
+            delay.reset();
+            assert_eq!(delay.allpass([0.; 2], 3), [0.; 2]);
         }
-        delay.push([0.125], 10);
-        for slot in 1..=8 {
-            let sample = if slot == 6 { 0.25 } else { 0.0 };
-            delay.push([sample], 10);
-        }
-        assert_eq!(delay.allpass([1.0], 3), [0.5625]);
-        assert_eq!(delay.line.samples[9], [0.875]);
-        assert_eq!(delay.line.write, 0);
     }
 
     #[test]
-    fn shortening_an_allpass_preserves_the_pre_wrap_read() {
-        let mut delay = Delay::new(5);
-        let storage = delay.line.samples.as_ptr();
-        for x in [1.0, 2.0, 3.0, 4.0] {
-            delay.push([x, -x], 5);
+    fn a_predelay_keeps_recording_during_a_bypass_and_reversal() {
+        let mut line = Delay::<1>::new(256);
+        let storage = line.history.line.samples.as_ptr();
+        for i in 0..512 {
+            assert_eq!(line.push([i as f32], 0), [i as f32]);
         }
-        // Cursor 5 reads slot 3, writes slot 5, then wraps to slot 0.
-        assert_eq!(delay.allpass([6.0, -6.0], 2), [2.25, -2.25]);
-        assert_eq!(delay.line.write, 0);
-        delay.reset();
-        assert_eq!(delay.line.samples.as_ptr(), storage);
-        assert_eq!(delay.line.write, 1);
-        assert_eq!(delay.allpass([0.0; 2], 2), [0.0; 2]);
+        for i in 0..96 {
+            let age = 192. * ((i + 1) as f32 / 96.);
+            assert_eq!(line.push([(512 + i) as f32], 192), [(512 + i) as f32 - age]);
+        }
+        assert_eq!(line.push([608.], 192), [416.]);
+        line.push([609.], 8);
+        assert_eq!(line.push([610.], 192), [418.]);
+        line.reset();
+        assert_eq!(line.history.line.samples.as_ptr(), storage);
+        assert_eq!(line.push([611.], 192), [0.]);
     }
 
     #[test]

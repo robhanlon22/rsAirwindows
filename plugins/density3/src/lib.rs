@@ -11,7 +11,7 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,4,0b1101>
 struct State {
     noise: noise::Stereo,
     bass: [f64; 2],
-    cutoff: ramp::Switched<1>,
+    cutoff: ramp::Control,
 }
 
 // Preserve the original series and evaluation order in both directions.
@@ -94,23 +94,19 @@ impl Kernel<4> for State {
         let correction = 1. - z * z;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame = if let Some(([amount], mix)) =
-                self.cutoff.advance((amount > 0.).then_some([amount]), rate)
-            {
-                let (new_amount, gain) = fitted_highpass(amount, scale, correction);
-                std::array::from_fn(|i| {
-                    self.bass[i] = math::one_pole(self.bass[i], input[i], new_amount);
-                    let low = if gain == 1. {
-                        self.bass[i]
-                    } else {
-                        input[i] - (input[i] - self.bass[i]) * gain
-                    };
-                    input[i] - low * mix
-                })
-            } else {
-                self.bass = [0.; 2];
-                input
-            };
+            // A zero target follows the same coefficient ramp as its nearest
+            // neighbour. Let the low-pass release its own stored charge.
+            let amount = self.cutoff.at_rate(amount, rate);
+            let (new_amount, gain) = fitted_highpass(amount, scale, correction);
+            let frame: [f64; 2] = std::array::from_fn(|i| {
+                let low = if amount < math::NEAR_DC {
+                    math::Lowpass::new(amount, rate).process(&mut self.bass[i], input[i])
+                } else {
+                    self.bass[i] = self.bass[i] * (1. - new_amount) + input[i] * new_amount;
+                    self.bass[i]
+                };
+                (input[i] - low) * gain
+            });
             let processed: [f64; 2] = frame.map(|x| saturate(x, density) * trim);
             let output = std::array::from_fn(|i| input[i] * (1.0 - wet) + processed[i] * wet);
             [*l, *r] = self.noise.output_decorrelated(output, precision);

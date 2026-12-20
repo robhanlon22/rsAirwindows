@@ -2,6 +2,67 @@
 use super::{Vst3, find, load_small};
 
 #[test]
+fn a_large_cut_does_not_snap_the_first_frame_of_live_audio() {
+    for name in [
+        "XHighpass",
+        "XLowpass",
+        "XBandpass",
+        "XNotch",
+        "ZHighpass",
+        "ZLowpass",
+        "ZBandpass",
+        "ZNotch",
+    ] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let gain = if name.starts_with('X') { 0.5 } else { 0.1 };
+        for rate in [44100., 48000.] {
+            let lag = d.latency_at(rate) as usize;
+            for process in [Vst3::process, Vst3::process_f32] {
+                for frequency in [1000., 9970.] {
+                    for zero_crossing in [false, true] {
+                        let [held, cut] = [1., 0.].map(|value| {
+                            p.reset();
+                            let (mut l, mut r): (Vec<_>, Vec<_>) = (0..641 + lag)
+                                .map(|i| {
+                                    let (a, b) = (std::f64::consts::TAU * frequency * i as f64
+                                        / rate)
+                                        .sin_cos();
+                                    (a * 0.25, b * 0.25)
+                                })
+                                .unzip();
+                            if zero_crossing {
+                                l[640] = 0.;
+                                r[640] = 0.;
+                            }
+                            let before = [gain, 1., 0., 1.];
+                            process(&mut p, rate, &before, &mut l[..637], &mut r[..637]);
+                            for i in 637..640 {
+                                process(&mut p, rate, &before, &mut l[i..=i], &mut r[i..=i]);
+                            }
+                            process(
+                                &mut p,
+                                rate,
+                                &[gain, value, 0., 1.],
+                                &mut l[640..],
+                                &mut r[640..],
+                            );
+                            [l[640 + lag], r[640 + lag]]
+                        });
+                        for (a, b) in held.into_iter().zip(cut) {
+                            assert!(
+                                (a - b).abs() < 0.003,
+                                "{name} {frequency} Hz at {rate}, zero={zero_crossing}: {a} vs {b}"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn closing_the_filter_preserves_a_quiet_tail() {
     // End a block with a single impulse. Change the cutoff on the very
     // next frame. Exercise the first section alone and the full cascade.

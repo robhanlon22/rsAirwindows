@@ -54,6 +54,7 @@ impl Timing {
 
 struct AdaptiveClock {
     step: f64,
+    last_interval: (f64, f64),
     last: f64,
     held: Signal,
     tail: Signal,
@@ -65,6 +66,7 @@ impl Default for AdaptiveClock {
     fn default() -> Self {
         Self {
             step: 1.0,
+            last_interval: (0., 0.),
             last: 0.0,
             held: Signal::default(),
             tail: Signal::default(),
@@ -101,10 +103,14 @@ impl AdaptiveClock {
             let old = self.step;
             self.step = 1. / timing.max_period.min(self.duration.trunc()).max(1.0);
             points.retime(old, self.step);
+            let interval = (timing.increment, timing.after_turn);
+            if self.last_interval != interval {
+                points.shorten(self.held, old, self.step);
+                self.last_interval = interval;
+            }
         }
-        self.held = self
-            .tail
-            .mix(points.interpolate(timing.width, self.step), continuing);
+        let live = points.transition(points.interpolate(timing.width, self.step));
+        self.held = self.tail.mix(live, continuing);
         self.held
     }
 }

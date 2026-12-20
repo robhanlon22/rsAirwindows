@@ -5,7 +5,7 @@
 /// All storage is reserved at construction and cleared in place on reset.
 #[derive(Debug)]
 pub struct History<T, const N: usize> {
-    frames: Box<[T]>,
+    frames: Box<[T; N]>,
     newest: usize,
 }
 
@@ -13,7 +13,11 @@ impl<T: Copy + Default, const N: usize> Default for History<T, N> {
     fn default() -> Self {
         const { assert!(N > 0) }
         Self {
-            frames: vec![T::default(); N].into_boxed_slice(),
+            // Build on the heap even for long delay lines. The fixed
+            // extent also proves that modulo-N reads are in bounds.
+            frames: vec![T::default(); N]
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("constructed exactly N frames")),
             newest: 0,
         }
     }

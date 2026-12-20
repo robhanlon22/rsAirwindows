@@ -459,9 +459,10 @@ fn soft_gate(name: &str, source: &mut String) -> io::Result<()> {
             &update,
             1,
             &format!(
-                "if (overallscale==1.){{ {update} }}
+                "if (overallscale==1. && gate>=.00002){{ {update} }}
            else {{
                double &state=state{side}[channel];
+               if (overallscale==1.) state=stored{side}[1];
                double x=stored{side}[0];
                PoleDelay pole(state,x,gate,{rate});
                state=stored{side}[0]=state*(1.-gate)+x*gate;

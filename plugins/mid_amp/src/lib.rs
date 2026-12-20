@@ -29,6 +29,7 @@ fn opening_tone_does_not_recall_the_quiet_channel() {
 
 struct Settings {
     drive: f64,
+    skew_level: f64,
     eq: f64,
     bleed: f64,
     speaker_eq: f64,
@@ -101,7 +102,8 @@ impl State {
         }
         let mut frame = self.ultrasonic.stage(0, amp::preamp_input(dry));
         for ch in 0..2 {
-            bias[ch].skew = amp::skew(&mut self.channels[ch].input, frame[ch]);
+            bias[ch].skew =
+                amp::skew(&mut self.channels[ch].input, frame[ch]) * settings.skew_level;
         }
         frame = self.ultrasonic.stage(1, frame);
         for ch in 0..2 {
@@ -150,6 +152,7 @@ impl Kernel<4> for State {
         let side = ((0.0006092985 * rate) as usize).min(126);
         let settings = Settings {
             drive: (level + level * tone) / 2.0,
+            skew_level: airwindows_dsp::ramp::engagement(gain),
             eq: tone / rate * 22050.0,
             bleed,
             speaker_eq: bleed / rate * 44100.0,

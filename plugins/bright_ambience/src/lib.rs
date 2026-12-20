@@ -24,20 +24,30 @@ impl State {
         self.history.push(input.map(|x| (x * SCALE) as i32));
     }
 
-    fn reflections(&self, sustain: usize, decay: f64) -> [f64; 2] {
-        // All 657 taps can add in phase. Only the individual samples fit in i32.
-        let mut sum = [0_i64; 2];
-        // The switch in the original falls through toward the shortest delays.
-        // Decay rounds to integer between banks, not between individual taps.
-        for bank in BANKS[..=sustain].iter().rev() {
-            sum = sum.map(|x| (x as f64 / decay) as i64);
+    fn reflections<const PATHS: usize>(
+        &self,
+        sustain: [usize; PATHS],
+        decay: f64,
+    ) -> [[f64; 2]; PATHS] {
+        // A Sustain fade has two decay paths but the same recorded
+        // samples. Sum each bank once, then round each path separately.
+        // All 657 taps can add in phase. Only individual taps fit i32.
+        let mut sums = [[0_i64; 2]; PATHS];
+        let end = sustain.iter().copied().max().unwrap_or(0);
+        for (i, bank) in BANKS[..=end].iter().enumerate().rev() {
+            let mut taps = [0_i64; 2];
             for &offset in *bank {
                 let [l, r] = self.history.at(offset);
-                sum[0] += i64::from(l);
-                sum[1] += i64::from(r);
+                taps[0] += i64::from(l);
+                taps[1] += i64::from(r);
+            }
+            for (sum, &length) in sums.iter_mut().zip(&sustain) {
+                if i <= length {
+                    *sum = std::array::from_fn(|j| (sum[j] as f64 / decay) as i64 + taps[j]);
+                }
             }
         }
-        sum.map(|s| s as f64 / (SCALE * 4.0))
+        sums.map(|sum| sum.map(|s| s as f64 / (SCALE * 4.0)))
     }
 }
 
@@ -70,15 +80,12 @@ impl Kernel<3> for State {
             } else {
                 // A Sustain step can add twenty coherent reflections.
                 // Fade between complete returns, each limited separately.
-                let read = |n| {
-                    self.reflections(n, decay)
-                        .map(|x| clip::soft_limit(x * wet, 2.))
-                };
-                let first = read(from);
+                let limit = |frame: [f64; 2]| frame.map(|x| clip::soft_limit(x * wet, 2.));
                 let echoes = if from == to {
-                    first
+                    limit(self.reflections([from], decay)[0])
                 } else {
-                    airwindows_dsp::math::mix(first, read(to), mix)
+                    let [a, b] = self.reflections([from, to], decay).map(limit);
+                    airwindows_dsp::math::mix(a, b, mix)
                 };
                 std::array::from_fn(|i| dry[i] * (1. - wet) + echoes[i])
             };
@@ -226,6 +233,34 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_sustain_fade_preserves_both_integer_returns() {
+        let mut state = State::default();
+        for i in 0..16400 {
+            state.record([
+                if i % 9 == 0 { -800. } else { 800. },
+                (f64::from(i) * 0.1).sin(),
+            ]);
+        }
+        let decay = 1.16;
+        for from in 0..=32 {
+            let to = 32 - from;
+            let reference = [from, to].map(|sustain| {
+                let mut sum = [0_i64; 2];
+                for bank in BANKS[..=sustain].iter().rev() {
+                    sum = sum.map(|x| (x as f64 / decay) as i64);
+                    for &age in *bank {
+                        let [a, b] = state.history.at(age);
+                        sum[0] += i64::from(a);
+                        sum[1] += i64::from(b);
+                    }
+                }
+                sum.map(|s| s as f64 / (SCALE * 4.))
+            });
+            assert_eq!(state.reflections([from, to], decay), reference);
+        }
+    }
+
+    #[test]
     fn taps_round_decay_between_banks() {
         let mut state = State::default();
         for delay in (0..=643).rev() {
@@ -237,7 +272,7 @@ mod tests {
             state.record([x / SCALE, -x / SCALE]);
         }
         let unit = 1.0 / (SCALE * 4.0);
-        assert_eq!(state.reflections(0, 1.5), [unit, -unit]);
-        assert_eq!(state.reflections(1, 1.5), [4.0 * unit, -4.0 * unit]);
+        assert_eq!(state.reflections([0], 1.5)[0], [unit, -unit]);
+        assert_eq!(state.reflections([1], 1.5)[0], [4.0 * unit, -4.0 * unit]);
     }
 }

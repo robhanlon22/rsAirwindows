@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, pear};
+use airwindows_dsp::{Kernel, Precision, math, noise, pear, ramp};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,8>, metadata::METADATA);
 
@@ -70,11 +70,10 @@ impl airwindows_dsp::resample::Balance<8> for State {
         // At the monitor endpoint the direct path changes sign. The
         // highest band passes untouched when its threshold is zero.
         let mix = f64::from(p[7]);
-        let (wet, dry) = if mix == 0. {
-            (1., -1.)
-        } else {
-            (mix, 1. - mix)
-        };
+        let send = ramp::engagement(mix);
+        let monitor = 1. - send;
+        let wet = send * mix + monitor;
+        let dry = send * (1. - mix) - monitor;
         [if p[0] == 0. { wet } else { 0. }, dry]
     }
 }
@@ -104,7 +103,9 @@ impl Kernel<8> for State {
         let target = f64::from(params[7]);
         for (l, r) in left.iter_mut().zip(right) {
             let wet = self.mix.at_rate(target, sample_rate);
-            let monitor = self.monitor.advance(target == 0., sample_rate);
+            let monitor = self
+                .monitor
+                .toward(1. - ramp::engagement(target), sample_rate);
             let dry = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 let clean = self.channels[i].reduce(dry[i], &settings);

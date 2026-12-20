@@ -12,10 +12,53 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State,2,air
 
 #[derive(Default)]
 struct State {
-    selection: ramp::Crossfade<usize>,
-    paths: [Bass; 2],
+    selection: ramp::Crossfade<f64>,
+    paths: [Path; 2],
     silence: StereoSilence,
     noise: noise::Stereo,
+}
+
+// A fractional count changes the polarity and input trim of the whole
+// detector. Keep the adjacent detector live only inside that narrow join.
+#[derive(Clone, Default)]
+struct Path {
+    upper: Bass,
+    lower: Option<Bass>,
+}
+
+impl Path {
+    fn extract(
+        &mut self,
+        input: [f64; 2],
+        order: f64,
+        trim: Option<[f64; 2]>,
+        quiet: [bool; 2],
+        warp: f64,
+    ) -> [f64; 2] {
+        let stages = order.ceil() as usize;
+        let previous = self.upper.depth.active_count();
+        if stages > previous {
+            self.lower = None;
+        } else if stages < previous
+            && let Some(lower) = self.lower.take()
+        {
+            self.upper = lower;
+        }
+        let weight = stages as f64 - order;
+        if weight == 0. {
+            self.lower = None;
+            return self
+                .upper
+                .extract(input, stages, trim.map(|g| g[0]), quiet, warp);
+        }
+        let lower = self.lower.get_or_insert_with(|| self.upper.clone());
+        math::mix(
+            self.upper
+                .extract(input, stages, trim.map(|g| g[0]), quiet, warp),
+            lower.extract(input, stages - 1, trim.map(|g| g[1]), quiet, warp),
+            weight,
+        )
+    }
 }
 
 #[derive(Clone, Default)]
@@ -75,8 +118,16 @@ impl Kernel<2> for State {
     ) {
         let [trim, steep] = params.map(f64::from);
         let slope = steep.powf(2.0);
-        let stages = ((slope * 16.0) as usize).max(1);
-        let trim = (trim * 0.3 + slope * 0.2).powf(stages as f64);
+        let stages = airwindows_dsp::stages::floor_depth((slope * 16.).max(1.));
+        let level = trim * 0.3 + slope * 0.2;
+        let trim = [
+            level.powf(stages.ceil()),
+            if stages.fract() == 0. {
+                0.
+            } else {
+                level.powf(stages.floor())
+            },
+        ];
         let warp = bass::warp(math::scale(rate));
         self.silence.visit(left, right, |l, r, quiet| {
             let input = self.noise.input(*l, *r);
@@ -160,7 +211,7 @@ mod tests {
             &mut bass_tone,
             &mut other,
         );
-        let previous = state.paths[0].sub[1][3];
+        let previous = state.paths[0].upper.sub[1][3];
         assert_ne!(previous, 0.);
         for gap in [1024, 1024, 1] {
             state.render(
@@ -171,10 +222,10 @@ mod tests {
                 &mut vec![0.125; gap],
             );
             if gap == 1024 {
-                assert_eq!(state.paths[0].sub[0][3], previous);
+                assert_eq!(state.paths[0].upper.sub[0][3], previous);
             }
-            assert_eq!(state.paths[0].sub[1][3], previous);
+            assert_eq!(state.paths[0].upper.sub[1][3], previous);
         }
-        assert_eq!(state.paths[0].sub[0][3], 0.);
+        assert_eq!(state.paths[0].upper.sub[0][3], 0.);
     }
 }

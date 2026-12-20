@@ -145,14 +145,21 @@ pub type Switched<
     const HZ: usize,
     const INVERT: bool = false,
     R = super::Unity,
-> = Calibrated<T, N, R, HZ, Bypass<SLOT, INVERT>>;
+> = Calibrated<T, N, R, HZ, Bypass<SLOT, INVERT, false>>;
+
+/// Keep the host and design paths complementary when an open
+/// filter uses ramp::engagement to blend into its dry endpoint.
+pub type Tapered<T, const N: usize, const SLOT: usize, const HZ: usize> =
+    Calibrated<T, N, super::Unity, HZ, Bypass<SLOT, false, true>>;
 
 #[derive(Debug, Default)]
-pub struct Bypass<const SLOT: usize, const INVERT: bool> {
+pub struct Bypass<const SLOT: usize, const INVERT: bool, const TAPER: bool> {
     host: crate::ramp::Switch,
     design: crate::ramp::Switch,
 }
-impl<const SLOT: usize, const INVERT: bool, const N: usize> Routing<N> for Bypass<SLOT, INVERT> {
+impl<const SLOT: usize, const INVERT: bool, const TAPER: bool, const N: usize> Routing<N>
+    for Bypass<SLOT, INVERT, TAPER>
+{
     fn direct<R: Direct<N>>(
         &mut self,
         input: [f64; 2],
@@ -168,8 +175,21 @@ impl<const SLOT: usize, const INVERT: bool, const N: usize> Routing<N> for Bypas
         } else {
             &mut self.host
         };
-        let bypass = controls[SLOT] == if INVERT { 1. } else { 0. };
-        let gain = fade.advance(bypass && R::bypass(controls), rate);
+        let endpoint = if INVERT { 1. } else { 0. };
+        let gain = if TAPER {
+            let distance = (f64::from(controls[SLOT]) - endpoint).abs();
+            let target = if R::bypass(controls) {
+                1. - crate::ramp::engagement(distance)
+            } else {
+                0.
+            };
+            fade.toward(target, rate)
+        } else {
+            fade.advance(
+                f64::from(controls[SLOT]) == endpoint && R::bypass(controls),
+                rate,
+            )
+        };
         if gain == 0. {
             return [0.; 2];
         }

@@ -121,9 +121,63 @@ impl Envelope {
     }
 }
 
+/// Integrate a peak into neighbouring Bézier points when the control
+/// interval is not a whole number of audio frames. Whole-frame intervals
+/// retain Envelope's original strict wrap and first sample.
+#[derive(Debug, Default)]
+pub struct FractionalEnvelope {
+    curve: Envelope,
+    pending: f64,
+}
+
+impl FractionalEnvelope {
+    #[inline]
+    pub fn track(&mut self, peak: f64, step: f64) -> f64 {
+        // The original includes the first frame *past* each boundary.
+        // On a partial crossing the next frame completes that point.
+        let mut rest = peak;
+        if self.pending > 0. {
+            let portion = self.pending * peak;
+            self.curve.newest += portion * step;
+            rest -= portion;
+            self.pending = 0.;
+        }
+        let level = self.curve.track(rest, step);
+        if self.curve.phase < step {
+            self.pending = 1. - self.curve.phase / step;
+        }
+        level
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_fractional_detector_keeps_whole_intervals_and_their_neighbours() {
+        for frames in [1, 2, 4, 16, 64, 512] {
+            let step = 1.0_f64 / f64::from(frames);
+            let mut exact = Envelope::default();
+            let mut candidates = [step.next_down(), step, step.next_up().min(1.)]
+                .map(|s| (s, FractionalEnvelope::default()));
+            for i in 0..4096 {
+                let x = (f64::from(i) * 0.583).sin().abs();
+                let expected = exact.track(x, step);
+                for (speed, envelope) in &mut candidates {
+                    let actual = envelope.track(x, *speed);
+                    if *speed == step {
+                        assert_eq!(actual, expected);
+                    } else {
+                        assert!(
+                            (actual - expected).abs() < 1e-9,
+                            "{frames} {i}: {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
 
     #[test]
     fn intervening_frames_do_not_advance_the_design_envelope() {

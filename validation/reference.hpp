@@ -62,14 +62,17 @@ struct AngleDelays {
 struct PoleDelay {
     double& state;
     double saved, q;
-    PoleDelay(double& state, double input, double amount, double rate)
+    PoleDelay(double& state, double input, double amount, double rate, bool audio=true)
         : state(state), q((44100.-rate)/(44100.+rate)) {
-        if (amount < 0.00002) {
-            double d = 1.-amount/0.00002;
-            state = fabs(state)<1.e-30 ? 0. : state*(1.-d*d/128.);
+        if (audio && amount < 0.00002) {
+            double d=1.-amount/0.00002;
+            double retain=1.-d*d*(3.-2.*d)/128.;
+            double b=retain*(1.-amount);
+            saved=fabs(state)<1.e-30 ? 0. : state;
+            state=retain*((1.-q)*saved+q*amount*input)/(1.-q*b);
+            return;
         }
-        saved = state;
-        if (1.-amount == 1.) q = 0.;
+        saved=state;
         state += q*amount*(input-state)/(1.-q*(1.-amount));
     }
     ~PoleDelay() { state += q*(state-saved); }
@@ -104,11 +107,11 @@ struct BypassFade {
         return value;
     }
 };
-struct SettingFade {
-    int a = -1, b = -1;
+template<typename T> struct SettingBlend {
+    T a = -1, b = -1;
     double mix = 0.;
     bool start, promote;
-    void follow(int request, double rate) {
+    void follow(T request, double rate) {
         start = promote = false;
         if (a == -1) a = b = request;
         if (a == b) {
@@ -127,6 +130,8 @@ struct SettingFade {
         }
     }
 };
+
+using SettingFade = SettingBlend<int>;
 
 // Select one of two complete sets of delay heads. Advance a pitch
 // oscillator once for a shared sweep or once per independent voice.
@@ -197,6 +202,10 @@ inline double stageFraction(double distance) {
 
 inline double ceilingDepth(double depth) {
     return floor(depth)+stageFraction(depth-floor(depth));
+}
+
+inline double floorDepth(double depth) {
+    return ceil(depth)-stageFraction(ceil(depth)-depth);
 }
 
 // Weights of the original cascade outputs. A pole can fade in while
@@ -413,7 +422,7 @@ struct MenuFade {
         const int a=from, b=to;
         advance(request,rate);
         if(a<0) return;
-        if(a!=from) std::swap(states[0],states[1]);
+        if(a!=b && a!=from) std::swap(states[0],states[1]);
         else if(from!=to && b!=to) states[1]=states[0];
     }
 
@@ -1484,27 +1493,22 @@ struct GainRecovery {
     }
 };
 
-// Offline oracle for rings with an automated length. Tag each written slot
-// with the buffer span in which its lap started. At the next span boundary
-// discard writes older than the preceding span. Each case runs in a new process.
-struct DelayHistory {
-    explicit DelayHistory(size_t span) : written(span) {}
-
-    template <typename T, size_t N>
-    void record(int cursor, int delay, T (&left)[N], T (&right)[N]) {
-        const size_t group = start / written.size();
-        written.at(cursor) = group;
-        if (cursor < delay) return;
-        start += cursor + 1;
-        const size_t next = start / written.size();
-        if (next == group) return;
-        for (size_t i = 0; i < std::min(N, written.size()); ++i) {
-            if (written[i] + 1 < next) left[i] = right[i] = T();
-        }
+// Unbounded per-stage history in the offline reference. Each
+// Ultralight allpass uses one common delayed value in both halves.
+struct RoomPredelay {
+    std::vector<float> history;
+    SettingFade tap;
+    float process(float input, int samples, bool allpass=false) {
+        tap.follow(samples,48000.);
+        auto read = [&](int age) {
+            if (!age) return input;
+            return size_t(age)<=history.size() ? history[history.size()-age] : 0.f;
+        };
+        float prior=read(tap.a);
+        float delayed=prior+(read(tap.b)-prior)*float(tap.mix);
+        history.push_back(allpass ? input-delayed*0.5f : input);
+        return allpass ? history.back()*0.5f+delayed : delayed;
     }
-
-    std::vector<size_t> written;
-    size_t start = 0;
 };
 
 // Offline oracle for rate-compensated lines. Tag each slot with the
@@ -2107,7 +2111,8 @@ struct DesignClock : ParallelCorrection<37> {
             return smoothed(l,r,4.*full*(2.*p[7]-1.),fmin(1.,2.-2.*p[7]),clockRate);
         }
         if (effect=="DeNoise") {
-            const double mix=p[7], wet=mix==0. ? 1.:mix, dry=mix==0. ? -1.:1.-mix;
+            const double mix=p[7], send=consoleEngagement(mix), monitor=1.-send;
+            const double wet=send*mix+monitor, dry=send*(1.-mix)-monitor;
             return smoothed(l,r,p[0]==0. ? wet:0.,dry,clockRate);
         }
         if (effect=="PearEQ" || effect=="PearLiteEQ") {
@@ -2240,7 +2245,8 @@ struct DesignClock : ParallelCorrection<37> {
             return {l*gain,r*gain};
         }
         if (effect=="AngleFilter" || effect=="BiquadHiLo") {
-            double gain=fade.follow(p[effect=="AngleFilter" ? 3 : 1]==0.,clockRate);
+            const double dry=effect=="AngleFilter" ? p[3]==0. : 1.-consoleEngagement(p[1]);
+            double gain=fade.follow(dry,clockRate);
             return {l*gain,r*gain};
         }
         if (effect=="Preponderant") return {l*(1.-p[4]),r*(1.-p[4])};
@@ -2307,9 +2313,10 @@ struct DesignClock : ParallelCorrection<37> {
         if (effect=="Cabs2") {
             const auto pole=[](double f){ return f+(1.-f)*f*f; };
             const double h=pole(pow(p[1],3.));
+            const double high=consoleEngagement(p[1]), low=consoleEngagement(1.-p[0]);
             double gain=1., tap=1.;
-            for (int i=0;i<21;++i) { tap*=h; gain-=tap/21.; }
-            gain*=pow(pole(fmax(0.002,p[0])),13.);
+            for (int i=0;i<21;++i) { tap*=h; gain-=high*tap/21.; }
+            gain*=pow(pole(fmax(0.002,p[0])),13.)*low+(1.-low);
             return {l*gain,r*gain};
         }
         if(effect=="kCyberCity") return {l*(1.-p[2]),r*(1.-p[2])};
@@ -2660,6 +2667,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
         effect=="XHighpass" || effect=="XNotch" || effect=="ZLowpass" ||
         effect=="ZBandpass" || effect=="ZHighpass" || effect=="ZNotch");
     std::array<GainRamp, count> ramps{};
+    std::array<double,3> recentInput{};
     std::array<float, count> targets{};
     float last_active_mute{};
     int previousResponse=0;
@@ -2719,10 +2727,17 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                                 for (int j : {1,2}) ramps[j].follow(targets[j],0);
                             previousResponse=response;
                         }
-                        if (driven && ramps[1].first.target - targets[1] > 1./16.) {
-                            const double ceiling = double(targets[1]) + 1./16.;
-                            for(auto *r : {&ramps[1].first, &ramps[1].second})
-                                if (r->current > ceiling) r->follow(ceiling, 0);
+                        if (driven && frames) {
+                            auto peak = [&](uint32_t i) { return fmax(fabs(src[0][i]),fabs(src[1][i])); };
+                            const double prior = fmax(recentInput[0],recentInput[1]);
+                            const double x = fmax(prior,peak(0))*32768.;
+                            if (x<1. && ramps[1].first.target - targets[1] > 1./16.) {
+                                const double live=x*x*(3.-2.*x), top=double(targets[1])+1./16.;
+                                for(auto *r : {&ramps[1].first, &ramps[1].second})
+                                    if (r->current > top) r->follow(top+(r->current-top)*live, 0);
+                            }
+                            for(uint32_t i=0;i<frames;++i)
+                                recentInput={recentInput[1],recentInput[2],peak(i)};
                         }
                     }
                     for (uint32_t i = 0; i < frames; ++i) {

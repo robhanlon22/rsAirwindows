@@ -139,7 +139,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b101111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
         | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" | "Air4"
-        | "ToVinyl4" => 0b1111,
+        | "ToVinyl4" | "SingleEndedTriode" => 0b1111,
         "Density3" | "Distortion" | "BitGlitter" => 0b1101,
         "Srsly" | "XRegion" | "ZRegion" | "Cojones" => 0b11111,
         "Hull2" | "AngleFilter" | "Isolator" | "Stonefire" | "SmoothEQ" | "DeRez3" | "DeBez"
@@ -198,5 +198,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 1041);
+    assert_eq!(selected, 1045);
 }

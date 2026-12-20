@@ -1,6 +1,7 @@
 //! Isolate a single automation edit from the effect's own waveform.
 //! The two renders have identical history and differ by one Float32
 //! step for one event. Compare both sides, including delayed output.
+pub(super) use super::adjacent::neighbor_response;
 use super::{find, load};
 use airwindows_host::Vst3;
 
@@ -109,6 +110,29 @@ fn adding_an_angle_or_guitar_stage_keeps_the_previous_tap_audible() {
 }
 
 #[test]
+fn guitar_compression_and_drive_join_the_two_sides_of_each_stage_boundary() {
+    for (name, edge, near, split) in [
+        ("ChimeyGuitar", 0.5, 0.5_f32.next_down(), false),
+        ("ChimeyGuitar2", 1., 1_f32.next_down(), false),
+        // 13 = 20 * compression^3
+        (
+            "ChimeyGuitar2",
+            0.86623913,
+            0.86623913_f32.next_down(),
+            false,
+        ),
+        // 15 and 16 = 10 * (drive + 0.618...)
+        ("PunchyGuitar", 0.881966, 0.881966_f32.next_up(), false),
+        ("PointyGuitar", 0.981966, 0.981966_f32.next_down(), false),
+        // 15 = 11 * sqrt(2 * strongest band)
+        ("PointyDeluxe", 0.92975205, 0.92975205_f32.next_up(), true),
+        ("PunchyDeluxe", 0.92975205, 0.92975205_f32.next_up(), true),
+    ] {
+        neighbor_response(name, 0, edge, near, split);
+    }
+}
+
+#[test]
 fn slope_and_polarity_changes_blend_the_compensated_outputs() {
     for stride in [1, 32] {
         let [sub, creature, angle] = if stride == 1 {
@@ -129,6 +153,19 @@ fn slope_and_polarity_changes_blend_the_compensated_outputs() {
             0.01,
         );
         adjacent("AngleFilter", 3, stride, angle, 0.0625, 0.01);
+    }
+}
+
+#[test]
+fn zoom_joins_both_sides_of_every_hidden_order_change() {
+    for i in 1..8 {
+        let edge = i as f32 / 8.;
+        let near = if edge < 0.5 {
+            edge.next_down()
+        } else {
+            edge.next_up()
+        };
+        neighbor_response("Zoom", 0, edge, near, true);
     }
 }
 
@@ -161,6 +198,26 @@ fn monitor_and_head_bump_changes_fade_through_zero() {
     for (name, id) in [("DeNoise", 7), ("DeCrackle", 4)] {
         adjacent(name, id, 1, 1, 0., 0.006);
         compare(name, id, 1, 1, [0., 1. / 1024.], 0, 0.006);
+    }
+}
+
+#[test]
+fn integral_bezier_periods_join_both_sides_of_the_wrap() {
+    for edge in [0.25_f32, 0.5, 0.75] {
+        for near in [edge.next_down(), edge.next_up()] {
+            neighbor_response("ZAcidLowpass", 0, edge, near, false);
+        }
+    }
+}
+
+#[test]
+fn both_ends_of_a_filter_fade_track_tiny_cutoff_edits() {
+    for split in [false, true] {
+        for id in 0..2 {
+            neighbor_response("BiquadHiLo", id, 0., f32::MIN_POSITIVE, split);
+        }
+        neighbor_response("Cabs2", 0, 1., 1_f32.next_down(), split);
+        neighbor_response("Cabs2", 1, 0., f32::MIN_POSITIVE, split);
     }
 }
 
@@ -1155,57 +1212,6 @@ fn menu_and_trim_changes_preserve_the_current_stereo_waveform() {
     ] {
         let lag = find(name).latency_at(48000.) as usize;
         compare(name, id, 32, frame, [a / 32., b / 32.], lag, 0.005);
-    }
-}
-
-// Check the whole response to edits that differ by one Float32 step,
-// including the end of the control ramps and converter latency.
-pub(super) fn neighbor_response(name: &str, index: usize, edge: f32, neighbor: f32, split: bool) {
-    let d = find(name);
-    let mut fx = load(d);
-    let mut params: Vec<_> = d
-        .params
-        .iter()
-        .enumerate()
-        .map(|(i, p)| {
-            if !split || d.menu_steps(i) > 0 {
-                p.default
-            } else {
-                [0.57, 0.87, 0.75, 0.24, 0.91, 0.43][i % 6]
-            }
-        })
-        .collect();
-    for process in [Vst3::process, Vst3::process_f32] {
-        let [exact, near] = [edge, neighbor].map(|value| {
-            fx.reset();
-            let (mut l, mut r): (Vec<_>, Vec<_>) = (0..1408)
-                .map(|i| {
-                    let w = std::f64::consts::TAU * f64::from(i) / 48000.;
-                    (
-                        0.2 * (w * 19780.).sin() + 0.3 * (w * 375.).cos() + 0.4 * (w * 4920.).sin(),
-                        0.29 * (w * 17990.).cos() - 0.43 * (w * 270.).sin(),
-                    )
-                })
-                .unzip();
-            params[index] = if split { 1. - edge } else { edge };
-            process(&mut fx, 48000., &params, &mut l[..640], &mut r[..640]);
-            params[index] = value;
-            for (a, b) in l[640..].chunks_mut(64).zip(r[640..].chunks_mut(64)) {
-                process(&mut fx, 48000., &params, a, b);
-            }
-            [l, r]
-        });
-        let delta = exact
-            .iter()
-            .flatten()
-            .zip(near.iter().flatten())
-            .map(|(a, b)| (a - b).abs())
-            .fold(0., f64::max);
-        assert!(
-            delta < 1e-4,
-            "{name} {} near {edge}: {delta}",
-            d.params[index].name
-        );
     }
 }
 

@@ -19,7 +19,8 @@ struct State {
     filters: Stereo,
     held: [Signal; 2],
     capture: Switch,
-    gain: airwindows_dsp::ramp::Control,
+    controls: airwindows_dsp::ramp::Controls<2>,
+    previous: f64,
     silence: StereoSilence,
     noise: noise::Stereo,
 }
@@ -39,7 +40,7 @@ impl Kernel<4> for State {
         let clock = Clock::new(f64::from(down_rez).powf(3.));
         self.filters.prepare(&tone, clock.step > 0., left.len());
         self.silence.visit(left, right, |l, r, quiet| {
-            let output = self.gain.at_rate(output, sample_rate);
+            let [output, trim] = self.controls.follow([output, clock.trim], sample_rate);
             let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
             let level = self.capture.advance(clock.step > 0., sample_rate);
@@ -47,10 +48,11 @@ impl Kernel<4> for State {
                 .filters
                 .process(raw, quiet, dry, &tone, |ch, points, x| {
                     if clock.step > 0. {
+                        points.shorten(self.held[ch], self.previous, clock.step);
                         points.advance(x, clock.step);
-                        let mut reduced = points.interpolate(clock.trim, clock.step);
-                        reduced.sample /= clock.trim;
-                        self.held[ch] = reduced;
+                        let mut reduced = points.interpolate(trim, clock.step);
+                        reduced.sample /= trim;
+                        self.held[ch] = points.transition(reduced);
                     }
                     if level == 0. {
                         Signal::default()
@@ -61,6 +63,7 @@ impl Kernel<4> for State {
                     }
                 })
                 .map(|x| x * output);
+            self.previous = clock.step;
             [*l, *r] = self.noise.output_decorrelated(processed, precision);
         });
     }

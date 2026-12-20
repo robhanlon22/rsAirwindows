@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::reverb::{Reverb, Room};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 type State = Reverb<Spaceship>;
 struct Spaceship;

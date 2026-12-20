@@ -38,7 +38,11 @@ pub(super) fn applies(name: &str) -> bool {
             | "ToTape7Mono"
             | "ToTape8"
             | "ToTape8Mono"
+            | "ToTape9"
+            | "ToTape9Mono"
             | "Fracture2"
+            | "Huge"
+            | "Donut"
             | "Hypersoft"
             | "Zoom"
             | "Tube"
@@ -172,14 +176,84 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 "{",
             )
         }
+        "Huge" => huge(source),
+        "Donut" => donut(source),
         "DeNoise" | "DeCrackle" => monitor(name, source),
-        "ToTape7" | "ToTape7Mono" | "ToTape8" | "ToTape8Mono" => tape(name, source),
+        "ToTape7" | "ToTape7Mono" => tape(name, source),
+        "ToTape8" | "ToTape8Mono" => {
+            tape(name, source)?;
+            emphasis(name, source)
+        }
+        "ToTape9" | "ToTape9Mono" => emphasis(name, source),
         "Fracture2" | "Hypersoft" | "Zoom" | "Tube" | "Tube2" => distortion(name, source),
         "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono" => compressor(name, source),
         "DeRez4" => derez(name, source, "Derez"),
         "DeRez5" => derez(name, source, "Bez"),
         _ => Ok(()),
     }
+}
+
+fn huge(source: &mut String) -> io::Result<()> {
+    let start = unique_offset("Huge", source, "if (slew3L < threshold)")?;
+    let end = unique_offset("Huge", source, "double chebyshev =")?;
+    if start >= end {
+        return Err(source_changed("Huge", "missing harmonic gain ladder"));
+    }
+    source.replace_range(
+        start..end,
+        r"
+        auto link = [&](double *limits[6], const double *slews) {
+            double lift=0.,cut=0.;
+            for (int i=5; i>=0; --i) {
+                double &v=*limits[i], h=threshold-slews[i];
+                v+=copysign(consoleEngagement(fabs(h)*20.)*attack,h);
+                if(v>1.) {
+                    lift=fmax(lift,consoleEngagement((v-1.)*2.5)); v=1.;
+                } else v=v*(1.-lift)+lift;
+            }
+            for (int i=0;i<6;++i) {
+                double &v=*limits[i];
+                if(v<0.) {
+                    cut=fmax(cut,consoleEngagement(-v*2.5)); v=0.;
+                } else v*=1.-cut;
+            }
+        };
+        double *left[]={&limit3L,&limit5L,&limit7L,&limit9L,&limit11L,&limit13L};
+        double *right[]={&limit3R,&limit5R,&limit7R,&limit9R,&limit11R,&limit13R};
+        double sl[]={slew3L,slew5L,slew7L,slew9L,slew11L,slew13L};
+        double sr[]={slew3R,slew5R,slew7R,slew9R,slew11R,slew13R};
+        link(left,sl); link(right,sr);
+    ",
+    );
+    Ok(())
+}
+
+fn donut(source: &mut String) -> io::Result<()> {
+    for side in ['L', 'R'] {
+        let curve = format!("bezComp{side}");
+        replace(
+            "Donut",
+            source,
+            &format!("{curve}[bez_Ctrl] += (bezMin{side} * bezRez);"),
+            1,
+            &format!(
+                "static double pending{side}=0.;
+            const double earlier{side}=pending{side}*bezMin{side};
+            {curve}[bez_A]+=earlier{side}*bezRez;
+            {curve}[bez_Ctrl]+=(bezMin{side}-earlier{side})*bezRez;
+            pending{side}=0.;"
+            ),
+        )?;
+        let marker = format!("{curve}[bez_cycle] -= 1.0;");
+        replace(
+            "Donut",
+            source,
+            &marker,
+            1,
+            &format!("{marker} pending{side}=fmax(0.,1.-{curve}[bez_cycle]/bezRez);"),
+        )?;
+    }
+    Ok(())
 }
 
 fn oxide(name: &str, source: &mut String) -> io::Result<()> {
@@ -642,7 +716,7 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
             (
                 "for (int count = 0; count < zoomStages; count++) {",
                 dither,
-                "int(ceil(zoomStages))",
+                "ceilingDepth(zoomStages)",
                 "double zoomStages = order, amount = zoom;
               double zoom = amount;
               for (int i=0; i<sqrt(zoomStages); ++i) zoom *= fabs(zoom);",
@@ -650,11 +724,25 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
         }
         "Hypersoft" => {
             smooth(name, source, frame, &["inputGain", "bright", "outputGain"])?;
+            replace(
+                name,
+                source,
+                "int stages = (int)(B*12.0)+2;",
+                1,
+                "double stages = floorDepth(B*12.+2.);",
+            )?;
+            replace(
+                name,
+                source,
+                " += ((sin(inputSample",
+                2,
+                " += fmin(1.,stages-count)*((sin(inputSample",
+            )?;
             (
                 "inputSampleL *= inputGain;",
                 "inputSampleL *= outputGain;",
                 "stages",
-                "int stages = order;
+                "double stages = order;
               auto prior = [&](int c) {
                 TimedHistory recent;
                 for (int i=5; i>=0; --i) recent.data.push_back(state[2*i+c]);
@@ -689,15 +777,39 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
     let original = source
         .get(begin..end)
         .ok_or_else(|| source_changed(name, "reordered transfer function"))?;
-    let history_size = if name == "Hypersoft" { 12 } else { 4 };
+    if name == "Zoom" {
+        let mixed = format!(
+            "static StageFade<5> taps;
+             taps.select({request},getSampleRate());
+             double left = inputSampleL, right = inputSampleR;
+             double sumL=0.,sumR=0.;
+             for (int order=1;order<=taps.end;++order) {{
+                 double weight=taps.tap(order);
+                 if(weight==0.) continue;
+                 double inputSampleL = left, inputSampleR = right;
+                 {setup}
+                 {original}
+                 sumL += inputSampleL*weight;
+                 sumR += inputSampleR*weight;
+             }}
+             inputSampleL=sumL; inputSampleR=sumR;\n"
+        );
+        source.replace_range(begin..end, &mixed);
+        return Ok(());
+    }
+    let (history_size, number) = if name == "Hypersoft" {
+        (12, "double")
+    } else {
+        (4, "int")
+    };
     let mixed = format!(
-        "static SettingFade orderFade;
+        "static SettingBlend<{number}> orderFade;
          static std::array<double,{history_size}> histories[2] = {{}};
          orderFade.follow({request},getSampleRate());
          if (orderFade.start) histories[1] = histories[0];
          if (orderFade.promote) histories[0] = histories[1];
          const double left = inputSampleL, right = inputSampleR;
-         auto shape = [&](int order,std::array<double,{history_size}>& state) {{
+         auto shape = [&]({number} order,std::array<double,{history_size}>& state) {{
              double inputSampleL = left, inputSampleR = right;
              {setup}
              {original}
@@ -718,7 +830,7 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
 fn monitor(name: &str, source: &mut String) -> io::Result<()> {
     let start = "double inputSampleL = *in1;";
     let target = if name == "DeCrackle" {
-        "wet == 0. ? 1. : wet"
+        "audition + (1.-audition)*wet"
     } else {
         "wet"
     };
@@ -730,7 +842,8 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
         &format!(
             "static BypassFade listen;
          static ControlRamp blend;
-         double monitor = listen.follow(wet == 0., getSampleRate());
+         double audition=1.-consoleEngagement(wet);
+         double monitor = listen.follow(audition, getSampleRate());
          double target = {target};
          double wet = blend.follow(target,int(getSampleRate()*0.002));
          {start}"
@@ -761,6 +874,24 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
+fn emphasis(name: &str, source: &mut String) -> io::Result<()> {
+    // The decks run on their original clock. Release only the signal
+    // memory as Shape closes. The gain must retain its last reading.
+    let channels = if name.ends_with("Mono") { "L" } else { "LR" };
+    for ch in channels.chars() {
+        for phase in ["Enc", "Dec"] {
+            let cell = format!("iir{phase}{ch}");
+            let freq = format!("iir{phase}Freq");
+            let update =
+                format!("{cell} = ({cell} * (1.0 - {freq})) + (inputSample{ch} * {freq});");
+            let timed =
+                format!("{{ PoleDelay signal({cell},inputSample{ch},{freq},44100.);{update} }}");
+            replace(name, source, &update, 1, &timed)?;
+        }
+    }
+    Ok(())
+}
+
 fn tape(name: &str, source: &mut String) -> io::Result<()> {
     let channels = if name.ends_with("Mono") { "L" } else { "LR" };
     for ch in channels.chars() {
@@ -779,9 +910,7 @@ fn tape(name: &str, source: &mut String) -> io::Result<()> {
             .find('}')
             .ok_or_else(|| source_changed(name, "unclosed sub filter"))?;
         let new = format!(
-            "{{ static BypassFade cut;
-              bool live = 1.-iirSubFreq != 1.;
-              double level = cut.follow(live,overallscale*44100.);
+            "{{ bool live = 1.-iirSubFreq != 1.;
               double amount = live ? iirSubFreq : 0.;
               if (amount < 2e-5) {{
                   double t = 1.-amount/2e-5;
@@ -789,7 +918,7 @@ fn tape(name: &str, source: &mut String) -> io::Result<()> {
               }}
               if (live) {{ {update} }}
               if (fabs({state})<1.18e-23) {state}=0.;
-              {x} -= {state}*level;
+              {x} -= {state};
             }}"
         );
         source.replace_range(start..=end + cut.len() + close, &new);

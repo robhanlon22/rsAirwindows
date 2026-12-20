@@ -252,7 +252,7 @@ impl Predelay {
 }
 
 /// Reverbs whose input is a plain block sum (without trapezoid averaging).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Accumulator {
     phase: f64,
     sum: [f64; 2],

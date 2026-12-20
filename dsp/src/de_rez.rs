@@ -1,7 +1,7 @@
 //! Shared sample clocks, interpolation and quantization for the DeRez family.
 
 use crate::{
-    ramp::{Crossfade, Switch},
+    ramp::{Control, Crossfade, Switch},
     resample::Routing,
     stages::{DampedIdle, Resume},
 };
@@ -555,6 +555,7 @@ pub struct Stereo {
     bright: [Bright; 2],
     bright_mix: Crossfade<usize>,
     bass_mix: Switch,
+    bass_speed: Control,
     bass: Phase,
     pre: Filters,
     post: Filters,
@@ -602,7 +603,13 @@ impl Stereo {
         let frame = ToneFrame {
             bright: self.bright[0].tick(a),
             other: (a != b).then(|| (self.bright[1].tick(b), mix)),
-            bass: (tone.bass.step > 0.).then(|| self.bass.advance(&tone.bass)),
+            // The bass clock and its gain appear twice, before and
+            // after capture. Keep both continuous across live edits.
+            // A stopped clock still holds its phase and subtraction.
+            bass: (tone.bass.step > 0.).then(|| {
+                let step = self.bass_speed.at_rate(tone.bass.step, 44100.);
+                self.bass.advance(&Clock::new(step))
+            }),
             bass_mix: self.bass_mix.advance(tone.bass.step > 0., 44100.),
         };
         let input = array::from_fn(|ch| Signal::live_input(input[ch], raw[ch]));
@@ -628,6 +635,9 @@ pub struct Interpolator {
     last: Signal,
     previous: Signal,
     current: Signal,
+    release: Signal,
+    remaining: usize,
+    span: usize,
 }
 
 impl Interpolator {
@@ -638,10 +648,35 @@ impl Interpolator {
                 self.last = Signal::default();
                 self.previous = Signal::default();
                 self.current = Signal::default();
+                self.remaining = 0;
             }
             _ => return false,
         }
         true
+    }
+
+    /// A capture made on the old, much slower clock can be a whole
+    /// waveform away from the new input. Blend across the time lost
+    /// on a shorter period, capped at two ms on the design timeline.
+    /// Only control changes request this, never natural waveform turns.
+    pub fn shorten(&mut self, held: Signal, old: f64, new: f64) {
+        if old > 0. && new > old {
+            let span = (1. / old - 1. / new).min(88.) as usize;
+            if span > self.remaining {
+                self.span = span;
+                self.remaining = span;
+                self.release = held;
+            }
+        }
+    }
+
+    #[inline]
+    pub fn transition(&mut self, input: Signal) -> Signal {
+        if self.remaining == 0 {
+            return input;
+        }
+        self.remaining -= 1;
+        input.mix(self.release, self.remaining as f64 / self.span as f64)
     }
 
     #[inline]

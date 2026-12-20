@@ -140,7 +140,7 @@ fn emphasis(name: &str, source: &mut String) -> io::Result<()> {
                 &start,
                 1,
                 &format!(
-                    "PoleDelay gain{suffix}({gain},dubly,{freq}==0.?1.:{freq},{freq}==0.?44100.:getSampleRate()); {start}"
+                    "PoleDelay gain{suffix}({gain},dubly,{freq},getSampleRate(),false); {start}"
                 ),
             )?;
         }

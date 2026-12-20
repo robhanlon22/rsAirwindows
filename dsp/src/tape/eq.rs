@@ -57,7 +57,6 @@ impl LogCurve {
 #[derive(Debug)]
 struct EmphasisBand {
     pole: crate::math::Lowpass,
-    frozen: bool,
     amount: f64,
 }
 
@@ -65,7 +64,6 @@ impl EmphasisBand {
     fn new(frequency: f64, amount: f64, rate: f64) -> Self {
         Self {
             pole: crate::math::Lowpass::new(frequency, rate),
-            frozen: frequency == 0.,
             amount,
         }
     }
@@ -160,11 +158,7 @@ impl Emphasis {
             }
             // A closed highpass still releases its signal memory. Its
             // multiplier is a held level and must keep its original value.
-            let adjust = if band.frozen {
-                self.gain
-            } else {
-                band.pole.process(&mut self.gain, gain)
-            };
+            let adjust = band.pole.follow(&mut self.gain, gain);
             input + weighted * adjust * band.amount
         } else {
             input

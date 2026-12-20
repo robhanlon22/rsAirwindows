@@ -77,15 +77,14 @@ impl Kernel<6> for State {
             let input = self.noise.input(admitted[0], admitted[1]);
             if let Some(dry) = self.clock.accumulate(input, step) {
                 // Keep predelay running even when listening to the direct tap.
-                let predelayed = self.predelay.process(dry, lengths);
-                let source = if bypass_predelay { dry } else { predelayed };
+                let source = self.predelay.process(dry, lengths, bypass_predelay);
                 // Damping zero auditions the predelay alone. Let the room
                 // ring out at its longest finite decay without new input.
-                let send = if damping == 0 { [0.; 2] } else { source };
+                let blend = self.monitor.advance(damping == 0, sample_rate.min(48000.)) as f32;
+                let send = source.map(|x| x * (1. - blend));
                 let sum = self.room.process(send, decay, 0);
                 self.room.damp_lows(4 - solid..4, 0.25, 0.125, 1.);
                 self.room.damp_highs(0..reflect);
-                let blend = self.monitor.advance(damping == 0, sample_rate.min(48000.)) as f32;
                 self.clock.push(std::array::from_fn(|i| {
                     source[i] * blend + sum[i] * 0.0625 * (1. - blend)
                 }));

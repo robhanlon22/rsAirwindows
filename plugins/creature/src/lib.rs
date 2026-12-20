@@ -47,31 +47,34 @@ impl Kernel<3> for State {
     ) {
         let [drive, depth, mix] = params.map(f64::from);
         let drive = 1.0 - (1.0 - drive).powf(5.0);
-        let stages = (depth.powf(2.0) * 32.0 + 1.0) as usize;
+        let stages = airwindows_dsp::stages::floor_depth(depth.powf(2.0) * 32.0 + 1.0);
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
         // At high Drive even a tiny value can grow through the remaining
         // stages. After the silence hold, clear skipped stages on that side.
-        self.depth
-            .active(&mut self.history, stages, [left, right], |sample, _| {
+        self.depth.active(
+            &mut self.history,
+            stages.ceil() as usize,
+            [left, right],
+            |sample, _| {
                 *sample = 0.;
-            });
+            },
+        );
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r].map(noise::flush_tiny);
             let drive = self.drive.at_rate(drive, rate);
-            let signal = self.selection.process_mapped(
-                stages,
-                rate,
-                input,
-                |i, mut frame| {
-                    for (sample, state) in frame.iter_mut().zip(&mut self.history[i]) {
-                        *sample = (*state + (*state - *sample).sin() * 0.5) * drive;
-                        *state = noise::flush_tiny(*sample * 0.5);
-                    }
-                    frame
-                },
-                |n, frame| if n % 2 == 1 { frame.map(|x| -x) } else { frame },
-            );
+            // Store each stage with its output polarity. The odd sine
+            // then adds the previous tap instead of subtracting it.
+            // This lets complete neighbouring taps fade without a sign flip.
+            let signal =
+                self.selection
+                    .process_fractional(stages, rate, input, |i, mut frame, _| {
+                        for (sample, state) in frame.iter_mut().zip(&mut self.history[i]) {
+                            *sample = (*state + (*state + *sample).sin() * 0.5) * drive;
+                            *state = noise::flush_tiny(*sample * 0.5);
+                        }
+                        frame
+                    });
             let frame = std::array::from_fn(|i| signal[i] * wet + input[i] * dry);
             [*l, *r] = self.noise.output(frame, precision);
         }

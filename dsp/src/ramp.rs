@@ -4,6 +4,14 @@ mod continuous;
 pub use continuous::Continuous;
 pub(crate) use continuous::Retarget;
 
+/// Taper the active circuit down to bypass inside the first step
+/// of a seven-bit controller. Preserve the full response at every
+/// nonzero MIDI value. Host automation can land anywhere in between.
+#[inline]
+pub fn engagement(distance: f64) -> f64 {
+    crate::math::smoothstep(distance * 127.)
+}
+
 #[derive(Debug, Clone, Copy)]
 pub struct Ramp {
     remaining: f64,
@@ -197,7 +205,7 @@ impl Switch {
 
     /// Limit a partial engagement to the same slope as a full switch.
     #[inline]
-    pub(crate) fn toward(&mut self, target: f64, rate: f64) -> f64 {
+    pub fn toward(&mut self, target: f64, rate: f64) -> f64 {
         let level = self.0.get_or_insert(target);
         if *level != target {
             let step = 500. / rate;
@@ -331,7 +339,9 @@ impl<T: PartialEq + Copy> Crossfade<T> {
         let previous = self.endpoints;
         let (a, b, mix) = self.advance(requested, rate);
         if let Some((old, other)) = previous {
-            if a != old {
+            // A slow network can complete a change in a single tick.
+            // Only promote a second state if it actually ran.
+            if a != old && old != other {
                 states.swap(0, 1);
             } else if a != b && b != other {
                 states[1] = states[0].clone();
@@ -553,6 +563,30 @@ impl Smoother {
 #[cfg(test)]
 mod tests {
     use super::{Chase, Smoother, Span, Targets, frames, mono_frames};
+
+    #[test]
+    fn a_one_tick_switch_never_promotes_a_dormant_filter() {
+        let mut fade = super::Crossfade::default();
+        let mut states = [0., -1000.];
+        let mut render = |choice: i32, rate| {
+            fade.render_with(choice, rate, &mut states, |gain, value| {
+                *value += f64::from(gain);
+                [*value; 2]
+            })[0]
+        };
+        for _ in 0..2 {
+            for _ in 0..4 {
+                render(1, 250.);
+            }
+        }
+        assert_eq!(render(3, 250.), 11.);
+        // Both histories run at the next edit. A third request at the
+        // endpoint promotes the audible state, then inherits it directly.
+        assert_eq!(render(4, 1000.), 14.5);
+        assert_eq!(render(6, 1000.), 19.);
+        assert_eq!(render(6, 500.), 25.);
+        assert_eq!(render(1, 250.), 26.);
+    }
 
     #[test]
     fn switching_reads_reverse_and_finish_under_dense_automation() {

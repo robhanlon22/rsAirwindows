@@ -83,14 +83,16 @@ impl Default for Sweep {
 }
 
 impl Sweep {
-    fn configure(&mut self, grain: &Grain) {
+    fn configure(&mut self, grain: &Grain) -> bool {
         // A host block boundary or a change to the dry/wet mix must not
         // reset pitch motion. Keep the clock and direction on a retune.
         let tuning = (grain.count, grain.spacing);
-        if self.tuning != Some(tuning) {
-            self.tuning = Some(tuning);
-            self.tune(grain);
+        if self.tuning == Some(tuning) {
+            return false;
         }
+        let retuned = self.tuning.replace(tuning).is_some();
+        self.tune(grain);
+        retuned
     }
 
     fn tune(&mut self, grain: &Grain) {
@@ -141,7 +143,7 @@ struct Voice {
 
 impl Voice {
     fn read(&mut self, delay: &History<f64, HISTORY>, grain: &Grain) -> [f64; 2] {
-        self.sweep.configure(grain);
+        let retuned = self.sweep.configure(grain);
         self.sweep.advance(grain);
 
         // The original decrements the cursor before reading the taps.
@@ -151,6 +153,15 @@ impl Voice {
             for (lane, gain) in sum.iter_mut().zip(gains) {
                 *lane = lane.wrapping_add((sample * gain) as i32);
             }
+        }
+        // Wear differentiates the unnormalized sum. Comparing a new
+        // seven-tap voice with 163 old taps can amplify one frame by
+        // over a hundred before the crossfade. Seed only the new voice.
+        if retuned {
+            self.wear = sum.map(|sample| Wear {
+                previous: f64::from(sample),
+                ..Wear::default()
+            });
         }
         std::array::from_fn(|i| self.wear[i].apply(f64::from(sum[i]), &grain.weights) / grain.level)
     }

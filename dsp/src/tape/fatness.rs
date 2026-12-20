@@ -110,7 +110,11 @@ mod tests {
     #[test]
     fn each_delayed_sample_arrives_once_even_across_wrap() {
         for taps in 3..=TAPS.len() {
-            let settings = Settings { taps, balance: 1.0 };
+            // Exercise the host control too. Only the upper endpoint
+            // selects all 32 taps.
+            let depth = ((taps as f32 - 2.5) / 29.).min(1.);
+            let settings = Settings::new(1., depth);
+            assert_eq!(settings.taps, taps);
             let amplitude = (SCALE / (taps + 1) as f64).trunc() / SCALE;
             for cursor in [0, 1, 64, 126, 127] {
                 let mut filter = Filter {

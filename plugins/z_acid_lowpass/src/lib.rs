@@ -46,18 +46,50 @@ impl Settings {
 struct Curve {
     points: [f64; 4],
     sum: f64,
+    pending: f64,
 }
 
 impl Curve {
-    fn sample(&mut self, input: f64, settings: Settings, advance: bool, t: f64) -> f64 {
-        self.sum += input * settings.cutoff;
-        if advance {
-            let next = self.sum * (1.0 - settings.meltdown) + input * settings.meltdown;
-            self.sum = 0.0;
+    fn sample(
+        &mut self,
+        input: f64,
+        settings: Settings,
+        phase: f64,
+        trim: f64,
+        event: Option<f64>,
+    ) -> f64 {
+        let contribution = input * settings.cutoff;
+        let point = |sum: f64| sum * (1. - settings.meltdown) + input * settings.meltdown;
+        // A wrap inside the preceding frame straddled two possible
+        // endpoints. Finish the later one now that its sample is known.
+        if self.pending > 0. {
+            let later = point(self.sum + contribution);
+            self.points[0] += self.pending * (later - self.points[0]);
+            self.sum = contribution * (1. - self.pending);
+            self.pending = 0.;
+        } else {
+            self.sum += contribution;
+        }
+        let t = phase * trim;
+        let low = if let Some(weight) = event {
+            // At integral periods weight is exactly one, retaining the
+            // original cubic and detector update bit for bit.
+            let prior = if weight < 1. {
+                self.interpolate(trim)
+            } else {
+                0.
+            };
+            let next = point(self.sum);
+            self.pending = 1. - weight;
+            if self.pending == 0. {
+                self.sum = 0.;
+            }
             let [a, b, c, _] = self.points;
             self.points = [next, a, b, c];
-        }
-        let low = self.interpolate(t);
+            self.interpolate(t) * weight + prior * self.pending
+        } else {
+            self.interpolate(t)
+        };
         (low * settings.under + (input - low) * settings.over) * settings.drive
     }
 
@@ -89,12 +121,18 @@ impl Default for Split {
 impl Split {
     fn process(&mut self, input: [f64; 2], settings: Settings, trim: f64) -> [f64; 2] {
         self.phase += settings.cutoff;
-        let advance = self.phase > 1.0;
-        if advance {
-            self.phase -= 1.0;
-        }
-        let t = self.phase * trim;
-        std::array::from_fn(|ch| self.curves[ch].sample(input[ch], settings, advance, t))
+        let event = if self.phase > 1. {
+            self.phase -= 1.;
+            // The two endpoint choices join over 1/32 of a design
+            // sample. Crossfading a full sample smooths away the
+            // characteristic high-frequency return of this filter.
+            Some(math::smoothstep(self.phase * 32. / settings.cutoff))
+        } else {
+            None
+        };
+        std::array::from_fn(|ch| {
+            self.curves[ch].sample(input[ch], settings, self.phase, trim, event)
+        })
     }
 }
 
@@ -131,6 +169,22 @@ impl Kernel<6> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fractional_wrap_shares_the_last_sample_once() {
+        let mut split = Split {
+            phase: 0.5 + 0.5 / 64.,
+            ..Default::default()
+        };
+        let settings = Settings::new(&[1., 0., 1., 0., 0.1, 1.], 1.);
+        // At the midpoint of the join, half the second sample belongs
+        // in the stored point and half starts the next integration.
+        split.process([1., 0.], settings, settings.trim());
+        split.process([2., 0.], settings, settings.trim());
+        assert_eq!(split.curves[0].points, [1., 0., 0., 0.]);
+        assert_eq!(split.curves[0].sum, 0.5);
+        assert_eq!(split.curves[1].points, [0.; 4]);
+    }
 
     #[test]
     fn cycle_accumulates_through_one_and_carries_the_remainder() {

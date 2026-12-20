@@ -567,6 +567,27 @@ fn curvature(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn tape(name: &str, source: &mut String) -> io::Result<()> {
+    if name == "ToTape9" {
+        // Preserve both speed sequences. A speed change must not
+        // consume a random draw belonging to the clipper.
+        let marker = "if (flutDepth > 0.0) {";
+        replace(
+            name,
+            source,
+            marker,
+            1,
+            &format!("static uint32_t clipL=fpdL,clipR=fpdR; {marker}"),
+        )?;
+        for ch in ['L', 'R'] {
+            let seed = format!("clip{ch}");
+            let marker = format!("noise = 1.0-((double(fpd{ch})/UINT32_MAX)*0.076);");
+            let update = format!(
+                "noise = 1.0-((double({seed})/UINT32_MAX)*0.076);
+                {seed} ^= {seed} << 13; {seed} ^= {seed} >> 17; {seed} ^= {seed} << 5;"
+            );
+            replace(name, source, &marker, 1, &update)?;
+        }
+    }
     let spacing = if name.starts_with("ToTape9") {
         "slewsing"
     } else {

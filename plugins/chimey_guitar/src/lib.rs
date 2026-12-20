@@ -19,7 +19,7 @@ struct Channel {
 
 struct Settings {
     gains: [f64; 10],
-    poles: usize,
+    depth: f64,
     rate: f64,
     frequency: f64,
     output: f64,
@@ -44,9 +44,11 @@ impl State {
         let gains = self.bands.follow(settings.gains, settings.rate);
         let [output] = self.levels.follow([settings.output], settings.rate);
         let mut levels = [0.0; 2];
-        let frame = self
-            .selection
-            .process(settings.poles, settings.rate, frame, |stage, frame| {
+        let frame = self.selection.process_fractional(
+            settings.depth,
+            settings.rate,
+            frame,
+            |stage, frame, weight| {
                 self.eq.shape(
                     stage,
                     frame,
@@ -54,11 +56,13 @@ impl State {
                     settings.frequency,
                     0.618033988749894,
                     |ch, band, partial| {
-                        levels[ch] += self.channels[ch].detectors[band].track(partial.abs(), step);
+                        levels[ch] +=
+                            self.channels[ch].detectors[band].track(partial.abs(), step * weight);
                         partial * (1.0 - (levels[ch] * 0.01).min(1.0))
                     },
                 )
-            });
+            },
+        );
         std::array::from_fn(|ch| self.channels[ch].speaker.process(frame[ch].sin()) * output)
     }
 }
@@ -84,20 +88,22 @@ impl Kernel<10> for State {
         let settings = Settings {
             gains: guitar::voicing(params),
             rate,
-            poles: (f64::from(params[0]).powf(2.0) * 20.0) as usize,
+            depth: airwindows_dsp::stages::floor_depth(f64::from(params[0]).powf(2.0) * 20.0),
             frequency: 0.9 / scale,
             output: f64::from(params[9]),
         };
         let step = ((f64::from(params[8]).powf(4.0) * 0.5 + INITIAL_SPEED) / scale).min(1.0);
-        let quiet = self.eq.prepare(settings.poles, left, right, |stage| {
-            // The stages share one detector per band. Retire those
-            // detectors only after the entire stack has been idle.
-            if stage == 0 {
-                for channel in &mut self.channels {
-                    channel.detectors = Default::default();
+        let quiet = self
+            .eq
+            .prepare(settings.depth.ceil() as usize, left, right, |stage| {
+                // The stages share one detector per band. Retire those
+                // detectors only after the entire stack has been idle.
+                if stage == 0 {
+                    for channel in &mut self.channels {
+                        channel.detectors = Default::default();
+                    }
                 }
-            }
-        });
+            });
         let high = f64::from(params[6]);
         let low = f64::from(params[7]).powf(4.);
         for (channel, silent) in self.channels.iter_mut().zip(quiet) {

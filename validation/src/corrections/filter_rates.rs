@@ -3,6 +3,9 @@ use super::replace;
 use std::{fmt::Write as _, io};
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
+    if name == "ZAcidLowpass" {
+        return fractional_wrap(name, source);
+    }
     if matches!(name, "YBandpass" | "YLowpass" | "YHighpass" | "YNotch") {
         // Preserve interpolation in coefficient space without using the
         // host callback size as its duration. The wet kernel runs at 44.1.
@@ -147,6 +150,59 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     }
     if matches!(name, "Mastering" | "Mastering2" | "MasteringMono") {
         master(name, source)?;
+    }
+    Ok(())
+}
+
+// Keep the original accumulator, point rotation and readout. At a
+// fractional wrap, finish the later candidate endpoint on the next
+// sample. The old cubic supplies the other side of the wrap sample.
+fn fractional_wrap(name: &str, source: &mut String) -> io::Result<()> {
+    let marker = "bezA[bez_cycle] += cutoff;";
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        "static double pending=0.,sumL=0.,sumR=0.;
+        double carry=pending,oldL=0.,oldR=0.;
+        pending=0.;
+        bezA[bez_cycle] += cutoff;
+        if(bezA[bez_cycle]>1.) {
+            double x=fmin(1.,(bezA[bez_cycle]-1.)*32./cutoff);
+            pending=1.-x*x*(3.-2.*x);
+        }",
+    )?;
+    for ch in ['L', 'R'] {
+        let sample = format!("inputSample{ch}");
+        let accum = format!("bezA[bez_Samp{ch}]");
+        replace(
+            name,
+            source,
+            &format!("{accum} += ({sample} * cutoff);"),
+            1,
+            &format!(
+                "if(carry>0.) {{
+                double late=(sum{ch}+{sample}*cutoff)*(1.-meltdown)+{sample}*meltdown;
+                bezA[bez_A{ch}] += carry*(late-bezA[bez_A{ch}]);
+                {accum}={sample}*cutoff*(1.-carry);
+            }} else {accum}+={sample}*cutoff;
+            if (pending>0.) {{
+                sum{ch}={accum};
+                double t=acidTrim;
+                old{ch}=bezA[bez_D{ch}]*pow(1.-t,3.)+bezA[bez_C{ch}]*3.*pow(1.-t,2.)*t
+                    +bezA[bez_B{ch}]*3.*(1.-t)*t*t+bezA[bez_A{ch}]*pow(t,3.);
+            }}"
+            ),
+        )?;
+        let start = format!("{sample} = (mid{ch}*under)");
+        replace(
+            name,
+            source,
+            &start,
+            1,
+            &format!("mid{ch}=mid{ch}*(1.-pending)+old{ch}*pending; {start}"),
+        )?;
     }
     Ok(())
 }

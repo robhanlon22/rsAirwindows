@@ -66,6 +66,20 @@ impl Cut<3> {
         self.target(frequency, rate);
     }
 
+    /// Retire a fully bypassed bank at the original deadline while
+    /// following the endpoint frequency through its outgoing fade.
+    pub fn prepare_weighted(
+        &mut self,
+        frequency: f64,
+        mix: f64,
+        frames: usize,
+        quiet: [usize; 2],
+        rate: f64,
+    ) {
+        self.observe(mix > 0., frames, quiet);
+        self.target_weighted(frequency, mix, rate);
+    }
+
     fn observe(&mut self, active: bool, frames: usize, quiet: [usize; 2]) {
         self.enabled = active;
         self.amount = f64::from(active);

@@ -24,7 +24,7 @@ pub type HalfRate = crate::ramp::Continuous<
 pub struct ResponseChange;
 impl crate::ramp::Retarget<4> for ResponseChange {
     const WATCH: u64 = 1;
-    fn retarget(gains: &mut crate::ramp::Gains<4>, old: &[f32; 4], new: &[f32; 4]) {
+    fn retarget(&self, gains: &mut crate::ramp::Gains<4>, old: &[f32; 4], new: &[f32; 4]) {
         if Mode::from_control(old[0]) != Mode::from_control(new[0]) {
             for index in [1, 2] {
                 gains.remap(index, |_| f64::from(new[index]));

@@ -544,7 +544,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Cojones, TapeFat, Silhouette | Choose the original 44.1 kHz durations. Align the native foreground, including signed mixes and the balanced Cojones setting, with the converted contribution. |
 | BrightAmbience | Choose those 96 kHz spacings for all 657 taps, through design frame 12679. Align the full-band foreground and fade between independently limited Sustain banks. |
 | Creature, Disintegrate | Keep the unity-ratio stages and timing. Blend complete layers or tap ages, retain the immediate read at length one and bound the level of newly engaged layers. Align the final signed mix. |
-| DeCrackle | Keep an aligned 99-tick playback delay. Round each edge independently around it, match both feedback states and release in seconds, and detect single-frame clicks at host rate. |
+| DeCrackle | Keep an aligned 99-tick playback delay. Center both detector edges around it, match feedback states and release in seconds, and detect single-frame clicks at host rate. |
 | Noise | Join the fast endpoint continuously to the original release curve across the first one percent of Decay with a smoothstep. Preserve the exact endpoint and the rest of the range. |
 | TapeFat, TapeDelay | Record once and fade complete averages for two milliseconds. Reverse from the current gain and keep history warm through neutral. |
 | Dynamics, DynamicsMono, DigitalBlack | Measure the negative half-cycle and hold in 44.1 kHz periods. Map the gain pole to the same elapsed time and keep the native signal. |
@@ -720,6 +720,29 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | GlitchShifter, TripleSpread | Keep the cursor moving. Approach the current recording continuously within one tick of travel per full window (0.0265 cents). Overlap two cursors during width edits with shared recording, crossing and feedback histories. |
 | GlitchShifter, TripleSpread, StereoChorus, Chorus, ChorusEnsemble, Ensemble, ADT, Vibrato, Doublelay, StereoDoubler | Interpolate adjacent second differences with the same fraction as the signal. Read the next neighbor across wrap and preserve the integer endpoint. |
 | Monitoring, Monitoring2, Monitoring3 | On a silent input retire each speaker separately once the output and all active section states have decayed below half a code. Keep the full decay above that floor and admit low-level audio. |
+| DeCrackle, DeNoise | Weight the removed signal independently of the main mix through the first 1/127 of travel. Preserve the exact monitor and normal settings. |
+| DeCrackle | Interpolate the two detector magnitudes and the trigger lead between integer spans. Keep the same aligned center, release and maximum window. |
+| BiquadHiLo, Cabs2 | Taper the high and low sections to their dry response inside the outside 1/127 of travel. Track the corner on both sides of the fade, including the parallel treble path. |
+| ChimeyGuitar, ChimeyGuitar2, PointyGuitar, PunchyGuitar, PointyDeluxe, PunchyDeluxe | Join adjacent orders within 1/32 stage. Weight each partial detector update as well as its output. Preserve the original integer orders. |
+| Zoom | Join the two complete waveforms over 1/32 stage above each exact order and keep the timed fade for large moves. |
+| ZAcidLowpass | Share the crossing and the remaining sum over 1/32 design sample. Preserve the strict comparison, original cubic and exact whole periods. |
+| XHighpass, XLowpass, XBandpass, XNotch, ZHighpass, ZLowpass, ZBandpass, ZNotch | Limit urgent projection to isolated transients on a quiet background. Use recent input across callback boundaries and let ordinary material follow the existing control ramp. |
+| Dubly3, ToTape8, ToTape8Mono, ToTape9, ToTape9Mono | Separate audio decay from gain tracking. Let zero bandwidth hold the logarithmic gain while releasing the old signal. |
+| SoftGate, SoftGateMono | Include the audio leak in the feedback coefficient before changing rates. Let the closed gate release on the design clock too. |
+| ToTape7, ToTape7Mono, ToTape8, ToTape8Mono | Let the recorded sub estimate release at both limits and remove the redundant endpoint-only fade. |
+| ToTape9 | Give the stereo clipper its own resettable sequence advanced once per frame. Leave the Flutter and dither draws in their original order. |
+| MidAmp, BigAmp, LilAmp | Taper only the preamp skew in the first 1/127 of gain. Keep zero drive and all nonzero seven-bit settings unchanged. |
+| SingleEndedTriode | Join that transfer to the dry sample before crossover inside the first 1/127 of travel and ramp all four controls. |
+| Density3, Edge, Dirt | Continue the high-pass coefficient and its release to zero. Keep the cubic cutoff law through the endpoint without the old minimum. |
+| Huge | Soften the slew comparison and weight the shared reset inside one seven-bit control increment. Keep full resets outside the transition. |
+| Donut | Split the remaining sample contribution between the neighboring detector integrals at fractional intervals. Retain whole intervals and the first peak. |
+| Creature, Hypersoft, SubTight, Overheads | Join orders in the last 1/32 of each stage. Retain separate parity and trim paths for SubTight and include linked gain in the Overheads blend. |
+| kGuitarHall2, kCathedral4, kCathedral5, kAlienSpaceship, kBeyond, kStation, kWoodRoom, kCosmos | Ramp early gain on the 44.1 kHz network clock before subdivision, keeping the foreground and wet mix native. |
+| DeBez, kWoodRoom, kCathedral5, kAlienSpaceship, kStation | Crossfade complete capture histories when switching divisions or clock type. Preserve continuous phase control within the upper range and measure the fade in actual ticks. |
+| StarChild, StarChild2 | Seed only the incoming wear calculation with the current sum when spacing or grain count changes. Let the old voice finish its fade. |
+| Ultralight, Ultralight2, Ultralight3 | Keep recording at bypass and interpolate between complete allpass positions over 96 design ticks, using the same delayed value across the write. Ramp the sends and feedback. |
+| Ultralight, Ultralight2, Ultralight3 | Continue processing the wall signal through bypass and smooth the gain, damping and high-pass changes. |
+| DeRez4, DeRez5 | Preserve the original adaptive decisions. Ramp control changes and complete an interrupted interpolation over its skipped span up to two milliseconds. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

@@ -6,11 +6,11 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     filters::{Highpass, Lowpass, limits::THREE, sections::Cut},
-    noise,
+    noise, ramp,
     stages::StereoSilence,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Switched<State, 2, 1, 96000>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Tapered<State, 2, 1, 96000>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -30,13 +30,23 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [high, low] = params.map(f64::from);
-        let high_pass = (high != 0.).then_some((high * 330. + 20.) / sample_rate);
-        let low_pass = (low != 0.).then(|| ((1. - low).powf(2.) * 17000. + 3000.) / sample_rate);
+        let high_pass = (high * 330. + 20.) / sample_rate;
+        let low_pass = ((1. - low).powf(2.) * 17000. + 3000.) / sample_rate;
         let quiet = self.silence.count_block([left, right]);
-        self.high
-            .prepare_at(high_pass, left.len(), quiet, sample_rate);
-        self.low
-            .prepare_at(low_pass, left.len(), quiet, sample_rate);
+        self.high.prepare_weighted(
+            high_pass,
+            ramp::engagement(high),
+            left.len(),
+            quiet,
+            sample_rate,
+        );
+        self.low.prepare_weighted(
+            low_pass,
+            ramp::engagement(low),
+            left.len(),
+            quiet,
+            sample_rate,
+        );
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = self.high.process_swept::<Highpass>(input, THREE);

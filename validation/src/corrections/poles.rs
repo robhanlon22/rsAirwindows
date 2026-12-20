@@ -182,27 +182,26 @@ fn density(name: &str, source: &mut String) -> io::Result<()> {
     source.replace_range(
         first..end,
         &format!(
-            "static BypassFade fade;
-         static ControlRamp frequency;
-         double mix=fade.follow(iirAmount>0.,getSampleRate());
-         if (iirAmount>0.) frequency.follow(iirAmount,int(getSampleRate()*0.002));
-         if (mix>0.) {{
-             double iirAmount=frequency.current;
-             double l=inputSampleL,r=inputSampleR;
+            "static ControlRamp frequency;
+         const double target=iirAmount;
+         {{
+             double iirAmount=frequency.follow(target,int(getSampleRate()*0.002));
              double gain=1.;
              if(getSampleRate()!=44100. && iirAmount<1.) {{
                 const double scale=44100./getSampleRate(), k=iirAmount/(2.-iirAmount);
                 const double z=scale/tan(M_PI*.25*scale);
                 const double d=sqrt(1.+k*k*(1.-z*z));
                 gain=(1.-k)/(d-k*scale);
-                iirAmount=2.*k*scale/(d+k*scale);
+                if(iirAmount>=2.e-5)iirAmount=2.*k*scale/(d+k*scale);
              }}
-             PoleDelay leftPole(iirSampleL,l,iirAmount,44100.);
-             PoleDelay rightPole(iirSampleR,r,iirAmount,44100.);
-             {block}
-             inputSampleL=l-(l-inputSampleL*gain)*mix;
-             inputSampleR=r-(r-inputSampleR*gain)*mix;
-         }} else {{ iirSampleL=iirSampleR=0.; frequency.loaded=false; }}"
+             if(frequency.current<2.e-5) {{
+                 PoleDelay leftPole(iirSampleL,inputSampleL,iirAmount,getSampleRate());
+                 PoleDelay rightPole(iirSampleR,inputSampleR,iirAmount,getSampleRate());
+                 {block}
+             }} else {{ {block} }}
+             inputSampleL*=gain;
+             inputSampleR*=gain;
+         }}"
         ),
     );
     Ok(())

@@ -21,14 +21,7 @@ pub mod x3;
 pub type Strip<T, const N: usize, const MASK: u64, R = ()> =
     crate::ramp::Continuous<crate::resample::Calibrated<T, N, R, 96000>, N, MASK>;
 
-/// Taper the active circuit down to bypass inside the first step
-/// of a seven-bit controller. Preserve the full response at every
-/// nonzero MIDI value. Host automation can land anywhere in between.
-#[inline]
-fn engagement(distance: f64) -> f64 {
-    let x = (distance * 127.).min(1.);
-    x * x * (3. - 2. * x)
-}
+use crate::ramp::engagement;
 
 /// The preamp already has an 8x soft knee. Limit only the overshoot
 /// introduced by interpolating between samples near its 16x ceiling.

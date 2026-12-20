@@ -13,12 +13,39 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
     let end = unique_offset(name, source, "double output =")?;
     source.replace_range(
         start..end,
-        &format!(
-            r"bassRef==0. ? 0. : fmax(1./999999.,bassRef*0.25);
-         double bassisTrim=1./(1.+{bass});
-         "
-        ),
+        "bassRef==0. ? 0. : fmax(1./999999.,bassRef*0.25);\n",
     );
+    let frame = "double inputSampleL = *in1;";
+    replace(
+        name,
+        source,
+        frame,
+        1,
+        &format!(
+            r"{frame}
+        static ControlRamp tone;
+        const double speed={bass};
+        const double {bass}=speed>0. ? tone.follow(speed,88) : 0.;
+        const double bassisTrim=1./(1.+{bass});
+        struct CaptureChange {{
+            double previous=0., oldIncrement=0., oldTrim=0.;
+            int total=0, left=0;
+            void change(double held,double before,double after) {{
+                if(before<=0. || after<=before) return;
+                const int length=int(fmin(88.,1./before-1./after));
+                if(length>left) {{
+                    previous=held; total=left=length;
+                }}
+            }}
+            double read(double live) {{
+                if(left==0) return live;
+                const double mix=double(--left)/total;
+                return previous*mix+live*(1.-mix);
+            }}
+        }};
+        static CaptureChange shiftL,shiftR;"
+        ),
+    )?;
     for (band, clock, trim) in [("H", &bright, "brightTrim"), ("L", &bass, "bassisTrim")] {
         for pass in 0..=1 {
             let phase = format!("bezEQ[bez_{band}Mcycle][{pass}]");
@@ -94,14 +121,30 @@ fn capture(source: &mut String) -> io::Result<()> {
        double Strim=1./(1.+Sderez);
        ",
     );
-    automation::smooth(NAME, source, "double inputSampleL = *in1;", &["output"])?;
+    automation::smooth(
+        NAME,
+        source,
+        "double inputSampleL = *in1;",
+        &["output", "Strim"],
+    )?;
+    replace(
+        NAME,
+        source,
+        "heldL = inputSampleL; heldR = inputSampleR;",
+        1,
+        "heldL = inputSampleL = shiftL.read(inputSampleL);
+         heldR = inputSampleR = shiftR.read(inputSampleR);",
+    )?;
     let start = unique_offset(NAME, source, "if (Sderez < 1.0)")?;
     let end = unique_offset(NAME, source, "if (Sderez > 0.0) {")?;
     super::check_occurrences(NAME, &source[start..end], "pointCycle += Sderez;", 1)?;
     source.replace_range(
         start..end,
         r"
-        static double beforeL=0.,beforeR=0.;
+        static double beforeL=0.,beforeR=0.,previousSpeed=0.;
+        shiftL.change(heldL,previousSpeed,Sderez);
+        shiftR.change(heldR,previousSpeed,Sderez);
+        previousSpeed=Sderez;
         {
             const double step=Sderez*(44100./getSampleRate());
             pointCycle+=step;
@@ -213,7 +256,12 @@ fn adaptive(source: &mut String) -> io::Result<()> {
             &format!(
                 r"
             {clock}=1./stepped;
-            {phase}=residual/old{ch}*{clock};"
+            {phase}=residual/old{ch}*{clock};
+            if(shift{ch}.oldIncrement!=applyDerez+trimDerez || shift{ch}.oldTrim!=trimDerez+1.) {{
+                shift{ch}.change(held{ch},old{ch},{clock});
+                shift{ch}.oldIncrement=applyDerez+trimDerez;
+                shift{ch}.oldTrim=trimDerez+1.;
+            }}"
             ),
         )?;
         replace(
@@ -232,8 +280,8 @@ fn adaptive(source: &mut String) -> io::Result<()> {
         place + after,
         r"
         if (active) {
-            heldL=tailL*(1.-continuing)+inputSampleL*continuing;
-            heldR=tailR*(1.-continuing)+inputSampleR*continuing;
+            heldL=tailL*(1.-continuing)+shiftL.read(inputSampleL)*continuing;
+            heldR=tailR*(1.-continuing)+shiftR.read(inputSampleR)*continuing;
         } else {
             tailL=heldL; tailR=heldR;
         }

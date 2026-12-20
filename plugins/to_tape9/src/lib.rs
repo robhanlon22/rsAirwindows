@@ -11,6 +11,9 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,9,0b101
 #[derive(Debug, Default)]
 struct State {
     deck: tape::StereoDeck,
+    // Flutter takes an extra random draw on each speed change. Keep
+    // the clip thresholds on their own once-per-frame sequence.
+    clip_noise: airwindows_dsp::noise::Stereo,
     left: Channel,
     right: Channel,
 }
@@ -26,6 +29,7 @@ struct Channel {
 impl Kernel<9> for State {
     fn reset(&mut self) {
         self.deck.reset();
+        self.clip_noise = Default::default();
         self.left = Default::default();
         self.right = Default::default();
     }
@@ -65,8 +69,9 @@ impl Kernel<9> for State {
 
             l = eq.decode(l, &mut self.left.decoder);
             r = eq.decode(r, &mut self.right.decoder);
-            l = self.left.clip.slew_clip(l, self.deck.noise.left, limits);
-            r = self.right.clip.slew_clip(r, self.deck.noise.right, limits);
+            l = self.left.clip.slew_clip(l, self.clip_noise.left, limits);
+            r = self.right.clip.slew_clip(r, self.clip_noise.right, limits);
+            self.clip_noise.advance();
             [*left, *right] = self.deck.noise.output([l, r], precision);
         }
     }

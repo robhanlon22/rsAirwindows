@@ -30,11 +30,7 @@ impl Kernel<5> for State {
         let [gain, lowpass, highpass, pad, wet] = params.map(f64::from);
         let gain = gain * 4.0 + 0.5;
         let cutoff = (lowpass * 25000.0 / rate).clamp(0.001, 0.49);
-        let amount = if highpass == 0.0 {
-            0.0
-        } else {
-            (highpass.powf(3.0) * 0.5).max(1e-8) / math::scale(rate)
-        };
+        let amount = highpass.powf(3.0) * 0.5 / math::scale(rate);
         self.filters.retune(cutoff);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.high_gain_input(*l, *r);

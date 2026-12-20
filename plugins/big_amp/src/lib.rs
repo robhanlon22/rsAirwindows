@@ -56,6 +56,9 @@ impl State {
             frame[ch] = self.channels[ch]
                 .bass
                 .input(frame[ch], &mut bias[ch], settings.trim);
+            // Skew is taken before drive. Its rectifier otherwise switches
+            // polarity at silent drive with a finite offset.
+            bias[ch].skew *= airwindows_dsp::ramp::engagement(settings.fill);
         }
         frame = self.ultrasonic.stage(1, frame);
         for ch in 0..2 {

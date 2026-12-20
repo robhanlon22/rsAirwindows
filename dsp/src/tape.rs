@@ -216,7 +216,6 @@ fn low_pass(previous: f64, input: f64, amount: f64) -> f64 {
 
 #[derive(Debug)]
 pub struct Split {
-    rate: f64,
     crossover: f64,
     cutoff: f64,
 }
@@ -224,7 +223,6 @@ pub struct Split {
 impl Split {
     pub fn new(shape: f32, bump: f32, scale: f64) -> Self {
         Self {
-            rate: scale * 44100.,
             crossover: (f64::from(shape) * 0.618 + 0.382) / scale,
             cutoff: (f64::from(bump) * std::f64::consts::PI).sin() * 0.008 / scale,
         }
@@ -235,27 +233,21 @@ impl Split {
 /// drives the head resonance.
 #[derive(Debug, Default)]
 pub struct SplitBand {
-    cut: crate::ramp::Switch,
     mid: f64,
     sub: f64,
 }
 
 impl SplitBand {
     pub fn saturate(&mut self, input: f64, settings: &Split) -> [f64; 2] {
-        let Split {
-            rate,
-            crossover,
-            cutoff,
-        } = *settings;
+        let Split { crossover, cutoff } = *settings;
         self.mid = noise::flush_tiny(self.mid * (1.0 - crossover) + input * crossover);
         let mut highs = input - self.mid;
         let mut lows = self.mid;
-        // Both ends close this filter. At maximum Head Bump sin(π)
-        // leaves a positive cutoff whose complement rounds to unity.
-        // Keep subtracting the releasing estimate through the fade.
-        let amount = self.cut.advance(1. - cutoff != 1., rate);
+        // The sub estimate already releases as the cutoff approaches
+        // either endpoint. A second bypass fade would make the final
+        // floating-point step change the entire remaining tail.
         self.sub = low_pass(self.sub, lows, cutoff);
-        lows -= self.sub * amount;
+        lows -= self.sub;
         lows = clip::sine(lows);
         let angle = (highs.abs() * clip::SINE_LIMIT).min(clip::SINE_LIMIT);
         let loss = 1.0 - angle.cos();

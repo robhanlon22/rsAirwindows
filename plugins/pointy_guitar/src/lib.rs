@@ -51,7 +51,8 @@ impl guitar::GatedVoice for State {
         let low = f64::from(params[7]).powf(4.);
         let trim = f64::from(params[9]);
         let drive = f64::from(params[0]) + 0.618033988749894;
-        let poles = (drive * 10.0) as usize;
+        let depth = airwindows_dsp::stages::floor_depth(drive * 10.0);
+        let poles = depth.ceil() as usize;
         let threshold = f64::from(params[8]).powf(3.0) / 3.0 + 0.00018;
         let frequency = 0.9 / scale;
         let tuning = 0.618033988749894;
@@ -66,10 +67,12 @@ impl guitar::GatedVoice for State {
             for (gate, x) in self.gate.iter_mut().zip(detector.unwrap_or(frame)) {
                 gate.track(x, threshold);
             }
-            let frame = self.selection.process(poles, rate, frame, |stage, frame| {
-                let frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                frame.map(|x| saturate(x * drive))
-            });
+            let frame = self
+                .selection
+                .process_fractional(depth, rate, frame, |stage, frame, _| {
+                    let frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                    frame.map(|x| saturate(x * drive))
+                });
             let output = std::array::from_fn(|ch| {
                 let sample = self.gate[ch].apply(frame[ch]);
                 self.speaker[ch].process(sample) * trim
