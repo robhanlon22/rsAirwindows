@@ -90,10 +90,12 @@ impl Pan {
     }
 
     pub(super) fn scale([left, right]: [f64; 2], gain: f64, angle: f64) -> [f64; 2] {
-        [
-            left * (Self::ANGLE - angle).sin() * gain,
-            right * angle.sin() * gain,
-        ]
+        let [l, r] = Self::weights(angle);
+        [left * l * gain, right * r * gain]
+    }
+
+    pub(super) fn weights(angle: f64) -> [f64; 2] {
+        [(Self::ANGLE - angle).sin(), angle.sin()]
     }
 }
 

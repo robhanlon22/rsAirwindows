@@ -107,7 +107,7 @@ impl SweptBand {
     }
 }
 
-#[inline]
+#[inline(always)]
 fn process<'a, const LIMIT: u16>(
     input: [f64; 2],
     level: f64,
@@ -119,12 +119,11 @@ fn process<'a, const LIMIT: u16>(
         frame = std::array::from_fn(|ch| {
             let x = frame[ch];
             let driven = coefficients.driven_bandpass(x, drive);
-            let sample = stage.history[ch].bandpass(x, driven);
-            if LIMIT != 0 {
-                stage.history[ch].bound::<LIMIT>();
-            }
-            sample
+            stage.history[ch].bandpass(x, driven)
         });
+        if LIMIT != 0 {
+            stage.bound::<LIMIT>();
+        }
     }
     frame.map(|x| {
         let out = x * level;

@@ -79,6 +79,23 @@ pub enum Precision {
 }
 
 impl Precision {
+    /// Keep finite, normal double inputs that round to a finite float.
+    /// Shared with native adapters that also capture a dry signal.
+    #[doc(hidden)]
+    #[inline]
+    pub fn double_input(x: f64) -> f64 {
+        // The first value to overflow to infinity is halfway between
+        // f32::MAX and the next power of two. Comparing magnitudes by
+        // their bits also rejects all subnormal and nonfinite inputs.
+        const LAST: f64 = f32::MAX as f64;
+        const LIMIT: f64 = LAST + (LAST - f32::MAX.next_down() as f64) * 0.5;
+        if (f64::MIN_POSITIVE.to_bits()..LIMIT.to_bits()).contains(&x.abs().to_bits()) {
+            x
+        } else {
+            0.
+        }
+    }
+
     /// Whether the host requested the single-precision signal path.
     pub const fn is_single(self) -> bool {
         matches!(self, Self::Single)
@@ -346,12 +363,9 @@ impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
+        let Some((rate, controls)) = block_controls::<N>(self.1, rate, params, left, right) else {
             return;
         };
-        if self.1 != 0. && rate != self.1 {
-            return;
-        }
         self.0
             .render(Precision::Single, rate, &controls, left, right);
     }
@@ -366,12 +380,9 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
+        let Some((rate, controls)) = block_controls::<N>(self.1, rate, params, left, right) else {
             return;
         };
-        if self.1 != 0. && rate != self.1 {
-            return;
-        }
         prepare(left, precision);
         prepare(right, precision);
         self.0.render(precision, rate, &controls, left, right);
@@ -382,8 +393,6 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
     }
 }
 
-// Validate the entire control block before writing either channel or changing
-// any signal history. The array lives on the stack even under automation.
 /// A host may reconstruct Hz from a clock period. A few ulps of roundoff
 /// can switch a design clock from identity to resampling, or move a floor
 /// or ceil by one frame. Recognize rates specified to the millihertz,
@@ -400,7 +409,9 @@ pub(crate) fn clock_rate(rate: f64) -> f64 {
     }
 }
 
+// Validate the entire block before touching signal history or either channel.
 fn block_controls<const N: usize>(
+    prepared: f64,
     rate: f64,
     params: &[f32],
     left: &[f64],
@@ -409,37 +420,35 @@ fn block_controls<const N: usize>(
     if left.is_empty() || left.len() != right.len() || !(44100.0..=192000.0).contains(&rate) {
         return None;
     }
+    let rate = if rate == prepared {
+        rate
+    } else {
+        let hz = clock_rate(rate);
+        if prepared != 0. && hz != prepared {
+            return None;
+        }
+        hz
+    };
     let controls: &[f32; N] = params.try_into().ok()?;
-    if controls.iter().any(|x| !x.is_finite()) {
-        return None;
-    }
-    Some((clock_rate(rate), controls.map(|x| x.clamp(0.0, 1.0))))
+    let mut valid = true;
+    let values = controls.map(|x| {
+        valid &= x.is_finite();
+        x.clamp(0., 1.)
+    });
+    valid.then_some((rate, values))
 }
 
 fn prepare(samples: &mut [f64], precision: Precision) {
-    // A subnormal f32 becomes a normal f64 when widened. Classify at
-    // the requested host precision before it can trigger a quantizer.
-    match precision {
-        Precision::Single => {
-            for x in samples {
-                let sample = *x as f32;
-                *x = if sample.is_normal() {
-                    f64::from(sample)
-                } else {
-                    0.0
-                };
-            }
-        }
-        Precision::Double => {
-            for x in samples {
-                if !x.is_normal() || !(*x as f32).is_finite() {
-                    *x = 0.0;
-                }
-            }
-        }
+    if precision.is_single() {
+        return round_to_float(samples);
+    }
+    for x in samples {
+        *x = Precision::double_input(*x);
     }
 }
 
+// A subnormal float can widen to a normal double. Classify at the
+// host precision before it can trigger a quantizer.
 fn round_to_float(samples: &mut [f64]) {
     for x in samples {
         let rounded = *x as f32;
@@ -490,7 +499,7 @@ mod tests {
         ] {
             for offset in -5i64..=5 {
                 let rate = f64::from_bits(hz.to_bits().wrapping_add_signed(offset));
-                let block = block_controls::<0>(rate, &[], &[0.], &[0.]);
+                let block = block_controls::<0>(0., rate, &[], &[0.], &[0.]);
                 if !(44_100.0..=192_000.0).contains(&rate) {
                     assert!(block.is_none());
                     continue;
@@ -523,6 +532,51 @@ mod tests {
             samples.map(f64::to_bits),
             [normal.to_bits(), (-normal).to_bits(), 0, 0, 0, 0, 0]
         );
+    }
+
+    #[test]
+    fn finite_controls_clamp_without_changing_the_sign_of_zero() {
+        let controls = |p: &[f32]| block_controls::<4>(48000., 48000., p, &[0.], &[0.]);
+        let (_, values) = controls(&[-0., -1., 0.25, f32::MAX]).expect("four finite controls");
+        assert_eq!(
+            values.map(f32::to_bits),
+            [-0., 0., 0.25, 1.].map(f32::to_bits)
+        );
+        for invalid in [f32::INFINITY, f32::NEG_INFINITY, f32::NAN] {
+            for i in 0..4 {
+                let mut p = [0.5; 4];
+                p[i] = invalid;
+                assert!(controls(&p).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn double_input_matches_float_overflow_rounding_on_both_sides() {
+        let last = f64::from(f32::MAX);
+        let halfway = (last + 2_f64.powi(128)) * 0.5;
+        for value in [
+            0.,
+            f64::from_bits(1),
+            f64::MIN_POSITIVE.next_down(),
+            f64::MIN_POSITIVE,
+            last,
+            halfway.next_down(),
+            halfway,
+            halfway.next_up(),
+            f64::MAX,
+            f64::INFINITY,
+            f64::NAN,
+        ] {
+            for x in [value, -value] {
+                let expected = if x.is_normal() && (x as f32).is_finite() {
+                    x
+                } else {
+                    0.
+                };
+                assert_eq!(Precision::double_input(x).to_bits(), expected.to_bits());
+            }
+        }
     }
 
     #[test]

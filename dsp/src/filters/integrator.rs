@@ -27,7 +27,7 @@ impl Tuning {
         Self::from_warped((std::f64::consts::PI * cutoff).tan(), resonance, Pass::Low)
     }
 
-    #[inline]
+    #[inline(always)]
     pub(super) fn from_warped(g: f64, resonance: f64, pass: Pass) -> Self {
         let scale = (1.0 + g * g).sqrt();
         let norm = 1.0 / (1.0 + g / resonance + g * g);
@@ -182,8 +182,18 @@ impl<const N: usize> Bank<N> {
     #[inline]
     pub(crate) fn retune<const RAMP: bool>(&mut self, cutoff: f64, q: [f64; N], pass: Pass) {
         let g = (std::f64::consts::PI * cutoff).tan();
+        if !RAMP {
+            // Endpoint-only updates don't need a temporary target
+            // or the preceding ramp's coefficient deltas.
+            for (tuning, resonance) in self.end.iter_mut().zip(q) {
+                *tuning = Tuning::from_warped(g, resonance, pass);
+            }
+            self.delta = None;
+            self.initialized = true;
+            return;
+        }
         let target = q.map(|q| Tuning::from_warped(g, q, pass));
-        self.delta = (RAMP && self.initialized && target != self.end)
+        self.delta = (self.initialized && target != self.end)
             .then(|| std::array::from_fn(|i| self.end[i].combine(target[i], |a, b| a - b)));
         self.end = target;
         self.initialized = true;

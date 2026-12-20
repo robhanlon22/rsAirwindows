@@ -33,7 +33,7 @@ pub enum Stage {
 }
 
 impl Cut {
-    #[inline]
+    #[inline(always)]
     fn tune<const RAMP: bool>(&mut self, control: f64, distance: f64, pass: Pass, rate: f64) {
         self.amount = super::engagement(distance);
         if self.rate == rate && self.control == control && self.bank.holds_target() {
@@ -45,6 +45,7 @@ impl Cut {
         self.bank.retune::<RAMP>(frequency, THREE, pass);
     }
 
+    #[inline(always)]
     fn process<const LIMIT: u16>(
         &mut self,
         position: Stage,

@@ -336,7 +336,9 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
     // its ramp, every sample gives the second stage a new target. Put
     // independent controls side by side so the compiler can evaluate
     // those recurrences in parallel. The last tick still snaps to the
-    // target in the ordinary scalar path below.
+    // target in the ordinary scalar path below. Inline so the optimizer
+    // can see the bounded curve length and keep wide ramps in registers.
+    #[inline(always)]
     fn glide(
         &mut self,
         params: &[f32; N],

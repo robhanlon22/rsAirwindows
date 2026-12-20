@@ -53,6 +53,7 @@ pub struct Drive {
 }
 
 impl Drive {
+    #[inline]
     pub fn new(gain: f64, scale: f64) -> Self {
         Self {
             gain,
@@ -137,18 +138,28 @@ impl<const LENGTH: usize, const BANKS: usize> Discontinuity<LENGTH, BANKS> {
     /// The short console and room taps use the same drive limit.
     #[inline]
     pub fn limited(&mut self, input: f64, drive: Drive) -> f64 {
-        self.process_scaled((input * drive.gain).clamp(-0.222, 0.222), drive) / drive.gain
+        self.limited_at::<LENGTH>(input, drive)
+    }
+
+    #[inline(always)]
+    fn limited_at<const DESIGN: usize>(&mut self, input: f64, drive: Drive) -> f64 {
+        self.process_at::<DESIGN>((input * drive.gain).clamp(-0.222, 0.222), drive) / drive.gain
     }
 
     /// The oldest addressable design sample is one before the write
     /// head wraps. Pin a driven head there instead of splicing to now.
     #[inline]
     pub fn process_scaled(&mut self, input: f64, drive: Drive) -> f64 {
+        self.process_at::<LENGTH>(input, drive)
+    }
+
+    #[inline(always)]
+    fn process_at<const DESIGN: usize>(&mut self, input: f64, drive: Drive) -> f64 {
         let history = self.history.as_flattened_mut();
         history[self.write] = input / drive.gain;
         let force = (input * (input * 0.25 - 0.5)).abs();
         self.position = (self.position * drive.retain + force * (1. - drive.retain)).min(1.);
-        let samples = (self.position * LENGTH as f64).min((LENGTH - 1) as f64);
+        let samples = (self.position * DESIGN as f64).min((DESIGN - 1) as f64);
         // The original two-point blend is part of the response. Its
         // two end points stay one design sample apart, even at 192 kHz.
         let at = |age| history[(self.write + age) % history.len()];
@@ -172,6 +183,20 @@ impl<const LENGTH: usize, const BANKS: usize> Discontinuity<LENGTH, BANKS> {
         };
         self.write = (self.write + history.len() - 1) % history.len();
         out * drive.gain
+    }
+}
+
+/// ConsoleX keeps the 90-sample displacement law at a fixed design
+/// rate. Limiting the drive to ±0.222 bounds the force and its running
+/// average by 0.222 * (0.5 + 0.222 / 4). The farthest read is therefore
+/// floor(90 * 0.123321) + 1 = 12, including the interpolation neighbor.
+#[derive(Debug, Default)]
+pub(crate) struct ConsoleHead(Discontinuity<16, 1>);
+
+impl ConsoleHead {
+    #[inline(always)]
+    pub(crate) fn process(&mut self, input: f64, gain: f64) -> f64 {
+        self.0.limited_at::<90>(input, Drive::new(gain, 1.))
     }
 }
 
@@ -214,6 +239,28 @@ impl FastDistance {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn limited_console_head_retains_every_reachable_age() {
+        let mut compact = ConsoleHead::default();
+        let mut original = Discontinuity::<90, 1>::default();
+        let mut oldest = 0;
+        for i in 0..8192 {
+            let gain = [0.0001, 0.4, 1.9, 7.5, 1.][i % 5];
+            let sample = match i % 257 {
+                0..=127 => -10000.,
+                128..=155 => 10000.,
+                156..=163 => -0.,
+                164..=187 => 0.,
+                _ => (i as f64 * 0.431).sin(),
+            };
+            let expected = original.limited(sample, Drive::new(gain, 1.));
+            let actual = compact.process(sample, gain);
+            oldest = oldest.max((original.position * 90.).ceil() as usize);
+            assert_eq!(actual.to_bits(), expected.to_bits());
+        }
+        assert_eq!(oldest, 12);
+    }
+
     #[test]
     fn both_taps_recover_the_written_level_before_interpolation() {
         let mut delay = Discontinuity::<8>::default();
