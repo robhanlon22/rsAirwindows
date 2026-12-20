@@ -276,6 +276,24 @@ struct DistancePoles {
     }
 };
 
+// Integrate a fractional number of design samples. The old stepped
+// sampler collected n+1 samples of weight 1/n before restarting.
+struct CaptureInterval {
+    bool ready;
+    double current, next;
+    CaptureInterval(double& phase, double speed, double rate) {
+        double gain = 1.+speed, tick = speed/gain;
+        if (phase==1.) phase=1.-tick;
+        double step=tick*(44100./rate);
+        phase+=step;
+        ready=phase>=1.;
+        if (ready) phase-=1.;
+        double spill=ready ? phase : 0.;
+        current=(step-spill)*gain;
+        next=spill*gain;
+    }
+};
+
 // Split the integral of a host frame across the two adjacent room periods.
 // A dry frame never goes through this sampler.
 struct WetClock {

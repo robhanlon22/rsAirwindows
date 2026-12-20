@@ -293,6 +293,32 @@ impl Accumulator {
         })
     }
 
+    /// An original period of n ticks consumes n + 1 samples, weighted
+    /// by 1/n, with a first capture after one tick. Carry both the phase
+    /// and the unconsumed input into the next interval. Changing the
+    /// speed must not reinterpret a partially filled accumulator.
+    pub fn integrate(&mut self, input: [f64; 2], speed: f64, rate: f64) -> Option<[f64; 2]> {
+        let gain = 1. + speed;
+        let frequency = speed / gain;
+        if self.phase == 1. {
+            self.phase = 1. - frequency;
+        }
+        let step = frequency * (44100. / rate);
+        self.phase += step;
+        let carry = (self.phase - 1.).max(0.);
+        for (sum, x) in self.sum.iter_mut().zip(input) {
+            *sum += x * (gain * (step - carry));
+        }
+        if self.phase < 1. {
+            return None;
+        }
+        self.phase = carry;
+        Some(std::mem::replace(
+            &mut self.sum,
+            input.map(|x| x * (gain * carry)),
+        ))
+    }
+
     pub fn accumulate(
         &mut self,
         input: [f64; 2],

@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "VerbThic" | "VerbTiny" => wide(name, source),
         "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
             tank(name, source)
         }
@@ -354,5 +355,72 @@ fn tank(name: &str, source: &mut String) -> io::Result<()> {
         "
         ),
     );
+    Ok(())
+}
+
+fn wide(name: &str, source: &mut String) -> io::Result<()> {
+    let start = unique_offset(
+        name,
+        source,
+        "derez = fmin(fmax(derez/overallscale,0.0001),1.0);",
+    )?;
+    let end = unique_offset(name, source, "double wider = D*2.0;")?;
+    super::check_occurrences(
+        name,
+        &source[start..end],
+        "double derezFreq = pow(C,2.0);",
+        1,
+    )?;
+    source.replace_range(
+        start..end,
+        r"
+        derez = fmax(0.0001,derez);
+        double derezFreq = fmax(0.0001,pow(C,2.0));
+        ",
+    );
+    super::automation::smooth(
+        name,
+        source,
+        "double drySampleL = inputSampleL;",
+        &["reg4n", "attenuate", "derez", "derezFreq", "wider", "wet"],
+    )?;
+    for (clock, speed, trim, scale) in [
+        ("bez", "derez", "bezTrim", "*attenuate"),
+        ("bezF", "derezFreq", "bezFreqTrim", ""),
+    ] {
+        let start = unique_offset(name, source, &format!("{clock}[bez_cycle] += {speed};"))?;
+        let reset = format!("{clock}[bez_cycle] = 0.0;");
+        let end = unique_offset(name, source, &reset)? + reset.len();
+        let block = &source[start..end];
+        super::check_occurrences(name, block, &format!("if ({clock}[bez_cycle] > 1.0)"), 1)?;
+        source.replace_range(
+            start..end,
+            &format!(
+                r"
+            CaptureInterval {speed}Time({clock}[bez_cycle],{speed},getSampleRate());
+            double {speed}InputL=inputSampleL{scale}, {speed}InputR=inputSampleR{scale};
+            {clock}[bez_SampL]+={speed}InputL*{speed}Time.current;
+            {clock}[bez_SampR]+={speed}InputR*{speed}Time.current;
+            if ({speed}Time.ready) {{
+        "
+            ),
+        );
+        for ch in ["L", "R"] {
+            replace(
+                name,
+                source,
+                &format!("{clock}[bez_Samp{ch}] = 0.0;"),
+                1,
+                &format!("{clock}[bez_Samp{ch}] = {speed}Input{ch} * {speed}Time.next;"),
+            )?;
+        }
+        replace(
+            name,
+            source,
+            &format!("{clock}[bez_cycle]*{trim}"),
+            1,
+            &format!("{clock}[bez_cycle]"),
+        )?;
+    }
     Ok(())
 }

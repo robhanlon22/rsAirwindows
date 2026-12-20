@@ -502,3 +502,11 @@ fn a_fractional_capture_can_move_across_a_host_frame() {
 fn pitch_nasty_overlaps_adjacent_grain_lengths() {
     adjacent("PitchNasty", 2, 32, 2483, 0.40277776, 0.025);
 }
+
+#[test]
+fn a_room_filter_edit_keeps_both_sides_of_the_current_interval() {
+    for name in ["VerbThic", "VerbTiny"] {
+        adjacent(name, 2, 32, 2821, 0.7377111, 1e-5);
+        compare(name, 2, 32, 2821, [0.71875, 0.75], 0, 0.005);
+    }
+}

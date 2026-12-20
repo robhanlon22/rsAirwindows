@@ -445,3 +445,43 @@ fn pitch_nasty_keeps_the_selected_pitch_through_grain_wraps() {
         }
     }
 }
+
+fn check_response(name: &str, params: &[f32], expected: f64, tolerance: f64) {
+    let mut fx = load(find(name));
+    for rate in RATES {
+        let input = tones(rate);
+        let start = rate / 5;
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = input.clone();
+            let mut right: Vec<_> = (0..input.len())
+                .map(|i| {
+                    [50., 230., 1290., 5070., 11030.]
+                        .iter()
+                        .enumerate()
+                        .map(|(n, hz)| {
+                            0.062 * (TAU * hz * i as f64 / rate as f64 - n as f64 * 0.817).sin()
+                        })
+                        .sum()
+                })
+                .collect();
+            for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                process(&mut fx, rate as f64, params, l, r);
+            }
+            let db = level(&left[start..]) - level(&input[start..]);
+            assert!(
+                (db - expected).abs() < tolerance,
+                "{name} at {rate} Hz gave {db} dB"
+            );
+        }
+    }
+}
+
+#[test]
+fn wide_rooms_keep_their_reflections_and_level_through_two_clock_conversions() {
+    let controls = [0.5, 1., 1., 0., 1.];
+    for (name, ms, gain) in [("VerbThic", 2.494, -2.238), ("VerbTiny", 12.608, 3.289)] {
+        check_first_reflection(name, &controls, ms);
+        check_response(name, &controls, gain, 0.1);
+    }
+}

@@ -483,8 +483,10 @@ pub(super) fn correct_au(name: &str, source: &mut String) -> io::Result<()> {
 
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
-        && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
-            || console5_servo(name)
+        && (matches!(
+            name,
+            "DubSub" | "DubCenter" | "BassKit" | "VerbThic" | "VerbTiny"
+        ) || console5_servo(name)
             || desk::applies(name)
             || automation::applies(name)
             || stages::applies(name)
