@@ -9,19 +9,24 @@ pub struct Response {
     balance: f64,
     rail: f64,
     release: f64,
+    index: usize,
+    fraction: f64,
 }
 
 impl Response {
     pub fn new(scale: f64, gain: f64, slew: f64, comb: f64) -> Self {
+        let periods = scale.clamp(1., 5.);
         Self {
             gain,
-            slew: slew * scale,
-            comb: comb * scale,
-            balance: 0.0001 / scale,
+            slew,
+            comb,
+            balance: 0.0001,
             // Keep the full nominal range even at high drive. Beyond
             // that, the first sine peak is the last useful target.
             rail: (SINE_LIMIT / gain).max(1.),
-            release: 1. / (128. * scale),
+            release: 1. / 128.,
+            index: periods as usize - 1,
+            fraction: periods.fract(),
         }
     }
 
@@ -56,6 +61,7 @@ pub struct Desk {
     last: f64,
     output: f64,
     slew: f64,
+    delay: [[f64; 3]; 5],
 }
 
 #[inline]
@@ -81,11 +87,29 @@ impl Desk {
     #[inline]
     pub fn process(&mut self, dry: f64, sample: f64, response: &Response) -> f64 {
         let sample = sample.max(-response.rail).min(response.rail);
-        let slew = saturate((sample - self.last) * response.slew) / response.slew;
+        self.delay.copy_within(..4, 1);
+        self.delay[0] = [self.last, self.output, self.slew];
+        // Blend the two saturated steps, preserving the sign and level
+        // of abrupt transitions. Interpolating input before saturation
+        // introduces a second large step at a fractional sample age.
+        let i = response.index;
+        let frac = response.fraction;
+        let process = |[last, previous, slope]: [f64; 3]| {
+            let slew = saturate((sample - last) * response.slew) / response.slew;
+            [response.advance(previous, sample, slew), slew, slope]
+        };
+        let [old, slew, previous] = if frac == 0. {
+            process(self.delay[i])
+        } else {
+            let first = process(self.delay[i]);
+            let second = process(self.delay[i + 1]);
+            std::array::from_fn(|j| first[j] * (1. - frac) + second[j] * frac)
+        };
         self.last = sample;
-        self.output = response.advance(self.output, sample, slew);
+        self.output = old;
         let comb = (dry * sample).abs().min(1.0);
-        let mixed = self.output - self.slew * comb * response.comb;
+        // The comb uses the shaped slope from one design period ago.
+        let mixed = self.output - previous * comb * response.comb;
         self.slew = slew;
         saturate(mixed * response.gain) / response.gain
     }

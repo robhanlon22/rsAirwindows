@@ -5,7 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The slope compares six errors against its own gated output.
+// Pass the full-band input untouched when the gate is open. The
+// filtered difference already includes the wet control.
+impl airwindows_dsp::resample::Direct<2> for State {
+    fn direct(input: [f64; 2], _p: &[f32; 2]) -> [f64; 2] {
+        input
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 2>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

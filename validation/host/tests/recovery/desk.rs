@@ -88,25 +88,27 @@ fn check_signed_steps(host: &mut Offline<'_>) {
     let mut energy = 0.;
     let mut left = [0.; 1000];
     let mut right = left;
-    for block in 0usize..96 {
-        for i in 0..1000 {
-            let frame = block * 1000 + i;
-            let positive = (frame * 1994 / 192_000).is_multiple_of(2);
+    let rate = host.rate as usize;
+    for start in (0..rate / 2).step_by(left.len()) {
+        let count = left.len().min(rate / 2 - start);
+        for i in 0..count {
+            let positive = ((start + i) * 1994 / rate).is_multiple_of(2);
             left[i] = if positive { 1. } else { -1. };
             right[i] = -left[i];
         }
-        host.render(&[1.; 6], &mut left, &mut right);
-        if block >= 48 {
-            for sample in left.iter().chain(&right) {
-                peak = peak.max(sample.abs());
-                energy += sample * sample;
-            }
+        host.render(&[1.; 6], &mut left[..count], &mut right[..count]);
+        let begin = (rate / 4).saturating_sub(start).min(count);
+        for sample in left[begin..count].iter().chain(&right[begin..count]) {
+            peak = peak.max(sample.abs());
+            energy += sample * sample;
         }
     }
-    let rms = (energy / 96_000.).sqrt();
+    // The 44.1 kHz response has 0.04483 RMS and peaks at 0.0778.
+    // A host-frame choke used to reduce the 192 kHz result to 0.011.
+    let rms = (energy / (rate / 2) as f64).sqrt();
     assert!(
-        (0.01..0.013).contains(&rms) && peak < 0.025,
-        "RMS {rms}, peak {peak}"
+        (0.036..0.046).contains(&rms) && peak < 0.08,
+        "RMS {rms}, peak {peak} at {rate}"
     );
 }
 
@@ -121,9 +123,7 @@ fn desk_slew_tracks_asymmetric_changes_without_accumulating_dc() {
                 check_ramp(host, 3, 0.27);
                 check_overload(host);
                 check_hidden_slope(host);
-                if host.rate == 192_000. {
-                    check_signed_steps(host);
-                }
+                check_signed_steps(host);
             }
         });
     }

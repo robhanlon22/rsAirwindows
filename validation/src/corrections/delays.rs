@@ -583,7 +583,7 @@ fn bright_ambience(source: &mut String) -> io::Result<()> {
         source,
         "int32_t temp;",
         1,
-        r"int64_t temp;
+        r"static SettingFade sustain;
         const auto wetReturn = [](double x) {
             return fabs(x) <= 2.0 ? x : copysign(4.0 - 4.0 / fabs(x), x);
         };",
@@ -599,10 +599,33 @@ fn bright_ambience(source: &mut String) -> io::Result<()> {
     replace(
         name,
         source,
-        "((double)(temp/(8388352.0*scale))*wet)",
-        2,
-        "wetReturn(temp/(8388352.0*scale)*wet)",
-    )
+        "count = gcount;",
+        1,
+        "count = gcount; sustain.follow(cpu,getSampleRate());",
+    )?;
+    for ch in ['L', 'R'] {
+        replace(
+            name,
+            source,
+            &format!("//begin {ch}"),
+            1,
+            &format!("auto bank{ch}=[&](int cpu){{int64_t temp;"),
+        )?;
+        replace(
+            name,
+            source,
+            &format!(
+                "inputSample{ch} = (inputSample{ch}*(1-wet))+((double)(temp/(8388352.0*scale))*wet);"
+            ),
+            1,
+            &format!(
+                "return wetReturn(temp/(8388352.0*scale)*wet); }};
+            inputSample{ch}=inputSample{ch}*(1.-wet)+bank{ch}(sustain.a)*(1.-sustain.mix);
+            if(sustain.a!=sustain.b)inputSample{ch}+=bank{ch}(sustain.b)*sustain.mix;"
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 fn bright_ambience2(source: &mut String) -> io::Result<()> {
@@ -812,7 +835,30 @@ fn disintegrate(source: &mut String) -> io::Result<()> {
     for (old, count, new) in [
         ("?dscBuf:0", 4, "?dscBufMax:0"),
         (">= dscBuf)", 2, ">= dscBufMax)"),
-        ("dBdly++;", 2, "if (dscBuf != 1) ++dBdly;"),
+        ("]*dscBuf)", 4, "]*positionSpan)"),
+        ("*= boost;", 2, "*= fmin(boost,1.+1./(x+2));"),
+        (
+            "if (fabs(inputSampleL)<1.18e-23) inputSampleL = fpdL * 1.18e-17;",
+            1,
+            "",
+        ),
+        (
+            "if (fabs(inputSampleR)<1.18e-23) inputSampleR = fpdR * 1.18e-17;",
+            1,
+            "",
+        ),
+        (
+            "inputSampleR *= topdB;",
+            1,
+            r"inputSampleR *= topdB;
+        static StageFade<20> selection;
+        selection.select(layers,getSampleRate());
+        static ControlRamp span,drive;
+        int duration=int(getSampleRate()*0.002);
+        double positionSpan=span.follow(dscBuf==1 ? 0. : dscBuf,duration);
+        double target=boost;
+        double boost=drive.follow(target,duration);",
+        ),
         (
             "double wet = E;",
             1,
@@ -847,7 +893,22 @@ fn disintegrate(source: &mut String) -> io::Result<()> {
     ] {
         replace("Disintegrate", source, old, count, new)?;
     }
-    Ok(())
+    super::blocks(
+        "Disintegrate",
+        source,
+        "for (int x = 0; x < layers; x++) {",
+        2,
+        |side, body| {
+            let ch = ['L', 'R'][side];
+            Ok(format!(
+                "double mixed{ch}=inputSample{ch}*selection.tap(0);
+            for(int x=0;x<selection.end;++x){{ {body}
+                mixed{ch}+=inputSample{ch}*selection.tap(x+1);
+            }}
+            inputSample{ch}=mixed{ch};"
+            ))
+        },
+    )
 }
 
 // Compare with the original forward-writing C++ arrays. The center tap
@@ -856,17 +917,40 @@ fn decrackle(source: &mut String) -> io::Result<()> {
     let name = "DeCrackle";
     for (old, new) in [
         (
+            "double maxHeight = 1.0*overallscale;",
+            "double maxHeight = 1.0;",
+        ),
+        (
+            "(int)(B*((double)(kshort/8)*overallscale))",
+            "int(B*double(kshort/8))",
+        ),
+        (
             "int halfTrig =",
             r"adjDelay = std::max(0,adjDelay);
-        const int full = int((kshort/8)*overallscale)-2;
-        const int center = (full+1)/2;
-        iirCut = fmax(iirCut, 0.5/(center+1));
+        const int center = int(round(99.*overallscale));
+        iirCut = fmax(iirCut, 0.005/overallscale);
         int halfTrig =",
+        ),
+        (
+            "int halfBez = 0.5*adjDelay;",
+            r"const int future = int(round((adjDelay-halfRaw)*overallscale));
+        halfTrig = int(round((halfTrig-halfRaw)*overallscale));
+        int halfBez = halfRaw = int(round(halfRaw*overallscale));
+        halfTrig += halfRaw;
+        adjDelay = halfRaw+future;",
+        ),
+        (
+            "rect = fabs((iirCSample",
+            r"PoleDelay level(iirCSample[x],rect,filterRef*filterRef,getSampleRate());
+            rect = fabs((iirCSample",
         ),
         (
             "count++; if (count < 0 || count > adjDelay) count = 0;",
             r"const int oldest = (count+kshort-center-halfRaw)%kshort;
         count = (count+1)%kshort;
+        static TimedHistory previousL, previousR;
+        previousL.data.push_back(drySampleL);
+        previousR.data.push_back(drySampleR);
         static int recorded=0;
         if (recorded<kshort) ++recorded;
         if (recorded>center+halfRaw-adjDelay) {",
@@ -882,7 +966,13 @@ fn decrackle(source: &mut String) -> io::Result<()> {
             const double removedR = outR - inputSampleR;
             if (wet < 1.0 && wet > 0.0) {",
         ),
-        ("if (surface > 0.0 && wet > 0.0)", "if (surface > 0.0)"),
+        (
+            "if (surface > 0.0 && wet > 0.0) {",
+            r"if (surface > 0.0) {
+            const double gatePower = (1.-gateOnAudio)*(1.-gateOnAudio);
+            PoleDelay left(prevOutL,inputSampleL,gatePower*(1.-surfaceL),getSampleRate());
+            PoleDelay right(prevOutR,inputSampleR,gatePower*(1.-surfaceR),getSampleRate());",
+        ),
         (
             "double near = rect;",
             "double near = aCL[(oldest+adjDelay)%kshort];",
@@ -904,8 +994,21 @@ fn decrackle(source: &mut String) -> io::Result<()> {
     ] {
         replace(name, source, old, 1, new)?;
     }
+    replace(name, source, "2.0)/overallscale;", 2, "2.0);")?;
+    for side in ["L", "R"] {
+        let assign = format!("iir{side}Angle[x] =");
+        let delayed = format!(
+            "AngleDelays pole(iir{side}Angle[x],iir{side}Sample[x],bez{side},filterOut,1.,getSampleRate()); {assign}"
+        );
+        replace(name, source, &assign, 1, &delayed)?;
+        let preview = format!(
+            "aA{side}[(count+halfRaw+offset)-(((count+halfRaw+offset) > adjDelay)?adjDelay+1:0)]"
+        );
+        let read =
+            format!("previous{side}.read(fmax(center-overallscale,center+halfRaw-adjDelay))");
+        replace(name, source, &preview, 1, &read)?;
+    }
     for (tap, offset) in [
-        ("halfRaw+offset", "std::min(adjDelay,halfRaw+offset)"),
         ("halfRaw", "halfRaw"),
         ("halfBez", "halfBez"),
         ("halfTrig", "halfTrig"),

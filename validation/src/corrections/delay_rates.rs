@@ -6,7 +6,8 @@ use std::io;
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "TremoSquare"
+        "Noise"
+            | "TremoSquare"
             | "Hombre"
             | "Flutter"
             | "Flutter2"
@@ -17,6 +18,14 @@ pub(super) fn applies(name: &str) -> bool {
 }
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "Noise" => replace(
+            name,
+            source,
+            "if (decay == 0.001) decay = 0.1;",
+            1,
+            "{ double x=fmin(1.,D*100.);
+               decay += (.1-decay)*(1.-x)*(1.-x)*(1.+2.*x); }",
+        ),
         "Average" | "AverMatrix" | "GrooveWear" | "CrunchyGrooveWear" => averages(name, source),
         "Galactic" | "Galactic3" => replace(
             name,

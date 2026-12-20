@@ -106,12 +106,13 @@ fn dust_mask_reads_the_float_mantissa_on_both_paths() {
 fn expander_tracks_the_displayed_window() {
     let d = find("Compresaturator");
     check(d, &[1., 1., 0.2, 1., 1.]);
-    for (value, frames) in [(0., "50"), (0.5, "1250"), (1., "5000")] {
-        assert_eq!(d.display(2, value), frames);
+    assert_eq!(d.unit(2), "ms");
+    for (value, ms) in [(0., "1.1338"), (0.5, "28.3447"), (1., "113.3787")] {
+        assert_eq!(d.display(2, value), ms);
         let parsed = d
-            .parse_display(2, frames)
+            .parse_display(2, ms)
             .expect("displayed window is editable");
-        assert_eq!(d.display(2, f64::from(parsed as f32)), frames);
+        assert_eq!(d.display(2, f64::from(parsed as f32)), ms);
     }
 }
 

@@ -88,6 +88,8 @@ impl Levels {
 #[derive(Default)]
 struct State {
     levels: Levels,
+    clock: airwindows_dsp::resample::WetClock,
+    level: Option<Frame>,
     noise: noise::Stereo,
 }
 
@@ -102,13 +104,15 @@ fn sag(x: f64, level: f64, wet: f64) -> f64 {
 impl Kernel<2> for State {
     fn reset(&mut self) {
         self.levels.reset();
+        self.clock = Default::default();
+        self.level = None;
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -119,11 +123,17 @@ impl Kernel<2> for State {
         let wet = mix * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            self.levels.push(input);
-            let sum = self.levels.recent(delay);
-            // Apply the original ceiling without discarding any history.
-            let frame =
-                std::array::from_fn(|ch| sag(input[ch], sum[ch].min(delay as f64) / scale, wet));
+            if let Some(demand) = self.clock.input(input.map(f64::abs), rate) {
+                self.levels.push(demand);
+                // Apply the original ceiling without discarding history.
+                self.level = Some(
+                    self.levels
+                        .recent(delay)
+                        .map(|x| x.min(delay as f64) / scale),
+                );
+            }
+            let level = self.level.unwrap_or([1.; 2]);
+            let frame = std::array::from_fn(|ch| sag(input[ch], level[ch], wet));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

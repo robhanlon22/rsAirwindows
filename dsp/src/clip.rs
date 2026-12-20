@@ -3,6 +3,8 @@
 //! that sample and its clipping decisions carry over to the next frame.
 
 use crate::Precision;
+mod timed;
+pub use timed::{Timed, TimedClipOnly2, lookahead_latency};
 
 #[expect(
     clippy::approx_constant,

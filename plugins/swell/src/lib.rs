@@ -3,13 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, linked::Sidechain, math, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
+    clock: Sidechain<4>,
+    previous: [f64; 2],
     swell_l: f64,
     swell_r: f64,
     louder_l: bool,
@@ -26,39 +28,47 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[control_thresh, control_swell, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
         let threshold_on = f64::powf(f64::from(control_thresh), 2.0) * f64::from(control_swell);
-        let speed_on = f64::powf(f64::from(control_swell), 2.0) * 0.001 / overallscale;
+        let speed_on = f64::powf(f64::from(control_swell), 2.0) * 0.001;
         let threshold_off: f64 = threshold_on * f64::from(control_swell);
-        let speed_off: f64 = f64::from(control_swell.sin()) * 0.01 / overallscale;
+        let speed_off: f64 = f64::from(control_swell.sin()) * 0.01;
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            if f64::abs(input_sample_l) > threshold_on && !self.louder_l {
-                self.louder_l = true;
+            if let Some((
+                [input_sample_l, input_sample_r],
+                [threshold_on, threshold_off, speed_on, speed_off],
+            )) = self.clock.input(
+                dry,
+                sample_rate,
+                [threshold_on, threshold_off, speed_on, speed_off],
+            ) {
+                self.previous = [self.swell_l, self.swell_r];
+                if f64::abs(input_sample_l) > threshold_on && !self.louder_l {
+                    self.louder_l = true;
+                }
+                if f64::abs(input_sample_l) < threshold_off && self.louder_l {
+                    self.louder_l = false;
+                }
+                if self.louder_l {
+                    self.swell_l = self.swell_l * (1.0 - speed_on) + speed_on;
+                } else {
+                    self.swell_l = noise::flush_tiny(self.swell_l * (1.0 - speed_off));
+                }
+                if f64::abs(input_sample_r) > threshold_on && !self.louder_r {
+                    self.louder_r = true;
+                }
+                if f64::abs(input_sample_r) < threshold_off && self.louder_r {
+                    self.louder_r = false;
+                }
+                if self.louder_r {
+                    self.swell_r = self.swell_r * (1.0 - speed_on) + speed_on;
+                } else {
+                    self.swell_r = noise::flush_tiny(self.swell_r * (1.0 - speed_off));
+                }
             }
-            if f64::abs(input_sample_l) < threshold_off && self.louder_l {
-                self.louder_l = false;
-            }
-            if self.louder_l {
-                self.swell_l = self.swell_l * (1.0 - speed_on) + speed_on;
-            } else {
-                self.swell_l = noise::flush_tiny(self.swell_l * (1.0 - speed_off));
-            }
-            input_sample_l *= self.swell_l;
-            if f64::abs(input_sample_r) > threshold_on && !self.louder_r {
-                self.louder_r = true;
-            }
-            if f64::abs(input_sample_r) < threshold_off && self.louder_r {
-                self.louder_r = false;
-            }
-            if self.louder_r {
-                self.swell_r = self.swell_r * (1.0 - speed_on) + speed_on;
-            } else {
-                self.swell_r = noise::flush_tiny(self.swell_r * (1.0 - speed_off));
-            }
-            input_sample_r *= self.swell_r;
+            let input_sample_l = dry[0] * self.clock.interpolate([self.previous[0], self.swell_l]);
+            let input_sample_r = dry[1] * self.clock.interpolate([self.previous[1], self.swell_r]);
             let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
             [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }

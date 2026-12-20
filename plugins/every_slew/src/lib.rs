@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, slew, stages::StereoDepth};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Preserve the direct signal during subtraction and partial wet blends.
+impl airwindows_dsp::resample::Direct<4> for State {
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        input.map(|x| x * (2. - 2. * f64::from(p[3])).min(1.))
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 4>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

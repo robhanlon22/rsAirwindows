@@ -191,10 +191,17 @@ fn turning_smooth_down_releases_the_whole_cascade() {
         for amount in [0., 0.001] {
             for level in [0., 0.125] {
                 host.reset();
-                let mut l =
-                    std::array::from_fn::<_, 1024, _>(
-                        |i| if i % 2 == 0 { 0.03125 } else { -0.03125 },
-                    );
+                let mut l = std::array::from_fn::<_, 1024, _>(|i| {
+                    // Drive the first stage into its deepest reduction: a
+                    // measured difference near pi/48. At 192 kHz the tap
+                    // is 4.35 frames away on a host-Nyquist square wave.
+                    let level = if host.rate == 44100. {
+                        0.03125
+                    } else {
+                        0.09875
+                    };
+                    if i % 2 == 0 { level } else { -level }
+                });
                 host.render(&[1., 1., 1.], &mut l, &mut [0.; 1024]);
                 assert!(l[1023].abs() < 0.001);
                 let params = [amount, 1., 1.];
@@ -223,20 +230,19 @@ fn curve_and_recurve_recover_after_a_single_overload() {
                 host.reset();
                 host.render(&[], &mut [overload], &mut [overload]);
                 if interrupt {
-                    for _ in 0..2 {
-                        host.render(&[], &mut [0.; 1024], &mut [0.; 1024]);
-                    }
-                    host.render(&[], &mut [0.; 4], &mut [0.; 4]);
+                    let gap = (2052. * host.rate / 44100.).ceil() as usize;
+                    super::constant(host, &[], 0., gap);
                     host.render(&[], &mut [0.6], &mut [0.]);
                 }
-                for block in 0..8 {
+                let blocks = (8. * host.rate / 44100.).ceil() as usize;
+                for block in 0..blocks {
                     let mut left = [0.03125; 1024];
                     let mut right = [-0.03125; 1024];
                     host.render(&[], &mut left, &mut right);
                     if block == 0 && !interrupt {
                         assert!(left[0] < 0.001);
                     }
-                    if block == 7 {
+                    if block + 1 == blocks {
                         assert!((left[1023] - expected).abs() < 1e-6, "{name} left");
                         assert!((right[1023] + expected).abs() < 1e-6, "{name} right");
                     }
@@ -253,6 +259,11 @@ fn logical4_does_not_boost_silence_or_remember_the_last_sign() {
             let controls = [0.2, ratio, speed, 0.5, 1.];
             for _ in 0..16 {
                 host.render(&controls, &mut [-0.75; 1024], &mut [-0.75; 1024]);
+            }
+            // Flush both causal conversion filters after the hard stop.
+            let tail = 2 * host.desc.latency_at(host.rate) as usize;
+            if tail > 0 {
+                host.render(&controls, &mut [0.; 1024][..tail], &mut [0.; 1024][..tail]);
             }
             for _ in 0..16 {
                 let mut l = [0.; 1024];
@@ -444,10 +455,12 @@ fn sparse_compressor_switches(host: &mut super::Offline<'_>) {
 
 #[test]
 fn compresaturator_releases_only_after_the_last_detector_tap() {
-    check_formats("Compresaturator", |host| {
+    check_rates("Compresaturator", &[44_100., 176_400., 192_000.], |host| {
+        let scale = host.rate / 44_100.;
+        let physical = |ticks: usize| (ticks as f64 * scale).ceil() as usize;
         let drive = [1., 1., 0., 1., 1.];
         let normal = [0.5, 1., 0., 1., 1.];
-        // Expand starts at 500 samples and shrinks by one each frame.
+        // Expand starts at 500 design samples and shrinks once per tick.
         // After 200 driven samples, 150 empty steps retire all 300 taps.
         for (input, clamp) in [
             (0., 1.),
@@ -455,12 +468,22 @@ fn compresaturator_releases_only_after_the_last_detector_tap() {
             (0.25, 0.),
             (2.0_f64.powi(-17), 2.0_f32.powi(-100)),
         ] {
-            let mut probe = |lead, gap| {
+            let mut probe = |lead, gap: usize| {
                 host.reset();
-                host.render(&drive, &mut [lead; 200], &mut [0.25; 200]);
+                let driven = physical(200);
+                let gap = physical(200 + gap) - driven;
+                host.render(
+                    &drive,
+                    &mut [lead; 1024][..driven],
+                    &mut [0.25; 1024][..driven],
+                );
                 let mut settings = normal;
                 settings[1] = clamp;
-                host.render(&settings, &mut [input; 150][..gap], &mut [0.25; 150][..gap]);
+                host.render(
+                    &settings,
+                    &mut [input; 1024][..gap],
+                    &mut [0.25; 1024][..gap],
+                );
                 let mut left = [0.125; 1024];
                 let mut right = [0.25; 1024];
                 host.render(&normal, &mut left, &mut right);
@@ -487,8 +510,21 @@ fn compresaturator_releases_only_after_the_last_detector_tap() {
         // must not sustain a much larger sum from the driven signal.
         for level in [1e-6, 0.001, 0.0099] {
             host.reset();
-            host.render(&drive, &mut [0.125; 200], &mut [-0.125; 200]);
-            host.render(&normal, &mut [level; 512], &mut [-level; 512]);
+            host.render(
+                &drive,
+                &mut [0.125; 1024][..physical(200)],
+                &mut [-0.125; 1024][..physical(200)],
+            );
+            let mut gap = physical(512);
+            while gap > 0 {
+                let count = gap.min(1024);
+                host.render(
+                    &normal,
+                    &mut [level; 1024][..count],
+                    &mut [-level; 1024][..count],
+                );
+                gap -= count;
+            }
             for _ in 0..4 {
                 let mut left = [0.125; 1024];
                 let mut right = [-0.125; 1024];
@@ -511,23 +547,38 @@ fn compresaturator_releases_only_after_the_last_detector_tap() {
         // Exactly full scale saturates to the same magnitude as the
         // input. Those zero taps must not restart the detector.
         host.reset();
-        host.render(&drive, &mut [0.; 1024], &mut [0.; 1024]);
-        host.render(&drive, &mut [0.125; 10], &mut [-0.125; 10]);
-        host.render(&drive, &mut [1.; 25], &mut [-1.; 25]);
-        let mut probe = [0.25];
-        host.render(&drive, &mut probe, &mut [-0.25]);
-        assert!(
-            (probe[0] - 0.588207).abs() < 1e-6,
-            "after clipping {}",
-            probe[0]
-        );
+        for _ in 0..scale.ceil() as usize {
+            host.render(&drive, &mut [0.; 1024], &mut [0.; 1024]);
+        }
+        // Aligned transitions exercise the exact reference samples.
+        if scale.fract() == 0. {
+            let tone = physical(10);
+            let clip = physical(25);
+            host.render(&drive, &mut [0.125; 64][..tone], &mut [-0.125; 64][..tone]);
+            host.render(&drive, &mut [1.; 128][..clip], &mut [-1.; 128][..clip]);
+            let mut probe = [0.25];
+            host.render(&drive, &mut probe, &mut [-0.25]);
+            assert!(
+                (probe[0] - 0.588207).abs() < 1e-6,
+                "after clipping {}",
+                probe[0]
+            );
+        }
 
         // A driven detector can also retain denormal guard values. Their
         // removal later in a loud signal must not change its gain.
         let mut resumed = |lead| {
             host.reset();
-            host.render(&drive, &mut [lead; 200], &mut [0.25; 200]);
-            host.render(&drive, &mut [0.; 150], &mut [0.; 150]);
+            let driven = physical(200);
+            // A fractional final drive sample straddles the first quiet
+            // detector tick. Include that partial interval before counting.
+            let gap = physical(350 + usize::from(scale.fract() > 0.)) - driven;
+            host.render(
+                &drive,
+                &mut [lead; 1024][..driven],
+                &mut [0.25; 1024][..driven],
+            );
+            host.render(&drive, &mut [0.; 1024][..gap], &mut [0.; 1024][..gap]);
             let mut tone: Vec<_> = (0..32768)
                 .map(|i| 2.5 * (f64::from(i) * std::f64::consts::TAU * 220. / host.rate).sin())
                 .collect();

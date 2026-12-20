@@ -70,7 +70,9 @@ impl Kernel<2> for State {
             linked::pressure::Ballistics::new(f64::powf(1.28 - thunder, 5.) * 32768., overallscale);
         let eq: f64 = 0.0275 / sample_rate * 32000.0;
 
-        let basstrim: f64 = 0.01 / eq + 1.0;
+        // EQ is a time step. The makeup gain is dimensionless and must
+        // stay fixed as the resonator takes more steps per second.
+        let basstrim: f64 = 0.01 / (0.0275 / 44100. * 32000.) + 1.;
         let output_gain = f64::from(control_output_trim);
 
         let tone = Tone {

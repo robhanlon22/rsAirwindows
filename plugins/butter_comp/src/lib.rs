@@ -35,13 +35,15 @@ impl Kernel<2> for State {
             }
             return;
         }
-        self.silence.visit(left, right, |l, r, past_hold| {
-            let dry = self.noise.input(*l, *r);
-            let frame =
-                std::array::from_fn(|i| self.channels[i].fixed(past_hold[i], dry[i], &settings));
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, frame, f64::from(wet)), precision);
-        });
+        self.silence
+            .visit_at(left, right, settings.hold, |l, r, past_hold| {
+                let dry = self.noise.input(*l, *r);
+                let frame = std::array::from_fn(|i| {
+                    self.channels[i].fixed(past_hold[i], dry[i], &settings)
+                });
+                [*l, *r] = self
+                    .noise
+                    .output(math::mix(dry, frame, f64::from(wet)), precision);
+            });
     }
 }

@@ -17,7 +17,7 @@ fn bright_ambience_returns_all_seventeen_short_reflections() {
             find("BrightAmbience"),
             &[1., 0., 0.],
             single,
-            44100.,
+            96000.,
             127,
             &mut left,
             &mut right,
@@ -69,14 +69,16 @@ fn adclip7_releases_bass_when_enhance_closes() {
         for rate in [44_100., 192_000.] {
             for enhance in [0., 0.00001] {
                 let mut p = load_small(find("ADClip7"));
-                // Turn down Enhance immediately after the first bass tap.
-                let mut remaining = (612. * rate / 44_100.) as usize + 2;
+                // Turn down Enhance immediately after the first bass tap
+                // has reached every phase of the design period.
+                let spacing = (rate / 44_100_f64).ceil() as usize;
+                let mut remaining = (613. * rate / 44_100.).ceil() as usize + spacing;
                 let mut first = true;
                 while remaining > 0 {
                     let n = remaining.min(1024);
                     let mut left = [0.; 1024];
                     if first {
-                        left[0] = 2.;
+                        left[..spacing].fill(2.);
                         first = false;
                     }
                     render(
@@ -90,12 +92,13 @@ fn adclip7_releases_bass_when_enhance_closes() {
                 }
                 let mut left = [0.; 1024];
                 let mut right = [0.; 1024];
-                for block in 0..8 {
+                for block in 0..(8 * spacing) {
                     left.fill(0.);
                     right.fill(0.);
                     render(&mut p, rate, &[0., 1., enhance, 1.], &mut left, &mut right);
                     if block == 0 {
-                        assert!(left[0] < -0.00009, "the tail should fade, got {}", left[0]);
+                        let lowest = left[..spacing].iter().copied().fold(0., f64::min);
+                        assert!(lowest < -0.00009, "the tail should fade, got {lowest}");
                     }
                     assert!(right.iter().all(|x| x.abs() < 1e-6));
                 }
@@ -713,7 +716,7 @@ fn bright_ambience_keeps_polarity_and_continuity_when_taps_align() {
         for _ in 0..14 {
             let mut l = [0.5; 1024];
             let mut r = [-0.5; 1024];
-            render(&mut p, 44100., &[1., 1., 0.], &mut l, &mut r);
+            render(&mut p, 96000., &[1., 1., 0.], &mut l, &mut r);
             for (x, y) in l.into_iter().zip(r) {
                 assert!(
                     (-1e-6..4.000001).contains(&x) && (x + y).abs() < 1e-6,
@@ -733,12 +736,15 @@ fn bright_ambience_keeps_recording_while_dry() {
     let mut p = load_small(find("BrightAmbience"));
     let mut l = [0.5];
     let mut r = [-0.5];
-    p.process(44100., &[0., 0., 0.], &mut l, &mut r);
+    p.process(96000., &[0., 0., 0.], &mut l, &mut r);
     assert_eq!((l, r), ([0.5], [-0.5]));
-    let mut l = [0.; 11];
+    // Open the send over two milliseconds. The late half of the
+    // cluster is still present after the gain has settled.
+    let mut l = [0.; 313];
     let mut r = l;
-    p.process(44100., &[1., 0., 0.], &mut l, &mut r);
-    assert_eq!([l[10], r[10]], [0.125, -0.125]);
+    p.process(96000., &[1., 0., 0.], &mut l, &mut r);
+    assert!(l[10] > 0. && l[10] < 0.125);
+    assert_eq!([l[312], r[312]], [0.125, -0.125]);
 }
 
 #[test]

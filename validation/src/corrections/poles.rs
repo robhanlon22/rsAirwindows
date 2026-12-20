@@ -221,24 +221,21 @@ fn gate(name: &str, source: &mut String) -> io::Result<()> {
     )?;
     let mut fields = vec![String::from("treblefreq"), String::from("bassfreq")];
     for lane in ["A", "B"] {
-        let mut tune = String::new();
         for side in ["L", "R"] {
-            for (pass, frequency, condition) in [
-                ("Low", "treblefreq", "treblefreq < 1."),
-                ("High", "bassfreq", "bassfreq > 0."),
-            ] {
-                let field = format!("iir{pass}pass{lane}{side}");
-                writeln!(tune,"PoleDelay tune{pass}{side}({field},inputSample{side},{frequency},{condition} ? hz : 44100.);").expect("write to string");
-                fields.push(field);
+            for pass in ["Low", "High"] {
+                fields.push(format!("iir{pass}pass{lane}{side}"));
             }
         }
-        let i = body
-            .find("if (treblefreq >= 1.0)")
-            .ok_or_else(|| source_changed(name, "gate tuning"))?;
-        body.replace_range(
-            i..i + "if (treblefreq >= 1.0)".len(),
-            &format!("{tune} if (treblefreq>=1.)"),
-        );
+    }
+    for band in ["trebledecay", "bassdecay"] {
+        replace(name, source, &format!("{band} /= overallscale;"), 1, "")?;
+        replace(
+            name,
+            source,
+            &format!("{band} += 1.0;"),
+            1,
+            &format!("{band}=pow(1.+{band},1./overallscale);"),
+        )?;
     }
     let args = fields
         .iter()
@@ -262,20 +259,39 @@ fn gate(name: &str, source: &mut String) -> io::Result<()> {
             r"
         const double hz={rate};
         static bool previous=false;
+        struct History {{double state[4][9]={{}};}};
+        static History currentBand,releaseBand;
         static double opening=1., saved[10]={{}};
         bool triggered = highestSample>threshold;
         if (triggered && !previous && opening>=1.) {{
             {copy}
+            releaseBand=currentBand;
             opening=0.;
         }}
         previous=triggered;
-        auto runGate=[&](bool open,double &inputSampleL,double &inputSampleR,{args}) {{
+        auto runGate=[&](History& history,bool open,double &inputSampleL,double &inputSampleR,{args}) {{
+            double* lane[]={{&iirLowpassAL,&iirHighpassAL,&iirLowpassAR,&iirHighpassAR,
+                            &iirLowpassBL,&iirHighpassBL,&iirLowpassBR,&iirHighpassBR}};
+            const int start=flip?0:4;
+            const int age=int(2.*overallscale);
+            const double frac=2.*overallscale-age;
+            for(int i=0;i<4;++i){{
+                auto& values=history.state[i];
+                if(open)for(auto& value:values)value=i==0?inputSampleL:i==2?inputSampleR:0.;
+                const double prev=values[age-1];
+                *lane[start+i]=prev+(values[age]-prev)*frac;
+            }}
             {body}
+            for(int i=0;i<4;++i){{
+                auto& values=history.state[i];
+                for(int k=8;k>0;--k)values[k]=values[k-1];
+                values[0]=*lane[start+i];
+            }}
         }};
-        runGate(triggered,inputSampleL,inputSampleR,{current});
+        runGate(currentBand,triggered,inputSampleL,inputSampleR,{current});
         if (opening<1.) {{
             double oldL=drySampleL,oldR=drySampleR;
-            runGate(false,oldL,oldR,{saved});
+            runGate(releaseBand,false,oldL,oldR,{saved});
             opening=fmin(1.,opening+2000./hz);
             inputSampleL=inputSampleL*opening+oldL*(1.-opening);
             inputSampleR=inputSampleR*opening+oldR*(1.-opening);

@@ -9,13 +9,14 @@ use airwindows_dsp::{
     oversampling::{Oversampler, slew_latency},
     slew::{self, Curvature, MAX_DEPTH},
 };
-use metadata::{Bandwidth, LOOKAHEAD, MAX_RADIUS};
+use metadata::{Bandwidth, MAX_RADIUS};
 use std::f64::consts::PI;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 const MAX_TAPS: usize = 2 * MAX_RADIUS + 1;
-const MAX_DELAY: usize = LOOKAHEAD + slew_latency(2) + MAX_RADIUS;
+// The largest supported host rate needs nine lookahead frames.
+const MAX_DELAY: usize = 9 + slew_latency(2) + MAX_RADIUS;
 
 impl Bandwidth {
     // A Blackman-windowed sinc. Generate only the center and one wing,
@@ -36,7 +37,7 @@ impl Bandwidth {
 }
 
 struct Tuning {
-    rate: f64,
+    timing: slew::Timing,
     stages: usize,
     delay: usize,
     radius: usize,
@@ -47,7 +48,7 @@ impl Tuning {
     fn new(rate: f64) -> Self {
         let (band, cutoff) = Bandwidth::design(rate);
         Self {
-            rate,
+            timing: slew::Timing::new(rate),
             stages: band.stages,
             delay: band.delay(),
             radius: band.radius,
@@ -56,35 +57,20 @@ impl Tuning {
     }
 }
 
-const WINDOW_STORAGE: usize = MAX_DEPTH * (MAX_DEPTH + 1);
-
+#[derive(Default)]
 struct Phase {
     detector: Curvature,
-    history: [f64; WINDOW_STORAGE],
-}
-
-impl Default for Phase {
-    fn default() -> Self {
-        Self {
-            detector: Curvature::default(),
-            history: [0.0; WINDOW_STORAGE],
-        }
-    }
+    windows: slew::Windows,
 }
 
 impl Phase {
-    // Each 2, 4, ... 18 sample window always receives the preceding window's
-    // output. A sudden jump in depth can immediately use any stage.
-    fn residual(&mut self, input: f64, scale: f64, cursors: &[usize; MAX_DEPTH]) -> f64 {
-        let (dry, depth) = self.detector.push(input, scale);
+    // Unlike Slew4, every window receives the preceding window's output.
+    fn residual(&mut self, input: f64, scale: f64, timing: &slew::Timing) -> f64 {
+        let (dry, depth) = self.detector.push(input, scale, timing);
         let mut levels = [dry; MAX_DEPTH + 1];
-        let mut history = self.history.as_mut_slice();
-        for (stage, &cursor) in cursors.iter().enumerate() {
+        for stage in 0..MAX_DEPTH {
             let width = 2 * (stage + 1);
-            let (window, tail) = history.split_at_mut(width);
-            history = tail;
-            window[cursor] = levels[stage];
-            levels[stage + 1] = window.iter().sum::<f64>() / width as f64;
+            levels[stage + 1] = self.windows.sum(stage, levels[stage], timing) / width as f64;
         }
         let lower = (depth as usize).min(MAX_DEPTH - 1);
         let mix = depth - lower as f64;
@@ -94,7 +80,7 @@ impl Phase {
 
 struct Channel {
     up_down: Oversampler,
-    phases: [Phase; 4],
+    phases: [Box<Phase>; 4],
     dry: [f64; MAX_DELAY],
     // Duplicate the ring to keep each FIR window contiguous across a wrap.
     residual: [f64; 2 * MAX_TAPS],
@@ -112,6 +98,16 @@ impl Default for Channel {
 }
 
 impl Channel {
+    fn reset(&mut self) {
+        self.up_down = Oversampler::slew();
+        // Reuse the four long window banks on reset and a live rate change.
+        for phase in &mut self.phases {
+            **phase = Phase::default();
+        }
+        self.dry.fill(0.);
+        self.residual.fill(0.);
+    }
+
     fn filtered_change(&mut self, change: f64, cursor: usize, tuning: &Tuning) -> f64 {
         self.residual[cursor] = change;
         self.residual[cursor + MAX_TAPS] = change;
@@ -127,24 +123,20 @@ impl Channel {
     fn process(&mut self, input: f64, scale: f64, tuning: &Tuning, position: &Position) -> f64 {
         let dry = std::mem::replace(&mut self.dry[position.dry], input);
         let change = self.up_down.process(tuning.stages, input, |index, x| {
-            self.phases[index].residual(x, scale, &position.windows)
+            self.phases[index].residual(x, scale, &tuning.timing)
         });
         dry + self.filtered_change(change, position.residual, tuning)
     }
 }
 
-// Every oversampling phase advances once per host frame. Share the indices
-// across channels and phases but keep their signal histories independent.
 #[derive(Default)]
 struct Position {
-    windows: [usize; MAX_DEPTH],
     dry: usize,
     residual: usize,
 }
 
 impl Position {
     fn advance(&mut self, delay: usize) {
-        slew::advance_windows(&mut self.windows);
         self.dry += 1;
         if self.dry == delay {
             self.dry = 0;
@@ -161,6 +153,12 @@ struct State {
 }
 
 impl Kernel<1> for State {
+    fn reset(&mut self) {
+        self.tuning = None;
+        self.position = Position::default();
+        self.channels.iter_mut().for_each(Channel::reset);
+    }
+
     fn render(
         &mut self,
         _precision: Precision,
@@ -172,12 +170,12 @@ impl Kernel<1> for State {
         if self
             .tuning
             .as_ref()
-            .is_some_and(|tuning| tuning.rate != rate)
+            .is_some_and(|tuning| tuning.timing.rate != rate)
         {
             self.reset();
         }
         let tuning = self.tuning.get_or_insert_with(|| Tuning::new(rate));
-        let scale = slew::depth_scale(params[0], rate);
+        let scale = slew::depth_scale(params[0]);
         for (l, r) in left.iter_mut().zip(right) {
             *l = self.channels[0].process(*l, scale, tuning, &self.position);
             *r = self.channels[1].process(*r, scale, tuning, &self.position);
@@ -195,12 +193,12 @@ mod tests {
         let mut effect = (DESCRIPTOR.create)();
         for (rate, delay) in [
             (44_100.0, 91),
-            (48_000.0, 86),
-            (64_000.0, 80),
-            (88_199.0, 87),
-            (88_200.0, 76),
-            (96_000.0, 78),
-            (192_000.0, 104),
+            (48_000.0, 94),
+            (64_000.0, 105),
+            (88_199.0, 121),
+            (88_200.0, 110),
+            (96_000.0, 116),
+            (192_000.0, 182),
         ] {
             assert_eq!(DESCRIPTOR.latency_at(rate), delay as u32);
             let input: [f64; 303] = std::array::from_fn(|i| if i % 2 == 0 { 0.75 } else { -0.5 });
@@ -217,18 +215,17 @@ mod tests {
 
     #[test]
     fn changing_depth_does_not_contaminate_the_next_stage() {
-        let mut phases = [Phase::default(), Phase::default()];
-        let mut position = Position::default();
+        let mut phases = [Box::<Phase>::default(), Box::<Phase>::default()];
+        let timing = slew::Timing::new(44_100.);
         for i in 0..300 {
             let input = (f64::from(i) * 0.47).sin();
-            let idle = phases[0].residual(input, 0.0, &position.windows);
-            phases[1].residual(input, 10.0, &position.windows);
+            let idle = phases[0].residual(input, 0.0, &timing);
+            phases[1].residual(input, 10.0, &timing);
             assert_eq!(idle, 0.0);
-            position.advance(91);
         }
         let [a, b] = phases
             .each_mut()
-            .map(|phase| phase.residual(-1.0, 10.0, &position.windows));
+            .map(|phase| phase.residual(-1.0, 10.0, &timing));
         assert_eq!(a, b);
         assert_ne!(a, 0.0);
     }
@@ -251,7 +248,11 @@ mod tests {
         // harmonic land on exact bins.
         for (rate, peak, artifact, fundamental_db) in [
             (44_100, 0.02, 8_061.0, -41.96),
-            (96_000, 0.06, 36_039.0, -32.84),
+            // At .06 the restored 44.1 kHz window widths give deep
+            // cancellation of this tone, including at high host rates.
+            (44_100, 0.06, 8061., -78.21),
+            (96_000, 0.02, 36_039.0, -41.63),
+            (96_000, 0.06, 36_039.0, -76.25),
         ] {
             let step = 2.0 * PI * 12_013.0 / f64::from(rate);
             let mut left: Vec<_> = (0..rate + 1024)
@@ -261,7 +262,12 @@ mod tests {
             let mut effect = (DESCRIPTOR.create)();
             effect.process_f32(f64::from(rate), &[0.87], &mut left, &mut right);
             let steady = &left[1024..];
-            assert!((peak_db(steady, 12_013.0) - fundamental_db).abs() < 0.05);
+            let actual = peak_db(steady, 12_013.);
+            assert!(
+                (actual - fundamental_db).abs() < 0.05,
+                "{rate} Hz fundamental {actual}, artifact {}",
+                peak_db(steady, artifact)
+            );
             assert!(peak_db(steady, artifact) < -130.0);
             assert!(right.iter().all(|&x| x == 0.0));
         }

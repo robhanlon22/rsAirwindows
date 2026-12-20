@@ -37,15 +37,19 @@ fn block_state(name: &str) -> &'static [Edit] {
         // Move both original tap calculations inside the sample loop.
         "ResEQ" => &[
             ("while (--sampleFrames >= 0)\n    {", ""),
-            ("//each process frame", "while (--sampleFrames >= 0) {\n    //each process frame"),
+            (
+                "//each process frame",
+                "while (--sampleFrames >= 0) {\n    //each process frame",
+            ),
         ],
         // Keep both full switch statements and the original divisor search.
         // The first frame sets all lengths. Size automation schedules one
         // stage per sample without restarting at Z on every new target.
         "PocketVerbs" => &[
             ("while (--sampleFrames >= 0)\n    {", ""),
-            ("if (savedRoomsize != roomsize) {savedRoomsize = roomsize; countdown = 26;}",
-             "if (roomsize > 1.0) roomsize = 1.0;
+            (
+                "if (savedRoomsize != roomsize) {savedRoomsize = roomsize; countdown = 26;}",
+                "if (roomsize > 1.0) roomsize = 1.0;
               bool starting = savedRoomsize < 0.0;
               if (savedRoomsize != roomsize) {savedRoomsize = roomsize; pendingStages = 26;}
               while (--sampleFrames >= 0) {
@@ -58,22 +62,24 @@ fn block_state(name: &str) -> &'static [Edit] {
                         delayG, delayH, delayI, delayJ, delayK, delayL, delayM,
                         delayN, delayO, delayP, delayQ, delayR, delayS, delayT,
                         delayU, delayV, delayW, delayX, delayY, delayZ};
-                    int previousDelay = delays[countdown - 1];"),
-            ("countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
-             "countdown--; pendingStages--; }"),
+                    int previousDelay = delays[countdown - 1];",
+            ),
+            (
+                "countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
+                "countdown--; pendingStages--; }",
+            ),
         ],
-        // Use the existing per-lane limit fields for the next target.
-        // Re-arm only the polarity whose threshold changed.
         "OneCornerClip" => &[
-            ("double inputGain = pow(10.0,(((A*36.0)-12.0)/20.0));",
-             "double inputGain = A == 1.0f/3.0f ? 1.0 : pow(10.0,(((A*36.0)-12.0)/20.0));"),
+            (
+                "double inputGain = pow(10.0,(((A*36.0)-12.0)/20.0));",
+                "double inputGain = A == 1.0f/3.0f ? 1.0 : pow(10.0,(((A*36.0)-12.0)/20.0));",
+            ),
             ("if (voicing == 0.618)", "if (D == 0.618f)"),
-            ("double posTargetL = posThreshold;", "double &posTargetL = limitPosL;"),
-            ("double posTargetR = posThreshold;", "double &posTargetR = limitPosR;
-             if (posThreshold != previousPos) previousPos = posTargetL = posTargetR = posThreshold;"),
-            ("double negTargetL = negThreshold;", "double &negTargetL = limitNegL;"),
-            ("double negTargetR = negThreshold;", "double &negTargetR = limitNegR;
-             if (negThreshold != previousNeg) previousNeg = negTargetL = negTargetR = negThreshold;"),
+            // The phase-local targets live in the timing adapter.
+            ("double posTargetL = posThreshold;", ""),
+            ("double posTargetR = posThreshold;", ""),
+            ("double negTargetL = negThreshold;", ""),
+            ("double negTargetR = negThreshold;", ""),
         ],
         _ => &[],
     }
@@ -578,7 +584,28 @@ fn delays(name: &str) -> &'static [Edit] {
                 "if (gcount < 0 || gcount >= 128) {gcount = 127;}",
             ),
             ("(sumtotalL/fatness+1)", "(sumtotalL/(fatness+1))"),
-            ("(sumtotalR/fatness+1)", "(sumtotalR/(fatness+1))"),
+            (
+                "switch (fatness)",
+                r"static SettingFade depth;
+                if (leanfat == 0.) depth = SettingFade{};
+                else depth.follow(fatness,getSampleRate());
+                auto average = [&](int fatness) {
+                    sumtotalL = pL[count];
+                    sumtotalR = pR[count];
+                    switch (fatness)",
+            ),
+            (
+                "floattotalR = (double)(sumtotalR/fatness+1);",
+                r"floattotalR = (double)(sumtotalR/(fatness+1));
+                };
+                average(depth.a < 0 ? fatness : depth.a);
+                if (depth.a != depth.b) {
+                    double l = floattotalL, r = floattotalR;
+                    average(depth.b);
+                    floattotalL = l + (floattotalL-l)*depth.mix;
+                    floattotalR = r + (floattotalR-r)*depth.mix;
+                }",
+            ),
         ],
         "Hull" => &[
             ("bPointer += 2000;", "bPointer += 2001;"),

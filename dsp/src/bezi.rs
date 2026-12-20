@@ -11,11 +11,11 @@ pub struct Compression {
 impl Compression {
     pub fn new([amount, speed, wet]: [f32; 3], sample_rate: f64) -> Self {
         let threshold = f64::from(amount).powf(2.0) * 64.0;
-        let step = (f64::from(speed).powf(6.0) + 0.0001) / crate::math::scale(sample_rate);
+        let step = (f64::from(speed).powf(6.0) + 0.0001).min(1.) / crate::math::scale(sample_rate);
         Self {
             threshold,
             makeup: (threshold + 1.0).sqrt(),
-            step: step.min(1.0),
+            step,
             wet: f64::from(wet),
         }
     }

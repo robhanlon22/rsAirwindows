@@ -110,7 +110,42 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 &format!("detector.push(orbit*2.0); }}\n {output} = detector.output();"),
             )
         }
-        "SlewOnly" | "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => replace(
+        "SlewOnly" | "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => {
+            // Preserve the whole design interval. Merely scaling a one-frame
+            // difference matches a ramp but shifts the treble response.
+            for ch in ['L', 'R'] {
+                let slot = if name == "Ditherbox" {
+                    format!("before{ch}")
+                } else {
+                    format!("lastSample{ch}")
+                };
+                replace(
+                    name,
+                    source,
+                    &format!("(inputSample{ch} - {slot})*trim"),
+                    1,
+                    &format!("(inputSample{ch} - previousSlew{ch})*trim"),
+                )?;
+            }
+            let noise = if name.starts_with("Monitoring") {
+                "fpdR * 1.18e-37;"
+            } else {
+                "fpdR * 1.18e-17;"
+            };
+            replace(
+                name,
+                source,
+                noise,
+                1,
+                &format!(
+                    "{noise}
+                   static TimedHistory slewL,slewR;
+                   const double previousSlewL=slewL.push(inputSampleL,getSampleRate()/44100.);
+                   const double previousSlewR=slewR.push(inputSampleR,getSampleRate()/44100.);"
+                ),
+            )
+        }
+        "SlewSonic" => replace(
             name,
             source,
             "trim = 2.302585092994045684017991;",

@@ -1,5 +1,8 @@
 use super::Dynamics;
-use crate::{math, stages::SilentFrames};
+use crate::{
+    math,
+    stages::{Hold, SilentFrames},
+};
 
 #[derive(Debug, Default)]
 pub struct Curve(Follower<1>);
@@ -30,28 +33,43 @@ pub fn gain_delta(x: f64) -> f64 {
 
 impl<const MAX_GAIN: u8> Follower<MAX_GAIN> {
     pub fn apply<const N: usize>(&mut self, dry: [f64; N]) -> [f64; N] {
-        self.process(dry.map(|x| x * 0.5)).map(|x| x * 2.0)
+        self.apply_at(dry, Hold::ORIGINAL)
+    }
+
+    pub fn apply_at<const N: usize>(&mut self, dry: [f64; N], hold: Hold) -> [f64; N] {
+        self.process_at(dry.map(|x| x * 0.5), hold).map(|x| x * 2.)
     }
 
     /// Follow the linked signal at the detector's own level.
     #[inline]
     pub(crate) fn process<const N: usize>(&mut self, input: [f64; N]) -> [f64; N] {
-        let frame = self.apply_gain(input);
+        self.process_at(input, Hold::ORIGINAL)
+    }
+
+    fn process_at<const N: usize>(&mut self, input: [f64; N], hold: Hold) -> [f64; N] {
+        let frame = self.apply_gain(input, hold.step());
         if let Some(wait) = &mut self.recovery
-            && wait.advance_while(true) > 0
+            && wait.advance_at(true, hold) > 0
         {
             let maximum = f64::from(MAX_GAIN);
-            self.gain = math::release_to_unity(self.gain / maximum) * maximum;
+            self.gain = hold.release_to_unity(self.gain / maximum) * maximum;
         }
         frame
     }
 
     #[inline]
-    fn apply_gain<const N: usize>(&mut self, input: [f64; N]) -> [f64; N] {
+    fn apply_gain<const N: usize>(&mut self, input: [f64; N], step: f64) -> [f64; N] {
         let maximum = f64::from(MAX_GAIN);
         let gain = self.gain.clamp(1.0 / 128.0, maximum);
         let frame = input.map(|x| x * gain);
-        self.gain = frame.into_iter().fold(gain, |g, x| g + gain_delta(x));
+        let next = frame.into_iter().fold(gain, |g, x| g + gain_delta(x));
+        // Ordinary increments represent one design interval. A single
+        // overload that would hit the floor still limits immediately.
+        self.gain = if step == 1. || next <= 1. / 128. {
+            next
+        } else {
+            gain + (next - gain) * step
+        };
         // The fifth-power update can round away near the gain floor.
         // Keep the ordinary hold until then. Only actual compression
         // can cancel recovery, even if full gain would compress this sample.
@@ -74,7 +92,7 @@ impl Follower<1> {
     #[inline]
     pub fn room_return(&mut self, sample: f64, trim: f64, dry: [f64; 2]) -> f64 {
         const QUIET: f64 = 1.0 / 32768.0;
-        let [wet] = self.apply_gain([sample * trim]);
+        let [wet] = self.apply_gain([sample * trim], 1.);
         if let Some(wait) = &mut self.recovery {
             if wait.advance_while(sample.abs() <= QUIET) > 0 {
                 self.gain = math::release_to_unity(self.gain);
@@ -87,10 +105,12 @@ impl Follower<1> {
 }
 
 impl Dynamics<0> for Curve {
-    type Settings = ();
-    fn prepare<const N: usize>(&mut self, _: f64, _: &[f32; 0]) {}
-    fn process<const N: usize>(&mut self, dry: [f64; N], (): &()) -> [f64; N] {
-        self.0.apply(dry)
+    type Settings = Hold;
+    fn prepare<const N: usize>(&mut self, rate: f64, _: &[f32; 0]) -> Self::Settings {
+        Self::Settings::new(rate, 44100.)
+    }
+    fn process<const N: usize>(&mut self, dry: [f64; N], hold: &Self::Settings) -> [f64; N] {
+        self.0.apply_at(dry, *hold)
     }
 }
 

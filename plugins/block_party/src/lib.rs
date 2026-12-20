@@ -5,7 +5,38 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, linked::squish, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Two interleaved limiters both modify the audible sample and the next thresholds.
+impl airwindows_dsp::resample::Direct<2> for State {
+    fn direct(input: [f64; 2], p: &[f32; 2]) -> [f64; 2] {
+        input.map(|v| v.clamp(-0.999, 0.999) * (1. - f64::from(p[1])))
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 2>;
+airwindows_dsp::plugin!(stereo, Limiter, metadata::METADATA);
+
+#[derive(Default)]
+struct Limiter(Clocked);
+impl Kernel<2> for Limiter {
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        params: &[f32; 2],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.0.render(precision, sample_rate, params, left, right);
+        if sample_rate != 44_100. {
+            // The reconstruction filter can overshoot a hard edge.
+            for sample in left.iter_mut().chain(right) {
+                *sample = sample.clamp(-0.999, 0.999);
+            }
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 struct State {

@@ -5,8 +5,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip::SlewLimits, noise, ramp::Smoother};
-use metadata::{MAX_DELAY, MOVING, latency};
+use airwindows_dsp::{
+    Kernel, Precision,
+    clip::{SlewLimits, Timed},
+    noise,
+    ramp::Smoother,
+};
+use metadata::MOVING;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -32,14 +37,13 @@ impl Frame {
         }
     }
 
-    fn release(self, window: &[Self], input: f64, weight: f64, ceiling: f64) -> f64 {
+    fn release(self, input: f64, weight: f64, ceiling: f64) -> f64 {
         if self.onset == 0.0 {
             return self.level;
         }
         // A peak still moving outwards holds the ceiling. On the way back,
         // interpolate toward the next input, limiting opposite-polarity spikes.
-        let mean = window.iter().map(|frame| frame.level).sum::<f64>() / window.len() as f64;
-        if (input - mean) * self.onset >= 0.0 {
+        if (input - self.level) * self.onset >= 0.0 {
             ceiling.copysign(self.onset)
         } else {
             self.onset * weight + input.clamp(-ceiling, ceiling) * (1.0 - weight)
@@ -49,47 +53,28 @@ impl Frame {
 
 #[derive(Default)]
 struct Channel {
-    delay: [Frame; MAX_DELAY],
-    slopes: [f64; 2 * MAX_DELAY],
+    pending: Frame,
+    slope: f64,
 }
 
 impl Channel {
-    fn process(
-        &mut self,
-        input: f64,
-        seed: u32,
-        limits: SlewLimits,
-        cursor: usize,
-        mix: f64,
-    ) -> f64 {
-        let width = limits.spacing as usize;
-        let head = cursor % width;
-        let weight = 1.0 - f64::from(seed) / noise::UINT_MAX * limits.variation;
-        let output = self.delay[head].release(&self.delay[..width], input, weight, limits.ceiling);
-        // With one frame of delay the most recent sample has just been
-        // resolved. With a longer delay it's still waiting in the ring.
-        let previous = if width == 1 {
-            output
-        } else {
-            self.delay[(head + width - 1) % width].level
-        };
-        let next = Frame::enter(input, output, weight, limits.threshold);
-        self.delay[head] = next;
-        self.slopes[cursor] = (next.level - previous).abs();
-        if mix == 0.0 {
-            return output;
-        }
-        let steepest = self.slopes[..2 * width].iter().copied().fold(0.0, f64::max);
-        let ceiling = limits.ceiling / (1.0 + steepest * 1.3986013);
-        let limited = output.clamp(-ceiling, ceiling);
-        output + (limited - output) * mix
+    fn process(&mut self, input: f64, seed: u32) -> [f64; 2] {
+        const LIMITS: SlewLimits = SlewLimits::clip_only3(1);
+        let weight = 1. - f64::from(seed) / noise::UINT_MAX * LIMITS.variation;
+        let output = self.pending.release(input, weight, LIMITS.ceiling);
+        self.pending = Frame::enter(input, output, weight, LIMITS.threshold);
+        // These two differences straddle the output by one design tick.
+        let slope = (self.pending.level - output).abs();
+        let steepest = self.slope.max(slope);
+        self.slope = slope;
+        let ceiling = LIMITS.ceiling / (1. + steepest * 1.3986013);
+        [output, output.clamp(-ceiling, ceiling)]
     }
 }
 
 struct State {
-    channels: [Channel; 2],
+    channels: Timed<[Channel; 2], 4>,
     random: noise::Stereo,
-    cursor: usize,
     rate: f64,
     ceiling: Smoother,
 }
@@ -103,7 +88,6 @@ impl Default for State {
                 left: 0x868c_eb93,
                 right: 0x12a9_bd37,
             },
-            cursor: 0,
             rate: 0.0,
             ceiling: Smoother::default(),
         }
@@ -119,20 +103,26 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let limits = SlewLimits::clip_only3(latency(rate));
         let target = MOVING.index(moving) as f64;
         if self.rate != rate {
             *self = Self::default();
             self.rate = rate;
+            self.channels.prepare(rate);
             self.ceiling.set(target, 0);
         } else {
             self.ceiling.set(target, (0.005 * rate).round() as usize);
         }
         for (l, r) in left.iter_mut().zip(right) {
+            let [a, b, limited_l, limited_r] = self.channels.process_frame(|[a, b]| {
+                let [x, x_limited] = a.process(*l, self.random.left);
+                let [y, y_limited] = b.process(*r, self.random.right);
+                [x, y, x_limited, y_limited]
+            });
+            // Fade the aligned outputs, so a fractional spacing does not
+            // change the 5 ms transition duration.
             let mix = self.ceiling.advance();
-            *l = self.channels[0].process(*l, self.random.left, limits, self.cursor, mix);
-            *r = self.channels[1].process(*r, self.random.right, limits, self.cursor, mix);
-            self.cursor = (self.cursor + 1) % (2 * limits.spacing as usize);
+            *l = a + (limited_l - a) * mix;
+            *r = b + (limited_r - b) * mix;
             self.random.advance();
         }
     }
@@ -144,7 +134,14 @@ mod tests {
 
     #[test]
     fn impulse_follows_the_reported_delay_in_both_modes() {
-        for (rate, delay) in [(44100.0, 1), (88200.0, 2), (144000.0, 3), (192000.0, 4)] {
+        for (rate, delay) in [
+            (44100.0, 1),
+            (48000.0, 2),
+            (88200.0, 2),
+            (96000.0, 3),
+            (144000.0, 4),
+            (192000.0, 5),
+        ] {
             assert_eq!(DESCRIPTOR.latency_at(rate), delay);
             for (moving, expected) in [(0.0, 0.8), (1.0, 0.44363037955165235)] {
                 let mut effect = (DESCRIPTOR.create)();
@@ -168,18 +165,23 @@ mod tests {
     }
 
     #[test]
-    fn moving_ceiling_tracks_four_frames_on_both_sides_of_a_step_at_192k() {
-        let mut left = [0.8; 20];
+    fn moving_ceiling_tracks_one_design_tick_on_both_sides_of_a_step_at_192k() {
+        let mut left = [0.8; 21];
         left[16..].fill(0.0);
-        let mut right = [0.0; 20];
+        let mut right = [0.0; 21];
         assert_eq!(DESCRIPTOR.display(0, f64::from(0.5_f32.next_down())), "Off");
         assert_eq!(DESCRIPTOR.display(0, 0.5), "On");
         (DESCRIPTOR.create)().process_f32(192000.0, &[0.5], &mut left, &mut right);
-        assert_eq!(&left[..4], &[0.0; 4]);
-        assert_eq!(&left[4..8], &[f64::from(0.44363037_f32); 4]);
-        assert_eq!(&left[8..16], &[f64::from(0.8_f32); 8]);
-        assert_eq!(&left[16..], &left[4..8]);
-        assert_eq!(right, [0.0; 20]);
+        // A 192 kHz design tick spans 4.354 host frames. The fifth
+        // frame receives the fractional part of the attenuation.
+        assert_eq!(&left[..5], &[0.0; 5]);
+        assert_eq!(&left[5..9], &[f64::from(0.44363037_f32); 4]);
+        let edge = f64::from(0.8_f32) + (left[5] - f64::from(0.8_f32)) * (192000. / 44100. - 4.);
+        assert!((left[9] - edge).abs() < 1e-7);
+        assert_eq!(&left[10..16], &[f64::from(0.8_f32); 6]);
+        assert_eq!(left[16], left[9]);
+        assert_eq!(&left[17..], &left[5..9]);
+        assert_eq!(right, [0.0; 21]);
     }
 
     #[test]
@@ -187,16 +189,20 @@ mod tests {
         let mut effect = (DESCRIPTOR.create)();
         let mut left = [1.0, 0.06, 0.35, 0.98, 0.22, 0.81, 0.0, 0.0];
         let mut right = [0.0; 8];
-        effect.process(96000.0, &[0.0], &mut left, &mut right);
+        effect.process(88200.0, &[0.0], &mut left, &mut right);
         assert!((left[2] - 0.90732818).abs() < 1e-8);
-        assert_eq!(left[3..], [0.06, 0.35, 0.94, 0.22, 0.81]);
+        // Frame 3 is receding at the next design tick. The quiet
+        // interleaved neighbor cannot turn that release into a hold.
+        assert_eq!(left[3..5], [0.06, 0.35]);
+        assert!((left[5] - 0.90728454).abs() < 1e-8);
+        assert_eq!(left[6..], [0.22, 0.81]);
         assert_eq!(right, [0.0; 8]);
 
         let mut spikes = [2.0, -1e20, 2.0, -1e20, 0.0];
         let mut inverse = spikes.map(|x| -x);
         for signal in [&mut spikes, &mut inverse] {
             effect.reset();
-            effect.process(48000.0, &[0.0], signal, &mut [0.0; 5]);
+            effect.process(44100.0, &[0.0], signal, &mut [0.0; 5]);
         }
         assert_eq!(spikes, inverse.map(|x| -x));
         assert!((spikes[1] - 0.85353282).abs() < 1e-8);

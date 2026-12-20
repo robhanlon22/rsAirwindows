@@ -3,32 +3,32 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, biquad::Stereo, filters::Lowpass, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision, biquad::Stereo, delay::TapHistory, filters::Lowpass, math, noise,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-// The detector spans two intervals. At 192 kHz each is eight frames.
-const MAX_SPACING: usize = 8;
-
+// Two design periods separate consecutive slopes, so the full
+// detector window spans four periods. Include cubic support at 192 kHz.
 #[derive(Debug, Default)]
-struct Detector {
-    history: [f64; 2 * MAX_SPACING + 1],
-}
+struct Detector(TapHistory<2, 1, 32>);
 
 impl Detector {
-    fn acceleration(&mut self, input: f64, spacing: usize) -> f64 {
-        let end = spacing * 2;
-        self.history.copy_within(..end, 1);
-        self.history[0] = input;
-        let recent = input - self.history[spacing];
-        let earlier = self.history[spacing] - self.history[end];
+    fn acceleration(&mut self, input: f64) -> f64 {
+        self.0.push([input]);
+        let mut taps = self.0.frames();
+        let [previous] = taps.next().expect("two derivative taps");
+        let [older] = taps.next().expect("two derivative taps");
+        let recent = input - previous;
+        let earlier = previous - older;
         (recent * recent.abs() - earlier * earlier.abs()).abs()
     }
 }
 
 #[derive(Debug, Default)]
 struct State {
-    spacing: usize,
+    spacing: f64,
     detectors: [Detector; 2],
     smoothing: Stereo,
     output: Stereo,
@@ -41,11 +41,11 @@ impl State {
         reason = "The original low-pass response uses a rounded resonance"
     )]
     fn prepare(&mut self, rate: f64, limit: f64) {
-        let spacing = ((1.73 * math::scale(rate)) as usize + 1).min(MAX_SPACING);
-        if spacing < self.spacing {
-            // The shorter shift no longer overwrites the far taps.
+        let spacing = 2. * math::scale(rate);
+        if spacing != self.spacing {
             for detector in &mut self.detectors {
-                detector.history[2 * spacing..].fill(0.);
+                detector.0.reset();
+                detector.0.prepare(spacing);
             }
         }
         self.spacing = spacing;
@@ -74,7 +74,7 @@ impl Kernel<2> for State {
             let dry = self.noise.input(*l, *r);
             let smooth = self.smoothing.frame(dry);
             let mixed = std::array::from_fn(|ch| {
-                let acceleration = self.detectors[ch].acceleration(dry[ch], self.spacing);
+                let acceleration = self.detectors[ch].acceleration(dry[ch]);
                 let amount = (intensity * acceleration).min(1.0);
                 dry[ch] * (1.0 - amount) + smooth[ch] * amount
             });
@@ -118,14 +118,17 @@ mod tests {
         for processor in [&mut state, &mut clean] {
             processor.prepare(192000., 1.);
         }
-        state.detectors[0].history[7] = 0.125;
+        state.detectors[0].acceleration(0.125);
+        for _ in 0..7 {
+            state.detectors[0].acceleration(0.);
+        }
         for processor in [&mut state, &mut clean] {
             processor.prepare(44100., 1.);
             processor.prepare(192000., 1.);
         }
         assert_eq!(
-            state.detectors[0].acceleration(0.001, 8),
-            clean.detectors[0].acceleration(0.001, 8)
+            state.detectors[0].acceleration(0.001),
+            clean.detectors[0].acceleration(0.001)
         );
     }
 

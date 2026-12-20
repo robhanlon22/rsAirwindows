@@ -18,17 +18,27 @@ struct Settings {
 impl Settings {
     fn new(&[input, point, speed]: &[f32; 3], rate: f64) -> Self {
         let trim = 10.0_f64.powf((f64::from(input) * 24.0 - 12.0) / 20.0);
-        let fast = 1.0 / (f64::from(speed) + 0.2).powf(7.0) / math::scale(rate);
+        let fast = 1.0 / (f64::from(speed) + 0.2).powf(7.0);
         let amount = f64::from(point) * 2.0 - 1.0;
         let slow = if amount > 0.0 {
             fast / (1.001 - amount)
         } else {
             fast * (1.001 - (amount * 0.75).powf(2.0))
         };
+        // The divisors are old-to-new ratios, so reducing them
+        // speeds the envelopes up. Map the pole, including fast
+        // settings where the divisor is less than one.
+        let duration = |divisor: f64| {
+            if rate == 44100. {
+                divisor
+            } else {
+                1. / airwindows_dsp::linked::pole_rate(1. / (1. + divisor), math::scale(rate)) - 1.
+            }
+        };
         Self {
             trim,
-            fast,
-            slow,
+            fast: duration(fast),
+            slow: duration(slow),
             neutral: point == 0.5,
         }
     }

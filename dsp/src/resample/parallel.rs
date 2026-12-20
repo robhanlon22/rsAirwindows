@@ -315,6 +315,12 @@ pub struct Detector {
 }
 
 impl Detector {
+    /// Number of host frames between the received sample and the
+    /// control frame at the center of the latest analysis window.
+    pub fn control_delay(&self) -> usize {
+        self.source.delay + usize::from(self.source.phase > 0.)
+    }
+
     #[inline]
     pub fn input(&mut self, input: Frame, rate: f64) -> Option<Frame> {
         let source = &mut self.source;

@@ -96,11 +96,13 @@ fn aura_retunes_without_exciting_its_feedback() {
             ([1., 0.], [0.8, 0.], 50, 5),
         ] {
             host.reset();
+            let delay = host.desc.latency_at(host.rate) as usize;
+            let pulse = (host.rate / 44100.).round() as usize;
             let mut render = |params: [f32; 2], frames: usize, impulse: f64| {
                 let mut l = [0.; 1024];
                 let mut r = l;
-                l[0] = impulse;
-                r[0] = -impulse;
+                l[..pulse].fill(impulse);
+                r[..pulse].fill(-impulse);
                 host.render(&params, &mut l[..frames], &mut r[..frames]);
                 l[..frames]
                     .iter()
@@ -112,7 +114,7 @@ fn aura_retunes_without_exciting_its_feedback() {
                 assert!(render(a, n, 0.) < 1e-5, "{a:?} for {n} frames");
                 assert!(render(b, m, 0.) < 1e-5, "{b:?} for {m} frames");
             }
-            assert!((0.01..0.1).contains(&render([1., 1.], 1, 0.25)));
+            assert!((0.01..0.1).contains(&render([1., 1.], delay + pulse, 0.25)));
             for _ in 0..64 {
                 render([1., 0.], 1024, 0.);
             }

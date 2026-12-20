@@ -36,7 +36,7 @@ enum Mode {
     Spatial,
     Natural,
     Njad,
-    SlewOnly(f64),
+    SlewOnly,
     SubsOnly(f64),
     Silhouette,
 }
@@ -59,7 +59,7 @@ impl Mode {
             Self::Njad,
         ];
         match index {
-            22 => (Self::SlewOnly(airwindows_dsp::math::scale(rate)), 1.0),
+            22 => (Self::SlewOnly, 1.0),
             23 => (Self::SubsOnly(SubsOnly::amount(rate)), 1.0),
             24 => (Self::Silhouette, 1.0),
             index => {
@@ -76,6 +76,7 @@ impl Mode {
 
 #[derive(Clone, Copy)]
 struct FrameSettings {
+    spacing: airwindows_dsp::delay::FractionalTap,
     mode: Mode,
     scale: f64,
     phase: dither::Phase,
@@ -92,6 +93,8 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let index = MODES.index(params[0]);
+        let spacing =
+            airwindows_dsp::delay::FractionalTap::new(airwindows_dsp::math::scale(sample_rate));
         let (mode, scale) = Mode::select(index, sample_rate, precision);
         for channel in [&mut self.left, &mut self.right] {
             channel.previous_draw.prepare(sample_rate);
@@ -116,6 +119,7 @@ impl Kernel<1> for State {
                 0.0
             };
             let settings = FrameSettings {
+                spacing,
                 mode,
                 scale,
                 phase: self.phase,
@@ -137,7 +141,7 @@ struct Channel {
     previous_draw: dither::DrawHistory<f64, 8>,
     double: dither::DrawHistory<f64, 64>,
     tape: dither::DrawHistory<f64, 32>,
-    previous_input: f64,
+    previous_input: airwindows_dsp::delay::Interval,
     taps: [f64; 16],
     vinyl: Vinyl,
     spatial: dither::Spatial,
@@ -149,13 +153,14 @@ struct Channel {
 impl Channel {
     fn process(&mut self, input: f64, seed: &mut u32, settings: FrameSettings) -> f64 {
         let FrameSettings {
+            spacing,
             mode,
             scale,
             phase,
             gloss,
         } = settings;
         // SlewOnly differentiates adjacent audio even across a mode change.
-        let previous = std::mem::replace(&mut self.previous_input, input);
+        let previous = self.previous_input.delay(input, spacing);
         let sample = input * scale;
         let quantized = match mode {
             Mode::Truncate => sample.floor(),
@@ -185,8 +190,8 @@ impl Channel {
             Mode::Spatial => self.spatial.add(sample, seed, phase).floor(),
             Mode::Natural => dither::naturalize(&mut self.benford, sample, *seed),
             Mode::Njad => self.benford.round_legacy(sample),
-            Mode::SlewOnly(rate_scale) => {
-                return listening::slew_at_scale(input, previous, rate_scale);
+            Mode::SlewOnly => {
+                return listening::slew_only(input, previous);
             }
             Mode::SubsOnly(amount) => return self.subs.process(input, amount),
             Mode::Silhouette => return self.silhouette.process(input, seed),
@@ -262,9 +267,12 @@ mod tests {
         // After Vinyl 16, Paul 24 saves the next draw on each side.
         render(7, 0.25, -0.25);
         render(14, 0.125, -0.125);
-        // Repeating the audio in SlewOnly produces zero. Paul keeps both
-        // random values for the next dither step.
-        assert_eq!(render(22, 0.125, -0.125), [0.0; 2]);
+        // Prime a whole interpolation window before testing a zero slope.
+        // Paul keeps both random values for the next dither step.
+        for _ in 0..3 {
+            render(22, 0.125, -0.125);
+        }
+        assert!(render(22, 0.125, -0.125).iter().all(|x| x.abs() < 1e-15));
         assert_eq!(state.left.previous_draw.at(0), draw(draws.left));
         assert_eq!(state.right.previous_draw.at(0), draw(draws.right));
     }

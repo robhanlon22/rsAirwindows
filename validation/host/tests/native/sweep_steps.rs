@@ -117,7 +117,17 @@ fn slope_and_polarity_changes_blend_the_compensated_outputs() {
             [384, 2240, 2144]
         };
         adjacent("SubTight", 1, stride, sub, 0.35355338, 0.012);
-        adjacent("Creature", 1, stride, creature, 0.17307101, 0.01);
+        // The first parity change is at sqrt(1/32) on every host.
+        let lower = 0.17677669_f32;
+        compare(
+            "Creature",
+            1,
+            stride,
+            creature,
+            [lower, lower.next_up()],
+            find("Creature").latency_at(48000.) as usize,
+            0.01,
+        );
         adjacent("AngleFilter", 3, stride, angle, 0.0625, 0.01);
     }
 }
@@ -958,5 +968,30 @@ fn filter_sweeps_remain_continuous_through_delayed_reversals() {
     ] {
         let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
         repeated_sweep(name, &[control], &p, 0.015, 48000.);
+    }
+}
+
+#[test]
+fn boost_and_ceiling_edges_follow_the_delayed_clip_frame() {
+    for (name, control, frame) in [
+        ("ADClip7", 0, 2848),
+        ("ADClip8", 0, 3232),
+        ("ADClip9", 0, 2976),
+        ("ADClip9", 3, 2080),
+    ] {
+        let triangle = |i: usize| {
+            let j = i % 2048;
+            j.min(2048 - j) as f32 / 1024.
+        };
+        let delay = find(name).latency_at(48000.) as usize;
+        compare(
+            name,
+            control,
+            32,
+            frame,
+            [triangle(frame - 32), triangle(frame)],
+            delay,
+            0.004,
+        );
     }
 }

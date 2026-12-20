@@ -173,11 +173,20 @@ impl Dynamics<8> for Pop {
             sustain,
             gate_release,
         ] = params.map(f64::from);
-        Settings::new(
+        let mut settings = Settings::new(
             [threshold, ratio, attack, release],
             [gate, gate_ratio, sustain, gate_release],
-            crate::math::scale(sample_rate),
-        )
+            1.,
+        );
+        let scale = crate::math::scale(sample_rate);
+        for weight in [
+            &mut settings.compressor.attack,
+            &mut settings.compressor.release,
+            &mut settings.gate_release,
+        ] {
+            *weight = super::pole_rate(*weight, scale);
+        }
+        settings
     }
 
     fn process<const N: usize>(&mut self, mut dry: [f64; N], settings: &Settings) -> [f64; N] {

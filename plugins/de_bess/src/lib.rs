@@ -6,7 +6,18 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, math, noise};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Subtract only the sibilance band. Monitoring returns the removed component.
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], p: &[f32; 5]) -> [f64; 2] {
+        if MODES.index(p[4]) == 1 {
+            [0.; 2]
+        } else {
+            input
+        }
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 5>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 // At maximum Sharp, 40 input samples give 39 slopes. Keep each
 // adjacent product once, including while the window is narrow.

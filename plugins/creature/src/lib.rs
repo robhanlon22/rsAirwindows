@@ -3,17 +3,23 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, stages::StereoDepth};
+use airwindows_dsp::{Kernel, Precision, noise, stages::StereoDepth};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Calibrated<State, 3, airwindows_dsp::resample::Linear<2, true>>,
+    3,
+    0b100,
+>;
 
-// One base stage plus 32 * sqrt(192000 / 44100) at maximum depth.
-const MAX_STAGES: usize = 67;
+// The original has one base stage plus 32 at its unity ratio.
+// Rate conversion must not add nonlinear stages or change parity.
+const MAX_STAGES: usize = 33;
 
 struct State {
     depth: StereoDepth<MAX_STAGES>,
     selection: airwindows_dsp::stages::Selection<MAX_STAGES>,
-    levels: airwindows_dsp::ramp::Controls<3>,
+    drive: airwindows_dsp::ramp::Control,
     history: [[f64; 2]; MAX_STAGES],
     noise: noise::Stereo,
 }
@@ -23,7 +29,7 @@ impl Default for State {
         Self {
             depth: StereoDepth::default(),
             selection: Default::default(),
-            levels: Default::default(),
+            drive: Default::default(),
             history: [[0.; 2]; MAX_STAGES],
             noise: Default::default(),
         }
@@ -41,7 +47,7 @@ impl Kernel<3> for State {
     ) {
         let [drive, depth, mix] = params.map(f64::from);
         let drive = 1.0 - (1.0 - drive).powf(5.0);
-        let stages = (depth.powf(2.0) * 32.0 * math::scale(rate).sqrt() + 1.0) as usize;
+        let stages = (depth.powf(2.0) * 32.0 + 1.0) as usize;
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
         // At high Drive even a tiny value can grow through the remaining
@@ -52,7 +58,7 @@ impl Kernel<3> for State {
             });
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r].map(noise::flush_tiny);
-            let [drive, wet, dry] = self.levels.follow([drive, wet, dry], rate);
+            let drive = self.drive.at_rate(drive, rate);
             let signal = self.selection.process_mapped(
                 stages,
                 rate,
@@ -80,7 +86,7 @@ fn brief_depth_returns_release_only_the_silent_channel() {
         let mut right = [-0.125; 1024];
         state.render(
             Precision::Double,
-            192_000.,
+            44_100.,
             &[1., depth, 1.],
             &mut left[..frames],
             &mut right[..frames],
@@ -99,7 +105,7 @@ fn brief_depth_returns_release_only_the_silent_channel() {
         assert!(active > 0.9 && live > 0.1);
         if turn == 0 {
             assert!(tail > 0.9, "lost the short tail");
-            assert!((quiet - tail * (500. / 192000.)).abs() < 1e-12);
+            assert!((quiet - tail * (500. / 44100.)).abs() < 1e-12);
         } else {
             assert_eq!([quiet, tail], [0.; 2]);
         }

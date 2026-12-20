@@ -5,6 +5,7 @@ mod angle;
 mod automation;
 mod cabinets;
 mod chase;
+mod clip_rates;
 mod crush;
 mod cut_fades;
 mod cuts;
@@ -14,6 +15,7 @@ mod desk;
 mod dub;
 mod durations;
 mod dynamics;
+mod dynamics_rates;
 mod edits;
 mod filter_rates;
 mod grid;
@@ -342,6 +344,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     angle::apply(name, source)?;
     grid::apply(name, source)?;
     filter_rates::apply(name, source)?;
+    clip_rates::apply(name, source)?;
     durations::apply(name, source)?;
     cabinets::apply(name, source)?;
     delay_rates::apply(name, source)?;
@@ -358,6 +361,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
         resonators::apply(name, source)?;
     }
     rooms::apply(name, source)?;
+    dynamics_rates::apply(name, source)?;
     quantization::apply(name, source)
 }
 
@@ -539,6 +543,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || cut_fades::applies(name)
             || poles::applies(name)
             || dynamics::applies(name)
+            || dynamics_rates::applies(name)
             || recovery::applies(name)
             || listening::applies(name)
             || modulation::applies(name)
@@ -546,6 +551,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || precision::applies(name)
             || quantization::applies(name)
             || chase::applies(name)
+            || clip_rates::applies(name)
             || crush::applies(name)
             || x2::applies(name)
             || cuts::filter(name).is_some()
@@ -676,9 +682,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "ADClip8" => Some((
             "double lastSampleL[8];",
             r"double lastSampleL[8];
-            struct Controls { int mode, stages; double gain, ceiling, overL, overR; };
-            Controls history[7] = {};
-            double delayL[6] = {}, delayR[6] = {};",
+            struct Controls { int mode, stages; double gain, ceiling, overL, overR; };",
         )),
         "Pop2" => Some((
             "double lastSampleL;",
@@ -724,10 +728,6 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double bezier[bezier_total]; bool controlsReady = false;",
         )),
         "PocketVerbs" => Some(("int countdown;", "int countdown; int pendingStages = 0;")),
-        "OneCornerClip" => Some((
-            "double lastSampleL;",
-            "double lastSampleL; double previousPos = 0.0, previousNeg = 0.0;",
-        )),
         "NonlinearSpace" => Some((
             "double nonlin;",
             "double nonlin; double lastEnergy = 0.0; int energyFrames = 0;",

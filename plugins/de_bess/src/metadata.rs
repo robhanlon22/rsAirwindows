@@ -13,4 +13,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Filter", 0.5),
         Parameter::new("Monitor", 0.0).menu(MODES),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);

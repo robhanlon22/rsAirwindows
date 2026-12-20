@@ -5,7 +5,11 @@ fn both_directions_of_the_stereo_link_are_required_in_each_path() {
     let name = "Pop3";
     let left = "if (popCompL > popCompR) popCompL -= (popCompL * compAttack);";
     let right = "if (popCompR > popCompL) popCompR -= (popCompR * compAttack);";
-    let detector = "inputSampleL = fpdL * 1.18e-17;
+    let detector = "double compAttack = 1./(100.*overallscale);
+                   double compRelease = 1./(200.*overallscale);
+                   double gateRelease = 1./(300.*overallscale);
+                   while (--sampleFrames >= 0)
+                   inputSampleL = fpdL * 1.18e-17;
                    inputSampleR = fpdR * 1.18e-17;
                    if (fabs(inputSampleL) > compThresh)
                    if (fabs(inputSampleR) > compThresh)
@@ -184,7 +188,7 @@ fn changed_source_is_an_error_even_when_only_one_path_matches() {
 
 #[test]
 fn compressor_edits_require_ordered_markers() {
-    let start = "double temp = inputSampleL;";
+    let start = "if (dCount < 1 || dCount > 5000) dCount=5000; double temp = inputSampleL;";
     let end = "if (output < 1.0)";
     let name = "Compresaturator";
     let mut malformed = paths(name, &format!("{end} {start}"), &format!("{start} {end}"));
@@ -192,11 +196,13 @@ fn compressor_edits_require_ordered_markers() {
 
     let double = format!(
         "{start}
+        double randy = double(fpdL);
         if (bridgerectifier < 0.01) padFactorL *= 0.9999;
         dL[dCount + 5000] = dL[dCount] = overspill * satComp;
         padFactorL -= dL[dCount+lastWidthL];
         padFactorL -= dL[dCount+lastWidthL];
         if (padFactorL < 0) padFactorL = 0;
+        randy = double(fpdR);
         if (bridgerectifier < 0.01) padFactorR *= 0.9999;
         dR[dCount + 5000] = dR[dCount] = overspill * satComp;
         padFactorR -= dR[dCount+lastWidthR];
@@ -833,6 +839,22 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             .map(|&(marker, _)| marker)
             .collect::<Vec<_>>()
             .join("\n");
+        if name == "ADClip8" {
+            method.insert_str(0, "double overshootL = 0.0;");
+        }
+        if name == "ADClip9" {
+            method.insert_str(
+                0,
+                "//this is our output mode switch\ndouble overshootL = lastDryL;",
+            );
+            method.push_str("//this is our output mode switch");
+        }
+        if name == "DigitalBlack" {
+            method.push_str("if (inputSampleL > 0) { } ZeroCrossL += 1; ZeroCrossR += 1;");
+        }
+        if name == "ButterComp2" {
+            method.push_str("lastOutputL = inputSampleL; lastOutputR = inputSampleR;");
+        }
         if name == "Pop2" {
             use std::fmt::Write as _;
             method.push_str("attack=()*overallscale; release=()*overallscale;");
@@ -1161,9 +1183,12 @@ fn bright_ambience_requires_all_bank_conversions_in_both_methods() {
     let name = "BrightAmbience";
     let method = |banks| {
         format!(
-            "int32_t temp; {} {} if (gcount < 0 || gcount > 12680) {{gcount = 12680;}}",
-            "(int32_t)((double)temp/decay)".repeat(banks),
-            "((double)(temp/(8388352.0*scale))*wet)".repeat(2)
+            "int32_t temp; count = gcount; {} //begin L
+            inputSampleL = (inputSampleL*(1-wet))+((double)(temp/(8388352.0*scale))*wet);
+            //begin R
+            inputSampleR = (inputSampleR*(1-wet))+((double)(temp/(8388352.0*scale))*wet);
+            if (gcount < 0 || gcount > 12680) {{gcount = 12680;}}",
+            "(int32_t)((double)temp/decay)".repeat(banks)
         )
     };
     let mut source = paths(name, &method(66), &method(66));
@@ -1236,6 +1261,7 @@ fn acceleration_retunes_both_channels_in_both_precisions() {
     let block = "while (--sampleFrames >= 0) {
         double tempSample = (inputSampleL * biquadA[2]) + biquadA[7];
         tempSample = (inputSampleR * biquadA[2]) + biquadA[9];
+        sL[0] = inputSampleL; sR[0] = inputSampleR;
     }";
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
@@ -1248,6 +1274,7 @@ fn acceleration_retunes_both_channels_in_both_precisions() {
     let mut source = paths(name, block, block);
     apply_corrections(name, &mut source).unwrap();
     assert_eq!(source.matches("retune(0, biquadA[5]").count(), 2);
+    assert_eq!(source.matches("flanksL.read(4.*overallscale)").count(), 2);
     let mut broken = paths(name, block, &block.replace("biquadA[9]", "biquadA[8]"));
     assert!(apply_corrections(name, &mut broken).is_err());
 }

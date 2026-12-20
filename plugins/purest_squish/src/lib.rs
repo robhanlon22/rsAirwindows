@@ -10,13 +10,27 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4>, meta
 #[derive(Debug, Default)]
 struct State {
     channels: [Channel; 2],
+    // Keep the two- and three-frame bass banks on the same time grid.
+    // Interpolate their gain, leaving the audio path at the host rate.
+    clock: airwindows_dsp::linked::Sidechain<4>,
     noise: noise::Stereo,
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Channel {
     compressor: squish::Compressor,
     bass: [BassEstimate; 5],
+    gains: [f64; 2],
+}
+
+impl Default for Channel {
+    fn default() -> Self {
+        Self {
+            compressor: Default::default(),
+            bass: Default::default(),
+            gains: [1.; 2],
+        }
+    }
 }
 
 // Each detector sees only every second or third frame. A one-frame
@@ -42,8 +56,8 @@ impl BassEstimate {
 }
 
 impl Channel {
-    fn gain(&mut self, input: f64, threshold: f64, cutoff: f64, weight: f64, scale: f64) -> f64 {
-        self.compressor.process(scale, |bank| {
+    fn gain(&mut self, input: f64, threshold: f64, cutoff: f64, weight: f64) -> f64 {
+        self.compressor.process(1., |bank| {
             let level = self.bass[bank].highpass(input, cutoff, weight).abs();
             let target = (level > threshold).then(|| (threshold / level).max(threshold));
             (level, target)
@@ -61,10 +75,9 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[amount, bass, output, wet] = params;
-        let scale = math::scale(sample_rate);
         let threshold = squish::threshold(amount);
         let bass_amount = f64::from(bass).powf(4.0);
-        let cutoff = 1. - (1. - bass_amount).powf(1. / scale);
+        let cutoff = 1. - (1. - bass_amount);
         // A coefficient of 1/2,048 at 44.1 kHz puts the two detector
         // corners at about 1.7 and 1.1 Hz. Keep higher settings intact.
         let (cutoff, weight) = if 1.0 - cutoff == 1.0 {
@@ -75,9 +88,18 @@ impl Kernel<4> for State {
         let (drive, makeup) = squish::makeup(threshold);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
+            if let Some((detector, [drive, threshold, cutoff, weight])) =
+                self.clock
+                    .input(dry, sample_rate, [drive, threshold, cutoff, weight])
+            {
+                for (channel, input) in self.channels.iter_mut().zip(detector) {
+                    let gain = channel.gain(input * drive, threshold, cutoff, weight);
+                    channel.gains = [channel.gains[1], gain];
+                }
+            }
             let frame = std::array::from_fn(|i| {
                 let sample = dry[i] * drive;
-                let gain = self.channels[i].gain(sample, threshold, cutoff, weight, scale);
+                let gain = self.clock.interpolate(self.channels[i].gains);
                 sample * gain * (makeup * 0.5) * f64::from(output)
             });
             [*l, *r] = self

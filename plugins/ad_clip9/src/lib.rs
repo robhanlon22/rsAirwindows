@@ -5,18 +5,25 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    clip::{Lookahead, SlewLimits},
+    clip::{Lookahead, SlewLimits, Timed},
     noise,
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5, 0b1111>, metadata::METADATA);
+
+type Clipper = Timed<Stereo, 2>;
 
 #[derive(Debug, Default)]
 struct State {
+    clips: Clipper,
+    noise: noise::Stereo,
+}
+
+#[derive(Debug, Default)]
+struct Stereo {
     left: Channel,
     right: Channel,
-    noise: noise::Stereo,
     previous_gain: Option<f64>,
 }
 
@@ -40,7 +47,7 @@ struct Settings {
 }
 
 impl Settings {
-    fn new(params: &[f32; 5], sample_rate: f64) -> Self {
+    fn new(params: &[f32; 5]) -> Self {
         let &[boost, match_gain, noise, ceiling, mode] = params;
         let (mode, drive) = match MODES.index(mode) {
             1 => (Mode::Match, match_gain),
@@ -53,7 +60,7 @@ impl Settings {
             threshold,
             ceiling: 1.0 - (1.0 - f64::from(ceiling)).powf(2.0),
             variation: 1.0 - threshold,
-            spacing: (airwindows_dsp::math::scale(sample_rate) as u32).clamp(1, 16),
+            spacing: 1,
         };
         Self { mode, gain, limits }
     }
@@ -90,22 +97,25 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(params, sample_rate);
-        // Each gain belongs to the sample it drove. A control change
-        // at a block boundary cannot change the preceding frame's units.
-        let mut delayed_gain = self
-            .previous_gain
-            .replace(settings.gain)
-            .unwrap_or(settings.gain);
+        self.clips.prepare(sample_rate);
+        let settings = Settings::new(params);
         for (l, r) in left.iter_mut().zip(right) {
             let [input_l, input_r] = [*l, *r].map(noise::flush_tiny);
-            *l = self
-                .left
-                .process(input_l, self.noise.left, &settings, delayed_gain);
-            *r = self
-                .right
-                .process(input_r, self.noise.right, &settings, delayed_gain);
-            delayed_gain = settings.gain;
+            [*l, *r] = self.clips.process_frame(|stereo| {
+                // Each phase keeps the gain that drove its pending sample.
+                let gain = stereo
+                    .previous_gain
+                    .replace(settings.gain)
+                    .unwrap_or(settings.gain);
+                [
+                    stereo
+                        .left
+                        .process(input_l, self.noise.left, &settings, gain),
+                    stereo
+                        .right
+                        .process(input_r, self.noise.right, &settings, gain),
+                ]
+            });
             self.noise.advance_decorrelated();
         }
     }

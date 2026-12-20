@@ -461,7 +461,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 | Move all four controls together in normalized space over two milliseconds. Run the reference one frame at a time so the older block ramp does not interpolate a second time. |
 | Surge, SurgeMono, SurgeTide, SurgeTideMono, BrassRider, OrbitKick, OrbitKickMono | Analyze filtered input at 44.1 kHz from the same time origin. Advance detector and generator state together, interpolate the wet kick and leave the dry audio at the host rate. Above 44.1 kHz this adds about 0.55 ms to the detector and one design sample to the kick. |
 | Dattorro, Suzan, Donut | Derive the cutoff and damping at 44.1 kHz, map the state-variable pole angle to host time and compensate band gain. Run the Donut envelope detector on the same physical clock as its original modulation. |
-| SlewOnly, SlewSonic, Ditherbox, Monitoring, Monitoring2, Monitoring3 | Express the adjacent difference per 44.1 kHz interval in the monitors and SlewOnly. In SlewSonic keep the slope and 25 kHz bandwidth together at 96 kHz. |
+| SlewOnly, SlewSonic, Ditherbox, Monitoring, Monitoring2, Monitoring3 | Use a physical difference interval in the monitors and SlewOnly. In SlewSonic keep the slope and 25 kHz bandwidth together at 96 kHz. |
 | XLowpass, XHighpass, XBandpass | Run the three wet filters on the design grid, band-limit both conversions and select the controls at the input window center. Cache unchanged tuning. Align the unfiltered dry signal and report the delay above 44.1 kHz. |
 | XNotch, XRegion, ZRegion, ZRegion2, ZLowpass, ZLowpass2, ZHighpass, ZHighpass2, ZBandpass, ZBandpass2, ZNotch, ZNotch2 | Preserve the offset, feedback, drive, cutoff and compensation together on the 44.1 kHz design grid. Restore the direct component at host bandwidth after aligning its delay. Measure the late return after equal elapsed time. |
 | XLowpass, XHighpass, XBandpass, XNotch, ZLowpass, ZHighpass, ZBandpass, ZNotch, XRegion, ZRegion | Move the normalized controls before tuning. When a direct cutoff falls by more than 1/16 of its travel, bound both ramps to that distance from the new setting. Activate or park the additional Region bands with the requested ending frequency. |
@@ -473,7 +473,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | CStrip, PurestEcho, ADT | Index the original weighted taps in 44.1 kHz samples on a continuous stereo recording. Scale the ADT glide by elapsed time. Exercise both voices and all four echoes at eleven rates. |
 | Vibrato | Read the original curved tap at fractional ages on the same 44.1 kHz grid. Correct emphasis and the advances of both oscillators, including the fractional integral of the FM sweep. |
 | CStrip, PurestEcho, ADT, Vibrato | Overlap both read positions on a shared history. Keep small ADT moves gliding, and ramp the echo levels and Vibrato FM and mix settings independently. |
-| Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Pop2, Thunder, PurestSquish, BlockParty | Keep each speed in design updates and scale the attack and release averaging times independently. Advance the speed by the elapsed fraction of a design interval. Use the original BlockParty curve and preserve the PurestSquish bass decay per second. |
+| Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Pop2, Thunder, PurestSquish, BlockParty | Keep each speed in design units. Advance attack, release and speed in physical time. Preserve the interleaved detector spacing of PurestSquish and the coupled BlockParty curve. |
 | VariMu, Pop | Read the same detection window and the Pop delay at fractional host ages. Preserve one design sample of feedback delay including the host frame already elapsed. |
 | Overheads | Measure at 44.1 kHz and interpolate the linked gain in the power domain. Keep the audio at host rate. Count any active input in a detector period and release promptly at zero compression. |
 | Overheads | Compare both samples at the current trim. Ramp the actual gain and blend, and overlap both detector positions during Sharpness changes. |
@@ -533,6 +533,53 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Mastering, Mastering2, MasteringMono | Process those stages at 44.1 kHz. Clamp reconstructed peaks before the final native quantizer. Report the sum of lookahead and conversion delay once. |
 | Righteous4 | Choose the legacy wear and clip intervals. Match charge and DC gain, use fractional taps for slope and clip memory and leave quantization on the output clock. |
 | BiquadOneHalf, BiquadPlus | Ramp frequency, resonance and signed mix for two milliseconds. On an interleaved response switch transfer the old residuals directly to the new pole pair. Avoid an additional callback-length coefficient ramp. |
+| ClipOnly, ClipOnly2, ClipOnly3, ClipSoftly, FinalClip, ADClip9 | Keep each decision, input and gain in the same phase. Align adjacent spacings before interpolating them and report the ceiling of one design tick in host frames. Preserve untouched samples exactly. |
+| ADClip7 | Read every overshoot magnitude at its original physical offset. Match both filters and use separate limiter histories for adjacent phases with no added delay. |
+| ADClip8 | Use a rational approximation to the design spacing with denominator at most 17. Interpolate between input frames only where needed, align decisions and round the total delay once. Keep the extra eight frames for the interpolation window only when active. |
+| OneCornerClip | Retain the two polarity targets independently per phase. Combine the adjacent spacings at the current frame without delaying the input. |
+| PeaksOnly | Use a third-order Thiran fractional delay in each native allpass. Keep the integer path exact. |
+| AQuickVoiceClip | Run the coupled six-tap and cancellation stages on the 44.1 kHz grid. Limit reconstructed peaks to ±0.98 and report the delay. |
+| VoiceOfTheStarship, Noise | Choose 44.1 kHz for random and filter updates. Reconstruct the generator alone where possible. Retain the native foreground and final Distance filter in Noise. |
+| ElectroHat | Hold the pattern, input and shaping at the original 44.1 kHz unity point. Align the filtered return with the host mix. |
+| Cojones, TapeFat, Silhouette | Choose the original 44.1 kHz durations. Align the native foreground, including signed mixes and the balanced Cojones setting, with the converted contribution. |
+| BrightAmbience | Choose those 96 kHz spacings for all 657 taps, through design frame 12679. Align the full-band foreground and fade between independently limited Sustain banks. |
+| Creature, Disintegrate | Keep the unity-ratio stages and timing. Blend complete layers or tap ages, retain the immediate read at length one and bound the level of newly engaged layers. Align the final signed mix. |
+| DeCrackle | Keep an aligned 99-tick playback delay. Round each edge independently around it, match both feedback states and release in seconds, and detect single-frame clicks at host rate. |
+| Noise | Join the fast endpoint continuously to the original release curve across the first one percent of Decay with a smoothstep. Preserve the exact endpoint and the rest of the range. |
+| TapeFat, TapeDelay | Record once and fade complete averages for two milliseconds. Reverse from the current gain and keep history warm through neutral. |
+| Dynamics, DynamicsMono, DigitalBlack | Measure the negative half-cycle and hold in 44.1 kHz periods. Map the gain pole to the same elapsed time and keep the native signal. |
+| Dynamics2, Dynamics2Mono | Apply the floor and square at the unity ratio before mapping attack and recovery. Retain 0.75 of the gate error per design interval. |
+| Dynamics3, Dynamics3Mono | Quantize at the unity ratio, round the duration to host frames once and advance the linear release in seconds. |
+| Dynamics4, Dynamics4Mono | Use the same physical attack and release as Dynamics3. Read the current pre-drive peak and space the four fractional error taps one design tick apart. The detector is causal even at the design rate. |
+| ContentHideD | Draw the durations on 44.1 kHz ticks and interpolate the fade in physical time. Keep the native input. |
+| SoftGate, SoftGateMono | Read the difference one reference tick back, map exponential recovery to elapsed time and retune the native filter. |
+| Swell | Band-limit only the detector. Capture controls at the center of the analysis window, run the hysteresis and envelope on the original grid and interpolate gain onto native audio. The analysis window adds about 0.54 ms of history at high rates. |
+| Gatelope, Gatelinked | Use fractional feedback at two design periods. Map both decay factors while keeping the old and retriggered histories separate through the half-millisecond fade. |
+| SlewOnly, Ditherbox, Monitoring, Monitoring2, Monitoring3 | Read a fractional native tap one 44.1 kHz period back, including history just before a mode change. Keep the quantizer on the native audio. |
+| Bite | Round the physical center delay up to whole host frames, place both tap pairs symmetrically around it and declare the actual delay. |
+| Huge, Smooth | Use fractional slope histories with physical attack and recovery gains. Keep the unprocessed signal at native rate. |
+| Acceleration, Acceleration2, ToVinyl4, UnBox | Read the three-point differences and their peak history in design intervals. Scale the windows and poles, including both the two- and four-interval Acceleration2 taps. |
+| Slew4 | Use fractional tap ages, preserve DC gain during the timed decay and report the rounded-up duration of two design ticks. |
+| Aura | Run the recursive contribution on the unity-ratio grid. Retain the aligned native dry signal and report the conversion delay. |
+| DeEss, DeBess, DeHiss | Keep the correction at 44.1 kHz, including the chosen six-error window in DeHiss. Delay the native signal to match and return only the removed component in the monitor. |
+| Slew2, EverySlew | Generate the correction on the 44.1 kHz clock. Align the native audio for subtraction and partial mixes, including the reported conversion delay. |
+| Slew3, PlatinumSlew | Keep the serial network at its original 44.1 kHz timing. Report the conversion delay. The coupled path attenuates content above 22.05 kHz. |
+| Point | Convert each original d/(1+d) pole to an elapsed-time divisor at the host rate. |
+| Pressure6, Pressure6Mono | Keep detector speed in design units. Advance attack, release and the speed increment according to the elapsed time. |
+| Pyewacket, PyewacketMono | Refer to the native waveform one design interval back with a fractional tap. |
+| Thunder | Derive bass trim at unity scale. Keep the filter at host rate. |
+| Podcast | Match the original 5/44100 release step per design period while retaining immediate overload protection. |
+| PodcastDeluxe | Use fractional allpasses in the feedback paths to retain the original 23, 19, 17, 13 and 11 design periods. |
+| curve, curvemono, Recurve | Fix the hold at 2048/44100 seconds. Map the release pole and gain increments to elapsed time and preserve the immediate gain floor. |
+| ButterComp, ButterComp2 | Use a fixed physical hold and release. Read the adaptive history one design interval back. |
+| Pop3, Pop3Mono | Derive each attack and release pole from the original unity-rate law. Preserve the corrected detector and linking order. |
+| Desk, Desk4, TransDesk, TubeDesk | Evaluate adjacent feedback states separately and interpolate saturated steps one design interval apart. Integrate supply demand at 44.1 kHz where present. Preserve the 2.9 ms bleed and native transfer. |
+| PowerSag, PowerSag2 | Use periods of 1/44100 s for each step of rectified demand. Preserve the native transfer, signed residual and output limits. |
+| PurestSquish | Use the original two- and three-phase spacing in the sidechain. Align controls with the center of the analysis window. Interpolate gain only, leaving audio and makeup native. |
+| BlockParty | Keep the coupled wet path at the unity ratio. Align the native clipped dry portion, guard reconstructed peaks at ±0.999 and report the delay. |
+| Logical4 | Keep the coupled correction on a 44.1 kHz grid. Delay the native dry and uncompressed ratio terms to match. Apply makeup outside conversion. |
+| Compresaturator | Choose 44.1 kHz integration and random updates independently of native dither. Display Expand in milliseconds from the original truncated count. Keep the sine transfer and output native. |
+| BeziComp, BeziCompMono | Limit the update to one per design tick before scaling it. Use phase-local clipping and declare the rounded-up duration of one design tick. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

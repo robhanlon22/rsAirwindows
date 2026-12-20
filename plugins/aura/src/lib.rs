@@ -9,7 +9,9 @@ use airwindows_dsp::{
     vinyl::{MovingAverage, window},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Keep the recursive velocity and its fractional window on one grid.
+type Clocked = airwindows_dsp::resample::Wet<State, 2, 1>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 // Voicing spans ten samples. Dry/Wet adds at most one fractional tap.
 const TAPS: usize = 11;

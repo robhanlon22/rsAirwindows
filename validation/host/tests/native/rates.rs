@@ -522,7 +522,7 @@ fn pitch_nasty_keeps_the_selected_pitch_through_grain_wraps() {
     }
 }
 
-fn check_response(name: &str, params: &[f32], expected: f64, tolerance: f64) {
+pub(super) fn check_response(name: &str, params: &[f32], expected: f64, tolerance: f64) {
     let mut fx = load(find(name));
     for rate in RATES {
         let input = tones(rate);
@@ -905,7 +905,7 @@ fn moving_heads_keep_the_design_drive_and_lag() {
     check_response("Discontapeity", &[0.68], 5.3159, 0.16);
 }
 
-fn rate_controls(name: &str) -> Vec<f32> {
+pub(super) fn rate_controls(name: &str) -> Vec<f32> {
     let d = find(name);
     d.params
         .iter()

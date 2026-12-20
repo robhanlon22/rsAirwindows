@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel,
     bezi::{Compression, Envelope},
-    clip::ClipOnly2,
+    clip::TimedClipOnly2,
     noise,
 };
 
@@ -15,8 +15,8 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b101
 #[derive(Debug, Default)]
 struct State {
     envelope: Envelope,
-    clip_l: ClipOnly2,
-    clip_r: ClipOnly2,
+    clip_l: TimedClipOnly2,
+    clip_r: TimedClipOnly2,
     noise: noise::Stereo,
 }
 
@@ -30,6 +30,8 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let settings = Compression::new(*params, sample_rate);
+        self.clip_l.prepare(sample_rate);
+        self.clip_r.prepare(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let [dry_l, dry_r] = self.noise.input(*l, *r);
             let peak = dry_l.abs().max(dry_r.abs());

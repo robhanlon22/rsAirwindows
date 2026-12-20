@@ -926,6 +926,7 @@ struct RoomInput {
 // A room return also needs the unattenuated tail and the source level.
 struct GainRecovery {
     int quiet = -1;
+    double step = 1.;
     void update(double& gain, double observed, double maximum,
                 double room = 0., double source = 0.) {
         if (gain >= maximum || observed > 0.25) {
@@ -935,9 +936,9 @@ struct GainRecovery {
         if (quiet < 0 && gain <= 1.0 / 32.0) quiet = 0;
         if (quiet < 0) return;
         quiet = room <= 1.0 / 32768.0 ? quiet + 1 : 0;
-        if (quiet > 2048) {
+        if (quiet > 2048./step) {
             const double gap = maximum - gain;
-            gain = gap < maximum * 1e-12 ? maximum : maximum - gap * (127.0 / 128.0);
+            gain = gap < maximum * 1e-12 ? maximum : maximum - gap * pow(127.0 / 128.0,step);
         } else if (source > 1.0 / 32768.0) {
             gain += gain / 65536.0;
         }
@@ -1086,6 +1087,7 @@ struct DesignClock : ParallelCorrection<37> {
     }
 
     static int returnSlot(std::string_view name) {
+        if(name=="ElectroHat" || name=="Disintegrate") return 4;
         if(name=="DeRez2") return 3;
         if(name=="DeRez3" || name=="Pockey" || name=="Pockey2") return 2;
         if(name=="TapeDelay2") return 5;
@@ -1134,6 +1136,10 @@ struct DesignClock : ParallelCorrection<37> {
         return name=="Wolfbot";
     }
 
+    static bool voiceClip(std::string_view name) {
+        return name=="AQuickVoiceClip";
+    }
+
     static double frequency(std::string_view name,double rate) {
         if (name=="Cabs2") return 44100.;
         if (name=="UltrasonX" || name=="Ultrasonic" || name=="UltrasonicLite" ||
@@ -1147,9 +1153,12 @@ struct DesignClock : ParallelCorrection<37> {
             name=="Console8ChannelOut" || name=="Console8LiteChannel" || name=="Console8SubOut" ||
             name=="PurestConsole2Buss" || name=="PurestConsole2Channel" || name=="PurestWarm2" ||
             name=="Tube" || name=="Tube2") return 96000.;
-        if(name=="BitGlitter" || name=="DeRez" || name=="DeBez")return 44100.;
+        if(name=="BrightAmbience")return 96000.;
+        if(name=="Noise" || name=="Cojones" || name=="TapeFat" || name=="Silhouette" || name=="VoiceOfTheStarship") return 44100.;
+        if(name=="BitGlitter" || name=="Creature" || name=="DeRez" || name=="DeBez")return 44100.;
         if(name=="Galactic" || name=="Galactic3")return 44100.;
         if(returnSlot(name)>=0 || name=="TapeDelay" || name=="PocketVerbs") return 44100.;
+        if (voiceClip(name)) return 44100.;
         if (name=="Dirt" || name=="Edge" || name=="Coils2" || name=="MackEQ" ||
             name=="Mackity" || name=="Baxandall" || name=="Baxandall2" ||
             name=="Baxandall3" || name=="Biquad2") return 44100.;
@@ -1164,6 +1173,10 @@ struct DesignClock : ParallelCorrection<37> {
         if (speakerStack(name)) return 44100.;
         if (yFilter(name) || zFilter(name) || region(name) || name=="XNotch" ||
             name=="ZAcidLowpass" || name=="ZOutputStage") return 44100.;
+        if (name=="Logical4") return 44100.;
+        if (name=="BlockParty") return 44100.;
+        if (name=="Slew2") return 44100.;
+        if (name=="Aura" || name=="DeHiss" || name=="DeEss" || name=="DeBess" || name=="EverySlew" || name=="PlatinumSlew" || name=="Slew3") return 44100.;
         if (strip(name) || name=="TapeHack2" || amp(name) || name=="CrickBass") return 96000.;
         if (name=="Ultralight" || name=="Ultralight2" || name=="Ultralight3") return 48000.;
         if(name=="kRockstar" || name=="kRockstar2" || name=="VerbSevens")return 48000.;
@@ -1182,6 +1195,28 @@ struct DesignClock : ParallelCorrection<37> {
     GainRamp shelves[2][2]{}, directShelf[2]{};
     int shelfPhase=0;
     Frame direct(double l,double r,const Settings &p, BypassFade &fade, double clockRate) const {
+        if(effect=="Logical4") {const double gain=(1.-p[4])+p[4]*pow(10.,(p[3]*40.-20.)/20.)*fmax(0.,2.-sqrt((p[1]*p[1])*15.+1.));return {l*gain,r*gain};}
+        if(effect=="BlockParty") {const double gain=1.-p[1];return {std::clamp(l,-.999,.999)*gain,std::clamp(r,-.999,.999)*gain};}
+        if(effect=="Slew2") return {l,r};
+        if(effect=="Aura") {const double gain=1.-p[1];return {l*gain,r*gain};}
+        if(effect=="DeHiss") return {l,r};
+        if(effect=="DeEss") return {l,r};
+        if(effect=="DeBess") {const double gain=p[4] > 0.49999 ? 0. : 1.;return {l*gain,r*gain};}
+        if(effect=="EverySlew") {const double gain=fmin(1.,2.-2.*p[3]);return {l*gain,r*gain};}
+        if(effect=="PlatinumSlew") return {};
+        if(effect=="Slew3") return {};
+        if(effect=="BrightAmbience")return {l*(1.-p[0]),r*(1.-p[0])};
+        if(effect=="Cojones") {
+            double dry=1.-p[4]+2.*p[1]*p[3]*p[4];
+            return {l*dry,r*dry};
+        }
+        if(effect=="TapeFat") {
+            double dry=fmin(1.,2.-2.*p[0]);
+            return {l*dry,r*dry};
+        }
+        if(effect=="Noise")return {l*(1.-0.01*p[5]),r*(1.-0.01*p[5])};
+        if(effect=="Silhouette")return {l*(1.-pow(p[0],5.)),r*(1.-pow(p[0],5.))};
+        if (voiceClip(effect)) return {};
         if (effect=="UltrasonX" || effect=="Ultrasonic" || effect=="UltrasonicLite" ||
             effect=="UltrasonicMed" || effect=="HypersonX" || effect=="Hypersonic") return {};
         if (effect=="Console7Buss" || effect=="Console7Cascade" || effect=="Console7Channel" ||
@@ -1192,7 +1227,7 @@ struct DesignClock : ParallelCorrection<37> {
             effect=="PurestConsole2Buss" || effect=="PurestConsole2Channel" || effect=="PurestWarm2" ||
             effect=="Tube" || effect=="Tube2") return {};
         if(effect=="DeRez") return {};
-        if(effect=="DeBez"){
+        if(effect=="DeBez" || effect=="Creature"){
             double dry=fmin(1.,2.-2.*p[2]);
             return {l*dry,r*dry};
         }
@@ -1332,14 +1367,13 @@ struct DesignClock : ParallelCorrection<37> {
         double l = *src[0], r = *src[1];
         Settings p{};
         std::copy(current.begin(), current.end(),p.begin());
-        if constexpr (N==4) if (effect=="DarkNoise") {
+        if constexpr (N==4 || N==2) if (effect=="DarkNoise" || effect=="VoiceOfTheStarship") {
             // Independent synthesis. The host signal does not pass
             // through a downsampler or a compensation delay.
             const int n=int(input.size());
             input.push_back({l,r});
             if (n*44100. >= wet.size()*rate) {
-                for(int j=0;j<3;++j) fx.setParameter(j,float(p[j]));
-                fx.setParameter(3,1.f);
+                for(size_t j=0;j<N;++j) fx.setParameter(j,j==3 ? 1.f : float(p[j]));
                 double a,b;
                 double *x[2]={&l,&r},*y[2]={&a,&b};
                 fx.processDoubleReplacing(x,y,1);
@@ -1347,8 +1381,9 @@ struct DesignClock : ParallelCorrection<37> {
             }
             phase=n*44100.-(int(wet.size())-1)*rate;
             auto result=at(wet,50,1.,(half*44100.-phase)/rate);
-            *dst[0]=S(l*(1.-p[3])+result[0]*p[3]);
-            *dst[1]=S(r*(1.-p[3])+result[1]*p[3]);
+            const double level=N==2 ? 1. : p[3];
+            *dst[0]=S(l*(1.-level)+result[0]*level);
+            *dst[1]=S(r*(1.-level)+result[1]*level);
             return;
         }
         const int mix=postMix(effect);
@@ -1393,6 +1428,7 @@ struct DesignClock : ParallelCorrection<37> {
                 guitarSidechain=true;
                 for(int j=0;j<2;++j) guitarDetector[j]=input[center][j];
             }
+            if constexpr (N==6) if(effect=="Noise")fx.setParameter(4,0.f);
             if (effect=="FathomFive") {
                 int center=int(input.size())-1-half-int(phase>0.);
                 for(int j=0;j<2;++j)
@@ -1431,7 +1467,19 @@ struct DesignClock : ParallelCorrection<37> {
                 l=gate(l,0);r=gate(r,1);
             }else l=r=0.;
         }
-        if(postRoomDistance) {
+        if(effect=="Noise"){
+            static TimedHistory left,right;
+            int i=int(settings.size())-1-2*half;
+            double width=i<0 ? 1. : 1.+settings[i][4]*9.;
+            auto distance=[&](TimedHistory &side,double sample){
+                side.data.push_back(sample);
+                double x=0.;
+                for(int j=0;j<width;++j)x+=side.audio(j,rate)*fmin(1.,width-j)/width;
+                return x;
+            };
+            *dst[0]=S(distance(left,l+dl));
+            *dst[1]=S(distance(right,r+dr));
+        } else if(postRoomDistance) {
             int i=std::max(0,int(settings.size())-1-2*half);
             float control=float(settings[i][effect=="Ultralight"?6:5]);
             float depth=float(pow(double(control*7.28f),2.));
@@ -1440,6 +1488,8 @@ struct DesignClock : ParallelCorrection<37> {
             *dst[1]=S(air[1].filter(r+dr,n,depth-n,48000.,rate));
         } else {
             const auto end=[&](double x){
+                if (effect=="BlockParty") return std::clamp(x,-.999,.999);
+                if (voiceClip(effect)) return std::clamp(x,-.98,.98);
                 if (effect=="Console8BussOut" || effect=="Console8LiteBuss")
                     return std::clamp(x,-0.9549925859,0.9549925859);
                 if (effect=="SlewSonic" || effect=="Exciter") return std::clamp(x,-1.,1.);

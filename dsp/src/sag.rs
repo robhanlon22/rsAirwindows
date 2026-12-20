@@ -98,6 +98,9 @@ pub struct StereoSupply<const N: usize, const GROUPS: usize = 0> {
     levels: [f64; 2],
     window: usize,
     sums: [[f64; 2]; GROUPS],
+    clock: crate::resample::WetClock,
+    rate: f64,
+    gain: [f64; 2],
 }
 
 impl<const N: usize, const GROUPS: usize> Default for StereoSupply<N, GROUPS> {
@@ -108,6 +111,9 @@ impl<const N: usize, const GROUPS: usize> Default for StereoSupply<N, GROUPS> {
             levels: [0.; 2],
             window: 0,
             sums: [[0.; 2]; GROUPS],
+            clock: Default::default(),
+            rate: 0.,
+            gain: [1.; 2],
         }
     }
 }
@@ -118,6 +124,9 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
         self.levels = [0.; 2];
         self.window = 0;
         self.sums.fill([0.; 2]);
+        self.clock = Default::default();
+        self.rate = 0.;
+        self.gain = [1.; 2];
     }
 
     /// Preserve the accumulated discharge relative to the old mean.
@@ -166,6 +175,33 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
 
     #[inline]
     pub fn apply(&mut self, frame: [f64; 2], window: usize, intensity: f64) -> [f64; 2] {
+        self.apply_at(frame, window, intensity, 44100.)
+    }
+
+    /// Integrate rectified demand in 44.1 kHz periods. Leave the signal
+    /// path and the instantaneous color transfer at full host bandwidth.
+    #[inline]
+    pub fn apply_at(
+        &mut self,
+        frame: [f64; 2],
+        window: usize,
+        intensity: f64,
+        rate: f64,
+    ) -> [f64; 2] {
+        if rate != self.rate {
+            // A partial integration interval from the former grid must
+            // not advance a later attack. Keep completed charge samples.
+            self.clock = Default::default();
+            self.rate = rate;
+        }
+        let demand = frame.map(|x| x.abs() * intensity);
+        if let Some(incoming) = self.clock.input(demand, rate) {
+            self.advance(incoming, window);
+        }
+        std::array::from_fn(|i| color(frame[i], (1. - self.levels[i]) * 2. - 1.) * self.gain[i])
+    }
+
+    fn advance(&mut self, incoming: [f64; 2], window: usize) {
         let window = window.clamp(1, N);
         let retired = if self.window == window {
             self.history.at(window - 1)
@@ -173,7 +209,6 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
             self.resize(window);
             [0.; 2]
         };
-        let incoming = frame.map(|x| x.abs() * intensity);
         self.history.push(incoming);
         if GROUPS != 0 {
             let pos = self.history.as_slices().1.len();
@@ -188,19 +223,25 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
             }
         }
         let divisor = window as f64;
-        std::array::from_fn(|i| {
+        self.gain = std::array::from_fn(|i| {
             let level = &mut self.levels[i];
             let demand = *level + incoming[i] / divisor - retired[i] / divisor - 1e-6;
-            saturate(frame[i], demand, level)
-        })
+            limit(demand, level)
+        });
     }
 }
 
 #[inline]
-fn saturate(x: f64, demand: f64, level: &mut f64) -> f64 {
+fn limit(demand: f64, level: &mut f64) -> f64 {
     let gain = (1.0 - (demand - 1.0).max(0.)).max(0.5);
     *level = demand.clamp(0.0, 1.0);
-    color(x, (1.0 - *level) * 2.0 - 1.0) * gain
+    gain
+}
+
+#[inline]
+fn saturate(x: f64, demand: f64, level: &mut f64) -> f64 {
+    let gain = limit(demand, level);
+    color(x, (1. - *level) * 2. - 1.) * gain
 }
 
 fn color(x: f64, thickness: f64) -> f64 {

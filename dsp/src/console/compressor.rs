@@ -1,6 +1,6 @@
 //! The detector in Dynamics3 and Dynamics4 and their console versions.
-//! Dynamics3 and ConsoleX3 take a frame peak. ConsoleR also measures each
-//! design frame before applying the mode-dependent corrections.
+//! The input peak is measured before the drive stage in Dynamics4 and
+//! ConsoleR and after input scaling in Dynamics3 and ConsoleX3.
 use super::Timing;
 
 const GOLDEN: f64 = 0.6180339887498949;
@@ -26,6 +26,26 @@ pub(crate) struct Response {
 }
 
 impl Response {
+    /// The standalone dynamics processors have an integer attack window
+    /// and a linear release. Compute both, including the slowest settings,
+    /// at the ratio origin before changing units. The console strips have
+    /// their own reference clocks and continue to use their original law.
+    pub(crate) fn host(rate: f64, attack: f64, release: f64) -> Self {
+        let scale = crate::math::scale(rate);
+        let speed = |control: f64, floor: f64| (((1. - control) * 0.4).powf(4.)).max(floor) * 0.5;
+        let base = (1. / speed(attack, 0.0001)).trunc();
+        let frames = (base * scale).round();
+        let step = 0.99999999 / frames;
+        Self {
+            rate,
+            attack: Timing {
+                step,
+                end: 1. - step * (frames / (frames + 1.)),
+            },
+            release: speed(release, 1e-5) / scale,
+        }
+    }
+
     pub(crate) fn new(scale: f64, attack: f64, release: f64) -> Self {
         let rate = 2.0 / scale.powf(0.5 - (scale - 1.0) * 0.0375);
         let speed = |x: f64, floor: f64| (((1.0 - x) * 0.4).powf(4.0) / scale).max(floor) / rate;

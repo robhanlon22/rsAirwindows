@@ -10,7 +10,18 @@ fn adclip8_keeps_every_frame_and_its_controls_through_mode_changes() {
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44100., 96000., 192000.] {
             processor.reset();
-            let mut expected = [[0.; 2]; 6];
+            let delay = d.latency_at(rate) as usize;
+            assert_eq!(
+                delay,
+                match rate as usize {
+                    44100 => 6,
+                    96000 => 22,
+                    192000 => 35,
+                    _ => unreachable!(),
+                }
+            );
+            let mut expected = vec![[0.; 2]; delay];
+            let mut gains = airwindows_dsp::ramp::Gains::<2>::default();
             for i in 0..128 {
                 let mode = [0, 7, 1, 6, 2, 5, 3, 4][i % 8];
                 let boost = (i % 5) as f32 * 0.125;
@@ -25,6 +36,9 @@ fn adclip8_keeps_every_frame_and_its_controls_through_mode_changes() {
                     (i + 1) as f64 / 8192.0
                 };
                 let input = [level, -level * 0.875];
+                let [boost, ceiling] = gains
+                    .follow([boost, ceiling].map(f64::from), rate)
+                    .map(|v| v as f32);
                 let db = f64::from(boost) * 18.0;
                 let gain = 10.0_f64.powf(db / 20.0);
                 let depth = mode.saturating_sub(1).max(1) as i32;
@@ -36,7 +50,7 @@ fn adclip8_keeps_every_frame_and_its_controls_through_mode_changes() {
                     };
                     value * 1.618033988749894 * (1. + f64::from(ceiling) * 0.23594733) * 0.5
                 });
-                let [l, r] = std::mem::replace(&mut expected[i % 6], output);
+                let [l, r] = std::mem::replace(&mut expected[i % delay], output);
                 let [mut left, mut right] = input.map(|sample| [sample]);
                 process(&mut processor, rate, &controls, &mut left, &mut right);
                 assert!(
@@ -44,7 +58,7 @@ fn adclip8_keeps_every_frame_and_its_controls_through_mode_changes() {
                     "frame {i} at {rate} Hz: {left:?}, {right:?}, expected {l}, {r}"
                 );
             }
-            assert_eq!(processor.latency(), 6);
+            assert_eq!(processor.latency() as usize, delay);
         }
     }
 }
@@ -140,18 +154,27 @@ fn pop2_aligns_dry_and_wet_even_when_leaving_full_wet() {
 fn adclip9_uses_the_delayed_frames_gain_for_match_and_clip_only() {
     let mut p = load_small(find("ADClip9"));
     for render in [Vst3::process, Vst3::process_f32] {
-        for rate in [44_100., 192_000.] {
+        for rate in [44_100., 48_000., 88_200., 96_000., 192_000.] {
+            let delay = find("ADClip9").latency_at(rate) as usize;
             p.reset();
             let mut l = [0.01];
             let mut r = [-0.02];
             render(&mut p, rate, &[0., 1., 0.7, 0.75, 0.5], &mut l, &mut r);
             assert_eq!((l, r), ([0.], [0.]));
+            for _ in 0..delay - 1 {
+                render(&mut p, rate, &[0., 0., 0.7, 0.75, 0.5], &mut l, &mut r);
+                assert_eq!((l, r), ([0.], [0.]));
+            }
             render(&mut p, rate, &[0., 0., 0.7, 0.75, 0.5], &mut l, &mut r);
             assert!((l[0] - 0.01).abs() < 1e-8 && (r[0] + 0.02).abs() < 1e-8);
             p.reset();
             let mut l = [0.7];
             let mut r = [-0.7];
             render(&mut p, rate, &[1., 0., 0.7, 0.75, 0.], &mut l, &mut r);
+            for _ in 0..delay - 1 {
+                render(&mut p, rate, &[0., 0., 0.7, 0.75, 1.], &mut l, &mut r);
+                assert_eq!((l, r), ([0.], [0.]));
+            }
             render(&mut p, rate, &[0., 0., 0.7, 0.75, 1.], &mut l, &mut r);
             assert!((-0.71..-0.55).contains(&l[0]), "left {}", l[0]);
             assert!((0.55..0.71).contains(&r[0]), "right {}", r[0]);

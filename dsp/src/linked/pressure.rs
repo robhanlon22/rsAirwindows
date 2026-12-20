@@ -230,10 +230,12 @@ impl Default for Pressure6 {
 pub struct Settings {
     threshold: f64,
     adj_spd: f64,
+    scale: f64,
     wet: f64,
 }
 impl Pressure6 {
-    fn track_gain(&mut self, level: f64, threshold: f64) -> f64 {
+    fn track_gain(&mut self, level: f64, threshold: f64, scale: f64) -> f64 {
+        let before = self.compression;
         if level > threshold {
             self.compression *= self.speed;
             if threshold / level < threshold {
@@ -247,12 +249,12 @@ impl Pressure6 {
             self.compression += 1.1 + threshold - level;
             self.compression /= self.speed * self.speed;
         }
-        self.compression = self.compression.clamp(threshold, 1.0);
+        self.compression = advance(before, self.compression, scale).clamp(threshold, 1.);
         self.compression * self.compression
     }
-    fn follow_speed(&mut self, level: f64, speed: f64) {
+    fn follow_speed(&mut self, level: f64, speed: f64, scale: f64) {
         let next = (self.speed * (self.speed - 1.0) + (level * speed).abs()) / self.speed;
-        self.speed = next.clamp(speed, speed * 2.0);
+        self.speed = advance(self.speed, next, scale).clamp(speed, speed * 2.0);
     }
 }
 impl Dynamics<2> for Pressure6 {
@@ -261,11 +263,14 @@ impl Dynamics<2> for Pressure6 {
         let &[control_compres, control_ratio] = params;
         let overallscale = crate::math::scale(sample_rate);
         let threshold: f64 = 1.0 - f64::powf(f64::from(control_compres) * 0.9, 3.0);
-        let adj_spd = (f64::from(control_compres) * 92.0 + 92.0) * overallscale;
+        // Release uses speed squared. Keep speed in design units and
+        // advance each additive update by elapsed time exactly once.
+        let adj_spd = f64::from(control_compres) * 92.0 + 92.0;
         let wet = f64::from(control_ratio) * 0.9;
         Settings {
             threshold,
             adj_spd,
+            scale: overallscale,
             wet,
         }
     }
@@ -273,8 +278,8 @@ impl Dynamics<2> for Pressure6 {
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
         let drive = self.compression / s.threshold;
         let level = peak(dry) * drive;
-        let gain = self.track_gain(level, s.threshold);
-        self.follow_speed(level * gain, s.adj_spd);
+        let gain = self.track_gain(level, s.threshold, s.scale);
+        self.follow_speed(level * gain, s.adj_spd, s.scale);
         dry.map(|x| {
             let wet = (x * drive * gain * s.wet)
                 .clamp(-FRAC_PI_2, FRAC_PI_2)

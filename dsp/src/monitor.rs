@@ -80,7 +80,8 @@ struct Listening {
     crossfeed: Frame,
     band: biquad::Stereo,
     subs: [SubsOnly; 2],
-    previous: Frame,
+    slew: [crate::delay::Interval; 2],
+    spacing: crate::delay::FractionalTap,
     allpasses: [Allpass; 4],
 }
 
@@ -117,6 +118,7 @@ impl Listening {
             _ => {}
         }
         self.mode = mode;
+        self.spacing = crate::delay::FractionalTap::new(scale);
         self.scale = scale;
     }
 
@@ -163,10 +165,11 @@ impl Listening {
 
     fn process(&mut self, mode: usize, frame: Frame, scale: f64, amount: f64) -> Frame {
         let [l, r] = frame;
-        let previous = std::mem::replace(&mut self.previous, frame);
+        // Slew mode must be able to measure the input from before a mode switch.
+        let previous: Frame = std::array::from_fn(|i| self.slew[i].delay(frame[i], self.spacing));
         match mode {
             2 => self.peaks(frame),
-            3 => std::array::from_fn(|i| listening::slew_at_scale(frame[i], previous[i], scale)),
+            3 => std::array::from_fn(|i| listening::slew_only(frame[i], previous[i])),
             4 => std::array::from_fn(|i| self.subs[i].process(frame[i], amount)),
             5 => [(l + r) / 2.0; 2],
             6 => [(l - r) / 2.0, (0.0 - (l - r)) / 2.0],
@@ -189,7 +192,7 @@ impl<Q: Rounding> Kernel<1> for Monitor<Q> {
     fn reset(&mut self) {
         // Force tune() to restart the next listening path in place.
         self.modes.scale = 0.;
-        self.modes.previous = [0.; 2];
+        self.modes.slew = Default::default();
         self.quantizers = Default::default();
         self.noise = Default::default();
     }
@@ -277,7 +280,13 @@ mod tests {
                 assert_eq!(r, l);
             }
             // Keep filter inputs normal even on an empty track.
-            assert!(monitor.modes.previous.into_iter().all(f64::is_normal));
+            assert!(
+                monitor
+                    .modes
+                    .slew
+                    .iter_mut()
+                    .all(|history| history.delay(0., Default::default()).is_normal())
+            );
         }
         for (mode, left_muted) in [(0.56, true), (0.62, false)] {
             monitor.reset();

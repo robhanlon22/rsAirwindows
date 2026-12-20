@@ -11,7 +11,9 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5>, meta
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    channels: [Channel; 2],
+    // Preserve the asymmetrical onset's physical duration. No delay on
+    // this clipper, so both spacings see the very same native dry frame.
+    channels: airwindows_dsp::clip::Timed<[Channel; 2], 3, false>,
 }
 
 #[derive(Debug, Default)]
@@ -95,17 +97,21 @@ impl Kernel<5> for State {
             0.6180339887498949
         } else {
             f64::from(voice)
-        } / math::scale(sample_rate);
-        for channel in &mut self.channels {
-            channel.positive.set_threshold(f64::from(positive));
-            channel.negative.set_threshold(-f64::from(negative));
-        }
+        };
+        self.channels.prepare(sample_rate);
         let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let (a, clipped_l) = self.channels[0].clip(dry[0] * gain, voicing);
-            let (b, clipped_r) = self.channels[1].clip(dry[1] * gain, voicing);
-            if gain == 1.0 && !clipped_l && !clipped_r {
+            let [a, b, engaged] = self.channels.process_frame(|channels| {
+                for channel in &mut *channels {
+                    channel.positive.set_threshold(f64::from(positive));
+                    channel.negative.set_threshold(-f64::from(negative));
+                }
+                let (a, left) = channels[0].clip(dry[0] * gain, voicing);
+                let (b, right) = channels[1].clip(dry[1] * gain, voicing);
+                [a, b, if left || right { 1. } else { 0. }]
+            });
+            if gain == 1.0 && engaged == 0.0 {
                 self.noise.advance();
                 continue;
             }

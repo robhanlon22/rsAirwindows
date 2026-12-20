@@ -142,3 +142,156 @@ fn averaging_and_velocity_windows_keep_their_gain_and_phase() {
         }
     }
 }
+
+#[test]
+fn neutral_returns_keep_the_native_foreground() {
+    for (name, p) in [
+        ("Noise", &[0.5, 0.5, 0.5, 1., 0.48, 0.][..]),
+        ("Cojones", &[0.5, 0.5, 0.5, 1., 1.]),
+        ("Silhouette", &[0.]),
+        ("TapeFat", &[0.5, 1.]),
+        ("Creature", &[1., 1., 0.5]),
+        ("Disintegrate", &[0.7, 0.25, 0.4, 0.6, 0.]),
+        ("BrightAmbience", &[0., 0.6, 0.6]),
+    ] {
+        let d = find(name);
+        for single in [false, true] {
+            for &rate in &RATES {
+                let lag = d.latency_at(rate as f64) as usize;
+                let mut a: Vec<_> = (0..1024)
+                    .map(|i| if i % 2 == 0 { 0.3 } else { -0.1 })
+                    .collect();
+                let mut b = a.clone();
+                let mut expected = a.clone();
+                render_in_blocks(d, p, single, rate as f64, 71, &mut a, &mut b);
+                if name == "Noise" {
+                    // Distance filters the dry input too. It has Average's
+                    // window and must retain its native bandwidth and phase.
+                    let mut right = expected.clone();
+                    render_in_blocks(
+                        find("Average"),
+                        &[p[4], 1.],
+                        single,
+                        rate as f64,
+                        137,
+                        &mut expected,
+                        &mut right,
+                    );
+                }
+                for (x, y) in a[lag..].iter().zip(expected) {
+                    assert!((x - y).abs() < 2e-7, "{name} {rate} gave {x} expected {y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn generator_sequences_meet_at_common_instants() {
+    for (name, p) in [
+        ("VoiceOfTheStarship", &[0.4, 0.75][..]),
+        ("ElectroHat", &[0.25, 0.5, 1., 0.1, 1.]),
+    ] {
+        let d = find(name);
+        for single in [false, true] {
+            let run = |rate: usize| {
+                let lag = if name == "VoiceOfTheStarship" {
+                    // No input or monitor, just the synthesis filter.
+                    airwindows_dsp::resample::parallel_latency(rate as f64) as usize / 2
+                } else {
+                    d.latency_at(rate as f64) as usize
+                };
+                let mut a = vec![0.125; lag + rate / 3];
+                let mut b = a.clone();
+                render_in_blocks(d, p, single, rate as f64, 223, &mut a, &mut b);
+                a.into_iter()
+                    .skip(lag)
+                    .step_by(rate / 300)
+                    .skip(2)
+                    .collect::<Vec<_>>()
+            };
+            let expected = run(44100);
+            assert!(expected.iter().any(|x| x.abs() > 1e-4));
+            for &rate in &RATES[1..] {
+                for (x, y) in run(rate).into_iter().zip(&expected) {
+                    assert!((x - y).abs() < 1e-6, "{name} {rate} gave {x} expected {y}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn bright_ambience_preserves_its_first_seventeen_reflections() {
+    let d = find("BrightAmbience");
+    for single in [false, true] {
+        for &rate in &RATES {
+            let lag = d.latency_at(rate as f64) as usize;
+            let start = rate / 100;
+            let mut a = vec![0.; start * 2 + lag];
+            a[start] = 0.25;
+            let mut b = a.clone();
+            render_in_blocks(d, &[1., 0., 0.], single, rate as f64, 173, &mut a, &mut b);
+            let area = a.iter().sum::<f64>();
+            assert!(
+                (area - 17. * 0.25 / 4.).abs() < 1e-3,
+                "{rate} gave area {area}"
+            );
+            let end = start + lag + (313. * rate as f64 / 96000.).round() as usize;
+            let peak = a[end - 4..=end + 4]
+                .iter()
+                .enumerate()
+                .max_by(|a, b| a.1.total_cmp(b.1))
+                .unwrap();
+            assert!(
+                peak.0.abs_diff(4) <= 1 && *peak.1 > 0.014,
+                "{rate} gave {peak:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn sparse_tap_changes_fade_between_whole_responses() {
+    use airwindows_host::Vst3;
+    for (name, rate, before, after) in [
+        ("TapeFat", 44100., &[1., 0.][..], &[1., 1.][..]),
+        (
+            "TapeDelay",
+            44100.,
+            &[0., 1., 0., 0., 1., 0.],
+            &[0., 1., 0., 0., 1., 1.],
+        ),
+        ("BrightAmbience", 96000., &[1., 0., 0.], &[1., 1. / 32., 0.]),
+    ] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut instance = super::load_small(find(name));
+            let mut render = |p: &[f32]| {
+                let mut a: [f64; 1024] = std::array::from_fn(|i| {
+                    if name == "BrightAmbience" {
+                        0.0625
+                    } else if i % 2 == 0 {
+                        0.25
+                    } else {
+                        -0.25
+                    }
+                });
+                let mut b = a;
+                process(&mut instance, rate, p, &mut a, &mut b);
+                a.map(f64::abs)
+            };
+            let start = render(before)[1023];
+            let response = render(after);
+            let change = response[1023] - start;
+            assert!(change > 0.2, "{name} had no tap change");
+            let mut previous = start;
+            for current in response {
+                assert!(
+                    current >= previous - 2e-7 && current - previous < change * 500. / rate + 2e-7,
+                    "{name} {previous} to {current}"
+                );
+                previous = current;
+            }
+        }
+    }
+}

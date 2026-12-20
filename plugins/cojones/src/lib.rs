@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Calibrated<State, 5>, 5, 0b11111>;
 
 #[derive(Debug, Default)]
 struct Channel {
@@ -46,6 +48,15 @@ impl Channel {
 struct State {
     channels: [Channel; 2],
     noise: noise::Stereo,
+}
+
+// Edge is the input less Body and Breath. With matching band
+// gains the whole signal stays on the full-band host path.
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], params: &[f32; 5]) -> [f64; 2] {
+        let [_, edge, _, output, wet] = params.map(f64::from);
+        input.map(|x| x * (1. - wet + wet * output * 2. * edge))
+    }
 }
 
 impl Kernel<5> for State {

@@ -3,10 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, noise};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 5, 4>, 5, 0b11100>;
 
 #[derive(Debug)]
 struct Pattern {
@@ -45,7 +47,6 @@ impl Pattern {
 struct Clock {
     tick: i32,
     previous: i32,
-    active: bool,
 }
 
 impl Default for Clock {
@@ -53,7 +54,6 @@ impl Default for Clock {
         Self {
             tick: 3746926,
             previous: 0,
-            active: true,
         }
     }
 }
@@ -74,12 +74,6 @@ impl Clock {
             difference < sum
         };
         (f64::from(pulse), reverse)
-    }
-
-    fn generate(&mut self, half_rate: bool) -> bool {
-        let active = self.active;
-        self.active = !half_rate || !active;
-        active
     }
 }
 
@@ -115,43 +109,22 @@ impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [mode, trim, brightness, output, wet] = *params;
+        let [mode, trim, brightness, output, _] = *params;
         let pattern = Pattern::new(mode, trim, brightness);
-        let half_rate = sample_rate as f32 > 64000.0;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r];
-            let frame = if self.clock.generate(half_rate) {
-                let (pulse, reverse) = self.clock.advance(&pattern);
-                std::array::from_fn(|ch| {
-                    let driven = dry[ch].abs() * f64::from(output);
-                    let excited =
-                        self.channels[ch].excite(driven, pulse, reverse, pattern.brighten);
-                    self.channels[ch].smooth(excited)
-                })
-            } else {
-                // Held frames use the raw pulse before brightness filtering.
-                std::array::from_fn(|ch| self.channels[ch].smooth(self.channels[ch].unfiltered))
-            };
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, frame, f64::from(wet)), precision);
+            let (pulse, reverse) = self.clock.advance(&pattern);
+            let frame = std::array::from_fn(|ch| {
+                let driven = dry[ch].abs() * f64::from(output);
+                let excited = self.channels[ch].excite(driven, pulse, reverse, pattern.brighten);
+                self.channels[ch].smooth(excited)
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn switching_to_full_rate_finishes_the_pending_hold() {
-        let mut clock = Clock::default();
-        assert!(clock.generate(true));
-        assert!(!clock.generate(false));
-        assert!(clock.generate(false));
     }
 }

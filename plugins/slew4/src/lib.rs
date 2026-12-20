@@ -22,79 +22,40 @@ const GAINS: [f64; slew::MAX_DEPTH] = [
     0.0625,
     0.05555555,
 ];
-const TAPS: usize = GAINS.len() * (GAINS.len() + 1);
-
+#[derive(Default)]
 struct Channel {
     detector: slew::Curvature,
-    history: [f64; TAPS],
+    windows: slew::Windows,
 }
-
-impl Default for Channel {
-    fn default() -> Self {
-        Self {
-            detector: slew::Curvature::default(),
-            history: [0.0; TAPS],
-        }
-    }
-}
-
 impl Channel {
-    fn process(&mut self, input: f64, amount: f64, slots: &[usize; slew::MAX_DEPTH]) -> f64 {
-        let (sample, depth) = self.detector.push(input, amount);
-        self.filter(sample, slots, depth)
-    }
-
-    fn filter(&mut self, mut sample: f64, slots: &[usize; slew::MAX_DEPTH], depth: f64) -> f64 {
+    fn process(&mut self, input: f64, amount: f64, timing: &slew::Timing) -> f64 {
+        let (mut sample, depth) = self.detector.push(input, amount, timing);
         let full = depth.floor() as usize;
         let fraction = depth - full as f64;
-        let mut partial = 0.0;
-        let mut remaining = self.history.as_mut_slice();
-
+        let mut partial = 0.;
         for (stage, &gain) in GAINS.iter().enumerate() {
-            let width = 2 * (stage + 1);
-            let (window, tail) = remaining.split_at_mut(width);
-            remaining = tail;
             // Warm every unused stage with the last fully filtered sample.
-            window[slots[stage]] = sample;
+            let sum = self.windows.sum(stage, sample, timing);
             if stage < full {
-                sample = window_sum(window) * gain;
+                sample = sum * gain;
             } else if stage == full {
                 // The fractional 18-tap pass has its own rounding upstream.
-                let weight = if width == 18 { 0.0555555 } else { gain };
-                partial = window_sum(window) * weight;
+                let weight = if stage == 8 { 0.0555555 } else { gain };
+                partial = sum * weight;
             }
         }
         sample * (1.0 - fraction) + partial * fraction
     }
 }
 
-fn window_sum(window: &[f64]) -> f64 {
-    // Match the original summation order, including the two independent
-    // half-window sums for windows of six samples or more.
-    if window.len() <= 4 {
-        return window.iter().sum();
-    }
-    let (a, b) = window.split_at(window.len() / 2);
-    a.iter().sum::<f64>() + b.iter().sum::<f64>()
-}
-
 #[derive(Default)]
 struct State {
     channels: [Channel; 2],
-    cursors: [usize; slew::MAX_DEPTH],
+    timing: Option<slew::Timing>,
     noise: noise::Stereo,
 }
 
 impl Kernel<1> for State {
-    fn reset(&mut self) {
-        for channel in &mut self.channels {
-            channel.history.fill(0.);
-            channel.detector = slew::Curvature::default();
-        }
-        self.noise = noise::Stereo::default();
-        self.cursors.fill(0);
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -103,13 +64,18 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let amount = slew::depth_scale(params[0], sample_rate);
+        let timing = self
+            .timing
+            .get_or_insert_with(|| slew::Timing::new(sample_rate));
+        if timing.rate != sample_rate {
+            *timing = slew::Timing::new(sample_rate);
+        }
+        let amount = slew::depth_scale(params[0]);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let frame =
-                std::array::from_fn(|ch| self.channels[ch].process(dry[ch], amount, &self.cursors));
+                std::array::from_fn(|ch| self.channels[ch].process(dry[ch], amount, timing));
             [*l, *r] = self.noise.output(frame, precision);
-            slew::advance_windows(&mut self.cursors);
         }
     }
 }
@@ -139,15 +105,17 @@ mod tests {
     #[test]
     fn lookahead_matches_host_latency_across_buffers() {
         let desc = &DESCRIPTOR;
-        for rate in [44100.0, 48000.0, 96000.0, 192000.0] {
-            assert_eq!(desc.latency_at(rate), 2);
+        for (rate, delay) in [(44100., 2), (48000., 3), (96000., 5), (192000., 9)] {
+            assert_eq!(desc.latency_at(rate), delay as u32);
             for precision in [
                 airwindows_dsp::Precision::Double,
                 airwindows_dsp::Precision::Single,
             ] {
                 let mut effect = (desc.create)();
-                let mut left = [0.0, 0.75, 0.0, 0.0, 0.0, 0.0];
-                let mut right = [0.0, 0.0, -0.25, 0.0, 0.0, 0.0];
+                let mut left = [0.; 16];
+                left[1] = 0.75;
+                let mut right = [0.; 16];
+                right[2] = -0.25;
                 for (l, r) in left.chunks_mut(2).zip(right.chunks_mut(2)) {
                     if precision.is_single() {
                         effect.process_f32(rate, &[0.0], l, r);
@@ -156,8 +124,8 @@ mod tests {
                     }
                 }
                 for (i, (&l, &r)) in left.iter().zip(&right).enumerate() {
-                    let expected_l = if i == 3 { 0.75 } else { 0.0 };
-                    let expected_r = if i == 4 { -0.25 } else { 0.0 };
+                    let expected_l = if i == 1 + delay { 0.75 } else { 0.0 };
+                    let expected_r = if i == 2 + delay { -0.25 } else { 0.0 };
                     assert!((l - expected_l).abs() < 1e-6 && (r - expected_r).abs() < 1e-6);
                 }
             }

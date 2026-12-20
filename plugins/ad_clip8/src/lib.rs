@@ -8,9 +8,9 @@ use airwindows_dsp::{
     clip::{Curve, Lookahead},
     noise,
 };
-use metadata::MODES;
+use metadata::{HALF, MODES, STAGES, STEPS};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b11>, metadata::METADATA);
 
 const SHAPE: Curve = Curve {
     threshold: 1.618033988749894,
@@ -20,13 +20,70 @@ const SHAPE: Curve = Curve {
     softness: 0.381966011250105,
 };
 
-#[derive(Default)]
-struct State {
-    stages: [Stage; metadata::METADATA.latency as usize],
-    noise: noise::Stereo,
-}
+const TAPS: usize = 2 * HALF;
+const PHASES: usize = (STEPS * 192000).div_ceil(44100);
 
 #[derive(Clone, Copy, Default)]
+struct Frame {
+    samples: [f64; 2],
+    settings: Settings,
+}
+
+struct State {
+    phases: Box<[[Stage; STAGES]]>,
+    history: [Frame; TAPS],
+    index: usize,
+    setup: Setup,
+    pending: [f64; 2],
+    stable: usize,
+    rate: f64,
+    noise: noise::Stereo,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            phases: vec![[Stage::default(); STAGES]; PHASES].into_boxed_slice(),
+            history: Default::default(),
+            index: 0,
+            setup: Default::default(),
+            pending: [0.; 2],
+            stable: 0,
+            rate: 0.,
+            noise: noise::Stereo::default(),
+        }
+    }
+}
+#[derive(Default)]
+struct Setup {
+    phases: usize,
+    steps: usize,
+    kernels: [[f64; TAPS]; STEPS],
+}
+impl Setup {
+    fn new(rate: f64) -> Self {
+        let (phases, steps) = metadata::spacing(rate);
+        // The zero phase reads the exact host sample. Only intermediate
+        // steps need interpolation. Form the Lagrange basis once per rate.
+        let mut kernels = [[0.; TAPS]; STEPS];
+        for (k, row) in kernels.iter_mut().enumerate().take(steps).skip(1) {
+            let t = (HALF - 1) as f64 + k as f64 / steps as f64;
+            for (i, c) in row.iter_mut().enumerate() {
+                *c = 1.;
+                for j in 0..TAPS {
+                    if i != j {
+                        *c *= (t - j as f64) / (i as f64 - j as f64);
+                    }
+                }
+            }
+        }
+        Self {
+            phases,
+            steps,
+            kernels,
+        }
+    }
+}
+#[derive(Clone, Copy, Default, PartialEq)]
 struct Settings {
     depth: usize,
     gain: f64,
@@ -71,7 +128,7 @@ impl Settings {
     }
 }
 
-#[derive(Default)]
+#[derive(Clone, Copy, Default)]
 struct Stage {
     clips: [Lookahead; 2],
     delay: [f64; 2],
@@ -121,33 +178,98 @@ fn limit_slew(x: f64, previous: f64) -> f64 {
 }
 
 impl Kernel<3> for State {
+    fn reset(&mut self) {
+        self.phases.fill([Stage::default(); STAGES]);
+        self.history.fill(Frame::default());
+        self.index = 0;
+        self.pending = [0.; 2];
+        self.stable = 0;
+        self.noise = noise::Stereo::default();
+    }
+
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        if self.rate != sample_rate {
+            self.reset();
+            self.setup = Setup::new(sample_rate);
+            self.rate = sample_rate;
+        }
         let settings = Settings::new(*params);
-        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
-            let mut frame = settings.input(self.noise.input(*l, *r));
-            let mut controls = settings;
-            if i < self.stages.len() {
-                for (index, stage) in self.stages.iter_mut().enumerate() {
-                    frame = stage.transition(index, frame, &mut controls);
+        let Setup {
+            phases,
+            steps,
+            kernels,
+        } = &self.setup;
+        let (phases, steps) = (*phases, *steps);
+        // Read the substep whose six-stage latency lands on the original
+        // host sample. Round the reporting delay up only if it needs a carry.
+        let receive = (phases * STAGES) % steps;
+        let center = if steps == 1 { TAPS - 1 } else { HALF - 1 };
+        for (l, r) in left.iter_mut().zip(right) {
+            let last = self.history[center].settings;
+            self.history.rotate_left(1);
+            self.history[TAPS - 1] = Frame {
+                samples: self.noise.input(*l, *r),
+                settings,
+            };
+            let held = self.history[center];
+            if held.settings != last {
+                self.stable = 0;
+            }
+            // Do not interpolate a clipping monitor transient into a
+            // different depth, even during single-frame mode changes.
+            let interpolate = steps > 1
+                && self
+                    .history
+                    .iter()
+                    .all(|f| f.settings.depth == held.settings.depth);
+            let mut result = [0.; 2];
+            for (step, kernel) in kernels.iter().enumerate().take(steps) {
+                let mut input = held.samples;
+                if step > 0 && interpolate {
+                    input = [0.; 2];
+                    for (c, f) in kernel.iter().zip(&self.history) {
+                        input[0] += c * f.samples[0];
+                        input[1] += c * f.samples[1];
+                    }
                 }
-            } else {
-                // All six pending frames now have the current controls.
-                let (active, delays) = self.stages.split_at_mut(settings.depth);
-                for stage in active {
-                    frame = stage.clip(frame, settings.gain);
+                let mut controls = held.settings;
+                let mut frame = controls.input(input);
+                let stages = &mut self.phases[self.index];
+                if self.stable < STAGES * phases {
+                    self.stable += 1;
+                    for (index, stage) in stages.iter_mut().enumerate() {
+                        frame = stage.transition(index, frame, &mut controls);
+                    }
+                } else {
+                    // Every in-flight stage now carries these controls.
+                    let (active, delays) = stages.split_at_mut(controls.depth);
+                    for stage in active {
+                        frame = stage.clip(frame, controls.gain);
+                    }
+                    for stage in delays {
+                        frame = std::mem::replace(&mut stage.delay, frame);
+                    }
                 }
-                for stage in delays {
-                    frame = std::mem::replace(&mut stage.delay, frame);
+                self.index = if self.index + 1 == phases {
+                    0
+                } else {
+                    self.index + 1
+                };
+                if step == receive {
+                    result = controls.output(frame);
                 }
             }
-            [*l, *r] = self.noise.output(controls.output(frame), precision);
+            if receive != 0 {
+                result = std::mem::replace(&mut self.pending, result);
+            }
+            [*l, *r] = self.noise.output(result, precision);
         }
     }
 }

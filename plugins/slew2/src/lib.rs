@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, antialias, noise, slew};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Only the two-phase antialias residual feeds the conversion filter.
+impl airwindows_dsp::resample::Direct<1> for State {
+    fn direct(input: [f64; 2], _p: &[f32; 1]) -> [f64; 2] {
+        input
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 1>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

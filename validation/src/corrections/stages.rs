@@ -248,13 +248,12 @@ fn variable_depth(name: &str, source: &mut String) -> io::Result<()> {
         1,
         |_, body| {
             Ok(format!(
-                "static StageFade<67> depth;
+                "static StageFade<33> depth;
          depth.select(stages,getSampleRate());
-         static ControlRamp gain, direct, processed;
+         static ControlRamp gain;
          int length = int(getSampleRate()*0.002);
-         double driveTarget = source, dryTarget = dry, wetTarget = wet;
+         double driveTarget = source;
          double source = gain.follow(driveTarget,length);
-         double dry = direct.follow(dryTarget,length), wet = processed.follow(wetTarget,length);
          double mixedL = 0., mixedR = 0.;
          for (int x=0; x<depth.end; ++x) {{{body}
              double weight = (x%2 ? 1. : -1.) * depth.tap(x+1);

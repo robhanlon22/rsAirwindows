@@ -1,13 +1,18 @@
 use super::{Dynamics, peak};
+use crate::delay::{FractionalTap, Interval};
 #[derive(Debug)]
 pub struct SoftGate {
     previous: [f64; 2],
+    history: [Interval; 2],
+    memory: [f64; 2],
     gate: f64,
 }
 impl Default for SoftGate {
     fn default() -> Self {
         Self {
             previous: [0.0; 2],
+            history: Default::default(),
+            memory: [0.; 2],
             gate: 1.1,
         }
     }
@@ -18,6 +23,8 @@ pub struct Settings {
     recovery: f64,
     baseline: f64,
     invrec: f64,
+    rate: f64,
+    gap: FractionalTap,
 }
 impl SoftGate {
     fn follow<const N: usize>(&mut self, dry: [f64; N], slew: f64, s: &Settings) {
@@ -44,7 +51,7 @@ impl Dynamics<3> for SoftGate {
         let overallscale = crate::math::scale(sample_rate);
         let threshold = f64::powf(f64::from(control_thresh), 6.0);
         let mut recovery = f64::powf(f64::from(control_darken) * 0.5, 6.0);
-        recovery /= overallscale;
+        recovery = super::pole_rate(recovery, overallscale);
         let baseline = f64::powf(f64::from(control_silence), 6.0);
         let invrec: f64 = 1.0 - recovery;
         Settings {
@@ -52,21 +59,31 @@ impl Dynamics<3> for SoftGate {
             recovery,
             baseline,
             invrec,
+            rate: sample_rate,
+            gap: FractionalTap::new(overallscale - 1.),
         }
     }
 
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        let diff: [f64; N] = std::array::from_fn(|i| dry[i] - self.previous[i]);
+        let diff: [f64; N] =
+            std::array::from_fn(|i| dry[i] - self.history[i].delay(self.previous[i], s.gap));
         self.follow(dry, peak(diff), s);
         std::array::from_fn(|i| {
             if self.gate < 1.0 {
                 // The gate is also the low-pass coefficient. It can close
                 // before the stored sample has followed the input to zero.
-                let filtered = self.previous[i] + diff[i] * self.gate;
-                self.previous[i] = crate::math::release_near_dc(filtered, self.gate);
+                self.previous[i] = if s.rate == 44100. {
+                    let filtered = self.previous[i] + diff[i] * self.gate;
+                    self.memory[i] = crate::math::release_near_dc(filtered, self.gate);
+                    self.memory[i]
+                } else {
+                    crate::math::Lowpass::new(self.gate, s.rate)
+                        .process(&mut self.memory[i], dry[i])
+                };
                 dry[i] * self.gate + self.previous[i] * (1.0 - self.gate)
             } else {
                 self.previous[i] = dry[i];
+                self.memory[i] = dry[i];
                 dry[i]
             }
         })
@@ -116,6 +133,7 @@ mod tests {
         let mut gate = SoftGate {
             previous: [0.125, -0.25],
             gate: 0.5,
+            ..Default::default()
         };
         let settings = gate.prepare::<2>(44_100., &[1., 0., 0.]);
         assert_eq!(gate.process([0.; 2], &settings), [0.03125, -0.0625]);

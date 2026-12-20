@@ -25,7 +25,7 @@ impl Kernel<2> for State {
         let [boost, wet] = params.map(f64::from);
         let maximum = 1.0 + boost.powf(2.0);
         let speeds = podcast::speeds(64.0 / maximum.powf(2.0) * math::scale(sample_rate));
-        let release = 5.0 / sample_rate;
+        let release = airwindows_dsp::linked::pole_rate(5. / 44100., math::scale(sample_rate));
         for (l, r) in left.iter_mut().zip(right) {
             let quiet = [*l, *r].map(|x| x.abs() < 1e-6);
             let dry = self.noise.input(*l, *r);

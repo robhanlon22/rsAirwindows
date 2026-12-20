@@ -140,6 +140,56 @@ pub(crate) fn release_gain(frames: usize) -> f64 {
     crate::math::release(1.0).powi(frames as i32)
 }
 
+/// Preserve an audible hold and its exponential return in seconds. Use
+/// the original design sample rate as the second argument. Pure storage
+/// guards can keep using the frame-counted methods.
+#[derive(Clone, Copy, Debug)]
+pub struct Hold {
+    frames: usize,
+    step: f64,
+    retain: f64,
+}
+
+impl Hold {
+    pub const ORIGINAL: Self = Self {
+        frames: HISTORY_FRAMES,
+        step: 1.,
+        retain: 127. / 128.,
+    };
+
+    pub fn new(host_rate: f64, design_rate: f64) -> Self {
+        if host_rate == design_rate {
+            return Self::ORIGINAL;
+        }
+        let step = design_rate / host_rate;
+        Self {
+            frames: (HISTORY_FRAMES as f64 * host_rate / design_rate) as usize,
+            step,
+            retain: (127_f64 / 128.).powf(step),
+        }
+    }
+
+    /// Elapsed design frames in one host interval.
+    pub fn step(self) -> f64 {
+        self.step
+    }
+
+    /// Retained fraction of a gain difference over one host interval.
+    pub fn retention(self) -> f64 {
+        self.retain
+    }
+
+    #[inline]
+    pub fn release_to_unity(self, gain: f64) -> f64 {
+        let difference = gain - 1.;
+        if difference.abs() < 1e-12 {
+            1.
+        } else {
+            1. + difference * self.retain
+        }
+    }
+}
+
 /// Count frames of sustained silence separately for each channel.
 /// Preserve the ordinary tail for the first [`HISTORY_FRAMES`].
 #[derive(Debug, Default)]
@@ -155,12 +205,18 @@ impl SilentFrames {
     /// A processor can define quiet at the input to its own detector.
     #[inline]
     pub fn advance_while(&mut self, quiet: bool) -> usize {
+        self.advance_at(quiet, Hold::ORIGINAL)
+    }
+
+    /// Consecutive host frames beyond a physically calibrated hold.
+    #[inline]
+    pub fn advance_at(&mut self, quiet: bool, hold: Hold) -> usize {
         if !quiet {
             self.0 = 0;
             return 0;
         }
         self.0 = self.0.saturating_add(1);
-        self.0.saturating_sub(HISTORY_FRAMES)
+        self.0.saturating_sub(hold.frames)
     }
 
     pub(crate) fn past_hold(&self) -> bool {
@@ -175,7 +231,11 @@ impl SilentFrames {
     }
 
     fn ends_live_before_timeout(&self, input: &[f64]) -> bool {
-        self.0.saturating_add(input.len()) <= HISTORY_FRAMES
+        self.ends_live_before(input, Hold::ORIGINAL)
+    }
+
+    fn ends_live_before(&self, input: &[f64], hold: Hold) -> bool {
+        self.0.saturating_add(input.len()) <= hold.frames
             && input
                 .last()
                 .is_some_and(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
@@ -265,7 +325,11 @@ impl StereoSilence {
     /// Skip per-frame observation when neither side can reach the end
     /// of the hold and the last live frame will reset both counters.
     pub(crate) fn needs_scan(&mut self, [left, right]: [&[f64]; 2]) -> bool {
-        if self.0[0].ends_live_before_timeout(left) && self.0[1].ends_live_before_timeout(right) {
+        self.needs_scan_at([left, right], Hold::ORIGINAL)
+    }
+
+    fn needs_scan_at(&mut self, [left, right]: [&[f64]; 2], hold: Hold) -> bool {
+        if self.0[0].ends_live_before(left, hold) && self.0[1].ends_live_before(right, hold) {
             *self = Self::default();
             false
         } else {
@@ -281,12 +345,28 @@ impl StereoSilence {
         &mut self,
         left: &mut [f64],
         right: &mut [f64],
+        process: impl FnMut(&mut f64, &mut f64, [bool; 2]),
+    ) {
+        self.visit_at(left, right, Hold::ORIGINAL, process);
+    }
+
+    /// As in [Self::visit], using a hold calibrated in seconds.
+    #[inline]
+    pub fn visit_at(
+        &mut self,
+        left: &mut [f64],
+        right: &mut [f64],
+        hold: Hold,
         mut process: impl FnMut(&mut f64, &mut f64, [bool; 2]),
     ) {
         debug_assert_eq!(left.len(), right.len());
-        if self.needs_scan([left, right]) {
+        if self.needs_scan_at([left, right], hold) {
             for (l, r) in left.iter_mut().zip(right) {
-                let past_hold = self.count_frame([*l, *r]).map(|n| n != 0);
+                let past_hold = std::array::from_fn(|ch| {
+                    self.0[ch]
+                        .advance_at([*l, *r][ch].abs() < crate::noise::DENORMAL_THRESHOLD, hold)
+                        > 0
+                });
                 process(l, r, past_hold);
             }
         } else {
@@ -690,6 +770,28 @@ impl<const N: usize> StereoDepth<N> {
 #[cfg(test)]
 mod tests {
     use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+
+    #[test]
+    fn physical_hold_and_release_cross_the_same_boundaries_in_seconds() {
+        for design in [44100., 48000., 96000.] {
+            for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+                let hold = super::Hold::new(rate, design);
+                let n = (HISTORY_FRAMES as f64 * rate / design) as usize;
+                let mut timer = SilentFrames::default();
+                for _ in 0..n {
+                    assert_eq!(timer.advance_at(true, hold), 0);
+                }
+                assert_eq!(timer.advance_at(true, hold), 1);
+                assert_eq!(timer.advance_at(false, hold), 0);
+                let mut value = 0.;
+                for _ in 0..(rate / 100.) as usize {
+                    value = hold.release_to_unity(value);
+                }
+                let expected = 1. - (127_f64 / 128.).powf(design / 100.);
+                assert!((value - expected).abs() < 1e-13);
+            }
+        }
+    }
 
     #[test]
     fn depth_changes_mix_complete_taps_and_keep_unit_weight_on_reversal() {

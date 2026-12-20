@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     MonoKernel,
     bezi::{Compression, Envelope},
-    clip::ClipOnly2,
+    clip::TimedClipOnly2,
     noise,
 };
 
@@ -15,7 +15,7 @@ airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State, 3, 0b101>,
 #[derive(Debug)]
 struct State {
     envelope: Envelope,
-    clip: ClipOnly2,
+    clip: TimedClipOnly2,
     seed: u32,
 }
 
@@ -23,7 +23,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             envelope: Envelope::default(),
-            clip: ClipOnly2::default(),
+            clip: TimedClipOnly2::default(),
             seed: 123_456_789,
         }
     }
@@ -38,6 +38,7 @@ impl MonoKernel<3> for State {
         samples: &mut [f64],
     ) {
         let settings = Compression::new(*params, sample_rate);
+        self.clip.prepare(sample_rate);
         for sample in samples {
             let dry = noise::denormal(*sample, self.seed);
             let gain = self.envelope.gain(dry.abs(), &settings);

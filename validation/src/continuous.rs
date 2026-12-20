@@ -111,9 +111,9 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "ToTape7" | "ToTape7Mono" => 0b1100111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b100111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
-        | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" => 0b1111,
+        | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" => 0b1111,
         "Distortion" | "BitGlitter" => 0b1101,
-        "XRegion" | "ZRegion" => 0b11111,
+        "XRegion" | "ZRegion" | "Cojones" => 0b11111,
         "AngleFilter" | "Isolator" | "SmoothEQ" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix" => {
             0b111
         }
@@ -124,14 +124,15 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "Logical4" | "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "kRockstar"
         | "Chamber2" | "Verbity" | "Verbity2" | "CrunchCoat" | "BrightAmbience2"
         | "BrightAmbience3" | "Melt" | "Ensemble" | "PocketVerbs" | "DeRez2" => 0b1000,
-        "BeziComp" | "BeziCompMono" => 0b101,
+        "BeziComp" | "BeziCompMono" | "BrightAmbience" => 0b101,
         "StoneFireComp" => 0b10001000,
-        "Point" | "FastDistance2" => 0b1,
+        "Point" | "FastDistance2" | "TapeFat" | "Silhouette" | "VoiceOfTheStarship" => 0b1,
         "Pockey2" => 0b110,
-        "TapeDelay" | "Average" | "GrooveWear" | "CrunchyGrooveWear" => 0b11,
-        "Texturize" | "kCyberCity" | "StarChild" | "StarChild2" | "Chorus" | "ChorusEnsemble" => {
-            0b100
+        "ADClip7" | "ADClip8" | "TapeDelay" | "Average" | "GrooveWear" | "CrunchyGrooveWear" => {
+            0b11
         }
+        "Texturize" | "Creature" | "kCyberCity" | "StarChild" | "StarChild2" | "Chorus"
+        | "ChorusEnsemble" => 0b100,
         "TexturizeMS" => 0b100100,
         "AutoPan" => 0b1100,
         "YBandpass" | "YHighpass" | "YLowpass" | "YNotch" | "OrbitKick" | "OrbitKickMono"
@@ -140,10 +141,12 @@ pub(super) fn control_mask(name: &str) -> u64 {
             0b10000
         }
         "PurestEcho" | "BiquadNonLin" => 0b11110,
-        "Vibrato" => 0b11100,
+        "Vibrato" | "ElectroHat" => 0b11100,
         "ADT" => 0b110101,
         "Ultralight3" => 0b11110000,
         "PhaseNudge" | "GalacticVibe" | "Hombre" => 0b10,
+        "Noise" => 0b111001,
+        "Disintegrate" => 0b11001,
         _ => 0,
     }
 }
@@ -160,5 +163,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 796);
+    assert_eq!(selected, 829);
 }

@@ -4,6 +4,7 @@ use super::{Dynamics, peak};
 use crate::{
     clip,
     console::compressor::{self, Detector, Response},
+    delay::{FractionalTap, Interval},
     math,
 };
 
@@ -139,17 +140,17 @@ impl Dynamics<4> for Dynamics2 {
     ) -> GateSettings {
         let scale = math::scale(rate);
         let threshold = (1.0 - f64::from(threshold)).powf(6.0) * 8.0;
-        let fast = (1.0 - f64::from(attack)).powf(8.0) / scale;
-        let slow = ((1.0 - f64::from(release)).powf(12.0) / scale - fast * 0.5).clamp(1e-5, 1.0);
+        let fast = (1.0 - f64::from(attack)).powf(8.0);
+        let slow = ((1.0 - f64::from(release)).powf(12.0) - fast * 0.5).clamp(1e-5, 1.0);
         let gate = f64::from(gate).powf(4.0).powf((threshold + 1.0).sqrt());
         GateSettings {
             // Scale the opening speed while keeping the 44.1 kHz target.
             // Squaring the slow detector's minimum would take hours to close.
-            gate_attack: 0.25 / scale,
-            gate_release: (slow * slow).max(1e-5 / scale),
+            gate_attack: 1. - 0.75_f64.powf(1. / scale),
+            gate_release: (slow * slow).max(1e-5) / scale,
             threshold,
-            fast: fast.clamp(0.0001, 1.0),
-            slow,
+            fast: fast.clamp(0.0001, 1.0) / scale,
+            slow: slow / scale,
             gate,
         }
     }
@@ -184,7 +185,7 @@ impl Dynamics<4> for Dynamics3 {
         &[threshold, attack, release, wet]: &[f32; 4],
     ) -> Blend {
         Blend {
-            response: Response::new(math::scale(rate), attack.into(), release.into()),
+            response: Response::host(rate, attack.into(), release.into()),
             threshold: compressor::threshold(threshold.into()),
             dry: compressor::dry_mix(wet.into()),
             compress: f64::from(wet) > 0.499999,
@@ -205,11 +206,11 @@ impl Dynamics<4> for Dynamics3 {
 #[derive(Debug, Default)]
 pub struct Dynamics4 {
     detector: Detector,
-    shapers: [clip::Compensation; 2],
-    peak: f64,
+    shapers: [[Interval; 4]; 2],
 }
 #[derive(Debug)]
 pub struct Drive {
+    gap: FractionalTap,
     response: Response,
     threshold: f64,
     ratio: f64,
@@ -219,13 +220,6 @@ pub struct Drive {
 impl Dynamics<4> for Dynamics4 {
     type Settings = Drive;
     const DECORRELATE: bool = true;
-    fn begin_block<const N: usize>(&mut self, channels: [&[f64]; N]) {
-        self.peak = channels
-            .into_iter()
-            .flatten()
-            .map(|x| x.abs())
-            .fold(0.0, f64::max);
-    }
     fn prepare<const N: usize>(
         &mut self,
         rate: f64,
@@ -233,7 +227,8 @@ impl Dynamics<4> for Dynamics4 {
     ) -> Drive {
         let drive = f64::from(drive) * 10.0;
         Drive {
-            response: Response::new(math::scale(rate), attack.into(), release.into()),
+            gap: FractionalTap::new(math::scale(rate)),
+            response: Response::host(rate, attack.into(), release.into()),
             threshold: compressor::threshold(amount.into()),
             ratio: compressor::ratio(amount.into()),
             drive,
@@ -248,14 +243,21 @@ impl Dynamics<4> for Dynamics4 {
         let mixed = self.detector.process_block_peak(
             dry,
             &s.response,
-            self.peak,
+            peak(dry),
             s.drive,
             s.threshold,
             s.ratio,
         );
         std::array::from_fn(|i| {
             let driven = mixed[i] * s.drive;
-            self.shapers[i].apply(driven, clip::soft_saturate(driven)) * s.output
+            let shaped = clip::soft_saturate(driven);
+            let [velocity, acceleration, jerk, snap] = &mut self.shapers[i];
+            let error = driven - shaped;
+            let v = velocity.delay(error, s.gap) - error;
+            let a = acceleration.delay(v, s.gap) - v;
+            let j = jerk.delay(a, s.gap) - a;
+            let k = snap.delay(j, s.gap) - j;
+            shaped * (1. + a.abs() * 0.0618 - j.abs() * 0.05982 + k.abs() * 0.0206) * s.output
         })
     }
 }

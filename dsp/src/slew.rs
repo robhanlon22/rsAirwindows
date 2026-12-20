@@ -4,51 +4,92 @@
 
 pub const MAX_DEPTH: usize = 9;
 
-/// Advance each even-width window once per host frame. Both channels
-/// and all oversampling phases use the same slots for that frame.
-#[inline]
-pub fn advance_windows(cursors: &mut [usize; MAX_DEPTH]) {
-    for (stage, cursor) in cursors.iter_mut().enumerate() {
-        *cursor += 1;
-        if *cursor == 2 * (stage + 1) {
-            *cursor = 0;
+/// Round upwards to preserve the full two-period lookahead without
+/// asking the host for input from a future frame.
+pub fn lookahead(rate: f64) -> u32 {
+    (2. * crate::math::scale(rate)).ceil() as u32
+}
+
+pub fn depth_scale(compres: f32) -> f64 {
+    (f64::from(compres) * 0.95).powi(2) * 8.
+}
+
+/// Per-rate coefficients shared by both channels and all oversampling
+/// phases. One 18-point window spans at most 75 host frames at 192 kHz.
+#[derive(Debug)]
+pub struct Timing {
+    pub rate: f64,
+    lags: [crate::delay::FractionalTap; 2],
+    delay: usize,
+    decay: f64,
+    windows: [crate::delay::Weights<128>; MAX_DEPTH],
+}
+
+impl Timing {
+    pub fn new(rate: f64) -> Self {
+        let scale = crate::math::scale(rate);
+        let delay = lookahead(rate);
+        Self {
+            rate,
+            lags: [2., 1.].map(|n| crate::delay::FractionalTap::new(f64::from(delay) - n * scale)),
+            delay: delay as usize,
+            decay: 0.9_f64.powf(1. / scale),
+            windows: std::array::from_fn(|i| {
+                crate::delay::Weights::new(scale, std::iter::repeat_n(1., 2 * (i + 1)))
+            }),
         }
     }
 }
 
-pub fn depth_scale(compres: f32, rate: f64) -> f64 {
-    (f64::from(compres) * 0.95).powi(2) * 8.0 * crate::math::scale(rate)
+#[derive(Debug, Default)]
+pub struct Windows([crate::delay::Fir<128, 1>; MAX_DEPTH]);
+
+impl Windows {
+    /// Evaluate the full sum, leaving reciprocal rounding to the caller.
+    #[inline]
+    pub fn sum(&mut self, stage: usize, input: f64, timing: &Timing) -> f64 {
+        self.0[stage].process([input], &timing.windows[stage])[0]
+    }
 }
 
-/// Measure curvature two samples ahead of the signal entering Slew4's
-/// moving averages. Each oversampling phase has its own host-rate detector.
+/// Measure the second difference on a fixed timeline; the envelope and
+/// every downstream stage still advance once per incoming host frame.
 #[derive(Debug, Default)]
 pub struct Curvature {
-    recent: f64,
-    delayed: f64,
+    samples: [f64; 12],
     envelope: f64,
 }
 
 impl Curvature {
-    pub fn push(&mut self, input: f64, scale: f64) -> (f64, f64) {
-        let change = (input - self.recent) - (self.recent - self.delayed);
-        // On DC the last few subnormals otherwise round back to
-        // themselves forever. Stop before multiplying into that range.
-        let level = self.envelope + change.abs();
-        self.envelope = if level < f64::MIN_POSITIVE / 0.9 {
-            0.0
+    #[inline]
+    pub fn push(&mut self, input: f64, amount: f64, timing: &Timing) -> (f64, f64) {
+        self.samples.copy_within(..11, 1);
+        self.samples[0] = input;
+        let delayed = self.samples[timing.delay];
+        // Interpolate differences so DC cancels exactly even when the
+        // polynomial weights sum to one only within roundoff.
+        let change = if timing.delay == 2 {
+            ((input - self.samples[1]) - (self.samples[1] - delayed)).abs()
         } else {
-            level * 0.9
+            let [now, recent] = timing
+                .lags
+                .map(|tap| tap.read(|i| self.samples[i] - delayed));
+            ((now - recent) - recent).abs()
         };
+        // The original adds the absolute change before multiplying by
+        // 0.9. Its steady response is 9 times a constant change.
+        let level = if timing.delay == 2 {
+            (self.envelope + change) * 0.9
+        } else {
+            self.envelope * timing.decay + change * (9. * (1. - timing.decay))
+        };
+        self.envelope = if level < f64::MIN_POSITIVE { 0. } else { level };
         let depth = if self.envelope >= std::f64::consts::FRAC_PI_2 {
-            scale
+            amount
         } else {
-            self.envelope.sin() * scale
+            self.envelope.sin() * amount
         };
-        let sample = self.delayed;
-        self.delayed = self.recent;
-        self.recent = input;
-        (sample, depth.min(MAX_DEPTH as f64))
+        (delayed, depth.min(MAX_DEPTH as f64))
     }
 }
 
@@ -158,24 +199,33 @@ mod tests {
 
     #[test]
     fn windows_advance_through_two_full_periods() {
-        let mut slots = [0; MAX_DEPTH];
-        for position in 0..=10_080 {
-            for (stage, slot) in slots.iter().enumerate() {
-                assert_eq!(*slot, position % (2 * (stage + 1)));
+        for rate in [44100., 48000., 96000., 192000.] {
+            let timing = Timing::new(rate);
+            let mut windows = Windows::default();
+            for position in 0..=10_080 {
+                for stage in 0..MAX_DEPTH {
+                    let sum = windows.sum(stage, f64::from(position), &timing);
+                    if position > 80 {
+                        let width = 2. * (stage + 1) as f64;
+                        let expected =
+                            width * (f64::from(position) - (width - 1.) * 0.5 * (rate / 44100.));
+                        assert!((sum - expected).abs() < 1e-9);
+                    }
+                }
             }
-            advance_windows(&mut slots);
         }
     }
 
     #[test]
     fn steady_input_lets_the_detector_reach_zero() {
         let mut detector = Curvature::default();
-        let scale = depth_scale(1., 192_000.);
-        for _ in 0..8192 {
-            detector.push(0.125, scale);
+        let scale = depth_scale(1.);
+        let timing = Timing::new(192000.);
+        for _ in 0..40_000 {
+            detector.push(0.125, scale, &timing);
         }
         assert_eq!(detector.envelope, 0.0);
-        assert_eq!(detector.push(0.125, scale), (0.125, 0.0));
-        assert!(detector.push(-0.125, scale).1 > 0.0);
+        assert_eq!(detector.push(0.125, scale, &timing), (0.125, 0.0));
+        assert!(detector.push(-0.125, scale, &timing).1 > 0.0);
     }
 }

@@ -56,6 +56,7 @@ pub struct Classic {
 pub struct Settings {
     drive: f64,
     speed: f64,
+    scale: f64,
     gate: f64,
     wet: f64,
 }
@@ -74,7 +75,11 @@ impl Dynamics<4> for Classic {
     ) -> Settings {
         Settings {
             drive: f64::from(drive).powf(5.0) * 35.0 + 1.0,
-            speed: (f64::from(speed).powf(4.0) * 0.01 + 0.0005) / crate::math::scale(rate),
+            speed: crate::linked::pole_rate(
+                f64::from(speed).powf(4.0) * 0.01 + 0.0005,
+                crate::math::scale(rate),
+            ),
+            scale: crate::math::scale(rate),
             gate: f64::from(gate).powf(3.0) / 3.0 + 0.00018,
             wet: f64::from(wet),
         }
@@ -85,7 +90,7 @@ impl Dynamics<4> for Classic {
         std::array::from_fn(|i| {
             let channel = &mut self.channels[i];
             let compressed = channel.compress(dry[i], lane, s);
-            channel.gate.track(dry[i], s.gate);
+            channel.gate.track_at(dry[i], s.gate, s.scale);
             let gated = channel.gate.apply(compressed);
             if s.wet == 1.0 {
                 gated

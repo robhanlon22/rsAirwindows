@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, delay::History, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 3, 0, 96000>, 3, 0b101>;
 
 const SCALE: f64 = 8388352.0;
 
@@ -13,6 +15,7 @@ const SCALE: f64 = 8388352.0;
 struct State {
     // The last bank reaches 12,679 samples back.
     history: History<[i32; 2], 16_384>,
+    banks: airwindows_dsp::ramp::Crossfade<usize>,
     noise: noise::Stereo,
 }
 
@@ -41,13 +44,14 @@ impl State {
 impl Kernel<3> for State {
     fn reset(&mut self) {
         self.history.reset();
+        self.banks = Default::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
@@ -59,16 +63,24 @@ impl Kernel<3> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.record(dry);
+            let (from, to, mix) = self.banks.advance(banks, sample_rate);
             // Recording continues at zero mix so opening the send keeps its tail.
             let mixed = if wet == 0.0 {
                 dry
             } else {
-                let echoes = self.reflections(banks, decay);
-                // Only the wet contribution needs overload protection. A quiet
-                // send should retain the original linear reflection levels.
-                std::array::from_fn(|i| {
-                    dry[i] * (1.0 - wet) + clip::soft_limit(echoes[i] * wet, 2.0)
-                })
+                // A Sustain step can add twenty coherent reflections.
+                // Fade between complete returns, each limited separately.
+                let read = |n| {
+                    self.reflections(n, decay)
+                        .map(|x| clip::soft_limit(x * wet, 2.))
+                };
+                let first = read(from);
+                let echoes = if from == to {
+                    first
+                } else {
+                    airwindows_dsp::math::mix(first, read(to), mix)
+                };
+                std::array::from_fn(|i| dry[i] * (1. - wet) + echoes[i])
             };
             [*l, *r] = self.noise.output(mixed, precision);
         }

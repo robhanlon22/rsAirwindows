@@ -7,9 +7,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::{FractionalTap, History},
+    filters::angle::{Pole, Tuning},
+    math, noise,
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<State, 5, 0b1111>;
 
 const HISTORY: usize = metadata::MAX_SPAN as usize + 1;
 
@@ -23,27 +29,16 @@ struct Frame {
 
 #[derive(Default)]
 struct Channel {
-    samples: [f64; 6],
-    angles: [f64; 6],
+    poles: [Pole; 6],
     target: f64,
     click: f64,
     previous: f64,
 }
 impl Channel {
-    fn filter(&mut self, mut x: f64, rate: f64) -> f64 {
-        for (sample, angle) in self.samples.iter_mut().zip(&mut self.angles) {
-            *angle = *angle * (1.0 - rate) + (x - *sample) * rate;
-            let base = (*sample + *angle * rate) * (1.0 - rate);
-            x = base + x * rate;
-            *sample = base + x * rate;
-        }
-        x
-    }
-
     fn suppress(&mut self, dry: f64, filtered: f64, strength: f64, s: &Settings) -> f64 {
         self.target = (self.target - s.release).max(0.0);
         if strength > self.target {
-            self.target = strength.min(s.maximum);
+            self.target = strength.min(1.);
         }
         self.click = (self.click + s.release).min(self.target);
         let amount = self.click.min(1.0);
@@ -57,9 +52,16 @@ impl Channel {
                 .sin()
                 * 0.5;
             let gate = (s.surface - level * s.surface * 4.0).max(0.0);
-            x = self.previous * weight + x * (1.0 - weight);
-            x = self.previous * gate + x * (1.0 - gate);
-            self.previous = self.previous * gate + x * (1.0 - gate);
+            // Two blends form the output. The third commits it to
+            // memory. Retune that one delay, keeping all three gains.
+            let previous = self.previous;
+            let amount = (1. - weight) * (1. - gate) * (1. - gate);
+            let delayed =
+                previous + s.warp * amount * (x - previous) / (1. - s.warp * (1. - amount));
+            x = delayed * weight + x * (1.0 - weight);
+            x = delayed * gate + x * (1.0 - gate);
+            let next = delayed * gate + x * (1.0 - gate);
+            self.previous = next + s.warp * (next - previous);
         } else {
             self.previous = x;
         }
@@ -68,16 +70,16 @@ impl Channel {
 }
 
 struct Settings {
-    filter: f64,
-    reference: f64,
+    filter: Tuning,
+    reference: Tuning,
     threshold: f64,
     near: usize,
     far: usize,
     trigger: usize,
     output: usize,
-    preview: usize,
+    preview: FractionalTap,
     release: f64,
-    maximum: f64,
+    warp: f64,
     wet: f64,
     surface: f64,
 }
@@ -89,25 +91,28 @@ impl Settings {
         // Keep the output centered at the longest lookahead. Resize the
         // detector around that sample without changing the audio delay.
         let output = metadata::latency(rate) as usize;
-        let span = metadata::span(rate, window) as usize;
-        let far = output + span / 2;
-        let near = far - span;
-        let trigger = ((0.5 + window.powf(3.0)).min(0.999) * span as f64) as usize;
-        let offset = (scale * 1.1) as usize;
-        // A zero step freezes both attack and release at maximum Window.
-        // Allow at least half a fade across the longest lookahead.
-        let minimum_step = 0.5 / (output + 1) as f64;
+        let span = metadata::span(window);
+        let middle = span / 2;
+        let before = ((0.5 + window.powf(3.)).min(0.999) * f64::from(span)) as u32;
+        let frames = |ticks: u32| (f64::from(ticks) * scale).round() as usize;
+        let near = output - frames(span - middle);
+        // Both six-stage filters update position twice. The rectifier
+        // has the same transfer at zero angle feedback.
+        let filter = Tuning::new((filter * 0.618 + 0.1).powf(2.), 1., rate);
+        let reference = Tuning::new(((1. - window) * 0.618 + 0.1).powf(2.), 0., rate);
         Self {
-            filter: (filter * 0.618 + 0.1).powf(2.0) / scale,
-            reference: ((1.0 - window) * 0.618 + 0.1).powf(2.0) / scale,
+            filter,
+            reference,
             threshold: (threshold * 0.618).powf(2.0) - 0.1,
             near,
-            far,
-            trigger: far - trigger,
+            far: output + frames(middle),
+            trigger: output - frames(before - middle),
             output,
-            preview: output.saturating_sub(offset).max(near),
-            release: ((1.0 - window).powf(2.0) * 0.2 / scale).max(minimum_step),
-            maximum: scale,
+            preview: FractionalTap::new((output as f64 - scale).max(near as f64)),
+            // The target peaks at one. Its entire descent lasts the
+            // original number of seconds, including at maximum Window.
+            release: ((1. - window).powf(2.) * 0.2).max(0.005) / scale,
+            warp: (44100. - rate) / (44100. + rate),
             wet,
             surface: (1.0 - (1.0 - surface).powf(3.0)) * 0.9,
         }
@@ -119,21 +124,12 @@ struct State {
     monitor: airwindows_dsp::ramp::Switch,
     mix: airwindows_dsp::ramp::Control,
     channels: [Channel; 2],
-    reference: [f64; 6],
+    reference: [Pole; 6],
     history: History<Frame, HISTORY>,
     noise: noise::Stereo,
 }
 
 impl State {
-    fn reference_level(&mut self, [l, r]: [f64; 2], rate: f64) -> f64 {
-        let mut level = (l * r * 64.0).abs();
-        for tap in &mut self.reference {
-            level = (*tap * (1.0 - rate) + level * rate).abs();
-            *tap = *tap * (1.0 - rate) + level * rate;
-        }
-        level
-    }
-
     fn process(&mut self, raw: [f64; 2], settings: &Settings, rate: f64) -> [f64; 2] {
         // The normal Surface path follows the full repair behind the
         // click monitor. Advance both controls through the lookahead.
@@ -142,8 +138,18 @@ impl State {
         let wet = self
             .mix
             .at_rate(if listen { 1. } else { settings.wet }, rate);
-        let filtered = std::array::from_fn(|i| self.channels[i].filter(raw[i], settings.filter));
-        let level = self.reference_level(raw, settings.reference);
+        let filtered = std::array::from_fn(|i| {
+            self.channels[i]
+                .poles
+                .iter_mut()
+                .fold(raw[i], |x, pole| settings.filter.apply(pole, x))
+        });
+        let level = self
+            .reference
+            .iter_mut()
+            .fold((raw[0] * raw[1] * 64.).abs(), |x, pole| {
+                settings.reference.apply(pole, x).abs()
+            });
         self.history.push(Frame {
             raw,
             filtered,
@@ -157,7 +163,8 @@ impl State {
             return [0.; 2];
         }
         let background = near.level.max(self.history.at(settings.far).level);
-        let reference = self.history.at(settings.preview).raw;
+        let reference: [f64; 2] =
+            std::array::from_fn(|ch| settings.preview.read(|i| self.history.at(i).raw[ch]));
         let output = self.history.at(settings.output);
         let peak = self.history.at(settings.trigger).raw;
         let strength =
@@ -186,7 +193,7 @@ impl Kernel<5> for State {
         self.monitor = Default::default();
         self.mix = Default::default();
         self.history.reset();
-        self.reference.fill(0.0);
+        self.reference.fill(Pole::default());
         self.channels = Default::default();
         self.noise = Default::default();
     }
@@ -221,13 +228,12 @@ mod tests {
                 let window = n as f32 / 2048.;
                 let s = Settings::new(rate, [0.5, window, 1., 0., 1.]);
                 assert!(s.near <= s.trigger && s.trigger <= s.output);
-                assert!(s.near <= s.preview && s.preview <= s.output);
+                let age = s.preview.read(|i| i as f64);
+                assert!(s.near as f64 <= age + 1e-9 && age <= s.output as f64 + 1e-9);
                 assert!(s.output <= s.far && s.far < HISTORY);
                 assert_eq!(s.output, metadata::METADATA.latency_at(rate) as usize);
-                assert_eq!(
-                    s.far - s.near,
-                    metadata::span(rate, f64::from(window)) as usize
-                );
+                let span = f64::from(metadata::span(f64::from(window))) * rate / 44100.;
+                assert!(((s.far - s.near) as f64 - span).abs() <= 1.);
                 assert!(s.release > 0.);
             }
         }
