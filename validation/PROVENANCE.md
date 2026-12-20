@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 433 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 436 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 254 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 257 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 70 | Intermediate revisions introduced 56 processor errors, 3 API errors, 3 host errors and 8 tooling errors. |
 | Intentional (I) | 23 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **410 defect families**. The 156 port findings span 67 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **413 defect families**. The 156 port findings span 67 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -219,6 +219,11 @@ The two measurement columns report the largest absolute difference from the **or
 | RATE-52 | [D070](https://github.com/robhanlon22/rsAirwindows/blob/2125a07a2e7c6da37f17e267f015e5a9d726fbe0/validation/src/checks/overload.rs#L57) | BiquadStereo | An interpolated sample could exceed the Float32 range even with finite input, for example on an alternating overload at 132.3 kHz. Guard it before rounding at the AU boundary. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/MacAU/BiquadStereo/BiquadStereo.cpp) |
 | POP-32 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/2125a07a2e7c6da37f17e267f015e5a9d726fbe0/validation/host/tests/native/automation.rs#L90) | BiquadNonLin | Nonlinearity and wet polarity could jump directly between callbacks. The coefficient ramp also collapsed to one step with sample-by-sample automation. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BiquadNonLin/BiquadNonLinProc.cpp) |
 | RATE-53 | [I023](https://github.com/robhanlon22/rsAirwindows/blob/2125a07a2e7c6da37f17e267f015e5a9d726fbe0/validation/host/tests/native/delay_history.rs#L143) | NodeDither, TapeDither, PaulDither, PaulWide, BuildATPDF, DoublePaul, Ditherbox | Delaying by a whole number of draws moved the dither comb as the host rate rose. Rounding a scaled setting still left an error of up to half a sample. This fork keeps the mean intervals of the 44.1 kHz sequence. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/NodeDither/NodeDitherProc.cpp) |
+| RATE-54 | [U255](https://github.com/robhanlon22/rsAirwindows/blob/8307b1d956931214b7114406cec884aec4759463/validation/host/tests/native/rates.rs#L1274) | ConsoleR, ConsoleRMono, MidBump | The integrator banks used the session rate for their history. The console also selected a gain from the largest peak anywhere in the callback. A future transient could affect earlier frames. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleR/ConsoleRProc.cpp) |
+| RATE-55 | [U256](https://github.com/robhanlon22/rsAirwindows/blob/8307b1d956931214b7114406cec884aec4759463/validation/host/tests/native/rates.rs#L1274) | ConsoleHBuss, ConsoleHChannel, ConsoleHPre, ConsoleX2Buss, ConsoleX2Channel, ConsoleX2Pre, ConsoleXBuss, ConsoleXChannel, ConsoleXPre, TapeHack2 | The high-rate averages, angle powers, tape drive and peak detectors were coupled. Mapping the individual poles back to 44.1 kHz left the wrong reference gain. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleHBuss/ConsoleHBussProc.cpp) |
+| RATE-56 | [U257](https://github.com/robhanlon22/rsAirwindows/blob/8307b1d956931214b7114406cec884aec4759463/validation/host/tests/native/rates.rs#L1274) | ConsoleX3, ConsoleX3Mono | Correcting the angle curve alone left the distributed filters and peak path running at different physical speeds. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleX3/ConsoleX3Proc.cpp) |
+| RATE-57 | [U229](https://github.com/robhanlon22/rsAirwindows/blob/8307b1d956931214b7114406cec884aec4759463/validation/host/tests/native/rates.rs#L888) | BigAmp, MidAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, CrickBass | A first pass reproduced the base-rate amps, missing the documented higher-rate voicing. The six guitar amp returns also filtered the final mix gain, smearing a wet sample into a dry frame. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BigAmp/BigAmpProc.cpp) |
+| POP-33 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/8307b1d956931214b7114406cec884aec4759463/validation/src/continuous.rs#L123) | ConsoleHBuss, ConsoleHChannel, ConsoleHPre, ConsoleX2Buss, ConsoleX2Channel, ConsoleX2Pre, ConsoleXBuss, ConsoleXChannel, ConsoleXPre | Buffer-sized controls could jump between voltage, frequency and level settings. Recomputing a constant interpolated value could also restart a ramp by a rounding unit. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleXChannel/ConsoleXChannelProc.cpp) |
 
 ## Native IDs and controls
 
@@ -249,7 +254,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 254 upstream findings, 232 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 257 upstream findings, 235 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

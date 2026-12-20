@@ -6681,5 +6681,76 @@
       "Ditherbox"
     ],
     "note": "The dither taps keep their average spacing in time. Node displays milliseconds. Dither still lands directly on the selected word length."
+  },
+  {
+    "records": [
+      "U255"
+    ],
+    "effects": [
+      "ConsoleR",
+      "ConsoleRMono",
+      "MidBump"
+    ],
+    "note": "The mid boost stays in place and the console no longer anticipates peaks later in the buffer."
+  },
+  {
+    "records": [
+      "U256"
+    ],
+    "effects": [
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre",
+      "TapeHack2"
+    ],
+    "note": "The high-rate tone and drive carry over to other project rates. Both channels follow the same compression when stereo link is engaged."
+  },
+  {
+    "records": [
+      "U257"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "Sweeping the console filters through their lowest settings no longer leaves a slowly decaying thump."
+  },
+  {
+    "records": [
+      "U229"
+    ],
+    "effects": [
+      "BigAmp",
+      "MidAmp",
+      "FireAmp",
+      "GrindAmp",
+      "LeadAmp",
+      "LilAmp",
+      "CrickBass"
+    ],
+    "note": "The bright, high-rate amp voicing now holds across projects. Turning the final mix fully dry leaves no speaker tail."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "ConsoleXBuss",
+      "ConsoleXChannel",
+      "ConsoleXPre"
+    ],
+    "note": "Continuous controls follow short turns smoothly, including when the host sends one frame at a time."
   }
 ]
