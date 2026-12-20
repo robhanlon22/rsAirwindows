@@ -7969,5 +7969,355 @@
       "X2Buss"
     ],
     "note": "Move the controls quickly over a steady low note. Listen past the initial edit for a delayed pop."
+  },
+  {
+    "records": [
+      "U320"
+    ],
+    "effects": [
+      "PurestGain",
+      "PurestFade"
+    ],
+    "note": "Compare long fades to silence with identical automation in different projects."
+  },
+  {
+    "records": [
+      "U320"
+    ],
+    "effects": [
+      "Console4Buss",
+      "Console4Channel"
+    ],
+    "note": "Check a pan or fader move into the buss on a sustained chord."
+  },
+  {
+    "records": [
+      "U180"
+    ],
+    "effects": [
+      "PurestDualPan",
+      "Console6Channel",
+      "Console9Channel",
+      "Console9Buss",
+      "Console9ChannelMono",
+      "Console9BussMono",
+      "RingModulator",
+      "RingModulatorMono",
+      "Fracture2"
+    ],
+    "note": "Replay the same edits with different buffer sizes. The movement now takes the same time."
+  },
+  {
+    "records": [
+      "U321"
+    ],
+    "effects": [
+      "DCVoltage"
+    ],
+    "note": "Measure the offset on a meter with monitoring muted. A changed DC level can click at the next AC-coupled stage."
+  },
+  {
+    "records": [
+      "U322"
+    ],
+    "effects": [
+      "SmoothEQ2",
+      "SmoothEQ3"
+    ],
+    "note": "Change the top split on cymbals and listen for a level change when switching session rates."
+  },
+  {
+    "records": [
+      "U323"
+    ],
+    "effects": [
+      "Srsly",
+      "Srsly2",
+      "Srsly3"
+    ],
+    "note": "Compare a centered snare with an off-center hi-hat."
+  },
+  {
+    "records": [
+      "U324"
+    ],
+    "effects": [
+      "Focus"
+    ],
+    "note": "Cycle the shapers on a held bright note. Check the upper harmonics through each switch."
+  },
+  {
+    "records": [
+      "U205"
+    ],
+    "effects": [
+      "CStrip",
+      "CStrip2",
+      "EQ"
+    ],
+    "note": "Try rapid tone changes on bass, then a short drum hit after silence. Check the gate and the low-pass bypass."
+  },
+  {
+    "records": [
+      "U205"
+    ],
+    "effects": [
+      "Capacitor",
+      "Capacitor2",
+      "VoiceTrick"
+    ],
+    "note": "Check fully open and nearly closed filters. Verify opposite headphone polarity in VoiceTrick."
+  },
+  {
+    "records": [
+      "U325"
+    ],
+    "effects": [
+      "Elliptical",
+      "Hermepass"
+    ],
+    "note": "Check bass cancellation with a wide stereo source."
+  },
+  {
+    "records": [
+      "U325"
+    ],
+    "effects": [
+      "Density3"
+    ],
+    "note": "Move the high-pass control while driving the shaper."
+  },
+  {
+    "records": [
+      "U326"
+    ],
+    "effects": [
+      "ResEQ"
+    ],
+    "note": "Move a resonance on a series of impulses. Allow the original callback-based tuning time to settle when comparing."
+  },
+  {
+    "records": [
+      "U327"
+    ],
+    "effects": [
+      "SubTight"
+    ],
+    "note": "Compare the low decay after changing slope."
+  },
+  {
+    "records": [
+      "U327"
+    ],
+    "effects": [
+      "AngleEQ"
+    ],
+    "note": "Compare opposite extreme settings of the high and low bands."
+  },
+  {
+    "records": [
+      "U225"
+    ],
+    "effects": [
+      "Pear",
+      "Pear2"
+    ],
+    "note": "Cross the gain and stage thresholds on a held chord."
+  },
+  {
+    "records": [
+      "U225"
+    ],
+    "effects": [
+      "PearEQ",
+      "PearLiteEQ",
+      "DeNoise"
+    ],
+    "note": "Compare boosted treble and residual monitoring near the gate threshold."
+  },
+  {
+    "records": [
+      "U328"
+    ],
+    "effects": [
+      "FatEQ"
+    ],
+    "note": "Check a neutral dry null and clipped snare peaks. Delay ranges from 1 frame at 44.1 kHz to 215 at 192 kHz."
+  },
+  {
+    "records": [
+      "U329"
+    ],
+    "effects": [
+      "Hull2",
+      "ConsoleLAChannel"
+    ],
+    "note": "Listen for low-mid coloration through a pan move with boosted treble."
+  },
+  {
+    "records": [
+      "U330"
+    ],
+    "effects": [
+      "ConsoleLABuss",
+      "Interstage"
+    ],
+    "note": "Run strong alternating tone bursts and compare both polarities."
+  },
+  {
+    "records": [
+      "U330"
+    ],
+    "effects": [
+      "NCSeventeen"
+    ],
+    "note": "Check loud upper-band bursts followed by silence."
+  },
+  {
+    "records": [
+      "U331"
+    ],
+    "effects": [
+      "Deckwrecka"
+    ],
+    "note": "Raise Wreck over a sustained low note and mute the input. Compare the decay and the dry transients."
+  },
+  {
+    "records": [
+      "U331"
+    ],
+    "effects": [
+      "DubSub2"
+    ],
+    "note": "Sweep bump frequency under a kick and compare onset, pitch and decay."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "DarkNoise"
+    ],
+    "note": "Change frequency and wet level while the generator is active. Check color, loudness and reservoir shrinkage."
+  },
+  {
+    "records": [
+      "U249"
+    ],
+    "effects": [
+      "Pop"
+    ],
+    "note": "Compare sustained bright chords, sharp hits and a half-wet mix, including at 47.999 and 48 kHz."
+  },
+  {
+    "records": [
+      "U332"
+    ],
+    "effects": [
+      "Pressure5"
+    ],
+    "note": "Change slew sensitivity over sharp transients and compare the brightness of quiet material below threshold."
+  },
+  {
+    "records": [
+      "U250"
+    ],
+    "effects": [
+      "Overheads"
+    ],
+    "note": "Listen to a bright snare from silence, sweep compression on a steady tone and compare recovery after a pause."
+  },
+  {
+    "records": [
+      "U333"
+    ],
+    "effects": [
+      "RetroBass"
+    ],
+    "note": "Sweep bass amount on a sustained note. Close the filter, pause and reopen."
+  },
+  {
+    "records": [
+      "U333"
+    ],
+    "effects": [
+      "Floor"
+    ],
+    "note": "Raise Floor and Drive on a bass line and check that the low mids keep their level."
+  },
+  {
+    "records": [
+      "U334"
+    ],
+    "effects": [
+      "SubsOnly"
+    ],
+    "note": "Compare a 170 Hz note through the standalone processor and the equivalent monitoring mode."
+  },
+  {
+    "records": [
+      "U334"
+    ],
+    "effects": [
+      "Ditherbox",
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Compare low notes in the subwoofer setting with the standalone filter."
+  },
+  {
+    "records": [
+      "U246"
+    ],
+    "effects": [
+      "ADT",
+      "PurestEcho",
+      "StereoEnsemble",
+      "Vibrato"
+    ],
+    "note": "Compare the high end through a long delay sweep. Integer spacing reads the original samples directly."
+  },
+  {
+    "records": [
+      "U213"
+    ],
+    "effects": [
+      "PitchNasty",
+      "Doublelay",
+      "StereoDoubler"
+    ],
+    "note": "Listen at unison and at an octave, including the splice when feedback is sustained."
+  },
+  {
+    "records": [
+      "U213"
+    ],
+    "effects": [
+      "GlitchShifter",
+      "TripleSpread"
+    ],
+    "note": "Listen to sustained low notes through splices. The earlier correction to the splice center still applies."
+  },
+  {
+    "records": [
+      "U202"
+    ],
+    "effects": [
+      "DeRez4",
+      "DeRez5"
+    ],
+    "note": "Check brightening while changing the hold interval, then return to direct."
+  },
+  {
+    "records": [
+      "I042"
+    ],
+    "effects": [
+      "Dattorro",
+      "Donut",
+      "Suzan"
+    ],
+    "note": "Compare the open filter at zero resonance on bright material. These serial filters preserve the design bandwidth."
   }
 ]
