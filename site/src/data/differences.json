@@ -6465,5 +6465,36 @@
       "DarkNoise"
     ],
     "note": "Noise color and level stay closer across project rates. Above 44.1 kHz Texturize reports about 1.1 ms of latency. DarkNoise keeps the input in place."
+  },
+  {
+    "records": [
+      "U244"
+    ],
+    "effects": [
+      "ToneSlant"
+    ],
+    "note": "Voicing keeps the same tonal balance as the project rate changes."
+  },
+  {
+    "records": [
+      "U245"
+    ],
+    "effects": [
+      "ResEQ2",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "ToneSlant"
+    ],
+    "note": "Fast sweeps blend the filter responses, even when the new window is much longer."
+  },
+  {
+    "records": [
+      "U194"
+    ],
+    "effects": [
+      "BitShiftGain",
+      "Balanced"
+    ],
+    "note": "Extreme boosts start their transition more gently."
   }
 ]
