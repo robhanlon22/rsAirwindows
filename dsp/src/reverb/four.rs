@@ -29,36 +29,100 @@ pub fn diffuse([a, b, c, d]: [f64; 4]) -> [f64; 4] {
     ]
 }
 
+// Each channel visits every line exactly once per tick, in a different
+// order. Keep independent cursors while packing both banks into one pool.
+#[derive(Debug, Default, Clone, Copy)]
+struct Tap {
+    start: usize,
+    write: usize,
+}
+
+impl Tap {
+    #[inline]
+    fn push(
+        &mut self,
+        samples: &mut [f64],
+        length: usize,
+        elapsed: usize,
+        input: f64,
+        incoming: f64,
+        coefficient: f64,
+    ) -> f64 {
+        let write = self.write;
+        self.write = if write == self.start + length {
+            self.start
+        } else {
+            write + 1
+        };
+        // A room change only rewinds the heads. Until the first lap has
+        // been written, neither read may see the previous room's storage.
+        if elapsed < length || elapsed == 0 {
+            samples[self.write] = 0.;
+        }
+        if coefficient != 0. {
+            // Feedback enters after subtraction, before storage.
+            let send = input - samples[self.write] * coefficient + incoming;
+            samples[write] = send;
+            send * coefficient + samples[self.write]
+        } else {
+            samples[write] = input + incoming;
+            samples[self.write]
+        }
+    }
+}
+
 #[derive(Debug)]
 struct Tank {
-    delays: [[Delay; 16]; 2],
+    samples: Box<[f64]>,
+    taps: [[Tap; 16]; 2],
     active: &'static [usize; 16],
     elapsed: usize,
 }
 
 impl Tank {
     fn new(presets: &[[usize; 16]]) -> Self {
-        let delays = array::from_fn(|_| {
-            array::from_fn(|i| Delay::new(presets.iter().map(|p| p[i]).max().unwrap_or_default()))
-        });
+        // Switching rooms invalidates the old history. Only the largest
+        // complete preset needs to fit, with one wrap slot per line.
+        let longest = presets
+            .iter()
+            .map(|p| p.iter().sum::<usize>())
+            .max()
+            .unwrap_or_default();
         Self {
-            delays,
+            samples: vec![0.; 2 * (longest + 16)].into_boxed_slice(),
+            taps: array::from_fn(|ch| {
+                array::from_fn(|i| {
+                    let start = ch * 16 + i;
+                    Tap {
+                        start,
+                        write: start,
+                    }
+                })
+            }),
             active: &[0; 16],
             elapsed: 0,
         }
     }
 
     fn reset(&mut self) {
-        for delay in self.delays.iter_mut().flatten() {
-            delay.rewind();
-        }
+        self.select(&[0; 16]);
         self.elapsed = 0;
-        self.active = &[0; 16];
     }
 
     fn select(&mut self, lengths: &'static [usize; 16]) {
         if self.active != lengths {
-            self.reset();
+            let mut start = 0;
+            for channel in &mut self.taps {
+                for (tap, &length) in channel.iter_mut().zip(lengths) {
+                    *tap = Tap {
+                        start,
+                        write: start,
+                    };
+                    start += length + 1;
+                }
+            }
+            debug_assert!(start <= self.samples.len());
+            self.elapsed = 0;
             self.active = lengths;
         }
     }
@@ -115,18 +179,15 @@ impl Tank {
                     values = mix(values);
                 }
                 for (lane, &tap) in taps.iter().enumerate() {
-                    let delay = &mut self.delays[ch][tap];
-                    let length = self.active[tap];
-                    delay.prime(length, elapsed);
                     let incoming = if stage == 0 { sends[ch][lane] } else { 0.0 };
-                    let coefficient = allpass(tap);
-                    values[lane] = if coefficient != 0. {
-                        // Feedback enters after subtraction, before storage.
-                        let send = values[lane] - delay.read_ahead(length) * coefficient + incoming;
-                        send * coefficient + delay.push(send, length)
-                    } else {
-                        delay.push(values[lane] + incoming, length)
-                    };
+                    values[lane] = self.taps[ch][tap].push(
+                        &mut self.samples,
+                        self.active[tap],
+                        elapsed,
+                        values[lane],
+                        incoming,
+                        allpass(tap),
+                    );
                 }
             }
             values
@@ -649,7 +710,7 @@ mod tests {
         tank.select(&STUDIOS[0]);
         tank.speakers([0.0, 1.0], Lines::default(), 0.0, diffuse);
         assert_eq!(
-            tank.delays[1].each_ref().map(|d| d.samples[1]),
+            tank.taps[1].map(|tap| tank.samples[tap.start]),
             [
                 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1., 0., 0., 0., 1.
             ]
@@ -664,11 +725,31 @@ mod tests {
                 diffusion,
                 &mut Default::default(),
             );
-            for (left, right) in tank.delays[0].iter().zip(&tank.delays[1]) {
-                assert_eq!(left.samples[1], right.samples[1]);
+            for (left, right) in tank.taps[0].iter().zip(&tank.taps[1]) {
+                assert_eq!(tank.samples[left.start], tank.samples[right.start]);
             }
-            for delay in &tank.delays[1][..4] {
-                assert_eq!(delay.samples[1], 1.0);
+            for tap in &tank.taps[1][..4] {
+                assert_eq!(tank.samples[tap.start], 1.0);
+            }
+        }
+    }
+
+    #[test]
+    fn room_storage_is_bounded_by_the_largest_whole_pattern() {
+        const ROOMS: [[usize; 16]; 2] = [
+            [100, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1],
+            [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 100],
+        ];
+        let mut tank = Tank::new(&ROOMS);
+        assert_eq!(tank.samples.len(), 2 * (100 + 15 + 16));
+        for room in ROOMS.iter().cycle().take(5) {
+            tank.samples.fill(f64::NAN);
+            tank.select(room);
+            for _ in 0..240 {
+                assert_eq!(
+                    tank.speakers([0.; 2], Lines::default(), 1., diffuse),
+                    Lines::default()
+                );
             }
         }
     }
@@ -677,13 +758,11 @@ mod tests {
     fn switching_rooms_does_not_scan_the_delay_storage_or_replay_stale_samples() {
         let mut tank = Tank::new(&COATS);
         tank.select(&COATS[0]);
-        for delay in tank.delays.iter_mut().flatten() {
-            delay.samples.fill(f64::NAN);
-        }
-        let stale = tank.delays[0][0].samples.len() - 1;
+        tank.samples.fill(f64::NAN);
+        let stale = tank.samples.len() - 1;
         tank.select(&COATS[1]);
         // No bulk clear, even when a host switches presets every sample.
-        assert!(tank.delays[0][0].samples[stale].is_nan());
+        assert!(tank.samples[stale].is_nan());
         let mut fresh = Tank::new(&COATS);
         fresh.select(&COATS[1]);
         for i in 0..2_000 {

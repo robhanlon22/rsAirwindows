@@ -8,16 +8,18 @@ use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 2, 0b10>, metadata::METADATA);
 
 const SPAN: usize = 16_384;
+const GROUP: usize = 8;
+const BLOCKS: usize = SPAN / GROUP;
+const START: usize = 2 * BLOCKS;
 type Frame = [f64; 2];
 
 fn add([l, r]: Frame, [x, y]: Frame) -> Frame {
     [l + x, r + y]
 }
 
-/// A tree of sums over the most recent SPAN magnitudes. Every parent
-/// sums its two children. Replacing a leaf updates only its 14 ancestors.
-/// This lets Range jump on any sample without rescanning the audio or
-/// losing a quiet signal when a much louder one leaves the window.
+/// Store a tree of complete groups followed by the raw magnitudes. Queries
+/// rebuild partial groups in the same binary order as a full tree. A loud
+/// sample leaving the window cannot erase a quieter one through cancellation.
 struct Levels {
     sums: Box<[Frame]>,
     next: usize,
@@ -26,7 +28,7 @@ struct Levels {
 impl Default for Levels {
     fn default() -> Self {
         Self {
-            sums: vec![[0.; 2]; 2 * SPAN].into_boxed_slice(),
+            sums: vec![[0.; 2]; START + SPAN].into_boxed_slice(),
             next: 0,
         }
     }
@@ -40,22 +42,63 @@ impl Levels {
 
     #[inline]
     fn push(&mut self, frame: Frame) {
-        let mut node = SPAN + self.next;
-        self.sums[node] = frame.map(f64::abs);
-        self.next = (self.next + 1) % SPAN;
+        let slot = self.next;
+        self.sums[START + slot] = frame.map(f64::abs);
+        self.next = (slot + 1) % SPAN;
+        // Recent ranges end at the write head. They only consume this
+        // group as a whole once the last slot has been filled.
+        if !self.next.is_multiple_of(GROUP) {
+            return;
+        }
+        let mut node = BLOCKS + slot / GROUP;
+        self.sums[node] = self.partial(slot / GROUP, GROUP);
         while node > 1 {
             node /= 2;
             self.sums[node] = add(self.sums[node * 2], self.sums[node * 2 + 1]);
         }
     }
 
+    #[inline]
+    fn partial(&self, index: usize, stride: usize) -> Frame {
+        let x = &self.sums[START + index * stride..];
+        if stride == 1 {
+            return x[0];
+        }
+        let a = add(x[0], x[1]);
+        if stride == 2 {
+            return a;
+        }
+        let b = add(a, add(x[2], x[3]));
+        if stride == 4 {
+            return b;
+        }
+        add(b, add(add(x[4], x[5]), add(x[6], x[7])))
+    }
+
     // Take whole subtrees wherever they fit. Consume at most two
     // unpaired nodes per level of the tree, including across a wrap.
     #[inline]
     fn range(&self, start: usize, end: usize) -> Frame {
-        let mut lo = SPAN + start;
-        let mut hi = SPAN + end;
+        let mut lo = start;
+        let mut hi = end;
         let mut sum = [0.; 2];
+        for stride in [1, 2, 4] {
+            if lo == hi {
+                return sum;
+            }
+            if !lo.is_multiple_of(2) {
+                sum = add(sum, self.partial(lo, stride));
+                lo += 1;
+            }
+            if !hi.is_multiple_of(2) {
+                hi -= 1;
+                sum = add(sum, self.partial(hi, stride));
+            }
+            lo /= 2;
+            hi /= 2;
+        }
+        lo += BLOCKS;
+        hi += BLOCKS;
         while lo < hi {
             if !lo.is_multiple_of(2) {
                 sum = add(sum, self.sums[lo]);
@@ -73,7 +116,24 @@ impl Levels {
 
     fn recent(&self, count: usize) -> Frame {
         if count == SPAN {
-            self.sums[1]
+            if self.next.is_multiple_of(GROUP) {
+                return self.sums[1];
+            }
+            // Only the whole-window fast path includes both sides of
+            // a partially replaced group. Rebuild just its ancestors.
+            let index = self.next / GROUP;
+            let mut node = BLOCKS + index;
+            let mut sum = self.partial(index, GROUP);
+            while node > 1 {
+                let sibling = self.sums[node ^ 1];
+                sum = if node.is_multiple_of(2) {
+                    add(sum, sibling)
+                } else {
+                    add(sibling, sum)
+                };
+                node /= 2;
+            }
+            sum
         } else if count <= self.next {
             self.range(self.next - count, self.next)
         } else {
@@ -154,6 +214,31 @@ impl Kernel<2> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whole_window_keeps_pairwise_rounding_inside_a_partial_group() {
+        fn pairwise(samples: &[Frame]) -> Frame {
+            if samples.len() == 1 {
+                return samples[0];
+            }
+            let (left, right) = samples.split_at(samples.len() / 2);
+            add(pairwise(left), pairwise(right))
+        }
+
+        let mut levels = Levels::default();
+        let mut samples = vec![[0.; 2]; SPAN];
+        for i in 0..2 * SPAN {
+            let frame = [
+                if i % 997 == 0 { 1e16 } else { 1. },
+                (i as f64 * 0.73).sin().abs(),
+            ];
+            samples[i % SPAN] = frame;
+            levels.push(frame);
+            if i >= SPAN && i % (SPAN / 4 + GROUP) < GROUP {
+                assert_eq!(levels.recent(SPAN), pairwise(&samples), "write {i}");
+            }
+        }
+    }
 
     #[test]
     fn every_range_matches_a_direct_sum_before_and_after_wrap() {

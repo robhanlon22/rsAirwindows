@@ -308,8 +308,15 @@ impl<T: Copy + Default, const N: usize> super::History<T, N> {
 impl<T: Copy + Default, const N: usize> super::PreparedHistory<T, N> {
     #[inline]
     pub fn recorded(&self) -> Recorded<'_, T> {
+        self.recorded_limit(self.filled)
+    }
+
+    /// Restrict reads to the portion that remains valid after a moving
+    /// head changes the duration of its recording window.
+    #[inline]
+    pub fn recorded_limit(&self, valid: usize) -> Recorded<'_, T> {
         let (older, newer) = self.data.split_at(self.index);
-        Recorded::new((newer, older), self.filled, self.data.len())
+        Recorded::new((newer, older), self.filled.min(valid), self.data.len())
     }
 }
 

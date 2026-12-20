@@ -1,5 +1,5 @@
 //! The eight moving read heads used by StereoDoubler and Doublelay.
-use crate::delay::{DelayGrid, Recording, TapBank, modulation::curved_tap};
+use crate::delay::{DelayGrid, PreparedHistory, TapBank, modulation::curved_tap};
 
 const WIDTH: usize = 2300;
 const WINDOW: usize = 1100;
@@ -181,7 +181,7 @@ impl Default for Cursors {
 // A 32-frame fade fits within one position on either side of the writer.
 const FADE_STEP: f64 = 1.0 / 32.0;
 // 2301 design ticks at 192 kHz plus causal interpolation support.
-type Samples = Recording<f64, 10024>;
+type Samples = PreparedHistory<f64, 10024>;
 
 fn tap(
     history: &Samples,
@@ -252,6 +252,15 @@ pub struct Voice {
 }
 
 impl Voice {
+    /// Reserve the full detune lap and interpolation support for this host.
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            history: Samples::prepared(c),
+            bank: Default::default(),
+            cursors: Default::default(),
+        }
+    }
+
     pub fn reset(&mut self) {
         self.history.reset();
         self.cursors = Cursors::default();

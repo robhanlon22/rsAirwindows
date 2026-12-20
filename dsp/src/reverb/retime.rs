@@ -91,7 +91,7 @@ impl RoomTap {
 // loop length misses these later splices.
 #[derive(Debug)]
 struct Splice {
-    cut: Box<[bool]>,
+    cut: Box<[u64]>,
     wrap: Option<usize>,
     previous: Frame,
     origin: Frame,
@@ -101,7 +101,7 @@ struct Splice {
 impl Splice {
     fn new(maximum: usize) -> Self {
         Self {
-            cut: vec![false; maximum + 1].into_boxed_slice(),
+            cut: vec![0; (maximum + 1).div_ceil(64)].into_boxed_slice(),
             wrap: None,
             previous: [0.; 2],
             origin: [0.; 2],
@@ -110,7 +110,7 @@ impl Splice {
     }
 
     fn reset(&mut self) {
-        self.cut.fill(false);
+        self.cut.fill(0);
         self.wrap = None;
         self.previous = [0.; 2];
         self.origin = [0.; 2];
@@ -120,16 +120,17 @@ impl Splice {
     fn push(&mut self, line: &mut StereoDelay, input: Frame, request: usize) -> Frame {
         let write = line.write;
         let mut output = line.push(input, request);
-        self.cut[write] = false;
+        self.cut[write / 64] &= !(1 << (write % 64));
         let split = if line.write == 0 {
-            if let Some(cut) = self.cut.get_mut(write + 1) {
-                *cut = true;
+            let next = write + 1;
+            if next < line.samples.len() {
+                self.cut[next / 64] |= 1 << (next % 64);
             }
             // The last wrap tells us which slot immediately preceded
             // the contents of slot zero in the original recording.
             self.wrap.replace(write).is_some_and(|last| last != write)
         } else {
-            self.cut[line.write]
+            self.cut[line.write / 64] & (1 << (line.write % 64)) != 0
         };
         if split {
             self.origin = self.previous;

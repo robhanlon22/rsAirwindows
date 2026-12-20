@@ -87,11 +87,6 @@ impl<T: Copy + Default, const N: usize> Recording<T, N> {
         self.history.recorded(self.written)
     }
 
-    #[cfg(test)]
-    pub(crate) fn allocation(&self) -> *const T {
-        self.history.frames.as_ptr()
-    }
-
     pub fn reset(&mut self) {
         self.written = 0;
     }

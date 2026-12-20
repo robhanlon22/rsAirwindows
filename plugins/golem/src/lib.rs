@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{DelayGrid, History, TapBank},
+    delay::{DelayGrid, PreparedHistory, TapBank},
     noise,
     ramp::{Control, Crossfade},
 };
@@ -16,7 +16,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     grid: DelayGrid,
-    delay: History<[f64; 2], 3072>,
+    // At most 700 design ticks plus the next tick and filter support.
+    delay: PreparedHistory<[f64; 2], 3072>,
     balance: Control,
     position: Crossfade<(f64, bool)>,
     banks: [TapBank<1, 2>; 2],
@@ -24,6 +25,17 @@ struct State {
 }
 
 impl Kernel<3> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            grid: Default::default(),
+            delay: PreparedHistory::prepared(c),
+            balance: Default::default(),
+            position: Default::default(),
+            banks: Default::default(),
+            noise: Default::default(),
+        }
+    }
+
     fn reset(&mut self) {
         self.delay.reset();
         self.balance = Default::default();

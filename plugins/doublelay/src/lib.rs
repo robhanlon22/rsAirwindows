@@ -92,7 +92,7 @@ impl Kernel<5> for State {
         Self {
             timing: Default::default(),
             emphasis: Default::default(),
-            voices: Default::default(),
+            voices: std::array::from_fn(|_| Voice::prepared(c)),
             delay: Delay {
                 history: Recording::prepared(c),
                 heads: Default::default(),

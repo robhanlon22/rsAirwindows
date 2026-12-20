@@ -1,5 +1,16 @@
 # Local verification
 
+## 0.3.0
+
+Compare the [0.2.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/7d6f85305a9d4e70f91638438ce362e1fd73120d) with [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123). The target is identical audio in both precisions with the same automation, reported latency and tail. See [performance provenance](validation/PROVENANCE.md#processing-costs-and-verification-in-030) and the [native comparison instructions](validation/README.md#comparing-rust-revisions).
+
+### Activation and audio checks
+
+- [Every effect](validation/src/checks.rs) compares its fixed-rate activation with its changing-rate processor at 44.1, 47.952048, 48, 96 and 192 kHz. The check changes controls over unequal block lengths, splits one host callback and resets between precisions. The counting allocator covers the first callback, rendering and reset.
+- The [conversion tests](dsp/src/resample/parallel.rs) compare four-frame reads against separate dot products across phase boundaries, startup and ring wrap. A reversed pair shares coefficients only when every bit matches. Each phase keeps its own normalization sum. The tests cover the longer driven filter as well as the regular filters.
+- Duration-based histories reserve the maximum tap age for the active rate, including rounding, interpolation support and any alignment lag. At 192 kHz, the two detune heads in StereoDoubler and Doublelay need up to 10,021 slots each, and PitchNasty needs all 5,877 slots. At fractional rates the allocated duration rounds up while tap selection still uses the actual clock.
+- A separate regression compares [ConsoleX3Mono](plugins/console_x3_mono/src/lib.rs) in stereo with two independent single-channel processors. The AU continues to use one channel. [ADClip7](plugins/ad_clip7/src/lib.rs) checks consecutive phase reads against the same history advanced one phase at a time, including wrap.
+
 ## 0.2.0
 
 Tested [0aa34feca](https://github.com/robhanlon22/rsAirwindows/commit/0aa34fecaad0e801faada06c6aaa0bdd09ee827e) on Apple Silicon with macOS 27.2.1 and rustc 1.93.1. This covers 570 effects and 2,210 controls. See the [causes and changes](validation/PROVENANCE.md#audio-and-host-changes-in-020), the [reference chosen for each effect](validation/design-rates.csv) and [how to run the reference checks](validation/README.md). The measurements below come from offline processing. They do not establish that every mix will sound the same across hosts.

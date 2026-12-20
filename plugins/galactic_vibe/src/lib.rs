@@ -17,6 +17,14 @@ struct State {
 }
 
 impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            motion: Default::default(),
+            head: Playback::prepared(c),
+            noise: Default::default(),
+        }
+    }
+
     fn reset(&mut self) {
         self.head.reset();
         self.motion = Default::default();

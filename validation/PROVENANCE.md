@@ -1,18 +1,30 @@
 # Fix provenance
 
-[Browse the 745 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 750 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
-Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
+Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122) and [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream (U) | 455 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 93 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
-| Port · development (D) | 154 | Intermediate revisions introduced 127 processor errors, 10 API errors, 3 host errors and 14 tooling errors. |
+| Port (P) | 97 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port · development (D) | 155 | Intermediate revisions introduced 127 processor errors, 10 API errors, 3 host errors and 15 tooling errors. |
 | Intentional (I) | 43 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **702 defect families**. The 247 port findings span 145 processor changes, 23 shared API issues, 46 host integration issues and 33 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **707 defect families**. The 252 port findings span 147 processor changes, 24 shared API issues, 46 host integration issues and 35 build or validation issues. The upstream and fork counts cover different kinds of work.
+
+## Processing costs and verification in 0.3.0
+
+[PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123) compares against the [0.2.0 port](https://github.com/robhanlon22/rsAirwindows/tree/7d6f85305a9d4e70f91638438ce362e1fd73120d). The rate conversion, wide control smoothing and phase clocks below are specific to the fork. The [design rates](design-rates.csv), signal timing, controls and latency reports stay the same. The [verification record](../VALIDATION.md#030) separates timing measurements from checks of the output.
+
+| ID and regression | Area | Reproduction and change |
+| --- | --- | --- |
+| [P094](https://github.com/robhanlon22/rsAirwindows/blob/59b0b1145bcfa588985cb56c9a7f9d261b87907e/dsp/src/resample/parallel.rs#L1229) | Activation | In 0.2.0, activating a fixed-rate plug-in could retain every common conversion ratio, the fallback interpolation window and delay storage for 192 kHz. At 48 kHz the first instance of Acceleration retained over 1 MiB of shared tables. Reserve only the phases and tap range available to the activation. Keep live rate changes in the direct factory. |
+| [P095](https://github.com/robhanlon22/rsAirwindows/blob/59b0b1145bcfa588985cb56c9a7f9d261b87907e/dsp/src/ramp/continuous.rs#L431) | Console automation | At 48 kHz one edit per 32-frame block keeps the smoother active. Two 96 kHz ticks can use the same controls on opposite sides of a host frame. Dispatching each tick separately repeated setup. Group only kernels that preserve edit boundaries and detector, ramp and noise histories. The stereo ConsoleX3Mono pair can also share coefficient work. |
+| [P096](https://github.com/robhanlon22/rsAirwindows/blob/59b0b1145bcfa588985cb56c9a7f9d261b87907e/plugins/ad_clip7/src/lib.rs#L455) | ADClip7 | With 32-frame blocks at 48 kHz the port repeatedly walked the same enhancement history for each clipping phase and retained more samples than the oldest tap. Read adjacent phases before overwriting any required sample, preserve the order of each sum and keep a short wrap guard. The original clipper did not use this phase bank. |
+| [P097](https://github.com/robhanlon22/rsAirwindows/blob/59b0b1145bcfa588985cb56c9a7f9d261b87907e/dsp/src/stages.rs#L1302) | Optimized tests | Running the optimized DSP tests on Apple Silicon could compare two evaluations of the same decay power differing by four ulps. Verify the release tick and channel exactly, with an eight-ulp tolerance for the gain alone. No processor arithmetic changed. |
+| [D155](https://github.com/robhanlon22/rsAirwindows/blob/9df12144855e6f9d7d65b369ed35018d9917e809/packaging/src/bundle.rs#L239) | Release metadata | The draft advanced the workspace to 0.3.0 while INSTALL.txt still named 0.2.0. The package test caught this before merge. Update the heading and keep the bundle, adapter and installation versions in agreement. |
 
 ## Audio and host changes in 0.2.0
 

@@ -18,7 +18,14 @@ airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect = airwindows_dsp::resample::Ramped<State, 8, airwindows_dsp::reverb::Depth<7>>;
 
 type Frame = [f64; 2];
-type Cells = [Frame; 9];
+// Two taps of each input stage receive the identical feedback sample.
+// Share that recording, keeping both modulated read positions independent.
+// The left input enters cells 0,1,2 and the right enters cells 2,5,8.
+type Cells = [[f64; 8]; 2];
+const SLOT: [[usize; 9]; 2] = [[0, 1, 1, 2, 3, 4, 5, 6, 7], [0, 1, 2, 3, 4, 5, 6, 7, 5]];
+const MIN_LENGTH: u32 = 256;
+const SPAN: u32 = 32_510;
+const MAX_LENGTH: usize = (MIN_LENGTH + SPAN) as usize;
 const INITIAL_LENGTH: u32 = 8192;
 
 #[derive(Debug, Clone, Copy)]
@@ -43,7 +50,7 @@ impl Tap {
     }
 }
 
-/// The grid writes all 18 samples at one shared position. Its length moves
+/// The grid writes all 16 recordings at one shared position. Its length moves
 /// one slot per tick. At zero modulation an impulse
 /// returns after exactly `last` ticks. Slot zero follows slot `last`.
 #[derive(Debug)]
@@ -56,7 +63,7 @@ struct DelayGrid {
 impl Default for DelayGrid {
     fn default() -> Self {
         Self {
-            history: vec![[[0.0; 2]; 9]; 32772].into_boxed_slice(),
+            history: vec![Cells::default(); MAX_LENGTH + 1].into_boxed_slice(),
             cursor: 1,
             last: INITIAL_LENGTH,
         }
@@ -66,7 +73,7 @@ impl Default for DelayGrid {
 impl DelayGrid {
     fn reset(&mut self) {
         // Growth clears each newly exposed cell before the first read.
-        self.history[..=INITIAL_LENGTH as usize].fill([[0.; 2]; 9]);
+        self.history[..=INITIAL_LENGTH as usize].fill(Cells::default());
         self.cursor = 1;
         self.last = INITIAL_LENGTH;
     }
@@ -114,10 +121,11 @@ impl GridTick<'_> {
     fn stage(&mut self, ch: usize, cells: [usize; 3], input: [f64; 3]) -> [f64; 3] {
         array::from_fn(|i| {
             let cell = cells[i];
-            self.history[self.write][cell][ch] = input[i];
+            let slot = SLOT[ch][cell];
+            self.history[self.write][ch][slot] = input[i];
             let tap = self.taps[cell];
-            self.history[tap.first][cell][ch] * (1.0 - tap.fraction)
-                + self.history[tap.second][cell][ch] * tap.fraction
+            self.history[tap.first][ch][slot] * (1.0 - tap.fraction)
+                + self.history[tap.second][ch][slot] * tap.fraction
         })
     }
 }
@@ -125,7 +133,7 @@ impl GridTick<'_> {
 #[derive(Default)]
 struct Diffuser {
     grid: DelayGrid,
-    feedback: [[f64; 3]; 2],
+    feedback: [[f64; 2]; 2],
     previous: Frame,
 }
 
@@ -139,7 +147,10 @@ impl Diffuser {
     fn tick(&mut self, input: Frame, regen: f64, target: u32, depth: f64, angle: f64) -> Frame {
         let mut tick = self.grid.advance(target, depth, angle);
         let [l, r] = input.map(|x| (x * 0.5).clamp(-PI * 0.5, PI * 0.5).sin());
-        let feed = |x: f64, f: [f64; 3]| f.map(|y| x + (y * regen).clamp(-PI, PI));
+        let feed = |x: f64, f: [f64; 2]| {
+            let [a, b] = f.map(|y| x + (y * regen).clamp(-PI, PI));
+            [a, b, b]
+        };
         let row1 = tick.stage(0, [0, 1, 2], feed(l, self.feedback[0]));
         let row2 = tick.stage(0, [3, 4, 5], diffuse_three(row1));
         let row3 = tick.stage(0, [6, 7, 8], diffuse_three(row2));
@@ -238,7 +249,7 @@ impl Kernel<8> for State {
         let random = f64::from(random).powf(3.0) * 0.99;
         let depth = f64::from(depth).powf(2.0) * 0.5;
         let regen = f64::from(regen) * 0.0625;
-        let target = (f64::from(buffer).powf(3.0) * 32510.0 + 256.0) as u32;
+        let target = (f64::from(buffer).powf(3.0) * f64::from(SPAN) + f64::from(MIN_LENGTH)) as u32;
         let mut clock = Clock::room(rate);
         let levels = [clock.step, f64::from(gain)];
         for (l, r) in left.iter_mut().zip(right) {
@@ -295,12 +306,53 @@ mod tests {
         };
         for tick in 0..=2 {
             let mut grid_tick = grid.advance(2, 0.0, 0.0);
-            for ch in 0..2 {
+            for (ch, slots) in SLOT.iter().enumerate() {
                 for row in [[0, 1, 2], [3, 4, 5], [6, 7, 8]] {
-                    let values = row.map(|cell| (1 + cell + 9 * ch) as f64);
+                    let values = row.map(|cell| (1 + slots[cell] + 8 * ch) as f64);
                     let input = if tick == 0 { values } else { [0.0; 3] };
                     let output = grid_tick.stage(ch, row, input);
                     assert_eq!(output, if tick == 2 { values } else { [0.0; 3] });
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fully_extended_grid_wraps_inside_its_allocation() {
+        let last = MIN_LENGTH + SPAN;
+        let mut grid = DelayGrid {
+            last: last - 1,
+            cursor: last - 1,
+            ..Default::default()
+        };
+        grid.advance(last, 0.5, PI * 0.5)
+            .stage(0, [0, 1, 2], [1., 2., 2.]);
+        assert_eq!(grid.cursor, last);
+        grid.advance(last, 0.5, PI * 0.5)
+            .stage(1, [2, 5, 8], [1., 2., 2.]);
+        assert_eq!(grid.cursor, 0);
+        assert_eq!(grid.history[last as usize][1][5], 2.);
+    }
+
+    #[test]
+    fn shared_sends_keep_both_modulated_read_positions() {
+        let mut grid = DelayGrid {
+            last: 29,
+            ..Default::default()
+        };
+        let mut history = [[[0.; 2]; 9]; 30];
+        for i in 0..100 {
+            let mut tick = grid.advance(29, 0.45, f64::from(i) * 0.17);
+            for (ch, cells) in [[0, 1, 2], [2, 5, 8]].into_iter().enumerate() {
+                let x = (i as usize + 100 * ch) as f64;
+                let input = [x * 2., x, x];
+                let actual = tick.stage(ch, cells, input);
+                for (lane, cell) in cells.into_iter().enumerate() {
+                    let tap = tick.taps[cell];
+                    history[tick.write][cell][ch] = input[lane];
+                    let want = history[tap.first][cell][ch] * (1. - tap.fraction)
+                        + history[tap.second][cell][ch] * tap.fraction;
+                    assert_eq!(actual[lane].to_bits(), want.to_bits());
                 }
             }
         }
@@ -315,7 +367,7 @@ mod tests {
         };
         let storage = grid.history.as_ptr();
         grid.advance(1, 0.0, 0.0)
-            .stage(0, [0, 1, 2], [1.0, 2.0, 3.0]);
+            .stage(0, [0, 1, 2], [1.0, 2.0, 2.0]);
         assert_eq!((grid.last, grid.cursor), (3, 0));
         assert_eq!(grid.history[4][0][0], 1.0);
         grid.advance(6, 0.0, 0.0);

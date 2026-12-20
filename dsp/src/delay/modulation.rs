@@ -15,7 +15,7 @@ pub fn playback_latency(rate: f64) -> u32 {
 /// wrap decisions. Record and read the actual audio at the host rate.
 #[derive(Debug, Default)]
 pub struct Playback<const N: usize> {
-    history: super::Recording<[f64; 2], N>,
+    history: super::PreparedHistory<[f64; 2], N>,
     interval: crate::clock::Interval,
     seeds: noise::Stereo,
     previous: [f64; 2],
@@ -28,6 +28,25 @@ pub struct Playback<const N: usize> {
 }
 
 impl<const N: usize> Playback<N> {
+    /// Reserve the full excursion and interpolation support for this host.
+    /// N includes both design taps, the alignment lag and filter support
+    /// at 192 kHz. Flutter and Flutter2 reach 70 and 180 ticks respectively.
+    /// GalacticVibe reaches 256.
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            history: super::PreparedHistory::prepared(c),
+            interval: Default::default(),
+            seeds: Default::default(),
+            previous: [0.; 2],
+            current: None,
+            grid: Default::default(),
+            bank: Default::default(),
+            aligned: [([0.; 2], 0.); 7],
+            write: 0,
+            rate: 0.,
+        }
+    }
+
     pub fn reset(&mut self) {
         self.history.reset();
         self.interval = Default::default();

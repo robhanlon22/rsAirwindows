@@ -231,23 +231,74 @@ impl Diffusion {
     }
 }
 
+/// A fixed reflection network with N parallel taps and REST further
+/// diffusion stages. Only the input row records identical samples. After
+/// the first mix each tap has its own signal, cursor and delay line.
+#[derive(Debug)]
+pub struct EarlyLines<const N: usize, const REST: usize> {
+    source: [Delay; 2],
+    first: [[usize; N]; 2],
+    stages: [[[Delay; N]; REST]; 2],
+}
+
+impl<const N: usize, const REST: usize> EarlyLines<N, REST> {
+    pub fn new(lengths: [[usize; N]; N]) -> Self {
+        const { assert!(N == REST + 1) }
+        let layout = stereo_layout(lengths);
+        let first = layout.map(|rows| rows[0]);
+        Self {
+            source: first.map(|lengths| Delay::new(lengths.into_iter().max().unwrap_or_default())),
+            first,
+            stages: layout.map(|rows| array::from_fn(|i| rows[i + 1].map(Delay::new))),
+        }
+    }
+    pub fn reset(&mut self) {
+        for line in self
+            .source
+            .iter_mut()
+            .chain(self.stages.iter_mut().flatten().flatten())
+        {
+            line.reset();
+        }
+    }
+    #[inline]
+    pub fn process(
+        &mut self,
+        input: [f64; 2],
+        mix: impl Fn([f64; N]) -> [f64; N],
+    ) -> [[f64; N]; 2] {
+        array::from_fn(|ch| {
+            let line = &mut self.source[ch];
+            line.record(input[ch]);
+            let mut taps = self.first[ch].map(|n| line.at_age(n + 1));
+            for stage in &mut self.stages[ch] {
+                taps = mix(taps);
+                for (tap, delay) in taps.iter_mut().zip(stage) {
+                    *tap = delay.process(*tap);
+                }
+            }
+            taps
+        })
+    }
+}
+
 /// Fixed early reflections use the full length of every line.
 #[derive(Debug)]
 pub struct Early {
-    delays: Banks<3>,
+    lines: EarlyLines<3, 2>,
     diffusion: Diffusion,
 }
 
 impl Early {
     pub fn fixed(lengths: [[usize; 3]; 3], diffusion: Diffusion) -> Self {
         Self {
-            delays: delay_banks(lengths),
+            lines: EarlyLines::new(lengths),
             diffusion,
         }
     }
 
     pub fn reset(&mut self) {
-        reset_banks(&mut self.delays);
+        self.lines.reset();
     }
 
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
@@ -257,21 +308,9 @@ impl Early {
 
     /// Sum the three final taps before room-specific output scaling.
     pub fn sum(&mut self, input: [f64; 2]) -> [f64; 2] {
-        let mut output = [0.0; 2];
-        for (ch, stages) in self.delays.iter_mut().enumerate() {
-            let mut samples = [input[ch]; 3];
-            for (stage, taps) in stages.iter_mut().enumerate() {
-                if stage != 0 {
-                    samples = self.diffusion.mix(samples);
-                }
-                for (i, tap) in taps.iter_mut().enumerate() {
-                    samples[i] = tap.process(samples[i]);
-                }
-            }
-            let [a, b, c] = samples;
-            output[ch] = a + b + c;
-        }
-        output
+        self.lines
+            .process(input, |x| self.diffusion.mix(x))
+            .map(|[a, b, c]| a + b + c)
     }
 }
 
@@ -311,13 +350,22 @@ impl EarlyTap {
     }
 
     fn push(&mut self, sample: f64, length: usize, rate: f64) -> f64 {
-        let (a, b, x) = self.fade.advance(length, rate);
         self.line.record(sample);
-        let current = self.line.at_age(a + 1);
+        Self::read(&mut self.line, &mut self.fade, length, rate)
+    }
+
+    fn read(
+        line: &mut Delay,
+        fade: &mut crate::ramp::Crossfade<usize>,
+        length: usize,
+        rate: f64,
+    ) -> f64 {
+        let (a, b, x) = fade.advance(length, rate);
+        let current = line.at_age(a + 1);
         if a == b {
             current
         } else {
-            current * (1. - x) + self.line.at_age(b + 1) * x
+            current * (1. - x) + line.at_age(b + 1) * x
         }
     }
 
@@ -331,7 +379,9 @@ impl EarlyTap {
 /// late-delay matrix. The left and right stages visit them in different orders.
 #[derive(Debug)]
 pub struct PositionedEarly {
-    delays: [[[EarlyTap; 3]; 3]; 2],
+    source: [Delay; 2],
+    heads: [[crate::ramp::Crossfade<usize>; 3]; 2],
+    delays: [[[EarlyTap; 3]; 2]; 2],
     lengths: [[[usize; 3]; 3]; 2],
     positions: RoomPositions,
 }
@@ -340,8 +390,13 @@ impl PositionedEarly {
     pub fn new(late: [[usize; 6]; 6]) -> Self {
         let positions = RoomPositions::new(late);
         let lengths = stereo_layout(positions.at(1.0));
-        let delays = lengths.map(|stages| stages.map(|row| row.map(EarlyTap::new)));
+        // The sorted position map makes every tap longest at 1.0.
+        let source =
+            lengths.map(|[first, ..]| Delay::new(first.into_iter().max().unwrap_or_default()));
+        let delays = lengths.map(|[_, b, c]| [b, c].map(|row| row.map(EarlyTap::new)));
         Self {
+            source,
+            heads: Default::default(),
             delays,
             lengths,
             positions,
@@ -353,6 +408,8 @@ impl PositionedEarly {
     }
 
     pub fn reset(&mut self) {
+        self.heads = Default::default();
+        self.source.iter_mut().for_each(Delay::reset);
         for line in self.delays.iter_mut().flatten().flatten() {
             line.reset();
         }
@@ -360,13 +417,15 @@ impl PositionedEarly {
 
     fn taps(&mut self, input: [f64; 2], rate: f64) -> [[f64; 3]; 2] {
         array::from_fn(|ch| {
-            let mut taps = [input[ch]; 3];
+            let source = &mut self.source[ch];
+            source.record(input[ch]);
+            let mut taps = array::from_fn(|i| {
+                EarlyTap::read(source, &mut self.heads[ch][i], self.lengths[ch][0][i], rate)
+            });
             for (stage, lines) in self.delays[ch].iter_mut().enumerate() {
-                if stage != 0 {
-                    taps = diffuse_three(taps);
-                }
+                taps = diffuse_three(taps);
                 for (i, line) in lines.iter_mut().enumerate() {
-                    taps[i] = line.push(taps[i], self.lengths[ch][stage][i], rate);
+                    taps[i] = line.push(taps[i], self.lengths[ch][stage + 1][i], rate);
                 }
             }
             taps
@@ -760,6 +819,32 @@ mod tests {
         assert_eq!(positions.at(-0.5), first);
         assert_eq!(positions.at(f32::NAN), first);
         assert_eq!(positions.at(1.5), last);
+    }
+
+    #[test]
+    fn shared_early_inputs_match_separate_lines_at_wrap_and_after_reset() {
+        let lengths = [[0, 11, 3], [7, 1, 5], [23, 6, 8]];
+        let mut compact = EarlyLines::<3, 2>::new(lengths);
+        let mut separate = delay_banks(lengths);
+        for lap in 0..2 {
+            compact.reset();
+            reset_banks(&mut separate);
+            for i in 0..240 {
+                let input = [f64::from(i + lap), -f64::from(2 * i + 1)];
+                let mut reference = input.map(|sample| [sample; 3]);
+                for (taps, rows) in reference.iter_mut().zip(&mut separate) {
+                    for (n, row) in rows.iter_mut().enumerate() {
+                        if n > 0 {
+                            *taps = diffuse_three(*taps);
+                        }
+                        for (tap, line) in taps.iter_mut().zip(row) {
+                            *tap = line.process(*tap);
+                        }
+                    }
+                }
+                assert_eq!(compact.process(input, diffuse_three), reference);
+            }
+        }
     }
 
     #[test]

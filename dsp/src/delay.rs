@@ -252,8 +252,9 @@ mod tests {
     }
 }
 
-// Prepared adapter backing store for six long host-rate histories.
-// Direct API rate zero retains all storage. Extra support covers interpolation.
+/// A recording sized for a fixed host rate. MAX covers the longest tap
+/// and filter support at 192 kHz. A fixed activation reserves a proportional
+/// duration plus interpolation support. A changing-rate host retains MAX.
 #[derive(Debug)]
 pub struct PreparedHistory<T, const MAX: usize> {
     data: Box<[T]>,
@@ -271,7 +272,7 @@ impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
         let capacity = if hz == 0 {
             MAX
         } else {
-            MAX.min((MAX * hz).div_ceil(192000) + 64)
+            MAX.min((MAX as u64 * hz as u64).div_ceil(192000) as usize + 64)
         };
         Self {
             data: vec![T::default(); capacity].into_boxed_slice(),
@@ -281,6 +282,11 @@ impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
     }
 }
 impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
+    #[cfg(test)]
+    pub(crate) fn allocation(&self) -> *const T {
+        self.data.as_ptr()
+    }
+
     pub fn reset(&mut self) {
         self.filled = 0;
     }
