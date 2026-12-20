@@ -188,7 +188,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ADClip8 | Retain the six C++ clipping stages and overshoot calculation. Delay the output of shorter paths and apply controls according to the age of each frame. |
 | Pop2 | Keep the previous dry sample at every mix setting, including full wet. |
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. Release both bass filters near zero Enhance. |
-| AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation for subsequent blocks. |
+| AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation on subsequent edits. See the dedicated entries for changes in ramp duration. |
 | AverMatrix | All ten taps contribute at maximum width. A short average still records the nine preceding samples. Dry gain stays at unity when the wet signal is inverted. |
 | ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and Head Bump off. |
 | Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../validation/host/tests/native/subsonic.rs). |
@@ -434,6 +434,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | kCyberCity, kRockstar, kRockstar2, VerbSevens | Keep the original 44.1 kHz subdivisions, level detector, modulation sequence and post-filter on one clock. Integrate all input phases and interpolate the wet return before mixing at host rate. |
 | kCyberCity, kRockstar, kRockstar2 | Keep recording all eighteen early lines continuously. Blend the old and new read positions on the actual reflection clock. Advance the mix ramp separately at the host rate. |
 | kRockstar2 | Run all 26 stages of each cascade. Ramp distance in pole units and blend adjacent outputs at the corresponding update rate. Check the first distance excursion against a four-block C++ replay. |
+| Galactic2 | Apply drive before integrating the wet input. Run damping, feedback, decoding and final averages at 44.1 kHz. Interpolate the return before mixing the host dry signal. |
+| Galactic2 | Crossfade each of the twenty stereo averages in two milliseconds, with zero slope at the endpoints. Keep every previous input current even while bypassed. |
+| Galactic2 | Ramp the dry and wet balance and input gain in host time and regeneration in tank time. Initialize all three at the loaded settings. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

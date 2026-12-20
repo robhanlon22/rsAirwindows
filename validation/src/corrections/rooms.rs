@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "Galactic2" => galactic2(name, source),
         "kCyberCity" | "kRockstar" | "kRockstar2" | "VerbSevens" => stage(name, source),
         "PitchDelay" | "TapeDelay2" => transport(name, source),
         "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kChamberAR" | "kCathedral"
@@ -24,6 +25,81 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
     }
+}
+
+fn galactic2(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale = 1.;",
+    )?;
+    let gain = "double inputGain = (inTrimA*temp)+(inTrimB*(1.0-temp));";
+    replace(
+        name,
+        source,
+        gain,
+        1,
+        "static ControlRamp input, balance;
+        double inputGain = input.follow(inTrimB,int(0.002*getSampleRate()));",
+    )?;
+    replace(
+        name,
+        source,
+        "double wet = (wetA*temp)+(wetB*(1.0-temp));",
+        1,
+        "double wet = balance.follow(wetB,int(0.002*getSampleRate()));",
+    )?;
+    let open = unique_offset(name, source, "if (inputGain < 1.0) {")?;
+    let end = unique_offset(name, source, "if (stages > 0.858) {")?;
+    source.replace_range(
+        open..end,
+        "static ControlRamp regeneration;
+        const double targetRegen=regen;
+        const double regen=regeneration.follow(targetRegen,88);\n",
+    );
+    replace(
+        name,
+        source,
+        "double outSample;",
+        1,
+        "double outSample;
+         inputSampleL *= inputGain; inputSampleR *= inputGain;",
+    )?;
+    // Each stereo switch shares one weight. The bypass assignments keep
+    // the preceding input live even while the switch is fully off.
+    for step in 1..=15 {
+        let key = format!("if (stages > {:.3}) {{", f64::from(step) * 0.066);
+        let count = if step % 3 == 2 { 2 } else { 1 };
+        blocks(name, source, &key, count, |index, body| {
+            let id = format!("damping{step}_{index}");
+            let mut body = body.to_owned();
+            super::check_occurrences(name, &body, " = outSample;", 2)?;
+            for _ in 0..2 {
+                let end = body.find(" = outSample;").expect("checked output");
+                let target = body[..end]
+                    .split_whitespace()
+                    .last()
+                    .ok_or_else(|| io::Error::other("missing damping target"))?;
+                let assignment = format!(" = {target}*(1.-{id}) + outSample*{id};");
+                body.replace_range(end..end + " = outSample;".len(), &assignment);
+            }
+            Ok(format!(
+                "static BypassFade {id}Fade;
+                const double {id}T = {id}Fade.follow(stages>{:.3},44100.);
+                const double {id} = {id}T*{id}T*(3.-2.*{id}T);
+                if ({id}>0.) {{{body}}}",
+                f64::from(step) * 0.066
+            ))
+        })?;
+    }
+    on_clock(
+        name,
+        source,
+        "inputSampleR *= inputGain;",
+        "inputSampleL = (inputSampleL * wet) + (drySampleL * (1.0-wet));",
+    )
 }
 
 fn stage(name: &str, source: &mut String) -> io::Result<()> {

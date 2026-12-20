@@ -6,8 +6,9 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     linked::curve::gain_delta,
-    math, noise, ramp,
-    resample::Interpolator,
+    noise,
+    ramp::{Control, Controls, Switch},
+    resample::WetClock,
     reverb::{self, Banks, four::diffuse},
 };
 
@@ -23,26 +24,38 @@ const DELAYS: [[usize; 4]; 4] = [
 ];
 const INPUT: [f64; 5] = [0.858, 0.66, 0.462, 0.264, 0.066];
 const OUTPUT: [f64; 5] = [0.924, 0.726, 0.528, 0.33, 0.132];
-const INTERNAL: [f64; 4] = [0.792, 0.594, 0.396, 0.198];
+const INTERNAL: [f64; 5] = [0.792, 0.594, 0.396, 0.198, 0.990];
 
 /// Even a bypassed averaging stage tracks its input for the next sample.
-fn average(sample: f64, previous: &mut f64, active: bool) -> f64 {
+fn average(sample: f64, previous: &mut f64, mix: f64) -> f64 {
     let last = std::mem::replace(previous, sample);
-    if active {
-        (sample + last) * 0.5
-    } else {
+    if mix == 0. {
         sample
+    } else {
+        sample * (1. - mix) + (sample + last) * 0.5 * mix
     }
 }
 
 #[derive(Debug, Default)]
-struct Damping([Frame; 5]);
+struct Damping {
+    history: [Frame; 5],
+    switches: [Switch; 5],
+}
 
 impl Damping {
+    fn weights(&mut self, darken: f64, thresholds: [f64; 5]) -> [f64; 5] {
+        // Up to ten averages can switch in series on the return.
+        // A zero slope at both ends avoids adding all ten steps at once.
+        std::array::from_fn(|i| {
+            let x = self.switches[i].advance(darken > thresholds[i], WetClock::BASE);
+            x * x * (3. - 2. * x)
+        })
+    }
+
     fn process(&mut self, mut frame: Frame, darken: f64, thresholds: [f64; 5]) -> Frame {
-        for (previous, threshold) in self.0.iter_mut().zip(thresholds) {
-            frame =
-                std::array::from_fn(|ch| average(frame[ch], &mut previous[ch], darken > threshold));
+        let weights = self.weights(darken, thresholds);
+        for (previous, mix) in self.history.iter_mut().zip(weights) {
+            frame = std::array::from_fn(|ch| average(frame[ch], &mut previous[ch], mix));
         }
         frame
     }
@@ -91,13 +104,14 @@ impl Feedback {
 struct Tank {
     input: Damping,
     feedback: [Feedback; 2],
-    internal: [Frame; 5],
+    internal: Damping,
     output: Damping,
 }
 
 impl Tank {
     fn tick(&mut self, banks: &mut Banks<4>, input: Frame, regen: f64, darken: f64) -> Frame {
         let frame = self.input.process(input, darken, INPUT);
+        let weights = self.internal.weights(darken, INTERNAL);
         let mut output = [0.0; 2];
         for (ch, stages) in banks.iter_mut().enumerate() {
             let mut taps = self.feedback[ch].sends(frame[ch], regen);
@@ -108,9 +122,9 @@ impl Tank {
                 for (delay, x) in stage.iter_mut().zip(&mut taps) {
                     *x = delay.process(*x);
                 }
-                taps[1] = average(taps[1], &mut self.internal[i][ch], darken > INTERNAL[i]);
+                taps[1] = average(taps[1], &mut self.internal.history[i][ch], weights[i]);
                 if i == 0 {
-                    taps[2] = average(taps[2], &mut self.internal[4][ch], darken > 0.99);
+                    taps[2] = average(taps[2], &mut self.internal.history[4][ch], weights[4]);
                 }
             }
             self.feedback[ch].taps = diffuse(taps);
@@ -133,22 +147,22 @@ fn decode(x: f64) -> f64 {
 
 #[derive(Debug)]
 struct State {
-    block_tail: usize,
     delays: Banks<4>,
     tank: Tank,
-    interpolation: Interpolator,
+    clock: WetClock,
+    feedback: Control,
     final_output: Damping,
-    levels: ramp::Targets<2>,
+    levels: Controls<2>,
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            block_tail: 0,
             delays: reverb::delay_banks(DELAYS),
             tank: Tank::default(),
-            interpolation: Interpolator::default(),
+            clock: WetClock::default(),
+            feedback: Default::default(),
             final_output: Damping::default(),
             levels: Default::default(),
             noise: noise::Stereo::default(),
@@ -157,14 +171,11 @@ impl Default for State {
 }
 
 impl Kernel<4> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn reset(&mut self) {
         reverb::reset_banks(&mut self.delays);
         self.tank = Tank::default();
-        self.interpolation = Interpolator::default();
+        self.clock = WetClock::default();
+        self.feedback = Default::default();
         self.final_output = Damping::default();
         self.levels = Default::default();
         self.noise = noise::Stereo::default();
@@ -178,27 +189,22 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [drive, sustain, darken, wetness] = params.map(f64::from);
-        self.interpolation.configure(math::scale(sample_rate));
         let drive = drive.powf(4.0);
         let regen = (1.0 - (1.0 - sustain).powf(4.0)) * 0.063;
         let wet = 1.0 - (1.0 - wetness).powf(4.0);
-        let levels = self.levels.update_in(span, [drive, wet]);
-        for (l, r, ramp) in span.frames(left, right) {
-            let [gain, mix] = levels.at(ramp);
+        for (l, r) in left.iter_mut().zip(right) {
+            let [gain, mix] = self.levels.follow([drive, wet], sample_rate);
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let input = if gain < 1.0 {
-                    dry.map(|x| x * gain)
-                } else {
-                    dry
-                };
-                let tail = self.tank.tick(&mut self.delays, input, regen, darken);
-                self.interpolation.push(tail);
+            // Gain belongs to the original input frame. The full wet path
+            // from the first average to the last one uses the tank clock.
+            if let Some(input) = self.clock.input(dry.map(|x| x * gain), sample_rate) {
+                let feedback = self.feedback.at_rate(regen, WetClock::BASE);
+                let tail = self.tank.tick(&mut self.delays, input, feedback, darken);
+                self.clock
+                    .push(self.final_output.process(tail.map(decode), darken, OUTPUT));
             }
-            let decoded = self.interpolation.frame().map(decode);
-            let effect = self.final_output.process(decoded, darken, OUTPUT);
+            let effect = self.clock.smooth();
             let output = std::array::from_fn(|ch| {
                 (effect[ch] * mix + dry[ch] * (1.0 - mix)).clamp(-2.0, 2.0)
             });
@@ -254,7 +260,7 @@ mod tests {
     #[test]
     fn bypassed_damping_tracks_the_last_sample() {
         let mut history = 0.0;
-        assert_eq!(average(0.25, &mut history, false), 0.25);
-        assert_eq!(average(0.75, &mut history, true), 0.5);
+        assert_eq!(average(0.25, &mut history, 0.), 0.25);
+        assert_eq!(average(0.75, &mut history, 1.), 0.5);
     }
 }

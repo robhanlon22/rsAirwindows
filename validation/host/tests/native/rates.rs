@@ -644,6 +644,12 @@ fn doubler_timing_keeps_the_wet_voice_in_phase_at_unison() {
 }
 
 #[test]
+fn galactic2_damping_and_decay_use_the_tank_clock() {
+    check_first_reflection("Galactic2", &[1., 0.5, 0., 1.], 46.04);
+    check_first_reflection("Galactic2", &[1., 0.5, 1., 1.], 46.11);
+}
+
+#[test]
 fn stage_reflections_keep_their_arrival_in_seconds() {
     check_first_reflection("kCyberCity", &[0.5, 1., 1.], 15.5);
     check_first_reflection("kRockstar", &[0.5, 1., 1., 1.], 5.44);

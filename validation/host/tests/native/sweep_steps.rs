@@ -418,6 +418,66 @@ fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
 }
 
 #[test]
+fn galactic2_one_frame_edits_do_not_switch_all_filters_or_the_mix_at_once() {
+    let mut fx = load(find("Galactic2"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for rate in [44100usize, 48000, 88200, 96000, 176400, 192000] {
+            let hz = rate as f64;
+            let warm = rate / 10 * 18 + 17;
+            let source = [(5070., 0.25), (7123., 0.)].map(|(frequency, phase)| {
+                (0..warm + rate / 20)
+                    .map(|i| {
+                        0.25 * (std::f64::consts::TAU * (i as f64 * frequency / hz + phase)).sin()
+                    })
+                    .collect::<Vec<_>>()
+            });
+            let start = [1., 0.5, 0., 1.];
+            let mut probe = |target: [f32; 4]| {
+                fx.reset();
+                let [mut l, mut r] = source.clone();
+                for (a, b) in l[..warm].chunks_mut(512).zip(r[..warm].chunks_mut(512)) {
+                    render(&mut fx, hz, &start, a, b);
+                }
+                render(
+                    &mut fx,
+                    hz,
+                    &target,
+                    &mut l[warm..=warm],
+                    &mut r[warm..=warm],
+                );
+                for (a, b) in l[warm + 1..]
+                    .chunks_mut(512)
+                    .zip(r[warm + 1..].chunks_mut(512))
+                {
+                    render(&mut fx, hz, &target, a, b);
+                }
+                [l.split_off(warm), r.split_off(warm)]
+            };
+            let held = probe(start);
+            for (param, to) in [(2, 1.), (3, 0.)] {
+                let mut target = start;
+                target[param] = to;
+                let moved = probe(target);
+                let diff = |i: usize| {
+                    (0..2)
+                        .map(|ch| (held[ch][i] - moved[ch][i]).abs())
+                        .fold(0., f64::max)
+                };
+                assert!(
+                    diff(0) < 0.003,
+                    "{hz} Hz, parameter {param}, first step {}",
+                    diff(0)
+                );
+                assert!(
+                    (rate / 200..rate / 20).map(diff).fold(0., f64::max) > 0.1,
+                    "{hz} Hz, parameter {param} did not change"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn stage_position_moves_even_when_the_input_never_goes_quiet() {
     for name in ["kCyberCity", "kRockstar", "kRockstar2"] {
         let mut fx = load(find(name));
