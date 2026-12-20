@@ -267,7 +267,7 @@ impl<T: Copy + Default, const MAX: usize> Default for PreparedHistory<T, MAX> {
 }
 impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
     pub fn prepared(clock: crate::Preparation) -> Self {
-        let hz = clock.hz();
+        let hz = clock.rate().map_or(0, |rate| rate.ceil() as usize);
         let capacity = if hz == 0 {
             MAX
         } else {

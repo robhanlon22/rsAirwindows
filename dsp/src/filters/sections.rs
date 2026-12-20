@@ -103,6 +103,10 @@ impl<const N: usize> Cut<N> {
         if let Some(frequency) = frequency {
             self.frequency = frequency;
         }
+        self.settle();
+    }
+
+    pub(crate) fn settle(&mut self) {
         // Later console sections may receive exact silence from a gate.
         for stage in &mut self.sections {
             for state in &mut stage.state.history {
@@ -130,6 +134,12 @@ impl<const N: usize> Cut<N> {
     /// tuning during a fade to bypass, including a mid-ramp reversal.
     #[inline]
     pub fn process_swept<R: Response>(&mut self, input: Frame, q: [f64; N]) -> Frame {
+        self.sweep_to::<R>(q);
+        self.process(input)
+    }
+
+    #[inline]
+    fn sweep_to<R: Response>(&mut self, q: [f64; N]) {
         if self.enabled && (self.amount > 0. || self.tuning.is_some()) {
             let previous = self.sweep.current();
             let frequency = self.sweep.at_rate(self.frequency, self.rate);
@@ -138,7 +148,35 @@ impl<const N: usize> Cut<N> {
                 self.retune(Tuning(q.map(|res| Coefficients::from_warped::<R>(k, res))));
             }
         }
-        self.process(input)
+    }
+
+    /// ConsoleX distributes individual cuts around the nonlinear stages.
+    /// All follow the same physical cutoff and fade, once per tick.
+    #[inline]
+    pub(crate) fn advance_sections<R: Response>(&mut self, q: [f64; N]) -> f64 {
+        self.sweep_to::<R>(q);
+        let mix = self.fade.toward(self.amount, self.rate);
+        if mix == 0. && self.tuning.take().is_some() {
+            // Each section was previously the first of a separate cut.
+            // Clear all three histories only after their fade reaches dry.
+            self.sections = std::array::from_fn(|_| MovingSection::default());
+            self.sweep = Default::default();
+        }
+        mix
+    }
+
+    #[inline]
+    pub(crate) fn section(&mut self, index: usize, input: Frame, mix: f64) -> Frame {
+        if mix == 0. {
+            return input;
+        }
+        let Some(tuning) = &self.tuning else {
+            return input;
+        };
+        let stage = &mut self.sections[index].state;
+        let wet = stage.filter(input, tuning.0[index]);
+        stage.bound::<16>();
+        crate::math::mix(input, wet, mix)
     }
 
     #[inline]

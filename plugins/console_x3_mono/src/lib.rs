@@ -5,53 +5,148 @@ mod metadata;
 
 use airwindows_dsp::{MonoKernel, Precision, console::x3::Strip, noise};
 
+type Processor<T> = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Serial<T, 21, 96000>,
+    21,
+    0b10100011100011110000,
+>;
+
 airwindows_dsp::plugin!(
-    mono,
-    airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Serial<State, 21, 96000>,
-        21,
-        0b10100011100011110000,
-    >,
-    metadata::METADATA
+    paired,
+    Processor<State>,
+    metadata::METADATA,
+    Processor<State<2>>
 );
 
 const INITIAL_SEED: u32 = 123_456_789;
 
-struct State {
-    strip: Strip<1>,
-    seed: u32,
+// The coefficient clock and converter are shared. Each side has its own
+// compressor, filters, tape, dither and silence history.
+struct State<const N: usize = 1> {
+    strip: Strip<N, N>,
+    seeds: [u32; N],
 }
-impl Default for State {
+impl<const N: usize> Default for State<N> {
     fn default() -> Self {
         Self {
             strip: Default::default(),
-            seed: INITIAL_SEED,
+            seeds: [INITIAL_SEED; N],
         }
     }
 }
-impl MonoKernel<21> for State {
-    fn reset(&mut self) {
+
+impl<const N: usize> State<N> {
+    fn clear(&mut self) {
         self.strip.reset();
-        self.seed = INITIAL_SEED;
+        self.seeds = [INITIAL_SEED; N];
+    }
+    fn process(&mut self, rate: f64, params: &[f32; 21], mut audio: [&mut [f64]; N]) {
+        let [controls @ .., fader] = *params;
+        let settings = self.strip.prepare(
+            rate,
+            &controls,
+            [f64::from(fader).powf(2.0); 2],
+            audio.each_ref().map(|x| &x[..]),
+        );
+        for i in 0..audio[0].len() {
+            let input =
+                std::array::from_fn(|ch| noise::high_gain_denormal(audio[ch][i], self.seeds[ch]));
+            let frame = self.strip.process(input, &settings);
+            // The mono processor adds its tiny dither in both host formats.
+            for ((samples, seed), value) in audio.iter_mut().zip(&mut self.seeds).zip(frame) {
+                samples[i] = value;
+                noise::xorshift(seed);
+                noise::dither(&mut samples[i], *seed, 3.553e-44);
+            }
+        }
+    }
+}
+
+impl MonoKernel<21> for State {
+    const GROUP_TICKS: bool = true;
+    fn render_ticks(&mut self, rate: f64, params: &[f32; 21], samples: &mut [f64], _changed: bool) {
+        self.render_mono(Precision::Double, rate, params, samples);
     }
 
-    fn render_mono(
+    fn reset(&mut self) {
+        self.clear();
+    }
+    fn render_mono(&mut self, _: Precision, rate: f64, params: &[f32; 21], samples: &mut [f64]) {
+        self.process(rate, params, [samples]);
+    }
+}
+
+impl airwindows_dsp::Kernel<21> for State<2> {
+    const GROUP_TICKS: bool = true;
+    fn render_ticks(
         &mut self,
-        _precision: Precision,
         rate: f64,
         params: &[f32; 21],
-        samples: &mut [f64],
+        left: &mut [f64],
+        right: &mut [f64],
+        _changed: bool,
     ) {
-        let [controls @ .., fader] = *params;
-        let settings =
-            self.strip
-                .prepare(rate, &controls, [f64::from(fader).powf(2.0); 2], [samples]);
-        for x in samples {
-            let input = noise::high_gain_denormal(*x, self.seed);
-            [*x] = self.strip.process([input], &settings);
-            // The mono processor adds its tiny dither in both host formats.
-            noise::xorshift(&mut self.seed);
-            noise::dither(x, self.seed, 3.553e-44);
+        self.render(Precision::Double, rate, params, left, right);
+    }
+
+    fn reset(&mut self) {
+        self.clear();
+    }
+    fn render(
+        &mut self,
+        _: Precision,
+        rate: f64,
+        params: &[f32; 21],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.process(rate, params, [left, right]);
+    }
+}
+
+#[test]
+fn shared_clock_matches_two_independent_mono_processors() {
+    let separate = airwindows_dsp::Descriptor::mono::<Processor<State>, 21>(metadata::METADATA);
+    for rate in [44100., 48000., 47952.048, 96000., 192000.] {
+        let mut paired = (DESCRIPTOR.activate)(rate);
+        let mut mono = (separate.activate)(rate);
+        for single in [false, true] {
+            paired.reset();
+            mono.reset();
+            let mut params: [f32; 21] = std::array::from_fn(|i| DESCRIPTOR.params[i].default);
+            for block in 0..128 {
+                if (10..72).contains(&block) {
+                    for (i, control) in params.iter_mut().enumerate() {
+                        *control = ((block * 13 + i * 7) % 31) as f32 / 30.;
+                    }
+                    params[8] = 0.2;
+                    params[11] = 1.;
+                }
+                let mut l: [f64; 32] =
+                    std::array::from_fn(|i| if i == 0 { 3. } else { (i as f64 * 0.21).sin() });
+                let mut r = [0.; 32];
+                if block % 7 == 0 {
+                    r[11] = -0.001;
+                }
+                let (mut a, mut b) = (l, r);
+                if single {
+                    paired.process_f32(rate, &params, &mut l, &mut r);
+                    mono.process_f32(rate, &params, &mut a, &mut b);
+                } else {
+                    paired.process(rate, &params, &mut l, &mut r);
+                    mono.process(rate, &params, &mut a, &mut b);
+                }
+                assert_eq!(
+                    l.map(f64::to_bits),
+                    a.map(f64::to_bits),
+                    "left at {rate} block {block}"
+                );
+                assert_eq!(
+                    r.map(f64::to_bits),
+                    b.map(f64::to_bits),
+                    "right at {rate} block {block}"
+                );
+            }
         }
     }
 }

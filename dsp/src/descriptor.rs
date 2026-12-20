@@ -36,7 +36,9 @@ pub struct Descriptor {
     pub metadata: Metadata,
     /// Allocate one fresh processor. Call before entering the audio callback.
     pub create: fn() -> Box<dyn Effect>,
-    /// Preallocate for hosts which reactivate when the sample rate changes.
+    /// Allocate for a fixed host sample rate. Recreate on a rate change.
+    /// Blocks supplied at another clock leave the input and state untouched.
+    /// Use [Self::create] instead when the rate can change mid-stream.
     pub activate: fn(f64) -> Box<dyn Effect>,
 }
 
@@ -44,16 +46,18 @@ pub struct Descriptor {
 ///
 /// Call once in the effect crate, for example
 /// `airwindows_dsp::plugin!(stereo, State, metadata::METADATA);`.
-/// Use `stereo` for [`Kernel`] or `mono` for [`MonoKernel`]. The descriptor checks
+/// Use `stereo` for [`Kernel`] or `mono` for [`MonoKernel`]. For `paired`, supply
+/// the single-channel kernel first, then metadata and an independent
+/// two-channel kernel sharing only controls and timing. The descriptor checks
 /// the channel layout and parameter count at compile time. Each host feature
 /// selects its own adapter. A mono AU processes one channel. VST3, CLAP and
 /// the direct processor used by tests keep two independent channel histories.
 #[macro_export]
 macro_rules! plugin {
-    ($layout:ident, $kernel:ty, $metadata:expr $(,)?) => {
+    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(,)?) => {
         /// Host metadata and constructor for this processor.
         pub const DESCRIPTOR: $crate::Descriptor =
-            $crate::Descriptor::$layout::<$kernel, _>($metadata);
+            $crate::Descriptor::$layout::<$kernel, $($pair,)? _>($metadata);
 
         #[cfg(all(not(test), feature = "au", target_os = "macos"))]
         $crate::plugin!(@au $layout, $kernel, $metadata);
@@ -69,6 +73,9 @@ macro_rules! plugin {
     };
     (@au stereo, $kernel:ty, $metadata:expr) => {
         ::airwindows_au::export!(DESCRIPTOR);
+    };
+    (@au paired, $kernel:ty, $metadata:expr) => {
+        $crate::plugin!(@au mono, $kernel, $metadata);
     };
     (@au mono, $kernel:ty, $metadata:expr) => {
         const AU_DESCRIPTOR: $crate::Descriptor =
@@ -118,6 +125,20 @@ impl Descriptor {
             create: make::<Dual<K>, N>,
             activate: activate::<Dual<K>, N>,
         }
+    }
+
+    /// Use the same controls and clock for two independent mono channels.
+    /// Audio Units retain the original single-channel kernel.
+    ///
+    /// # Panics
+    /// Panics if the channel layout or parameter count disagrees.
+    pub const fn paired<K: MonoKernel<N> + 'static, P: Kernel<N> + 'static, const N: usize>(
+        metadata: Metadata,
+    ) -> Self {
+        let mut unit = Self::mono::<K, N>(metadata);
+        unit.create = make::<P, N>;
+        unit.activate = activate::<P, N>;
+        unit
     }
 
     /// A mono Audio Unit has a single channel. Keep the two independent

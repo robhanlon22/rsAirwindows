@@ -42,19 +42,36 @@ pub struct Band {
 impl Band {
     /// Move each section's residuals at the rate its poles change.
     /// Drive also affects Q, even when the frequency stays fixed.
+    #[inline]
     pub fn retune(&mut self, tuning: &Tuning) {
         for (stage, coefficients) in self.stages.iter_mut().zip(tuning.coefficients) {
             stage.retune(coefficients);
         }
     }
 
+    #[inline]
     pub fn process(&mut self, input: [f64; 2], tuning: &Tuning) -> [f64; 2] {
+        self.process_bounded::<0>(input, tuning)
+    }
+
+    /// Each section emits its unmodified output before bounding the
+    /// history. No later section consults this history until the next tick.
+    #[inline]
+    pub(crate) fn process_bounded<const LIMIT: u16>(
+        &mut self,
+        input: [f64; 2],
+        tuning: &Tuning,
+    ) -> [f64; 2] {
         let mut frame = input.map(|x| x * tuning.level.abs());
         for (stage, coefficients) in self.stages.iter_mut().zip(tuning.coefficients) {
             frame = std::array::from_fn(|ch| {
                 let x = frame[ch];
                 let driven = coefficients.driven_bandpass(x, tuning.drive);
-                stage.state.history[ch].bandpass(x, driven)
+                let sample = stage.state.history[ch].bandpass(x, driven);
+                if LIMIT != 0 {
+                    stage.state.history[ch].bound::<LIMIT>();
+                }
+                sample
             });
         }
         frame.map(|x| {
@@ -71,5 +88,26 @@ impl Band {
         for stage in &mut self.stages {
             stage.state.bound::<LIMIT>();
         }
+    }
+}
+
+#[test]
+fn bounding_a_section_after_emission_preserves_the_signal_and_next_history() {
+    let mut after = Band::default();
+    let mut within = Band::default();
+    for tick in 0..1024 {
+        let phase = f64::from(tick) * 0.29;
+        let tuning = Tuning::new(0.003 + 0.17 * phase.sin().abs(), 0.88, 0.15);
+        let x = if tick % 4 == 1 {
+            [1.6e8, -1.3e6]
+        } else {
+            [phase.cos(), phase.sin()]
+        };
+        after.retune(&tuning);
+        within.retune(&tuning);
+        let reference = after.process(x, &tuning);
+        after.bound::<16>();
+        let actual = within.process_bounded::<16>(x, &tuning);
+        assert_eq!(reference.map(f64::to_bits), actual.map(f64::to_bits));
     }
 }

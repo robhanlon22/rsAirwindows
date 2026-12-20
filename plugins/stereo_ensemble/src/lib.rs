@@ -23,7 +23,7 @@ impl Default for Ring {
 }
 impl Ring {
     fn prepared(clock: airwindows_dsp::Preparation) -> Self {
-        let hz = clock.hz();
+        let hz = clock.rate().map_or(0, |rate| rate.ceil() as usize);
         // 7523 * (0.66 + 1/3) < 7473. Include the longest FIR support.
         let capacity = if hz == 0 {
             32768

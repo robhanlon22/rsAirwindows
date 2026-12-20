@@ -9,7 +9,6 @@ use airwindows_dsp::{
         self,
         clock::{Clock, STEPS},
     },
-    delay::History,
     math, noise,
     ramp::Crossfade,
 };
@@ -24,7 +23,7 @@ airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 // 12/11 at 48 kHz, 13/6 at 96 kHz and 13/3 at 192 kHz.
 // Leave a rounding margin for the last 1224 + 127 tick tap.
 const PHASES: usize = 13;
-const HISTORY: usize = (1352 * (PHASES + 1)).next_power_of_two();
+const HISTORY: usize = 1352 * (PHASES + 1);
 const TAPS: [usize; 32] = [
     127, 113, 109, 107, 103, 101, 97, 89, 83, 79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29,
     23, 19, 17, 13, 11, 7, 5, 3, 2, 1,
@@ -38,19 +37,19 @@ struct Settings {
     calibration: f64,
     subs: f64,
 }
-struct Channel {
-    previous: f64,
-    ceiling: f64,
-    low: f64,
-    filters: [f64; 2],
+struct Phase {
+    previous: Stereo,
+    ceiling: Stereo,
+    low: Stereo,
+    filters: [Stereo; 2],
 }
-impl Default for Channel {
+impl Default for Phase {
     fn default() -> Self {
         Self {
-            previous: 0.0,
-            ceiling: 0.99,
-            low: 0.0,
-            filters: [0.0; 2],
+            previous: [0.; 2],
+            ceiling: [0.99; 2],
+            low: [0.; 2],
+            filters: [[0.; 2]; 2],
         }
     }
 }
@@ -58,93 +57,131 @@ fn signed_sine(x: f64, gain: f64) -> f64 {
     let magnitude = (x.abs() * gain).sin();
     if x > 0.0 { magnitude } else { -magnitude }
 }
-impl Channel {
-    fn treble(&self, s: &Settings, taps: &[Frame; 6], channel: usize) -> f64 {
-        let mut high = 0.0;
-        for (offset, sign) in [1.84_f64 * 2.7, 1.84 * 1.9, 1.84]
-            .into_iter()
-            .zip([-1.0, 1.0, -1.0])
-        {
-            let index = offset as usize;
-            let fraction = offset.fract();
-            let [a, b, c] = std::array::from_fn(|i| taps[index - 1 + i][channel]);
-            high += sign * f64::from(a) * (1.0 - fraction);
-            high += sign * f64::from(b);
-            high += sign * f64::from(c) * fraction;
-            high -= sign * f64::from((a - b - (b - c)) / 50.0);
-            high *= s.adjust;
-        }
-        signed_sine(high, 1.0 - s.softness)
-    }
+impl Phase {
+    #[inline]
     fn bass(&mut self, s: &Settings) {
-        if s.enhance == 0. {
-            // The input weights are zero. Only the second filter reaches
-            // Clips and feeds the next frame when Enhance reopens.
-            self.filters = self.filters.map(math::release);
-            self.low = signed_sine(self.filters[1], 1.) * 2.;
+        if self.low == [0.; 2] && self.filters == [[0.; 2]; 2] {
+            self.low = [-0.; 2];
             return;
         }
-        self.low = signed_sine(self.low, s.softness);
+        if s.enhance == 0. {
+            self.filters = self.filters.map(|p| p.map(math::release));
+            self.low = self.filters[1].map(|v| signed_sine(v, 1.) * 2.);
+            return;
+        }
+        self.low = self.low.map(|v| signed_sine(v, s.softness));
         for filter in &mut self.filters {
-            *filter = math::one_pole(*filter, self.low, s.calibration);
-            self.low = signed_sine(*filter, 1.0);
+            for (state, x) in filter.iter_mut().zip(self.low) {
+                *state = math::one_pole(*state, x, s.calibration);
+            }
+            self.low = filter.map(|v| signed_sine(v, 1.0));
         }
-        self.low *= 2.0;
+        self.low = self.low.map(|v| v * 2.);
     }
-    fn limit(&mut self, x: f64, softness: f64) -> f64 {
-        if x.abs() > self.ceiling && self.ceiling > 0.9 {
-            self.ceiling -= 0.01;
-        }
-        if self.ceiling < 0.99 {
-            self.ceiling += 1e-5;
-        }
-        self.previous = clip::soften_pair(self.previous, x, self.ceiling, softness, || {}).1;
-        self.previous
-    }
+
+    #[inline]
     fn process(
         &mut self,
-        input: f64,
+        input: Stereo,
+        high: Stereo,
         s: &Settings,
-        taps: Option<&[Frame; 6]>,
-        channel: usize,
-    ) -> [f64; 2] {
-        let mut x = input * s.gain;
-        let excess = (x.abs() - self.ceiling).max(0.0);
-        let high = if s.enhance > 0. {
-            taps.map_or(-0., |frames| self.treble(s, frames, channel))
-        } else {
-            0.
-        };
-        if self.low == 0. && self.filters == [0.; 2] {
-            self.low = -0.;
-        } else {
-            self.bass(s);
-        }
+        endpoint: bool,
+    ) -> (Stereo, Stereo) {
+        let mut x = input.map(|v| v * s.gain);
+        let excess = std::array::from_fn(|i| (x[i].abs() - self.ceiling[i]).max(0.0));
+        self.bass(s);
         if s.enhance > 0. {
-            x += high * (1.0 - (x * (1.0 - s.softness)).abs());
-            // The bass filter can still hold a large signal when
-            // Enhance reaches zero. Join its limiter feed to bypass,
-            // retaining the decay in the separate Clips output.
-            x += self.low * s.enhance * (1.0 - (x * s.softness).abs());
+            for i in 0..2 {
+                x[i] += high[i] * (1. - (x[i] * (1. - s.softness)).abs());
+                x[i] += self.low[i] * s.enhance * (1. - (x[i] * s.softness).abs());
+            }
         }
-        let limited = self.limit(x, s.softness);
-        let route = |mode| match mode {
-            2 => limited / s.gain,
-            3 => excess + high + self.low,
-            _ => limited,
-        };
-        let clipped = |m| route(m).clamp(-self.ceiling, self.ceiling);
-        let (a, b, mix) = s.mode;
-        let output = if a == b {
-            clipped(a)
-        } else {
-            clipped(a) * (1. - mix) + clipped(b) * mix
-        };
-        [output, excess]
+        for (i, x) in x.into_iter().enumerate() {
+            let ceiling = &mut self.ceiling[i];
+            if x.abs() > *ceiling && *ceiling > 0.9 {
+                *ceiling -= 0.01;
+            }
+            if *ceiling < 0.99 {
+                *ceiling += 1e-5;
+            }
+            self.previous[i] =
+                clip::soften_pair(self.previous[i], x, *ceiling, s.softness, || {}).1;
+        }
+        if !endpoint {
+            return ([0.; 2], excess);
+        }
+        (self.output(high, excess, s), excess)
+    }
+
+    fn output(&self, high: Stereo, excess: Stereo, s: &Settings) -> Stereo {
+        std::array::from_fn(|i| {
+            let route = |mode| match mode {
+                2 => self.previous[i] / s.gain,
+                3 => excess[i] + high[i] + self.low[i],
+                _ => self.previous[i],
+            };
+            let clipped = |m| route(m).clamp(-self.ceiling[i], self.ceiling[i]);
+            let (a, b, mix) = s.mode;
+            if a == b {
+                clipped(a)
+            } else {
+                clipped(a) * (1. - mix) + clipped(b) * mix
+            }
+        })
     }
 }
 type Frame = [f32; 2];
-type Excess = History<Frame, HISTORY>;
+type Stereo = [f64; 2];
+
+// The next write follows the newest excess sample. Mirror just the
+// leading phase group so a tap can read a contiguous window across wrap.
+struct Excess {
+    frames: Box<[Frame]>,
+    write: usize,
+}
+impl Excess {
+    fn new(capacity: usize) -> Self {
+        Self {
+            frames: vec![[0.; 2]; capacity + PHASES - 1].into_boxed_slice(),
+            write: 0,
+        }
+    }
+    fn capacity(&self) -> usize {
+        self.frames.len() - (PHASES - 1)
+    }
+
+    fn reset(&mut self) {
+        self.frames.fill([0.; 2]);
+        self.write = 0;
+    }
+
+    #[inline]
+    fn window<const N: usize>(&self, age: usize) -> &[Frame; N] {
+        let capacity = self.capacity();
+        let start = self.write + capacity - 1 - age;
+        let start = if start >= capacity {
+            start - capacity
+        } else {
+            start
+        };
+        self.frames[start..]
+            .first_chunk::<N>()
+            .expect("mirrored phase window")
+    }
+
+    #[inline]
+    fn push(&mut self, frame: Frame) {
+        let capacity = self.capacity();
+        self.frames[self.write] = frame;
+        if self.write < PHASES - 1 {
+            self.frames[self.write + capacity] = frame;
+        }
+        self.write += 1;
+        if self.write == capacity {
+            self.write = 0;
+        }
+    }
+}
 
 #[derive(Default)]
 struct Taps {
@@ -165,66 +202,124 @@ impl Taps {
     }
 
     #[inline]
-    fn read(
-        &self,
+    fn bank<const N: usize, const SUBTRACT: bool>(
+        ages: &[usize; 32],
         history: &Excess,
-        channels: &mut [Channel; 2],
-        s: &Settings,
+        low: &mut [Stereo],
         quiet: usize,
-    ) -> Option<[Frame; 6]> {
-        if s.enhance == 0. {
-            return None;
+        subs: f64,
+    ) {
+        for frame in &mut low[..N] {
+            *frame = frame.map(|x| x * subs);
         }
-        // Add both sides while the tap is in cache. Retain the original
-        // order of operations in each feedback loop.
-        let mut low = channels.each_ref().map(|c| c.low);
-        // quiet counts consecutive zero excess frames, including the
-        // newest frame. The taps in each bass bank run oldest first.
-        for (bank, sign) in self.bass.iter().zip([-1., 1.]) {
-            low = low.map(|x| x * s.subs);
-            if quiet <= bank[0] {
-                for &age in bank {
-                    let [l, r] = history.at(age);
-                    low[0] += sign * f64::from(l);
-                    low[1] += sign * f64::from(r);
+        if quiet <= ages[0] {
+            for &age in ages {
+                let samples = history.window::<N>(age);
+                for (pair, frame) in low[..N].iter_mut().zip(samples) {
+                    for (value, &sample) in pair.iter_mut().zip(frame) {
+                        if SUBTRACT {
+                            *value -= f64::from(sample);
+                        } else {
+                            *value += f64::from(sample);
+                        }
+                    }
                 }
             }
-            low = low.map(|x| x * s.subs);
         }
-        [channels[0].low, channels[1].low] = low;
-        (quiet <= self.treble[5]).then(|| self.treble.map(|age| history.at(age)))
+        for frame in &mut low[..N] {
+            *frame = frame.map(|x| x * subs);
+        }
+    }
+
+    // In q substeps, the shortest tap is p = round(q * rate/44100)
+    // substeps behind the input. Since p >= q, every read precedes all
+    // writes from this host frame. Each lane sees its own tap sequence.
+    fn read<const N: usize>(
+        &self,
+        history: &Excess,
+        low: &mut [Stereo; PHASES],
+        high: &mut [Stereo; PHASES],
+        s: &Settings,
+        quiet: usize,
+    ) {
+        let mut lanes: [Stereo; N] = std::array::from_fn(|i| low[i]);
+        Self::bank::<N, true>(&self.bass[0], history, &mut lanes, quiet, s.subs);
+        Self::bank::<N, false>(&self.bass[1], history, &mut lanes, quiet, s.subs);
+        low[..N].copy_from_slice(&lanes);
+        if quiet > self.treble[5] {
+            high[..N].fill([-0.; 2]);
+            return;
+        }
+        let taps = self.treble.map(|age| history.window::<N>(age));
+        for (offset, sign) in [1.84_f64 * 2.7, 1.84 * 1.9, 1.84]
+            .into_iter()
+            .zip([-1.0, 1.0, -1.0])
+        {
+            let index = offset as usize;
+            let fraction = offset.fract();
+            for (i, pair) in high[..N].iter_mut().enumerate() {
+                for (ch, x) in pair.iter_mut().enumerate() {
+                    let [a, b, c] = std::array::from_fn(|j| taps[index - 1 + j][i][ch]);
+                    *x += sign * f64::from(a) * (1.0 - fraction);
+                    *x += sign * f64::from(b);
+                    *x += sign * f64::from(c) * fraction;
+                    *x -= sign * f64::from((a - b - (b - c)) / 50.0);
+                    *x *= s.adjust;
+                }
+            }
+        }
+        for pair in &mut high[..N] {
+            *pair = pair.map(|v| signed_sine(v, 1.0 - s.softness));
+        }
     }
 }
 
 struct State {
+    pristine: bool,
     history: Excess,
     quiet: usize,
     taps: Taps,
     phase: usize,
     clock: Clock<PHASES>,
-    channels: [[Channel; 2]; PHASES],
+    phases: [Phase; PHASES],
     fade: Crossfade<usize>,
     noise: noise::Stereo,
 }
 impl Default for State {
     fn default() -> Self {
+        Self::prepared(airwindows_dsp::Preparation::default())
+    }
+}
+impl Kernel<4> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        let mut clock = Clock::<PHASES>::default();
+        let (taps, capacity) = if let Some(rate) = c.rate() {
+            // Fixed activations need only their oldest actual read. The
+            // changing-rate entry point keeps the full clock range.
+            clock.prepare(rate);
+            let taps = Taps::new(rate, clock.steps());
+            let length = taps.bass[1][0] + 1;
+            (taps, length)
+        } else {
+            (Taps::default(), HISTORY)
+        };
         Self {
-            history: Default::default(),
+            pristine: true,
+            history: Excess::new(capacity),
             quiet: HISTORY,
-            taps: Taps::default(),
+            taps,
             phase: 0,
-            clock: Default::default(),
-            channels: std::array::from_fn(|_| Default::default()),
+            clock,
+            phases: std::array::from_fn(|_| Default::default()),
             fade: Default::default(),
             noise: Default::default(),
         }
     }
-}
-impl Kernel<4> for State {
     fn reset(&mut self) {
         self.history.reset();
         self.quiet = HISTORY;
-        self.channels = std::array::from_fn(|_| Default::default());
+        self.pristine = true;
+        self.phases = std::array::from_fn(|_| Default::default());
         self.phase = 0;
         self.clock.reset();
         self.fade = Default::default();
@@ -242,8 +337,9 @@ impl Kernel<4> for State {
         if self.clock.prepare(sample_rate) {
             self.history.reset();
             self.quiet = HISTORY;
+            self.pristine = true;
             self.taps = Taps::new(sample_rate, self.clock.steps());
-            self.channels = std::array::from_fn(|_| Default::default());
+            self.phases = std::array::from_fn(|_| Default::default());
             self.phase = 0;
         }
         let fp_old: f64 = 0.6180339887498949;
@@ -264,22 +360,74 @@ impl Kernel<4> for State {
         };
         let mode = MODES.index(control_mode) + 1;
         let spacing = self.clock.phases();
+        let read = match self.clock.steps() {
+            1 => Taps::read::<1>,
+            3 => Taps::read::<3>,
+            6 => Taps::read::<6>,
+            11 => Taps::read::<11>,
+            _ => Taps::read::<PHASES>,
+        };
         let mut frames = [[0.; 2]; STEPS];
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);
             settings.mode = self.fade.advance(mode, sample_rate);
             let mut out = [0.; 2];
-            for input in self.clock.samples(dry, &mut frames) {
-                let taps = self.taps.read(
+            let inputs = self.clock.samples(dry, &mut frames);
+            if self.pristine {
+                // Before the first overload the detector stays at 0.99,
+                // both filters have zero input and there is no excess to
+                // record. Preserve the prior input in every phase for the
+                // first soft-clipping transition.
+                if inputs
+                    .iter()
+                    .all(|pair| pair.iter().all(|x| (x * settings.gain).abs() <= 0.99))
+                {
+                    for (i, pair) in inputs.iter().enumerate() {
+                        let phase = &mut self.phases[self.phase];
+                        phase.previous = pair.map(|x| x * settings.gain);
+                        if i + 1 == inputs.len() {
+                            out = phase.output([0.; 2], [0.; 2], &settings);
+                        }
+                        self.phase += 1;
+                        if self.phase == spacing {
+                            self.phase = 0;
+                        }
+                    }
+                    [*l, *r] = self.noise.output(out, precision);
+                    continue;
+                }
+                self.pristine = false;
+            }
+            let mut low = [[0.; 2]; PHASES];
+            let mut high = [[0.; 2]; PHASES];
+            if settings.enhance > 0. {
+                let mut phase = self.phase;
+                for pair in &mut low[..inputs.len()] {
+                    *pair = self.phases[phase].low;
+                    phase += 1;
+                    if phase == spacing {
+                        phase = 0;
+                    }
+                }
+                // Common clock widths give the optimizer independent sums
+                // without unrolling the tap loop or reordering feedback.
+                read(
+                    &self.taps,
                     &self.history,
-                    &mut self.channels[self.phase],
+                    &mut low,
+                    &mut high,
                     &settings,
                     self.quiet,
                 );
-                let [a, b] = &mut self.channels[self.phase];
-                let [l, over_l] = a.process(input[0], &settings, taps.as_ref(), 0);
-                let [r, over_r] = b.process(input[1], &settings, taps.as_ref(), 1);
-                out = [l, r];
+            }
+            for (i, input) in inputs.iter().enumerate() {
+                let phase = &mut self.phases[self.phase];
+                if settings.enhance > 0. {
+                    phase.low = low[i];
+                }
+                let (frame, [over_l, over_r]) =
+                    phase.process(*input, high[i], &settings, i + 1 == inputs.len());
+                out = frame;
                 self.phase += 1;
                 if self.phase == spacing {
                     self.phase = 0;
@@ -293,6 +441,80 @@ impl Kernel<4> for State {
                     .push([over_l, over_r].map(|x| x.min(f64::from(f32::MAX) * 0.5) as f32));
             }
             [*l, *r] = self.noise.output(out, precision);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    // Compare every grouped tap with independent one-step reads. Write
+    // different excess on each channel between the one-step evaluations.
+    #[test]
+    fn consecutive_phase_windows_match_sequential_history_across_wrap() {
+        let settings = Settings {
+            gain: 1.,
+            softness: 0.23,
+            mode: (1, 1, 0.),
+            enhance: 1.,
+            adjust: 0.009,
+            calibration: 0.007,
+            subs: 0.82,
+        };
+        for rate in [
+            44100., 47952.048, 48000., 69999.5123, 88200., 96000., 192000.,
+        ] {
+            let mut clock = Clock::<PHASES>::default();
+            clock.prepare(rate);
+            let steps = clock.steps();
+            let taps = Taps::new(rate, steps);
+            let length = taps.bass[1][0] + 1;
+            assert!(length <= HISTORY && steps <= clock.phases());
+            assert!(taps.treble[0] + 1 >= steps);
+            let mut history = Excess::new(length);
+            for t in (0..2 * length + steps).step_by(steps) {
+                let mut low = [[0.13, -0.17]; PHASES];
+                let mut high = [[0.; 2]; PHASES];
+                taps.read::<PHASES>(&history, &mut low, &mut high, &settings, 0);
+                for i in 0..steps {
+                    let mut a = [[0.13, -0.17]; PHASES];
+                    let mut b = [[0.; 2]; PHASES];
+                    taps.read::<1>(&history, &mut a, &mut b, &settings, 0);
+                    assert_eq!(low[i].map(f64::to_bits), a[0].map(f64::to_bits));
+                    assert_eq!(high[i].map(f64::to_bits), b[0].map(f64::to_bits));
+                    let n = t + i;
+                    history.push([(n % 13) as f32 * 0.25, (n % 31) as f32 * 0.125]);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn unclipped_start_preserves_the_first_overload_and_mode_switch() {
+        for rate in [44100., 48000., 96000., 192000.] {
+            let mut normal = State::default();
+            let mut full = State::default();
+            for i in 0..96 {
+                let controls = [0.75, 0.47, 0.87, ((i / 19) % 3) as f32 * 0.5];
+                let a: [f64; 31] = std::array::from_fn(|j| {
+                    let t = i * 31 + j;
+                    if t < 911 {
+                        0.07 * (t as f64 * 0.37).sin()
+                    } else {
+                        0.65 * (t as f64 * 0.51).cos()
+                    }
+                });
+                let b = a.map(|x| -0.62 * x);
+                let render = |s: &mut State| {
+                    let (mut l, mut r) = (a, b);
+                    s.render(Precision::Double, rate, &controls, &mut l, &mut r);
+                    (l.map(f64::to_bits), r.map(f64::to_bits))
+                };
+                assert_eq!(render(&mut normal), render(&mut full));
+                // The first call configured both clocks.
+                full.pristine = false;
+            }
         }
     }
 }

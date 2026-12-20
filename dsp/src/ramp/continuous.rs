@@ -207,8 +207,41 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         mut process: impl FnMut(&[f32; N], Range<usize>, usize),
     ) {
         self.walk::<MASK>(params, rate, len, false, |run, range, tail| {
-            process(&run[0], range, tail)
-        })
+            process(&run[0], range, tail);
+        });
+    }
+
+    // Advance each independent control once per curve. Keeping the two
+    // ramps in registers avoids reloading the target and visiting the
+    // active mask on every sample of a wide console strip.
+    fn fill_curve(&mut self, params: &[f32; N], frames: usize, curve: &mut [[f32; N]]) -> usize {
+        let mut used = 0;
+        let mut pending = self.moving;
+        while pending != 0 {
+            let index = pending.trailing_zeros() as usize;
+            pending &= pending - 1;
+            let first = self.gains.first.0[index]
+                .0
+                .as_mut()
+                .expect("initialized ramp");
+            let second = self.gains.second.0[index]
+                .0
+                .as_mut()
+                .expect("initialized ramp");
+            first.set(f64::from(params[index]), frames);
+            let mut count = 0;
+            for point in &mut *curve {
+                second.set(first.advance(), frames);
+                point[index] = second.advance() as f32;
+                count += 1;
+                if first.remaining == 0 && second.remaining == 0 {
+                    self.moving &= !(1 << index);
+                    break;
+                }
+            }
+            used = used.max(count);
+        }
+        used
     }
 
     #[inline]
@@ -270,15 +303,13 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         if batch && len > 1 && self.moving != 0 {
             // Keep the exact f32 control at each instant. The converter can
             // now process an edit burst with one set of scratch buffers.
-            let mut curve = [[0.; N]; 32];
             while self.moving != 0 && i < len {
                 let first = i;
-                while i - first < 32 && self.moving != 0 && i < len {
-                    advance(self, &mut p);
-                    curve[i - first] = p;
-                    i += 1;
-                }
-                process(&curve[..i - first], first..i, tail.saturating_add(len - i));
+                let mut curve = [*params; 32];
+                let n = curve.len().min(len - first);
+                let used = self.fill_curve(params, frames, &mut curve[..n]);
+                i += used;
+                process(&curve[..used], first..i, tail.saturating_add(len - i));
             }
         } else {
             while self.moving != 0 && i < len {
@@ -395,6 +426,33 @@ impl<T: MonoKernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> MonoKern
 #[cfg(test)]
 mod tests {
     use super::{Continuous, Motion, Reversible};
+
+    #[test]
+    fn control_columns_preserve_edits_reversals_and_exact_resting_frames() {
+        const MASK: u64 = (1 << 37) - 2;
+        let render = |batch| {
+            let mut m = Motion::<37, Reversible<MASK>>::default();
+            let mut out = Vec::new();
+            for (i, len) in [1, 33, 13, 32, 49, 2, 1, 5, 193, 17, 512]
+                .into_iter()
+                .enumerate()
+            {
+                let p = std::array::from_fn(|j| ((i + j) % (j % 7 + 2)) as f32 * 0.125);
+                m.tail = 43;
+                m.walk::<MASK>(&p, 48000., len, batch, |curve, range, tail| {
+                    assert_eq!(tail, 43 + len - range.end);
+                    if curve.len() == 1 {
+                        out.extend(range.map(|_| curve[0].map(f32::to_bits)));
+                    } else {
+                        assert_eq!(curve.len(), range.len());
+                        out.extend(curve.iter().map(|p| p.map(f32::to_bits)));
+                    }
+                });
+            }
+            out
+        };
+        assert_eq!(render(true), render(false));
+    }
 
     #[test]
     fn a_short_return_does_not_bias_alternating_automation() {

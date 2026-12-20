@@ -14,6 +14,60 @@ use airwindows_host::{MAX_FRAMES, Vst3};
 use std::io;
 use std::path::PathBuf;
 
+/// Prepared hosts and the live-rate API must see the same audio. Exercise
+/// both precisions with a reset between them, including a fractional clock,
+/// short automation bursts and a change inside a larger host callback.
+pub fn check_prepared(desc: &Descriptor, mut measure: impl FnMut(&mut dyn FnMut())) {
+    let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+    let mut reference = (desc.create)();
+    for rate in [44100., 47952.048, 48000., 96000., 192000.] {
+        let mut prepared = (desc.activate)(rate);
+        reference.reset();
+        measure(&mut || {
+            for single in [false, true] {
+                for (i, len) in [257, 1, 32, 7, 63, 2, 193].into_iter().enumerate() {
+                    for (j, (control, spec)) in params.iter_mut().zip(desc.params).enumerate() {
+                        *control = match i {
+                            1 | 2 => (j % 5) as f32 * 0.25,
+                            3 | 4 => 1. - (j % 7) as f32 * 0.125,
+                            _ => spec.default,
+                        };
+                    }
+                    let mut left = [0.125; 257];
+                    let mut right = [-0.25; 257];
+                    left[0] = 0.75;
+                    right[len - 1] = -0.5;
+                    let mut a = left;
+                    let mut b = right;
+                    let run =
+                        |effect: &mut dyn airwindows_dsp::Effect, l: &mut [f64], r: &mut [f64]| {
+                            effect.set_block_tail(if i == 1 { 32 } else { 0 });
+                            if single {
+                                effect.process_f32(rate, &params, &mut l[..len], &mut r[..len]);
+                            } else {
+                                effect.process(rate, &params, &mut l[..len], &mut r[..len]);
+                            }
+                        };
+                    run(reference.as_mut(), &mut left, &mut right);
+                    run(prepared.as_mut(), &mut a, &mut b);
+                    for (expected, actual) in
+                        left.into_iter().zip(a).chain(right.into_iter().zip(b))
+                    {
+                        assert_eq!(
+                            expected.to_bits(),
+                            actual.to_bits(),
+                            "{} at {rate} Hz, callback {i}, single={single}",
+                            desc.name
+                        );
+                    }
+                }
+                reference.reset();
+                prepared.reset();
+            }
+        });
+    }
+}
+
 /// Run the callback and reset under the calling test's counting allocator.
 pub fn check_storage(desc: &Descriptor, measure: impl FnOnce(&mut dyn FnMut())) {
     let mut effect = (desc.create)();
@@ -620,6 +674,18 @@ macro_rules! processor_tests {
         #[test]
         fn finite_input_keeps_the_kernel_finite() {
             $crate::checks::overload::check_kernel(&$descriptor);
+        }
+
+        #[test]
+        fn prepared_storage_matches_the_live_rate_processor() {
+            $crate::checks::check_prepared(&$descriptor, |render| {
+                assert_eq!(
+                    ::allocation_counter::measure(render),
+                    ::allocation_counter::AllocationInfo::default(),
+                    "{}",
+                    $descriptor.name
+                );
+            });
         }
 
         #[test]

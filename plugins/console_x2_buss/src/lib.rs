@@ -34,6 +34,34 @@ impl Kernel<11> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.process(precision, sample_rate, params, left, right, false);
+    }
+
+    const GROUP_TICKS: bool = true;
+
+    fn render_ticks(
+        &mut self,
+        rate: f64,
+        params: &[f32; 11],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
+        self.process(Precision::Double, rate, params, left, right, changed);
+    }
+}
+
+impl State {
+    #[inline]
+    fn process(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        params: &[f32; 11],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [eq @ .., threshold, pan, fader] = params.map(f64::from);
         let (quiet, linked_quiet) = self.silence.count_linked([left, right]);
@@ -44,6 +72,9 @@ impl Kernel<11> for State {
         self.output.prepare(pan, fader, scale);
 
         for (l, r, ramp) in span.frames(left, right) {
+            // The original first design tick commits a changed target.
+            // Every later tick in this run sees the same endpoint.
+            let ramp = if changed { ramp::Ramp::END } else { ramp };
             let input = self.noise.high_gain_input(*l, *r);
             let decoded = input.map(curve::power_decode);
             let equalized = self.eq.process(decoded);

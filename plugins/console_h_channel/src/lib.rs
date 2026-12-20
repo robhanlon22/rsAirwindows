@@ -46,6 +46,34 @@ impl Kernel<26> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.process(precision, sample_rate, params, left, right, false);
+    }
+
+    const GROUP_TICKS: bool = true;
+
+    fn render_ticks(
+        &mut self,
+        rate: f64,
+        params: &[f32; 26],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
+        self.process(Precision::Double, rate, params, left, right, changed);
+    }
+}
+
+impl State {
+    #[inline]
+    fn process(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        params: &[f32; 26],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [
             trim,
@@ -68,6 +96,9 @@ impl Kernel<26> for State {
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);
         for (l, r, ramp) in span.frames(left, right) {
+            // The original first design tick commits a changed target.
+            // Every later tick in this run sees the same endpoint.
+            let ramp = if changed { ramp::Ramp::END } else { ramp };
             let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
             let frame = self.eq.process(input, [*l, *r], &dynamics);
             // ConsoleH keeps the detector running on the tape signal even at bypass.

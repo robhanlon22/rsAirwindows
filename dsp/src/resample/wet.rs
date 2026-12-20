@@ -455,12 +455,9 @@ impl<
             &mut self.last,
             &mut self.converter,
             curve,
-            left,
-            right,
-            |controls, a, b| {
-                self.wet
-                    .render(Precision::Double, HZ as f64, controls, a, b)
-            },
+            T::GROUP_TICKS,
+            [left, right],
+            |controls, a, b, changed| self.wet.render_ticks(HZ as f64, controls, a, b, changed),
         );
     }
     fn reset(&mut self) {
@@ -495,10 +492,7 @@ impl<
             params,
             left,
             right,
-            |controls, a, b| {
-                self.wet
-                    .render(Precision::Double, HZ as f64, controls, a, b);
-            },
+            |controls, a, b, changed| self.wet.render_ticks(HZ as f64, controls, a, b, changed),
         );
     }
 }
@@ -536,12 +530,9 @@ impl<
             &mut self.last,
             &mut self.converter,
             curve,
-            left,
-            &mut [0.; 32][..len],
-            |controls, a, _b| {
-                self.wet
-                    .render_mono(Precision::Double, HZ as f64, controls, a)
-            },
+            T::GROUP_TICKS,
+            [left, &mut [0.; 32][..len]],
+            |controls, a, _b, changed| self.wet.render_ticks(HZ as f64, controls, a, changed),
         );
     }
     fn reset(&mut self) {
@@ -576,10 +567,7 @@ impl<
                 params,
                 left,
                 &mut empty[..left.len()],
-                |controls, a, _| {
-                    self.wet
-                        .render_mono(Precision::Double, HZ as f64, controls, a);
-                },
+                |controls, a, _, changed| self.wet.render_ticks(HZ as f64, controls, a, changed),
             );
         }
     }
@@ -605,7 +593,7 @@ fn convert<
     params: &[f32; N],
     left: &mut [f64],
     right: &mut [f64],
-    run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
+    run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64], bool),
 ) {
     // Automation usually advances exactly one frame. Size the scratch
     // arrays for just that call, preserving the original grouping of ticks.
@@ -616,8 +604,8 @@ fn convert<
                 last,
                 converter,
                 std::slice::from_ref(params),
-                left,
-                right,
+                false,
+                [left, right],
                 run_kernel,
             );
         }
@@ -626,8 +614,8 @@ fn convert<
             last,
             converter,
             std::slice::from_ref(params),
-            left,
-            right,
+            false,
+            [left, right],
             run_kernel,
         );
     }
@@ -636,8 +624,8 @@ fn convert<
         last,
         converter,
         std::slice::from_ref(params),
-        left,
-        right,
+        false,
+        [left, right],
         run_kernel,
     );
 }
@@ -657,9 +645,9 @@ fn convert_slice<
     last: &mut Option<[f32; N]>,
     converter: &mut Bridge<[f32; N], HZ, WET, DRY>,
     curve: &[[f32; N]],
-    left: &mut [f64],
-    right: &mut [f64],
-    mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
+    group_ticks: bool,
+    [left, right]: [&mut [f64]; 2],
+    mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64], bool),
 ) {
     let (delay, offset) = if P::LOOKAHEAD {
         super::alignment::<HZ, 1>(converter.rate())
@@ -672,11 +660,7 @@ fn convert_slice<
     let mut render = |controls: &[f32; N], a: &mut [f64], b: &mut [f64]| {
         let changed = last.as_ref().is_some_and(|old| old != controls);
         *last = Some(*controls);
-        let start = usize::from(changed && a.len() > 1);
-        if start > 0 {
-            run_kernel(controls, &mut a[..1], &mut b[..1]);
-        }
-        run_kernel(controls, &mut a[start..], &mut b[start..]);
+        run_kernel(controls, a, b, changed);
     };
     // Keep the same bounded scratch arrays. At 192 kHz the maximum
     // 16-frame burst is ceil(16 * 192000 / 44100) = 70 design ticks.
@@ -746,7 +730,7 @@ fn convert_slice<
                 count += 1;
                 tick = converter.next();
             }
-            if DENSE && start < count {
+            if DENSE && !group_ticks && start < count {
                 render(&run, &mut a[start..count], &mut b[start..count]);
                 start = count;
             }

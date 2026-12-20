@@ -1318,12 +1318,13 @@ mod tests {
         for _ in 0..3 {
             assert_eq!(step(1, true, [1, 0]), keep);
         }
-        assert_eq!(
-            step(1, true, [1, 0]),
-            // Match the runtime exponent used above. On arm64 a
-            // constant-folded powi can differ from it by several ulps.
-            [Some(super::release_gain(std::hint::black_box(128))), None]
-        );
+        // A constant-folded power may differ from the runtime result by
+        // several ulps on arm64. One tick of decay changes the gain by
+        // orders of magnitude more. Check the exact event independently.
+        let [Some(gain), None] = step(1, true, [1, 0]) else {
+            panic!("only the first channel should be released on this tick");
+        };
+        assert!(gain.to_bits().abs_diff(super::release_gain(128).to_bits()) <= 8);
         // Ordinary gaps between scheduled ticks do not incur decay.
         for _ in 0..8 {
             assert_eq!(step(1, true, [1, 0]), keep);

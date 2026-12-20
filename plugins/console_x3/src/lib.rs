@@ -25,6 +25,19 @@ struct State {
     noise: noise::Stereo,
 }
 impl Kernel<22> for State {
+    const GROUP_TICKS: bool = true;
+
+    fn render_ticks(
+        &mut self,
+        rate: f64,
+        params: &[f32; 22],
+        left: &mut [f64],
+        right: &mut [f64],
+        _changed: bool,
+    ) {
+        self.render(Precision::Double, rate, params, left, right);
+    }
+
     fn reset(&mut self) {
         self.strip.reset();
         self.noise = noise::Stereo::default();

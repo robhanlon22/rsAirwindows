@@ -846,7 +846,7 @@ mod tests {
                 let x = if i % 4 == 0 {
                     -0.
                 } else {
-                    (i as f64 * 0.59).sin()
+                    (f64::from(i) * 0.59).sin()
                 };
                 stereo.push([x, 0.5 - x]);
                 mono.push(x);
