@@ -153,3 +153,22 @@ fn monitor_and_head_bump_changes_fade_through_zero() {
         compare(name, id, 1, 1, [0., 1. / 1024.], 0, 0.006);
     }
 }
+
+#[test]
+fn distributed_biquad_cuts_fade_their_own_dry_input() {
+    for name in [
+        "BiquadHiLo",
+        "ConsoleXChannel",
+        "ConsoleXPre",
+        "ConsoleXBuss",
+        "ConsoleHBuss",
+    ] {
+        let high = if name == "ConsoleHBuss" { 5 } else { 0 };
+        adjacent(name, high, 1, 2048, 0., 0.012);
+        compare(name, high, 1, 2048, [0., 1. / 1024.], 0, 0.012);
+        if name != "ConsoleHBuss" {
+            let frame = if name == "ConsoleXBuss" { 2049 } else { 1 };
+            compare(name, 1, 1, frame, [0., 1. / 1024.], 1, 0.012);
+        }
+    }
+}

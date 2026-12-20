@@ -14,43 +14,130 @@ impl<const N: usize> Tuning<N> {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct Cut {
-    sections: [MovingSection; 3],
-    tuning: Option<Tuning<3>>,
+/// BiquadHiLo uses three consecutive sections. ConsoleX inserts one
+/// between each pair of nonlinear stages. Both need the same pole
+/// transfer and a fade at the dry end of each independent section.
+#[derive(Debug)]
+pub struct Cut<const N: usize = 3> {
+    sections: [MovingSection; N],
+    tuning: Option<Tuning<N>>,
     idle: stages::DampedIdle,
+    enabled: bool,
+    rate: f64,
+    fade: crate::ramp::Switch,
+    frequency: f64,
+    sweep: crate::ramp::Control,
 }
-impl Cut {
+
+impl<const N: usize> Default for Cut<N> {
+    fn default() -> Self {
+        Self {
+            sections: std::array::from_fn(|_| MovingSection::default()),
+            tuning: None,
+            idle: Default::default(),
+            enabled: false,
+            rate: 44100.,
+            fade: Default::default(),
+            frequency: 0.,
+            sweep: Default::default(),
+        }
+    }
+}
+
+impl Cut<3> {
+    /// Prepare an already designed bank at the reference rate.
     pub fn prepare(&mut self, tuning: Option<Tuning<3>>, frames: usize, quiet: [usize; 2]) {
-        match self.idle.advance(tuning.is_some(), frames, quiet) {
+        self.observe(tuning.is_some(), frames, quiet);
+        if let Some(next) = tuning {
+            self.retune(next);
+        }
+    }
+
+    pub fn prepare_at(
+        &mut self,
+        frequency: Option<f64>,
+        frames: usize,
+        quiet: [usize; 2],
+        rate: f64,
+    ) {
+        self.observe(frequency.is_some(), frames, quiet);
+        self.target(frequency, rate);
+    }
+
+    fn observe(&mut self, active: bool, frames: usize, quiet: [usize; 2]) {
+        self.enabled = active;
+        match self.idle.advance(active, frames, quiet) {
             stages::Resume::Reset => self.sections = Default::default(),
             stages::Resume::Release(missed) => {
                 for stage in &mut self.sections[1..] {
                     stage.release(missed);
                 }
             }
-            stages::Resume::Hold => {
-                // BiquadHiLo clears just the first section on a brief bypass.
-                if self.tuning.is_some() && tuning.is_none() {
-                    self.sections[0] = MovingSection::default();
-                }
-            }
+            stages::Resume::Hold => {}
         }
-        if let Some(next) = &tuning {
-            for (stage, coefficients) in self.sections.iter_mut().zip(next.0) {
-                stage.retune(coefficients);
-            }
-        }
-        self.tuning = tuning;
     }
+}
+
+impl<const N: usize> Cut<N> {
+    pub(crate) fn target(&mut self, frequency: Option<f64>, rate: f64) {
+        self.enabled = frequency.is_some();
+        self.rate = rate;
+        if let Some(frequency) = frequency {
+            self.frequency = frequency;
+        }
+        // Later console sections may receive exact silence from a gate.
+        for stage in &mut self.sections {
+            for state in &mut stage.state.history {
+                state.settle();
+            }
+        }
+    }
+
+    #[inline]
+    fn retune(&mut self, next: Tuning<N>) {
+        for (section, coefficients) in self.sections.iter_mut().zip(next.0) {
+            section.retune(coefficients);
+        }
+        self.tuning = Some(next);
+    }
+
+    /// Recompute only while the cutoff is moving. Keep the last audible
+    /// tuning during a fade to bypass, including a mid-ramp reversal.
+    #[inline]
+    pub fn process_swept<R: Response>(&mut self, input: Frame, q: [f64; N]) -> Frame {
+        if self.enabled {
+            let previous = self.sweep.current();
+            let frequency = self.sweep.at_rate(self.frequency, self.rate);
+            if previous != Some(frequency) || self.tuning.is_none() {
+                let k = (std::f64::consts::PI * frequency).tan();
+                self.retune(Tuning(q.map(|res| Coefficients::from_warped::<R>(k, res))));
+            }
+        }
+        self.process(input)
+    }
+
+    #[inline]
     pub fn process(&mut self, mut input: Frame) -> Frame {
+        let mix = self.fade.advance(self.enabled, self.rate);
+        if mix == 0. {
+            // The original resets just the first section. Finish the
+            // outgoing response before discarding that history.
+            if self.tuning.take().is_some() {
+                if let Some(first) = self.sections.first_mut() {
+                    *first = MovingSection::default();
+                }
+                self.sweep = Default::default();
+            }
+            return input;
+        }
+        let dry = input;
         if let Some(tuning) = &self.tuning {
             for (section, coefficients) in self.sections.iter_mut().zip(tuning.0) {
                 input = section.state.filter(input, coefficients);
                 section.state.bound::<16>();
             }
         }
-        input
+        crate::math::mix(dry, input, mix)
     }
 }
 

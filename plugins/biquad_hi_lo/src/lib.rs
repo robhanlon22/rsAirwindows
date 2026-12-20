@@ -5,11 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    filters::{
-        Highpass, Lowpass,
-        limits::THREE,
-        sections::{Cut, Tuning},
-    },
+    filters::{Highpass, Lowpass, limits::THREE, sections::Cut},
     noise,
     stages::StereoSilence,
 };
@@ -34,28 +30,17 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [high, low] = params.map(f64::from);
-        let high_pass = (high != 0.0)
-            .then(|| Tuning::new::<Highpass>((high * 330.0 + 20.0) / sample_rate, THREE));
-        let low_pass = (low != 0.0).then(|| {
-            Tuning::new::<Lowpass>(
-                ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / sample_rate,
-                THREE,
-            )
-        });
+        let high_pass = (high != 0.).then_some((high * 330. + 20.) / sample_rate);
+        let low_pass = (low != 0.).then(|| ((1. - low).powf(2.) * 17000. + 3000.) / sample_rate);
         let quiet = self.silence.count_block([left, right]);
-        self.high.prepare(high_pass, left.len(), quiet);
-        self.low.prepare(low_pass, left.len(), quiet);
-        if high == 0. && low == 0. {
-            for (l, r) in left.iter_mut().zip(right) {
-                let input = self.noise.input(*l, *r);
-                [*l, *r] = self.noise.output(input, precision);
-            }
-            return;
-        }
+        self.high
+            .prepare_at(high_pass, left.len(), quiet, sample_rate);
+        self.low
+            .prepare_at(low_pass, left.len(), quiet, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let frame = self.high.process(input);
-            let frame = self.low.process(frame);
+            let frame = self.high.process_swept::<Highpass>(input, THREE);
+            let frame = self.low.process_swept::<Lowpass>(frame, THREE);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

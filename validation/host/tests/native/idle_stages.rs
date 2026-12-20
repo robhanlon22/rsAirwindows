@@ -827,7 +827,9 @@ fn quiet_returns(
 
 #[test]
 fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
-    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 0.02..0.04);
+    // The third return is the first sample of a 384-frame fade.
+    // The corrected C++ renders give 3.02160e-5 in both precisions.
+    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 3.02e-5..3.03e-5);
     pulsed_filter("SlewSonic", 44_100., &[1., 1.], 1, 0.003..0.005);
     pulsed_filter("Channel9", 48_000., &[0.5, 0., 1.], 0, 1e-6..0.0001);
 }

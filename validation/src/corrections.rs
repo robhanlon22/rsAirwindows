@@ -4,6 +4,7 @@ mod amps;
 mod automation;
 mod chase;
 mod crush;
+mod cut_fades;
 mod cuts;
 mod delays;
 mod desk;
@@ -79,6 +80,49 @@ fn unique_offset(name: &str, source: &str, marker: &str) -> io::Result<usize> {
         (Some((offset, _)), None) => Ok(offset),
         _ => Err(source_changed(name, &format!("expected one {marker:?}"))),
     }
+}
+
+// These pinned blocks contain nested braces and line comments. Reject a
+// changed block count or missing closing brace before writing the fixture.
+fn blocks(
+    name: &str,
+    source: &mut String,
+    header: &str,
+    count: usize,
+    mut edit: impl FnMut(usize, &str) -> io::Result<String>,
+) -> io::Result<()> {
+    check_occurrences(name, source, header, count)?;
+    let mut cursor = 0;
+    for index in 0..count {
+        let start = cursor
+            + source[cursor..]
+                .find(header)
+                .ok_or_else(|| source_changed(name, header))?;
+        let begin = start + header.len();
+        let mut nesting = 1;
+        let mut offset = begin;
+        let mut end = None;
+        'lines: for line in source[begin..].split_inclusive('\n') {
+            let code = line.split_once("//").map_or(line, |(code, _)| code);
+            for (i, ch) in code.char_indices() {
+                match ch {
+                    '{' => nesting += 1,
+                    '}' => nesting -= 1,
+                    _ => continue,
+                }
+                if nesting == 0 {
+                    end = Some(offset + i);
+                    break 'lines;
+                }
+            }
+            offset += line.len();
+        }
+        let end = end.ok_or_else(|| source_changed(name, "unclosed block"))?;
+        let replacement = edit(index, &source[begin..end])?;
+        source.replace_range(start..=end, &replacement);
+        cursor = start + replacement.len();
+    }
+    Ok(())
 }
 
 fn correct_cabinet_bass(name: &str, source: &mut String) -> io::Result<()> {
@@ -285,6 +329,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     automation::apply(name, source)?;
     stages::apply(name, source)?;
+    cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
     quantization::apply(name, source)
 }
@@ -431,6 +476,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || desk::applies(name)
             || automation::applies(name)
             || stages::applies(name)
+            || cut_fades::applies(name)
             || dynamics::applies(name)
             || recovery::applies(name)
             || listening::applies(name)

@@ -3,8 +3,7 @@
 use super::strip::{LinearControl, Pan};
 use crate::{
     Parameter, Precision, air,
-    biquad::TransposedState,
-    filters::{Coefficients, Feedback, Highpass, Lowpass, kalman, limits::THREE, parametric},
+    filters::{Highpass, Lowpass, kalman, limits::THREE, parametric, sections::Cut},
     linked::pop,
     math, noise,
     propagation::Discontinuity,
@@ -66,58 +65,25 @@ pub const PARAMETERS: [Parameter; 37] = [
 ];
 
 #[derive(Debug, Default)]
-struct Cut {
-    coefficients: Option<Coefficients>,
-    channels: [TransposedState; 2],
-}
-
-impl Cut {
-    fn retune(&mut self, coefficients: Option<Coefficients>) {
-        if let (Some(old), Some(next)) = (self.coefficients, coefficients) {
-            // A closed gate or fader can feed exact silence for many blocks.
-            // Clear stalled integrators once per block before retuning.
-            for state in &mut self.channels {
-                state.settle();
-            }
-            Feedback::transfer(old.feedback, next.feedback, &mut self.channels);
-        }
-        self.coefficients = coefficients;
-    }
-
-    #[inline(always)]
-    fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        let Some(coefficients) = self.coefficients else {
-            // Bypass clears both histories on the first bypassed sample.
-            self.channels = [TransposedState::default(); 2];
-            return input;
-        };
-        std::array::from_fn(|i| {
-            let sample = self.channels[i].filter(input[i], coefficients);
-            self.channels[i].bound::<16>();
-            sample
-        })
-    }
-}
-
-#[derive(Debug, Default)]
 struct Cuts {
-    high: Cut,
-    low: Cut,
+    high: Cut<1>,
+    low: Cut<1>,
+    q: f64,
 }
 
 impl Cuts {
     fn tune(&mut self, high: f64, low: f64, q: f64, rate: f64) {
         let upper = (high * 330.0 + 20.0) / rate;
         let lower = ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / rate;
-        self.high
-            .retune((high != 0.0).then(|| Coefficients::tune::<Highpass>(upper, q)));
-        self.low
-            .retune((low != 0.0).then(|| Coefficients::tune::<Lowpass>(lower, q)));
+        self.q = q;
+        self.high.target((high != 0.).then_some(upper), rate);
+        self.low.target((low != 0.).then_some(lower), rate);
     }
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        self.low.process(self.high.process(input))
+        let high = self.high.process_swept::<Highpass>(input, [self.q]);
+        self.low.process_swept::<Lowpass>(high, [self.q])
     }
 }
 
@@ -414,13 +380,18 @@ mod tests {
     }
 
     #[test]
-    fn bypass_flushes_cut_histories_only_when_a_frame_arrives() {
+    fn bypass_flushes_cut_histories_only_after_the_fade() {
         let mut cuts = Cuts::default();
         cuts.tune(0.4, 0.6, THREE[0], 48000.0);
         cuts.process([1.0, -1.0]);
         cuts.tune(0.0, 0.0, THREE[0], 48000.0);
-        assert_ne!(cuts.high.channels[0].z1, 0.0);
-        assert_eq!(cuts.process([0.3, -0.2]), [0.3, -0.2]);
+        // An empty bypass block cannot discard this tail.
+        let dry = [0.3, -0.2];
+        assert_ne!(cuts.process(dry), dry);
+        for _ in 1..96 {
+            cuts.process(dry);
+        }
+        assert_eq!(cuts.process(dry), dry);
         cuts.tune(0.4, 0.6, THREE[0], 48000.0);
         assert_eq!(cuts.process([0.0, 0.0]), [0.0, 0.0]);
     }

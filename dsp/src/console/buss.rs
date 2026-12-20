@@ -18,6 +18,9 @@ use crate::{
 struct Cut {
     bank: Bank<3>,
     engaged: bool,
+    frequency: Option<f64>,
+    rate: f64,
+    fade: [ramp::Switch; 3],
 }
 
 /// Position of a filter section in the buss signal path.
@@ -30,9 +33,14 @@ pub enum Stage {
 }
 
 impl Cut {
-    fn tune(&mut self, frequency: f64, engaged: bool, pass: Pass) {
+    fn tune(&mut self, frequency: f64, engaged: bool, pass: Pass, rate: f64) {
         self.engaged = engaged;
-        self.bank.tune(frequency, THREE, pass);
+        self.rate = rate;
+        if engaged {
+            self.frequency = Some(frequency);
+        }
+        self.bank
+            .tune(self.frequency.unwrap_or(frequency), THREE, pass);
     }
 
     fn process<const LIMIT: u16>(
@@ -42,14 +50,16 @@ impl Cut {
         ramp: ramp::Ramp,
     ) -> [f64; 2] {
         let index = position as usize;
-        if !self.engaged {
-            // Keep following the frequency control while bypassed.
+        // The three cuts are distributed around the nonlinear stages.
+        // Each section mixes its own dry input exactly once per sample.
+        let mix = self.fade[index].advance(self.engaged, self.rate);
+        if mix == 0. {
             self.bank.stages[index] = Default::default();
             return input;
         }
         let filtered = self.bank.filter(index, input, ramp);
         self.bank.stages[index].bound::<LIMIT>();
-        filtered
+        crate::math::mix(input, filtered, mix)
     }
 }
 
@@ -63,9 +73,9 @@ impl Cuts {
     fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_enabled: bool, rate: f64) {
         let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
         self.highpass
-            .tune(cutoff(highpass), highpass != 0.0, Pass::High);
+            .tune(cutoff(highpass), highpass != 0.0, Pass::High, rate);
         self.lowpass
-            .tune(cutoff(lowpass), lowpass_enabled, Pass::Low);
+            .tune(cutoff(lowpass), lowpass_enabled, Pass::Low, rate);
     }
 
     pub fn tune_h(&mut self, highpass: f64, lowpass: f64, rate: f64) {
