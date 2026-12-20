@@ -22,6 +22,7 @@ mod precision;
 mod quantization;
 mod recovery;
 mod retuning;
+mod rooms;
 mod shift;
 mod stages;
 mod startup;
@@ -335,6 +336,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     poles::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
+    rooms::apply(name, source)?;
     quantization::apply(name, source)
 }
 

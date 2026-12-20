@@ -156,3 +156,38 @@ fn oxide_records_both_phases_at_the_old_clock_boundaries() {
         }
     }
 }
+
+#[test]
+fn allpass_echoes_keep_their_spacing_and_accept_every_input_phase() {
+    for name in ["MV", "MV2"] {
+        let mut fx = load(find(name));
+        for rate in RATES.into_iter().chain([88199, 132299, 132300, 176399]) {
+            for process in [Vst3::process, Vst3::process_f32] {
+                for phase in 0..rate.div_ceil(44100) {
+                    fx.reset();
+                    let mut left = vec![0.; rate / 8];
+                    let mut right = left.clone();
+                    left[phase] = 0.5;
+                    for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                        process(&mut fx, rate as f64, &[0.04, 1., 0., 1., 1.], l, r);
+                    }
+                    assert!(right.iter().all(|x| x.abs() < 1e-7));
+                    for echo in [1, 2] {
+                        let center = phase + (2088 * echo * rate) / 44100;
+                        let radius = rate / 50;
+                        let (i, x) = left[center - radius..center + radius]
+                            .iter()
+                            .enumerate()
+                            .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
+                            .unwrap();
+                        assert!(
+                            x.abs() > 0.01 && i.abs_diff(radius) <= 3 * rate.div_ceil(44100),
+                            "{name} at {rate}, phase {phase}, echo {echo} at {} with {x}",
+                            center - radius + i
+                        );
+                    }
+                }
+            }
+        }
+    }
+}

@@ -1,4 +1,105 @@
-//! Reconstruct the host-rate signal for processors that run once every 1–4 frames.
+//! Rate conversion for processors with a slower internal clock.
+
+/// Fractional clock for a wet path tuned in samples at a specific rate.
+/// Count Hz rather than adding a rounded fraction of a period. For instance
+/// 160 frames at 48 kHz must always yield exactly 147 ticks at 44.1 kHz.
+/// Accumulate the area of the input, including both sides of a boundary
+/// frame, then interpolate successive returns. Leave dry audio at host rate.
+#[derive(Debug, Default)]
+pub struct WetClock {
+    rate: f64,
+    position: f64,
+    sum: [f64; 2],
+    previous: [f64; 2],
+    current: [f64; 2],
+}
+
+impl WetClock {
+    pub const BASE: f64 = 44_100.;
+
+    #[inline]
+    pub fn input(&mut self, input: [f64; 2], rate: f64) -> Option<[f64; 2]> {
+        self.accumulate(input, rate, Self::BASE)
+    }
+
+    #[inline]
+    pub fn accumulate(&mut self, input: [f64; 2], rate: f64, frequency: f64) -> Option<[f64; 2]> {
+        if self.rate != rate {
+            // Preserve fractional progress and input on a live rate change.
+            if self.rate != 0. {
+                self.position *= rate / self.rate;
+            }
+            self.rate = rate;
+        }
+        let step = frequency.min(rate);
+        self.position += step;
+        let carry = (self.position - rate).max(0.);
+        let part = (step - carry) / rate;
+        for (sum, x) in self.sum.iter_mut().zip(input) {
+            *sum += x * part;
+        }
+        if self.position < rate {
+            return None;
+        }
+        self.position = carry;
+        Some(std::mem::replace(
+            &mut self.sum,
+            input.map(|x| x * (carry / rate)),
+        ))
+    }
+
+    #[inline]
+    pub fn push(&mut self, wet: [f64; 2]) {
+        self.previous = std::mem::replace(&mut self.current, wet);
+    }
+
+    /// Interpolate after the tick. At the tuning rate use the original
+    /// same-frame signal, with no interpolation or additional latency.
+    #[inline]
+    pub fn output(&self) -> [f64; 2] {
+        if self.rate == Self::BASE && self.position == 0. {
+            return self.current;
+        }
+        self.interpolate()
+    }
+
+    #[inline]
+    pub fn interpolate(&self) -> [f64; 2] {
+        let fraction = self.position / self.rate;
+        std::array::from_fn(|ch| {
+            let a = self.previous[ch];
+            a + (self.current[ch] - a) * fraction
+        })
+    }
+}
+
+#[test]
+fn fractional_room_periods_conserve_area_and_count_all_updates() {
+    for rate in [
+        44100, 48000, 88199, 88200, 96000, 132299, 132300, 176400, 192000,
+    ] {
+        let mut clock = WetClock::default();
+        let mut ticks = 0;
+        let mut area = 0.;
+        for i in 0..rate {
+            let x = if (13..29).contains(&i) { 0.5 } else { 0. };
+            if let Some(pair) = clock.input([x, 0.25], f64::from(rate)) {
+                ticks += 1;
+                assert!((pair[1] - 0.25).abs() < 1e-14);
+                area += pair[0];
+                clock.push(pair);
+            }
+            let out = clock.output();
+            if rate == 44100 {
+                assert_eq!(out, [x, 0.25]);
+            } else if ticks >= 2 {
+                assert!((out[1] - 0.25).abs() < 1e-14);
+            }
+        }
+        assert_eq!(ticks, 44100);
+        assert!((area * f64::from(rate) / 44100. - 8.).abs() < 1e-12);
+    }
+}
 
 /// Linear interpolation between successive DSP frames. Call [`Self::advance`]
 /// once per host frame, [`Self::push`] when it returns true, then read

@@ -119,12 +119,7 @@ fn bright_ambience3_only_builds_a_drone_from_audio() {
 fn mv_keeps_live_feedback_and_retires_bypassed_delays() {
     for name in ["MV", "MV2"] {
         check_rates(name, &[44_100., 192_000.], |host| {
-            let period = if name == "MV2" {
-                (host.rate / 44_100.) as usize
-            } else {
-                1
-            };
-            check_mv_bypass(host, period);
+            check_mv_bypass(host);
             for pulse_level in [0., 0.125] {
                 host.reset();
                 for block in 0..65 {
@@ -149,45 +144,56 @@ fn mv_keeps_live_feedback_and_retires_bypassed_delays() {
     }
 }
 
-fn check_mv_bypass(host: &mut Offline<'_>, period: usize) {
+fn check_mv_bypass(host: &mut Offline<'_>) {
     let enabled = [0.04, 1., 0., 1., 1.];
     let bypass = [0., 1., 0., 1., 1.];
-    for gap in [2048 * period - 1, 2048 * period] {
+    let rate = host.rate as usize;
+    let frames = |ticks: usize| (ticks * rate).div_ceil(44_100);
+    // Excite exactly the first internal sample with 0.5, even when
+    // the end of that period falls between two host frames.
+    let excite = |host: &mut Offline<'_>, params: &[f32; 5]| {
+        let mut pulse = [0.; 5];
+        let whole = rate / 44_100;
+        pulse[..whole].fill(0.5 * rate as f64 / (whole * 44_100) as f64);
+        host.render(params, &mut pulse[..frames(1)], &mut [0.; 5][..frames(1)]);
+    };
+    for gap in [2047, 2048] {
         host.reset();
-        host.render(&enabled, &mut [0.5; 4][..period], &mut [0.; 4][..period]);
-        mv_peak(host, &bypass, gap);
-        let peak = mv_peak(host, &enabled, 4096 * period);
-        if gap < 2048 * period {
+        excite(host, &enabled);
+        // The fading stage is still writing for 88 ticks.
+        mv_peak(host, &bypass, frames(1 + 88 + gap) - frames(1));
+        let peak = mv_peak(host, &enabled, frames(4096));
+        if gap == 2047 {
+            // The delayed pulse arrives 2,088 active ticks later. Sample
+            // the interpolated peak at the closest actual host frame.
+            let tick = (1 + 2088 + gap + 1) as f64;
+            let nearest = (tick * host.rate / 44_100.).round();
+            let weight = 1. - (tick - nearest * 44_100. / host.rate).abs();
             assert!(
-                (peak - 0.3678061253).abs() < 1e-6,
-                "{gap} frames, peak {peak}"
+                (peak - 0.3678061253 * weight).abs() < 1e-6,
+                "{gap} ticks, peak {peak}"
             );
         } else {
-            assert!(peak < 1e-7, "{gap} frames, peak {peak}");
+            assert!(peak < 1e-7, "{gap} ticks, peak {peak}");
         }
     }
 
-    host.reset();
-    host.render(&enabled, &mut [0.5; 4][..period], &mut [0.; 4][..period]);
-    for _ in 0..64 {
-        mv_peak(host, &bypass, 127 * period);
-        mv_peak(host, &enabled, period);
-    }
-    let peak = mv_peak(host, &enabled, 4096 * period);
-    assert!(peak < 1e-7, "sparse updates, peak {peak}");
-
-    let mut sparse_return = |lead| {
+    let mut sparse_return = |lead, count| {
         host.reset();
-        mv_peak(host, &bypass, lead * period);
-        host.render(&enabled, &mut [0.5; 4][..period], &mut [0.; 4][..period]);
-        for _ in 0..25 {
-            mv_peak(host, &bypass, 127 * period);
-            mv_peak(host, &enabled, period);
+        mv_peak(host, &bypass, frames(lead));
+        excite(host, &enabled);
+        for i in 0..count {
+            let start = 1 + i * 128;
+            mv_peak(host, &bypass, frames(start + 127) - frames(start));
+            mv_peak(host, &enabled, frames(start + 128) - frames(start + 127));
         }
-        mv_peak(host, &enabled, 4096 * period)
+        mv_peak(host, &enabled, frames(4096))
     };
-    let immediate = sparse_return(0);
-    let after_silence = sparse_return(1024);
+    let peak = sparse_return(0, 64);
+    assert!(peak < 1e-7, "sparse updates, peak {peak}");
+    let immediate = sparse_return(0, 25);
+    // An exact number of host frames at both rates.
+    let after_silence = sparse_return(7 * 147, 25);
     assert!(
         (immediate - after_silence).abs() < 1e-6,
         "first-use peaks {immediate} and {after_silence}"
@@ -195,9 +201,9 @@ fn check_mv_bypass(host: &mut Offline<'_>, period: usize) {
 
     let dark = [0.08, 0., 0., 1., 1.];
     host.reset();
-    host.render(&dark, &mut [0.5; 4][..period], &mut [0.; 4][..period]);
-    mv_peak(host, &[0.08, 1., 0., 1., 1.], 131072 * period);
-    let peak = mv_peak(host, &dark, 4096 * period);
+    excite(host, &dark);
+    mv_peak(host, &[0.08, 1., 0., 1., 1.], frames(131072));
+    let peak = mv_peak(host, &dark, frames(4096));
     assert!(peak < 1e-7, "damping returned {peak}");
 }
 

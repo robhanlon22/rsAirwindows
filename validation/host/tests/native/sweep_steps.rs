@@ -311,3 +311,43 @@ fn bit_shift_settles_on_every_exact_power_of_two() {
         }
     }
 }
+
+#[test]
+fn depth_fades_the_recording_as_well_as_the_monitor() {
+    for name in ["MV", "MV2"] {
+        adjacent(name, 0, 1, 2086, 3.7037034e-2, 0.006);
+        adjacent(name, 0, 32, 64, 3.7037034e-2, 0.006);
+        // The original jump can also be recorded at the head of the
+        // all-pass and emerge more than 2,000 frames after the edit.
+        let mut fx = load(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            for stride in [1, 32] {
+                fx.reset();
+                let (mut l, mut r): (Vec<_>, Vec<_>) = (0..WARM + 4096)
+                    .map(|i| <(f64, f64)>::from(input(i)))
+                    .unzip();
+                let mut p = [0., 0.5, 0.5, 1., 1.];
+                process(&mut fx, 48000., &p, &mut l[..WARM], &mut r[..WARM]);
+                for i in (0..4096).step_by(stride) {
+                    let j = i % 2048;
+                    p[0] = j.min(2048 - j) as f32 / 1024.;
+                    let a = WARM + i;
+                    process(
+                        &mut fx,
+                        48000.,
+                        &p,
+                        &mut l[a..a + stride],
+                        &mut r[a..a + stride],
+                    );
+                }
+                for side in [l, r] {
+                    let step = side[WARM..]
+                        .windows(2)
+                        .map(|w| (w[1] - w[0]).abs())
+                        .fold(0., f64::max);
+                    assert!(step < 0.01, "{name}, stride {stride}, step {step}");
+                }
+            }
+        }
+    }
+}

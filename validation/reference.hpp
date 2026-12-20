@@ -266,6 +266,40 @@ struct DistancePoles {
 
 // Split the integral of a host frame across the two adjacent room periods.
 // A dry frame never goes through this sampler.
+struct WetClock {
+    double phase = 0., host = 0., l = 0., r = 0.;
+    double priorL = 0., priorR = 0., wetL = 0., wetR = 0.;
+    template<class T> bool tick(T& left, T& right, double rate, double freq=44100.) {
+        if (host && host != rate) phase *= rate/host;
+        host = rate;
+        double step = fmin(rate,freq);
+        phase += step;
+        double carry = fmax(phase-rate,0.);
+        l += left*((step-carry)/rate);
+        r += right*((step-carry)/rate);
+        if (phase < rate) return false;
+        phase = carry;
+        double x = l, y = r;
+        l = left*(carry/rate);
+        r = right*(carry/rate);
+        left = x;
+        right = y;
+        return true;
+    }
+    void push(double left, double right) {
+        priorL = wetL; priorR = wetR;
+        wetL = left; wetR = right;
+    }
+    template<class T> void output(T& left, T& right, bool direct=true) {
+        if (direct && host == 44100. && phase == 0.) {
+            left = wetL; right = wetR;
+        } else {
+            left = priorL+(wetL-priorL)*(phase/host);
+            right = priorR+(wetR-priorR)*(phase/host);
+        }
+    }
+};
+
 struct RoomInput {
     double phase = 0., sumL = 0., sumR = 0., monitor = -1.;
     template<class T> bool tick(T& left, T& right, double rate) {
