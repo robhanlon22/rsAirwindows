@@ -4555,7 +4555,7 @@
       "Energy",
       "Energy2"
     ],
-    "note": "With Hiss (2 Samples) at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
+    "note": "With Hiss (2 samples at 44.1 kHz) at minimum, 32-bit dither now leaves zero output samples alone when starting on silence."
   },
   {
     "records": [
@@ -10155,5 +10155,26 @@
       "TapeDelay"
     ],
     "note": "Raising Feedback after the echo has fully decayed stays quiet. Above unity a fresh signal can still grow very loud."
+  },
+  {
+    "records": [
+      "U453"
+    ],
+    "effects": [
+      "HipCrush",
+      "ConsoleHChannel",
+      "ConsoleHPre"
+    ],
+    "note": "A hit fading to digital silence or a trace of numerical residue no longer restarts the crush noise. The noise is still part of the effect on live signals."
+  },
+  {
+    "records": [
+      "U454"
+    ],
+    "effects": [
+      "DeRez",
+      "DeRez2"
+    ],
+    "note": "A decaying sound can come to rest without a stray full step from numerical residue. Deliberate low-resolution distortion remains."
   }
 ]
