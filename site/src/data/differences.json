@@ -6528,5 +6528,50 @@
       "Vibrato"
     ],
     "note": "Large delay edits fade between positions. Moving one doubling voice leaves the other voice in place."
+  },
+  {
+    "records": [
+      "U248"
+    ],
+    "effects": [
+      "Pressure4",
+      "Pressure4Mono",
+      "Pressure5",
+      "VariMu",
+      "Pop",
+      "Pop2",
+      "Thunder",
+      "PurestSquish",
+      "BlockParty"
+    ],
+    "note": "The same compression settings now give closer attack and recovery times at higher rates."
+  },
+  {
+    "records": [
+      "U249"
+    ],
+    "effects": [
+      "VariMu",
+      "Pop"
+    ],
+    "note": "Pop keeps the weight of its delayed signal and VariMu measures the same short interval at higher rates."
+  },
+  {
+    "records": [
+      "U250"
+    ],
+    "effects": [
+      "Overheads"
+    ],
+    "note": "The detector measures the same interval at higher rates. Its analysis takes about 0.55 ms above 44.1 kHz. The direct signal stays in place."
+  },
+  {
+    "records": [
+      "U250"
+    ],
+    "effects": [
+      "Overheads"
+    ],
+    "note": "Sweeping Compression no longer triggers gain reduction from the trim change itself."
   }
 ]

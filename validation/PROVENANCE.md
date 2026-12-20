@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 421 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 424 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 247 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 250 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 68 | Intermediate revisions introduced 54 processor errors, 3 API errors, 3 host errors and 8 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **401 defect families**. The 154 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **404 defect families**. The 154 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -163,6 +163,12 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | RATE-43 | [U246](https://github.com/robhanlon22/rsAirwindows/blob/d85ba7657eeac1d8c623cd7af4f0b19dde6928e6/validation/host/tests/native/rates.rs#L238) | CStrip, PurestEcho, ADT | Time Shift, the four echoes and the doubling voices used a fixed number of host frames. At 192 kHz the same settings played 4.35 times faster. PurestEcho moved 7.67 dB on the five-tone probe. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CStrip/CStripProc.cpp) |
 | RATE-44 | [U247](https://github.com/robhanlon22/rsAirwindows/blob/d85ba7657eeac1d8c623cd7af4f0b19dde6928e6/validation/host/tests/native/rates.rs#L238) | Vibrato | Both the pitch oscillator and its frequency modulation ran faster with the session rate. Depth, the three read points and the emphasis filter also changed in time or frequency. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Vibrato/VibratoProc.cpp) |
 | POP-29 | [U193](https://github.com/robhanlon22/rsAirwindows/blob/d85ba7657eeac1d8c623cd7af4f0b19dde6928e6/validation/host/tests/native/sweep_steps.rs#L215) | CStrip, PurestEcho, ADT, Vibrato | The time and depth knobs could jump directly to unrelated audio. ADT skipped its glide completely for moves over 1,000 samples. The measured 32-frame steps reached 0.412 in CStrip and 0.249 in PurestEcho. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CStrip/CStripProc.cpp) |
+| RATE-45 | [U248](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/validation/host/tests/native/rates.rs#L1143) | Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Pop2, Thunder, PurestSquish, BlockParty | Dividing or multiplying the release parameter by sample rate changed the attack and release by different amounts. A common speed state feeds a square root and a square. BlockParty also scaled the shaping ratio itself. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Pressure4/Pressure4Proc.cpp) |
+| RATE-46 | [U249](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/validation/host/tests/native/rates.rs#L1143) | VariMu, Pop | The quietest-sample detector used a one- or five-frame lookback. The window shortened as rate rose and Pop drove its thickness feedback once per host sample. The five-tone probe shifted by 6.53 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/VariMu/VariMuProc.cpp) |
+| RATE-47 | [U250](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/validation/host/tests/native/rates.rs#L1143) | Overheads | The periodic clamp response depended on the host sample clock. Sharpness at minimum always measured a one-frame difference and the silence hold shortened at higher rates. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Overheads/OverheadsProc.cpp) |
+| POP-30 | [U250](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/validation/host/tests/native/sweep_steps.rs#L851) | Overheads | The detector compared the current driven sample to an earlier sample at a different trim. An edit acted like a transient even on a constant input. Peak steps reached 0.425 during the 32-frame sweep. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Overheads/OverheadsProc.cpp) |
+| RATE-45 | [I018](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/dsp/src/linked/pressure.rs#L292) | Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Thunder | The 0.2.0 cap also applies during the initial attack, so a fast setting can release after a very large peak at 192 kHz. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Pressure4/Pressure4Proc.cpp) |
+| RATE-43 | [U246](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/catalog/tests/display.rs#L207) | ADT, CStrip, PurestEcho | Readouts and parsing now use milliseconds at the existing normalized positions. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ADT/ADTProc.cpp) |
 
 ### Regressions caught during development of 0.2.0
 
@@ -216,7 +222,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 247 upstream findings, 225 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 250 upstream findings, 228 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
