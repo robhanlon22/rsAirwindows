@@ -11,6 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     oxide: tape::Oxide,
+    controls: airwindows_dsp::ramp::Gains<7>,
     flutter: Flutter,
     previous: [f64; 2],
 }
@@ -46,7 +47,7 @@ impl Flutter {
         let step = 0.006 / scale;
         self.speed = self.target * step + self.speed * (1.0 - step);
         self.phase += self.speed * (0.00581 / scale);
-        self.phase += self.phase * (0.0005 * depth / scale);
+        self.phase += self.phase * (0.0005 * depth / scale / scale);
         if self.phase >= std::f64::consts::TAU {
             self.phase = 0.0;
             self.target = 0.02 + (f64::from(seed) / noise::UINT_MAX) * 0.98;
@@ -71,14 +72,17 @@ impl Kernel<7> for State {
         let output_gain = 10_f64.powf((f64::from(trim) * 36.0 - 18.0) / 20.0);
         let scale = math::scale(rate);
         let ips = tape::inches_per_second(high);
-        let response = tape::OxideResponse::new(tape::inches_per_second(low), ips, scale);
-        let random = 0.04 + 0.11 / ips.sqrt();
+        let low = tape::inches_per_second(low);
         let depth = f64::from(depth).powf(2.0) * scale;
         let noise = f64::from(noise) * 0.5;
         let wet = f64::from(mix) * 2.0 - 1.0;
-        let dry = 1.0 - wet.max(0.0);
-
+        let targets = [input_gain, output_gain, ips, low, depth, noise, wet];
         for (l, r) in left.iter_mut().zip(right) {
+            let [input_gain, output_gain, ips, low, depth, noise, wet] =
+                self.controls.follow(targets, rate);
+            let dry = 1. - wet.max(0.);
+            let response = tape::OxideResponse::new(low, ips, scale);
+            let random = 0.04 + 0.11 / ips.sqrt();
             let input = self.noise.input(*l, *r);
             let delayed = self.flutter.read(input, depth, scale, self.noise.left);
             let driven = self.oxide.process(delayed, input_gain, &response);

@@ -6,7 +6,15 @@ use std::{fmt::Write as _, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "Apicolypse"
+        "IronOxideClassic"
+            | "IronOxideClassic2"
+            | "IronOxide5"
+            | "EveryTrim"
+            | "HermeTrim"
+            | "BussColors4"
+            | "SampleDelay"
+            | "SampleUndelay"
+            | "Apicolypse"
             | "Calibre"
             | "Elation"
             | "Cider"
@@ -36,6 +44,15 @@ pub(super) fn applies(name: &str) -> bool {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "EveryTrim" | "HermeTrim" => smooth(
+            name,
+            source,
+            "inputSampleL = *in1;",
+            &["leftgain", "rightgain", "midgain", "sidegain"],
+        ),
+        "IronOxideClassic" | "IronOxideClassic2" | "IronOxide5" => oxide(name, source),
+        "BussColors4" => colors(name, source),
+        "SampleDelay" | "SampleUndelay" => sample_delay(name, source),
         "Apicolypse" | "Calibre" | "Elation" | "Cider" | "Crystal" | "Luxor" | "Neverland"
         | "Precious" => {
             smooth(
@@ -73,6 +90,166 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "DeRez5" => derez(name, source, "Bez"),
         _ => Ok(()),
     }
+}
+
+fn oxide(name: &str, source: &mut String) -> io::Result<()> {
+    let classic2 = name == "IronOxideClassic2";
+    let flutter = name == "IronOxide5";
+    if classic2 {
+        replace(
+            name,
+            source,
+            "int cycleEnd = floor(overallscale);",
+            1,
+            "int cycleEnd = 1;",
+        )?;
+    }
+    let marker = if classic2 {
+        "double inputSampleL = *in1;"
+    } else {
+        "inputSampleL = *in1;"
+    };
+    let mut controls = vec!["inputgain", "outputgain", "ips"];
+    if flutter {
+        controls.extend(["lps", "depth", "noise", "invdrywet"]);
+    }
+    smooth(name, source, marker, &controls)?;
+    let mut setup = String::from("double fastTaper=1.+ips/15.;\n");
+    if !classic2 {
+        setup.push_str("double lowspeedscale=5./ips;\n");
+    }
+    if flutter {
+        setup.push_str(
+            "double iirAmount=lps/430.;
+            double sweeptrim=0.0005*depth/overallscale/overallscale;
+            double tempRandy=0.04+0.11/sqrt(ips);
+            double dry=1.-fmax(0.,invdrywet);\n",
+        );
+    } else {
+        setup.push_str("double iirAmount=ips/430.;\n");
+    }
+    source.insert_str(unique_offset(name, source, marker)?, &setup);
+    for suffix in ["AL", "AR", "BL", "BR"] {
+        let lane = &suffix[1..];
+        let bass = format!("iirSample{suffix}");
+        let fast = format!("fastIIR{suffix}");
+        let hp = format!("{bass} = ({bass} *");
+        let record = format!("{fast} = {fast}/fastTaper;");
+        // The integrator adds a sample with unity weight. Its equivalent
+        // one-pole input is amplified by the reciprocal feedforward term.
+        replace(
+            name,
+            source,
+            &hp,
+            1,
+            &format!(
+                "PoleDelay hp{suffix}({bass},inputSample{lane},iirAmount,getSampleRate()); {hp}"
+            ),
+        )?;
+        replace(name,source,&record,1,&format!(
+            "double amount{suffix}=1.-1./fastTaper;
+             PoleDelay record{suffix}({fast},d{lane}[count]/amount{suffix},amount{suffix},getSampleRate());
+             {record}"
+        ))?;
+    }
+    Ok(())
+}
+
+fn colors(name: &str, source: &mut String) -> io::Result<()> {
+    smooth(
+        name,
+        source,
+        "inputSampleL = *in1;",
+        &["gain", "outgain", "wet"],
+    )?;
+    let marker = "//The convolutions!";
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        "static SettingFade color; color.follow(console,getSampleRate());",
+    )?;
+    super::blocks(name, source, "switch (console)\n\t\t{", 2, |index, body| {
+        let x = if index == 0 {
+            "inputSampleL"
+        } else {
+            "inputSampleR"
+        };
+        Ok(format!(
+            "{{ auto response = [&](int console,double {x}) {{
+                switch (console) {{ {body} }}
+                return {x};
+            }};
+            double first=response(color.a,{x});
+            {x} = color.a==color.b ? first : first*(1.-color.mix)+response(color.b,{x})*color.mix;
+        }}"
+        ))
+    })
+}
+
+fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
+    let mono = name == "SampleUndelay";
+    let (rate, state) = if mono {
+        ("GetSampleRate()", "")
+    } else {
+        replace(
+            name,
+            source,
+            "(4410.0*overallscale)",
+            1,
+            "(getSampleRate()/10.)",
+        )?;
+        replace(
+            name,
+            source,
+            "if (offset > 16380) offset = 16380;",
+            1,
+            "if (offset>19300) offset=19300;",
+        )?;
+        replace(
+            name,
+            source,
+            "int maxtime = 16384;",
+            1,
+            "int maxtime = 19301;",
+        )?;
+        (
+            "getSampleRate()",
+            "static SettingFade taps; static ControlRamp fractionChange,phaseChange;",
+        )
+    };
+    let start = unique_offset(name, source, "count += offset;")?;
+    let end = unique_offset(name, source, "gcount--;")?;
+    let read = source
+        .get(start..end)
+        .ok_or_else(|| source_changed(name, "reordered delay taps"))?;
+    let mut loop_body = format!(
+        "{state}
+        const double wantedPhase=phase, wantedFraction=subsample;
+        double phase=phaseChange.follow(wantedPhase,int({rate}*0.002));
+        double dryLevel=1.-fabs(phase);
+        double subsample=fractionChange.follow(wantedFraction,int({rate}*0.002));
+        taps.follow(offset,{rate});
+        auto readTap = [&](int offset) {{ int count=gcount; {read} }};
+        readTap(taps.a);
+        if (taps.a!=taps.b) {{"
+    );
+    let lanes: &[&str] = if mono { &[""] } else { &["L", "R"] };
+    for ch in lanes {
+        writeln!(loop_body, "double first{ch}=inputSample{ch};").expect("write to string");
+    }
+    loop_body.push_str("readTap(taps.b);");
+    for ch in lanes {
+        writeln!(
+            loop_body,
+            "inputSample{ch} = first{ch}*(1.-taps.mix)+inputSample{ch}*taps.mix;"
+        )
+        .expect("write to string");
+    }
+    loop_body.push('}');
+    source.replace_range(start..end, &loop_body);
+    Ok(())
 }
 
 fn derez(name: &str, source: &mut String, suffix: &str) -> io::Result<()> {
@@ -280,10 +457,23 @@ pub(super) fn smooth(
     targets: &[&str],
 ) -> io::Result<()> {
     let mut setup = String::new();
+    let ramp = if matches!(
+        name,
+        "EveryTrim"
+            | "HermeTrim"
+            | "BussColors4"
+            | "IronOxideClassic"
+            | "IronOxideClassic2"
+            | "IronOxide5"
+    ) {
+        "GainRamp"
+    } else {
+        "ControlRamp"
+    };
     for x in targets {
         writeln!(
             setup,
-            "static ControlRamp ramp{x};
+            "static {ramp} ramp{x};
              const double target{x} = {x};
              double {x} = ramp{x}.follow(target{x},int(getSampleRate()*0.002));"
         )

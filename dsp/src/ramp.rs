@@ -383,6 +383,26 @@ impl<const N: usize> Controls<N> {
     }
 }
 
+/// A second, short ramp limits the change of slope at a reversal.
+/// Use on high-gain paths where an instantaneous change of slope can
+/// itself create an audible edge. Both ramps settle within two ms.
+#[derive(Debug, Default)]
+pub struct Gains<const N: usize> {
+    first: Controls<N>,
+    second: Controls<N>,
+}
+
+impl<const N: usize> Gains<N> {
+    #[inline]
+    pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
+        let frames = (rate * 0.001) as usize;
+        std::array::from_fn(|i| {
+            let intermediate = self.first.0[i].follow(targets[i], frames);
+            self.second.0[i].follow(intermediate, frames)
+        })
+    }
+}
+
 /// Fade an entire stage at its bypass boundary. During the outgoing
 /// transition keep the last audible coefficients, even if the knob
 /// has moved past the filter's working range.
@@ -541,6 +561,23 @@ mod tests {
             let [clock, mix] = block.at_or_hold(frame);
             assert_eq!(clock, step);
             assert_eq!(mix, frame.between(0., 1.));
+        }
+    }
+
+    #[test]
+    fn cascaded_gain_ramps_load_immediately_and_settle_within_two_ms() {
+        let mut gains = super::Gains::default();
+        for rate in [44100., 48000., 192000.] {
+            assert_eq!(gains.follow([1., 0.], rate), [1., 0.]);
+            let frames = (rate * 0.001) as usize;
+            let first = gains.follow([1., 20.], rate);
+            assert_eq!(first[0], 1.);
+            assert!((first[1] - 20. / (frames * frames) as f64).abs() < 1e-14);
+            for _ in 0..frames * 2 {
+                gains.follow([1., 20.], rate);
+            }
+            assert_eq!(gains.follow([1., 20.], rate), [1., 20.]);
+            gains = super::Gains::default();
         }
     }
 

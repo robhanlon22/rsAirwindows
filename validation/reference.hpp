@@ -141,6 +141,13 @@ struct ControlRamp {
     }
 };
 
+struct GainRamp {
+    ControlRamp first, second;
+    double follow(double x,int duration) {
+        return second.follow(first.follow(x,duration/2),duration/2);
+    }
+};
+
 // Weights of the original cascade outputs. A pole can fade in while
 // other poles are still fading out from an earlier depth change.
 template<int N> struct StageFade {

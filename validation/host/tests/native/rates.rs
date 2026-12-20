@@ -123,3 +123,36 @@ fn capacitor_banks_keep_their_230_hz_response() {
         }
     }
 }
+
+#[test]
+fn oxide_records_both_phases_at_the_old_clock_boundaries() {
+    let d = find("IronOxideClassic2");
+    let mut fx = load(d);
+    let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    for process in [Vst3::process, Vst3::process_f32] {
+        for boundary in [88200., 132300., 176400.] {
+            let mut reference = None;
+            for rate in [boundary - 1., boundary] {
+                for offset in 0..4 {
+                    fx.reset();
+                    let mut l = [0.; 512];
+                    l[offset] = 0.125;
+                    let mut r = l.map(|x| -x);
+                    process(&mut fx, rate, &params, &mut l, &mut r);
+                    let response = &l[offset..offset + 480];
+                    let peak = response.iter().copied().map(f64::abs).fold(0., f64::max);
+                    let base = reference.get_or_insert_with(|| response.to_vec());
+                    let delta = response
+                        .iter()
+                        .zip(base.iter())
+                        .map(|(x, y)| (x - y).abs())
+                        .fold(0., f64::max);
+                    assert!(
+                        peak > 0.01 && delta < 0.00001,
+                        "{rate} Hz at {offset}, peak {peak}, difference {delta}"
+                    );
+                }
+            }
+        }
+    }
+}

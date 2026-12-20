@@ -210,3 +210,58 @@ fn channel_strip_cuts_ramp_past_the_engage_threshold() {
         }
     }
 }
+
+#[test]
+fn sample_delay_edits_do_not_splice_the_two_taps() {
+    adjacent("SampleUndelay", 0, 32, 1856, 0.20499998, 0.006);
+    compare("SampleDelay", 0, 32, 3232, [0.875, 0.84375], 0, 0.006);
+    for name in ["SampleDelay", "SampleUndelay"] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut fx = load(find(name));
+            for rate in [44100usize, 48000, 96000, 192000] {
+                fx.reset();
+                let hold = rate / 10;
+                let mut left = vec![0.25; hold + rate / 100];
+                left[hold..].fill(-0.25);
+                let mut right = left.clone();
+                // Fill the whole line, then switch from zero to 100 ms.
+                process(
+                    &mut fx,
+                    rate as f64,
+                    &[0., 0., 0., 1.],
+                    &mut left[..hold],
+                    &mut right[..hold],
+                );
+                for (l, r) in left[hold..]
+                    .chunks_mut(13)
+                    .zip(right[hold..].chunks_mut(13))
+                {
+                    process(&mut fx, rate as f64, &[1., 0., 0., 1.], l, r);
+                }
+                for (i, x) in left[hold..].iter().enumerate() {
+                    let mix = ((i + 1) as f64 * 500. / rate as f64).min(1.);
+                    let expected = 0.5 * mix - 0.25;
+                    assert!(
+                        (x - expected).abs() < 1e-6,
+                        "{name} at {rate} Hz, sample {i} gave {x}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn gain_edits_have_a_bounded_contribution_at_the_block_edge() {
+    for (name, id) in [
+        ("BussColors4", 2),
+        ("EveryTrim", 4),
+        ("HermeTrim", 4),
+        ("IronOxideClassic", 2),
+        ("IronOxideClassic2", 2),
+        ("IronOxide5", 5),
+    ] {
+        compare(name, id, 32, 1056, [1., 31. / 32.], 0, 0.01);
+    }
+    compare("BussColors4", 0, 32, 160, [0., 1. / 7.], 0, 0.006);
+}

@@ -11,6 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     oxide: tape::Oxide,
+    controls: airwindows_dsp::ramp::Gains<3>,
 }
 
 impl Kernel<3> for State {
@@ -27,8 +28,10 @@ impl Kernel<3> for State {
         let output_gain = 10_f64.powf((f64::from(trim) * 36.0 - 18.0) / 20.0);
         let scale = math::scale(rate);
         let ips = tape::inches_per_second(speed);
-        let response = tape::OxideResponse::new(ips, ips, scale);
         for (l, r) in left.iter_mut().zip(right) {
+            let [input_gain, output_gain, ips] =
+                self.controls.follow([input_gain, output_gain, ips], rate);
+            let response = tape::OxideResponse::new(ips, ips, scale);
             let input = self.noise.input(*l, *r);
             let output = self
                 .oxide

@@ -19,7 +19,10 @@ pub fn apply_gains(left: &mut [f64], right: &mut [f64], gains: [f64; 2]) {
 }
 
 #[derive(Debug, Default)]
-pub struct Trim<const RANGE_DB: u8>(Stereo);
+pub struct Trim<const RANGE_DB: u8> {
+    noise: Stereo,
+    gains: crate::ramp::Gains<4>,
+}
 
 impl<const RANGE_DB: u8> Trim<RANGE_DB> {
     fn gain(control: f32) -> f64 {
@@ -32,17 +35,18 @@ impl<const RANGE_DB: u8> Kernel<5> for Trim<RANGE_DB> {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [l, r, mid, side, master] = params.map(Self::gain);
-        let gains = [l * (master * 0.5), r * (master * 0.5)];
+        let gains = [l * (master * 0.5), r * (master * 0.5), mid, side];
         for (l, r) in left.iter_mut().zip(right) {
-            let [sum, difference] = sum_difference(self.0.input(*l, *r));
+            let [left, right, mid, side] = self.gains.follow(gains, rate);
+            let [sum, difference] = sum_difference(self.noise.input(*l, *r));
             let [a, b] = sum_difference([sum * mid, difference * side]);
-            [*l, *r] = self.0.output([a * gains[0], b * gains[1]], precision);
+            [*l, *r] = self.noise.output([a * left, b * right], precision);
         }
     }
 }

@@ -6,7 +6,7 @@ pub mod transport;
 
 pub use history::History;
 
-use crate::noise;
+use crate::{noise, ramp};
 
 // Longest setting at 192 kHz is 100 ms plus 100 samples. Keep both interpolation
 // points even at the upper limit. The old 16,380-sample cap clipped the dial.
@@ -17,7 +17,6 @@ pub struct Tap {
     offset: usize,
     fraction: f64,
     wet: f64,
-    dry: f64,
     dry_delay: usize,
 }
 
@@ -27,7 +26,6 @@ impl Tap {
             offset: (samples.floor() as usize).min(CAPACITY - 2),
             fraction,
             wet,
-            dry: 1.0 - wet.abs(),
             dry_delay: 0,
         }
     }
@@ -44,6 +42,8 @@ impl Tap {
 #[derive(Debug)]
 pub struct Line {
     history: History<f64, CAPACITY>,
+    taps: ramp::Crossfade<usize>,
+    controls: ramp::Controls<2>,
     seed: u32,
 }
 
@@ -51,21 +51,42 @@ impl Line {
     pub fn new(seed: u32) -> Self {
         Self {
             history: History::default(),
+            taps: Default::default(),
+            controls: Default::default(),
             seed,
         }
     }
 
     pub fn reset(&mut self, seed: u32) {
         self.history.reset();
+        self.taps = Default::default();
+        self.controls = Default::default();
         self.seed = seed;
     }
 
     pub fn process(&mut self, sample: f64, tap: &Tap, precision: crate::Precision) -> f64 {
-        let input = noise::denormal(sample, self.seed);
-        self.history.push(input);
-        let delayed = self.history.at(tap.offset) * (1.0 - tap.fraction)
-            + self.history.at(tap.offset + 1) * tap.fraction;
-        let mut output = delayed * tap.wet + self.history.at(tap.dry_delay) * tap.dry;
+        self.process_at(sample, tap, 44100., precision)
+    }
+
+    /// A time edit blends two stationary reads of the same history.
+    /// Keep writing once per sample. Moving the write position or
+    /// slewing the address would pitch-shift the recorded signal.
+    pub fn process_at(
+        &mut self,
+        sample: f64,
+        tap: &Tap,
+        rate: f64,
+        precision: crate::Precision,
+    ) -> f64 {
+        self.history.push(noise::denormal(sample, self.seed));
+        let [fraction, wet] = self.controls.follow([tap.fraction, tap.wet], rate);
+        let (a, b, mix) = self.taps.advance(tap.offset, rate);
+        let read = |at| self.history.at(at) * (1. - fraction) + self.history.at(at + 1) * fraction;
+        let mut delayed = read(a);
+        if a != b {
+            delayed = delayed * (1. - mix) + read(b) * mix;
+        }
+        let mut output = delayed * wet + self.history.at(tap.dry_delay) * (1. - wet.abs());
         noise::xorshift(&mut self.seed);
         if precision.is_single() {
             noise::dither(&mut output, self.seed, 5.5e-36);

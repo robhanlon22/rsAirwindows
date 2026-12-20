@@ -595,7 +595,14 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double bezComp[bez_total];",
             "double bezComp[bez_total]; bool detectorReady = false;",
         )),
-        "SampleUndelay" => Some(("double p[16386];", "double p[19302];")),
+        "SampleDelay" => Some((
+            "double pL[16386];\n\tdouble pR[16386];",
+            "double pL[19302] = {}, pR[19302] = {};",
+        )),
+        "SampleUndelay" => Some((
+            "double p[16386];",
+            "double p[19302]; SettingFade taps; ControlRamp fractionChange,phaseChange;",
+        )),
         "ADClip8" => Some((
             "double lastSampleL[8];",
             r"double lastSampleL[8];

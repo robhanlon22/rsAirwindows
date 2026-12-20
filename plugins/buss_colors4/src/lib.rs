@@ -7,7 +7,7 @@ use airwindows_dsp::{
     Kernel, Precision, clip,
     convolution::{Tap, consoles},
     delay::History,
-    math, noise, sag,
+    math, noise, ramp, sag,
 };
 use metadata::MODES;
 
@@ -43,7 +43,7 @@ const CONSOLES: [Console; 8] = [
 ];
 
 struct Settings {
-    console: &'static Console,
+    model: usize,
     input_gain: f64,
     output_gain: f64,
     window: usize,
@@ -52,11 +52,12 @@ struct Settings {
 
 impl Settings {
     fn new(rate: f64, color: f32, input: f32, output: f32) -> Self {
-        let console = &CONSOLES[MODES.index(color)];
+        let model = MODES.index(color);
+        let console = &CONSOLES[model];
         let scale = math::scale(rate).clamp(1.0, 4.5);
         let gain = |db: f64| 10.0_f64.powf(db / 14.0);
         Self {
-            console,
+            model,
             input_gain: gain(console.input_db) * gain(f64::from(input) * 36.0 - 18.0),
             output_gain: gain(console.output_db) * gain(f64::from(output) * 36.0 - 18.0 + 3.3),
             window: (console.window as f64 * scale) as usize,
@@ -100,6 +101,8 @@ fn shape(colored: f64) -> f64 {
 
 #[derive(Default)]
 struct State {
+    gains: ramp::Gains<3>,
+    colors: ramp::Crossfade<usize>,
     window: usize,
     channels: [Channel; 2],
     // Tap 33 reaches frame 148 at the maximum scale of 4.5. Write every frame
@@ -109,25 +112,32 @@ struct State {
 }
 
 impl State {
-    fn convolve(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
+    fn convolve(&mut self, input: [f64; 2], settings: &Settings, rate: f64) -> [f64; 2] {
         let driven =
             std::array::from_fn(|ch| self.channels[ch].drive(input[ch] * settings.input_gain));
         let level: [f64; 2] =
             std::array::from_fn(|ch| self.channels[ch].response_level(driven[ch], settings.window));
         self.history.push(driven);
-        let mut output = driven;
-        for (&delay, &tap) in settings.delays.iter().zip(settings.console.response) {
-            let delayed = self.history.at(delay);
-            for ch in 0..2 {
-                output[ch] += delayed[ch] * tap.gain(level[ch]);
+        // Both responses read the same ordered history. Keep recording
+        // and advancing the sag envelope only once during a model change.
+        let output = self.colors.render(settings.model, rate, |model| {
+            let mut output = driven;
+            for (&delay, &tap) in settings.delays.iter().zip(CONSOLES[model].response) {
+                let delayed = self.history.at(delay);
+                for ch in 0..2 {
+                    output[ch] += delayed[ch] * tap.gain(level[ch]);
+                }
             }
-        }
+            output
+        });
         output.map(|x| shape(x) * settings.output_gain)
     }
 }
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
+        self.gains = Default::default();
+        self.colors = Default::default();
         self.window = 0;
         self.history.reset();
         self.channels = Default::default();
@@ -143,7 +153,8 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[color, input, output, wet] = params;
-        let settings = Settings::new(rate, color, input, output);
+        let mut settings = Settings::new(rate, color, input, output);
+        let targets = [settings.input_gain, settings.output_gain, f64::from(wet)];
         if self.window != settings.window {
             for channel in &mut self.channels {
                 channel.envelope.resize(self.window, settings.window);
@@ -152,8 +163,11 @@ impl Kernel<4> for State {
         }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let processed = self.convolve(dry, &settings);
-            let mixed = math::mix(dry, processed, f64::from(wet));
+            let [input_gain, output_gain, wet] = self.gains.follow(targets, rate);
+            settings.input_gain = input_gain;
+            settings.output_gain = output_gain;
+            let processed = self.convolve(dry, &settings, rate);
+            let mixed = math::mix(dry, processed, wet);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }

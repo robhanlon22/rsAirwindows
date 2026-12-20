@@ -42,7 +42,9 @@ impl MonoKernel<4> for State {
         let tap = delay_tap(params, rate);
         // The original AU dithers to float. Keep that dither in both host formats.
         for x in samples {
-            *x = self.0.process(*x, &tap, airwindows_dsp::Precision::Single);
+            *x = self
+                .0
+                .process_at(*x, &tap, rate, airwindows_dsp::Precision::Single);
         }
     }
 }

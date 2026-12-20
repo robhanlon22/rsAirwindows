@@ -298,18 +298,42 @@ pub fn inches_per_second(speed: f32) -> f64 {
 
 #[derive(Debug)]
 pub struct OxideResponse {
-    amount: f64,
+    bass: math::Lowpass,
     taper: f64,
     scale: f64,
+    warp: f64,
 }
 
 impl OxideResponse {
     pub fn new(low: f64, high: f64, scale: f64) -> Self {
         Self {
-            amount: low / 430.0 / scale,
-            taper: 1.0 + (high / 15.0) / scale,
-            scale: 5.0 / high * scale,
+            bass: math::Lowpass::new(low / 430., scale * 44100.),
+            taper: 1.0 + high / 15.,
+            scale: 5.0 / high,
+            warp: (1. - scale) / (1. + scale),
         }
+    }
+
+    #[inline]
+    pub fn highpass(&self, state: &mut f64, input: f64) -> f64 {
+        input - self.bass.process(state, input)
+    }
+
+    /// The recording integrator has unity input gain. Moving its pole
+    /// alone would also change the tape drive. Transform its delay before
+    /// adding this sample to keep the 44.1 kHz gain at every rate.
+    #[inline]
+    pub fn record(&self, state: &mut f64, input: f64) -> f64 {
+        let feedback = *state / self.taper;
+        let output = feedback + input;
+        if self.warp == 0. {
+            *state = output;
+            return output;
+        }
+        let delta = (output - *state) / (1. - self.warp / self.taper);
+        let value = *state + delta;
+        *state = value + self.warp * delta;
+        value
     }
 }
 
@@ -326,11 +350,9 @@ impl Oxide {
         self.bank ^= 1;
         std::array::from_fn(|i| {
             let bass = &mut self.bass[bank][i];
-            *bass = *bass * (1.0 - response.amount) + frame[i] * response.amount;
-            let driven = Self::saturate((frame[i] - *bass) * gain);
-            let fast = &mut self.fast[bank][i];
-            *fast = *fast / response.taper + driven;
-            Self::saturate(*fast / response.taper / response.scale)
+            let driven = Self::saturate(response.highpass(bass, frame[i]) * gain);
+            let recorded = response.record(&mut self.fast[bank][i], driven);
+            Self::saturate(recorded / response.taper / response.scale)
         })
     }
 }
