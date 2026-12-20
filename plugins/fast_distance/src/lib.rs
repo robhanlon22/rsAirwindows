@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    distance::{Depth, Distance},
+    distance::{Depth, Distance, Pole},
     noise,
 };
 
@@ -27,7 +27,7 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let depth = Depth::new(params[0]);
-        let amount = Distance::coefficient(44100., sample_rate);
+        let amount = Pole::new(44100., sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let output = self.distance.process(
                 [*l, *r].map(noise::float_history_sample),

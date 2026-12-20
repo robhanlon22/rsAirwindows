@@ -304,29 +304,46 @@ fn shortening_a_cluster_preserves_the_polarity_of_the_first_echo(host: &mut Offl
         // The first left tap arrives on tick six. Use a single pulse with
         // the same angle as the sum of 17 equal contributions, so we can
         // observe the first return with the feedback already fully open.
-        let rate = host.rate as usize;
-        let frames = |ticks: usize| (ticks * rate).div_ceil(44100);
-        let mut input = vec![0.; frames(6)];
-        let whole = host.rate as usize / 44100;
-        input[..whole].fill(input_level * 17. * host.rate / (44100 * whole) as f64);
-        host.render(&[0., 0.185, 1., 1.], &mut input, &mut vec![0.; frames(6)]);
-        let mut right = vec![0.; frames(16) - frames(6)];
-        host.render(&[0., 0., 1., 1.], &mut vec![0.; right.len()], &mut right);
-        // At high rates the output tap reads four ticks early to pay for
-        // conversion. The feedback angle still uses the full delay.
-        let step = 44100. / host.rate;
-        let mix = if host.rate == 44100. { 8. } else { 4. } * 500. / 44100.;
-        let echo = (input_level * 17_f64.sqrt()).sin() / 18_f64.sqrt();
-        let tick = 13. + 0.5 * (1. - step);
-        let frame = (tick / step).round();
-        // Central lobe of the isolated six-point pulse.
-        let x = (frame * step - tick).abs();
-        let weight = (1. - x * x) * (4. - x * x) * (3. - x) / 12.;
-        let expected = echo * ((1. - mix) / 17_f64.sqrt() + mix) * weight;
-        let actual = right[frame as usize - frames(6)];
+        let stride = host.rate / 44100.;
+        let lag = f64::from(host.desc.latency_at(host.rate));
+        let edit = (6. * stride).floor() as usize;
+        let mut left = vec![0.; (lag + 15. * stride).ceil() as usize + 8];
+        let mut right = vec![0.; left.len()];
+        // An impulse on the first sampling instant excites exactly one
+        // design tick. Read its actual angle to include the DC normalization
+        // of the input filter before taking the sine.
+        left[0] = input_level * 17. * stride;
+        host.render(&[0., 0.185, 1., 1.], &mut left[..edit], &mut right[..edit]);
+        host.render(&[0., 0., 1., 1.], &mut left[edit..], &mut right[edit..]);
+        let at = |output: &[f64], tick: f64| {
+            let t = lag + tick * stride;
+            if t.fract() == 0. {
+                return output[t as usize];
+            }
+            // Reconstruct the fractional 192 kHz position, rather than
+            // measuring an adjacent host sample on the skirt of the pulse.
+            let start = t as usize - 7;
+            let at = t - start as f64;
+            (0..16)
+                .map(|i| {
+                    let w = (0..16)
+                        .filter(|&j| j != i)
+                        .map(|j| (at - j as f64) / (i as f64 - j as f64))
+                        .product::<f64>();
+                    output[start + i] * w
+                })
+                .sum()
+        };
+        let angle = at(&left, 5.);
+        assert!((angle - input_level * 17_f64.sqrt()).abs() < 1e-4);
+        let mix = 8. * 500. / 44100.;
+        let echo = angle.sin() / 18_f64.sqrt();
+        let expected = echo * ((1. - mix) / 17_f64.sqrt() + mix);
+        let actual = at(&right, 13.);
         assert!(
             (actual - expected).abs() < 1e-7,
-            "{input_level} produced {actual} vs {expected}"
+            "{input_level} at {} Hz produced {actual} vs {expected}",
+            host.rate
         );
     }
 }

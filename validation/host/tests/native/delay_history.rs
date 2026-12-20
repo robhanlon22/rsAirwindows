@@ -905,12 +905,18 @@ fn maximum_distance_releases_both_position_and_velocity() {
         let mut p = load_small(find(name));
         for render in [Vst3::process, Vst3::process_f32] {
             for (rate, distance) in [(48000., 1.), (192000., 0.99)] {
-                let mut params = base.to_vec();
+                // Prime the full velocity path. Ultralight3 smoothly introduces
+                // it over the first eighth of the control, from exact bypass.
+                let mut start = base.to_vec();
+                if name == "Ultralight3" {
+                    *start.last_mut().unwrap() = 0.125;
+                }
+                let mut params = start.clone();
                 *params.last_mut().unwrap() = distance;
                 p.reset();
                 let mut l = [0.25; 256];
                 let mut r = [-0.25; 256];
-                render(&mut p, rate, base, &mut l, &mut r);
+                render(&mut p, rate, &start, &mut l, &mut r);
                 assert!(l[255] > 0.24 && r[255] < -0.24);
                 for block in 0..=32 {
                     l.fill(0.);
@@ -1072,8 +1078,12 @@ fn delay_heads_ignore_tuning_between_clock_ticks() {
             fixed.reset();
             moved.reset();
             let mut peak = 0_f64;
-            // At 192 kHz, 640 frames land exactly on a tape tick
-            // (147 updates). The first three frames do not reach it.
+            // At 192 kHz, 640 frames span exactly 147 design periods.
+            // Prime t=0 before editing. Frames 1, 2 and 3 lie strictly
+            // between the first two centered capture instants.
+            for effect in [&mut fixed, &mut moved] {
+                render(effect, 192000., &settings, &mut [0.], &mut [0.]);
+            }
             for block in 0..44 {
                 render(&mut fixed, 192_000., &settings, &mut [0.; 3], &mut [0.; 3]);
                 render(&mut moved, 192_000., &between, &mut [0.; 3], &mut [0.; 3]);

@@ -9,12 +9,14 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 4, 3>, 4, 0b1000>;
 
 #[derive(Debug, Default)]
 struct State {
     reducer: Reducer,
-    controls: airwindows_dsp::ramp::Controls<2>,
+    hardness: airwindows_dsp::ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -41,23 +43,20 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [rate, resolution, hard, wet] = *params;
+        let [rate, resolution, hard, _] = *params;
         let settings = Settings::new(rate, resolution, sample_rate);
         let hard = f64::from(hard);
-        let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r];
             let previous = self.reducer.previous_input();
             let held = self.reducer.sample_and_hold(dry, &settings);
-            let [hard, wet] = self.controls.follow([hard, wet], sample_rate);
+            let hard = self.hardness.at_rate(hard, sample_rate);
             let softened =
                 airwindows_dsp::math::mix(held, previous, self.reducer.transition() * (1. - hard));
             let compressed = softened.map(|x| compress(x, hard));
             let quantized = self.reducer.quantize(compressed);
             let expanded = quantized.map(|x| expand(x, hard));
-            [*l, *r] = self
-                .noise
-                .output(airwindows_dsp::math::mix(dry, expanded, wet), precision);
+            [*l, *r] = self.noise.output(expanded, precision);
         }
     }
 }

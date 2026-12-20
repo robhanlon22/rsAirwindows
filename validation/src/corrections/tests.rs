@@ -48,7 +48,9 @@ fn only_corrected_profiles_patch_both_precision_paths() {
 #[test]
 fn soft_clock_recomputes_swing_in_both_precision_paths() {
     let name = "SoftClock3";
-    let method = "if (bpm != currentBPM) {
+    let method = "overallscale *= getSampleRate();
+        double bpmTarget = (getSampleRate()*60.0)/((double)bpm*notes);
+        if (bpm != currentBPM) {
             swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;
         }
         double swing = (triplet+swagger)*bpmTarget*0.33333;
@@ -58,7 +60,9 @@ fn soft_clock_recomputes_swing_in_both_precision_paths() {
         barPos += 1.0;
         if (barPos>bpmTarget) {barPos=0.0;}
         if ((barPos < (pulseWidth+beatSwing[beatPos])) && (barPos > beatSwing[beatPos]))
-        sinePos += inc;";
+        sinePos += inc;
+        if (sinePos > 6.283185307179586) sinePos -= 6.283185307179586;
+        inputSampleL = inputSampleR = sin(sin(sinePos)*inc*5.0);";
     let mut source = paths(name, method, method);
     assert!(!needs_correction(
         name,
@@ -148,13 +152,19 @@ fn logical4_keeps_left_and_right_detectors_independent() {
 fn fractional_taps_require_both_channels_in_each_precision() {
     let name = "GalacticVibe";
     let left = "int workingML = countM + offsetML;";
-    let both = format!("{left} int workingMR = countM + offsetMR;");
+    let both = format!(
+        "overallscale *= getSampleRate();
+        vibM += (oldfpd*drift);
+        {left} int workingMR = countM + offsetMR;
+        //predelay that applies vibrato
+        if (wet != 1.0) {{}}"
+    );
     let mut source = paths(name, &both, &both);
     apply_corrections(name, &mut source).unwrap();
-    assert_eq!(source.matches("floor(offsetML)").count(), 2);
-    assert_eq!(source.matches("floor(offsetMR)").count(), 2);
+    assert_eq!(source.matches("motion.read(0,getSampleRate())").count(), 2);
+    assert_eq!(source.matches("motion.read(1,getSampleRate())").count(), 2);
 
-    let mut partial = paths(name, &both, left);
+    let mut partial = paths(name, &both, &both.replace("countM + offsetMR;", "countM;"));
     assert!(apply_corrections(name, &mut partial).is_err());
 }
 
@@ -415,6 +425,7 @@ fn pocket_verbs_advances_the_oldest_feedback_tap_in_all_six_modes() {
         writeln!(method, "{marker}").unwrap();
     }
     method.push_str(&room_delay_markers());
+    method.push_str("wetness *= peakL; wetness *= peakR;");
     for mode in 0..6 {
         for ch in ['L', 'R'] {
             if matches!(mode, 0 | 1 | 5) {
@@ -619,10 +630,12 @@ fn mono_ramps_use_the_au_frame_counter() {
 
 #[test]
 fn mono_ring_keeps_its_au_clock_and_zero_input() {
-    let method = "while (nSampleFrames-- > 0) {
+    let method = "incA = incB; incB = pow(GetParameter( kParam_A ),5)/overallscale;
+        while (nSampleFrames-- > 0) {
         if (fabs(inputSample)<1.18e-23) inputSample = fpd * 1.18e-17;
         double temp = (double)nSampleFrames/inFramesToProcess;
         double inc = (incA*temp)+(incB*(1.0-temp));
+        sinePos += inc;
     }";
     let mut source = method.to_owned();
     correct_au("RingModulatorMono", &mut source).expect("mono AU");
@@ -689,7 +702,7 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
         airFactorL = airPrevL - inputSampleL;
         airFactorR = airPrevR - inputSampleR;
         {banks} offset = start[0] + (modulation * sin(sweep));
-        {heads} sweep += speed;"
+        {heads} sweep += speed; if (wet !=1.0) {{}}"
     );
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(

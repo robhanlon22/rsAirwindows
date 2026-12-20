@@ -3,19 +3,21 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, tape};
+use airwindows_dsp::{Kernel, Precision, delay::modulation::Playback, noise, tape};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,1>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    transport: tape::LinkedFlutter,
+    head: Playback<1024>,
+    motion: tape::LinkedMotion,
     noise: noise::Stereo,
 }
 
 impl Kernel<1> for State {
     fn reset(&mut self) {
-        self.transport.reset();
+        self.head.reset();
+        self.motion = Default::default();
         self.noise = Default::default();
     }
 
@@ -27,10 +29,12 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = tape::LinkedSettings::new(params[0], math::scale(sample_rate));
+        let settings = tape::LinkedSettings::new(params[0], 1.);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = self.transport.process(dry, self.noise.left, &settings);
+            let frame = self.head.process(dry, sample_rate, 1., |seed| {
+                [self.motion.offset(seed.left, &settings); 2]
+            });
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

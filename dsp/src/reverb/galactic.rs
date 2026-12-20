@@ -101,20 +101,45 @@ impl Tank {
 pub struct Vibrato {
     history: [Frame; 257],
     write: usize,
+    drift: Drift,
+}
+
+#[derive(Debug)]
+pub struct Drift {
     phase: f64,
     speed: f64,
 }
 
 const START_PHASE: f64 = 3.0;
-const START_SPEED: f64 = 429496.7295;
+// Start at the lower bound used for subsequent cycles. The original
+// starts a million times faster and can skip the entire first swing.
+const START_SPEED: f64 = 0.4294967295;
+
+impl Default for Drift {
+    fn default() -> Self {
+        Self {
+            phase: START_PHASE,
+            speed: START_SPEED,
+        }
+    }
+}
+impl Drift {
+    pub fn offsets(&mut self, drift: f64, random: u32) -> Frame {
+        self.phase += self.speed * drift;
+        if self.phase > TAU {
+            self.phase = 0.;
+            self.speed = START_SPEED + f64::from(random) * 6.18e-11;
+        }
+        [self.phase, self.phase + FRAC_PI_2].map(|p| (p.sin() + 1.) * 127.)
+    }
+}
 
 impl Default for Vibrato {
     fn default() -> Self {
         Self {
             history: [[0.0; 2]; 257],
             write: 1,
-            phase: START_PHASE,
-            speed: START_SPEED,
+            drift: Drift::default(),
         }
     }
 }
@@ -123,26 +148,30 @@ impl Vibrato {
     fn reset(&mut self) {
         self.history.fill([0.; 2]);
         self.write = 1;
-        self.phase = START_PHASE;
-        self.speed = START_SPEED;
+        self.drift = Drift::default();
     }
 
     pub fn process(&mut self, input: Frame, drift: f64, random: u32) -> Frame {
-        self.phase += self.speed * drift;
-        if self.phase > TAU {
-            self.phase = 0.0;
-            self.speed = 0.4294967295 + f64::from(random) * 6.18e-11;
-        }
+        let offsets = self.drift.offsets(drift, random);
         self.history[self.write] = input;
         self.write = (self.write + 1) % self.history.len();
-        let phases = [self.phase, self.phase + FRAC_PI_2];
         array::from_fn(|ch| {
-            let offset = (phases[ch].sin() + 1.0) * 127.0;
+            let offset = offsets[ch];
             let (position, fraction) = fractional_tap(self.write, offset);
             let first = self.history[position % self.history.len()][ch];
             let second = self.history[(position + 1) % self.history.len()][ch];
             first * (1.0 - fraction) + second * fraction
         })
+    }
+}
+
+/// The two Galactic rooms use a cubic dry law.
+#[derive(Debug, Default)]
+pub struct Dry;
+impl<const N: usize> crate::resample::Direct<N> for Dry {
+    fn direct(input: [f64; 2], settings: &[f32; N]) -> [f64; 2] {
+        let gain = (1. - f64::from(settings[N - 1])).powf(3.);
+        input.map(|x| x * gain)
     }
 }
 

@@ -34,16 +34,16 @@ impl Kernel<4> for State {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [left_freq, right_freq, soar, mix] = params.map(f64::from);
         let scale = math::scale(rate);
-        let increments = self.increments.update_in(
-            span,
-            [left_freq, right_freq].map(|freq| freq.powf(5.) / scale),
-        );
+        let increments = self
+            .increments
+            .update_in(span, [left_freq, right_freq].map(|freq| freq.powf(5.)));
         let mix = Mix::new(soar, mix);
         for (l, r, step) in span.frames(left, right) {
             let input = [*l, *r];
             let increment = increments.at_or_hold(step);
-            let output =
-                std::array::from_fn(|i| self.carriers[i].process(input[i], increment[i], mix));
+            let output = std::array::from_fn(|i| {
+                self.carriers[i].process(input[i], increment[i] / scale, mix)
+            });
             [*l, *r] = self.noise.output(output, precision);
         }
     }

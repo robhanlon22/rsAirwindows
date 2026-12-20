@@ -246,22 +246,32 @@ fn console_x3_mono_detects_both_polarities() {
     params[13] = 0.5;
     let mut p = load_small(d);
     for render in [Vst3::process, Vst3::process_f32] {
-        p.reset();
-        // Partial compression mixes the detector gain back into the
-        // direct signal. On a negative input that gain used to grow.
-        for _ in 0..8 {
-            let mut l = [-0.5; 1024];
-            let mut r = [0.5; 1024];
-            render(&mut p, 44_100., &params, &mut l, &mut r);
-            for (x, y) in l.into_iter().zip(r) {
-                assert!((x + y).abs() < 1e-6 && x.abs() < 1.0, "left {x}, right {y}");
+        for rate in [44100., 96000., 192000.] {
+            p.reset();
+            // Partial compression mixes the detector gain back into the
+            // direct signal. On a negative input that gain used to grow.
+            for _ in 0..8 {
+                let mut l = [-0.5; 1024];
+                let mut r = [0.5; 1024];
+                render(&mut p, rate, &params, &mut l, &mut r);
+                for (x, y) in l.into_iter().zip(r) {
+                    assert!((x + y).abs() < 1e-6 && x.abs() < 1.0, "left {x}, right {y}");
+                }
+                assert!(r[1023] > 0.1);
             }
-            assert!(r[1023] > 0.1);
+            // The identical probe reaches both channels after the previous
+            // opposite-polarity step has left both conversion windows.
+            let end = 2 * d.latency_at(rate) as usize;
+            let mut l = vec![0.001; end + 1];
+            let mut r = l.clone();
+            render(&mut p, rate, &params, &mut l, &mut r);
+            assert!(
+                (l[end] - r[end]).abs() < 1e-6 && l[end].abs() < 0.001,
+                "{rate} {} {}",
+                l[end],
+                r[end]
+            );
         }
-        let mut l = [0.001];
-        let mut r = l;
-        render(&mut p, 44_100., &params, &mut l, &mut r);
-        assert!((l[0] - r[0]).abs() < 1e-6 && l[0].abs() < 0.001);
     }
 }
 
@@ -301,52 +311,64 @@ fn inverse_compression_forgets_old_gain_after_a_long_bypass() {
             0
         };
         controls[threshold..threshold + 4].copy_from_slice(&[0.25, 0., 0.5, 0.]);
-        for render in [Vst3::process, Vst3::process_f32] {
-            let mut probe = |warm, frames| {
-                p.reset();
-                controls[threshold] = 0.25;
-                let mut l = [warm; 256];
-                let mut r = l;
-                render(&mut p, 44_100., &controls, &mut l, &mut r);
-                controls[threshold] = 1.0;
-                for start in (0..frames).step_by(257) {
-                    let n = (frames - start).min(257);
-                    render(
-                        &mut p,
-                        44_100.,
-                        &controls,
-                        &mut [0.; 257][..n],
-                        &mut [0.; 257][..n],
+        let grid = if threshold == 8 { 96000. } else { 44100. };
+        for &rate in if threshold == 8 {
+            &[44100., 96000., 192000.][..]
+        } else {
+            &[44100.][..]
+        } {
+            let delay = d.latency_at(rate) as usize;
+            for render in [Vst3::process, Vst3::process_f32] {
+                let mut probe = |warm, frames| {
+                    let frames = (f64::from(frames) * rate / grid).round() as usize;
+                    p.reset();
+                    controls[threshold] = 0.25;
+                    let warm_frames = (256. * rate / grid).round() as usize;
+                    let mut l = vec![warm; warm_frames];
+                    let mut r = l.clone();
+                    for (x, y) in l.chunks_mut(1024).zip(r.chunks_mut(1024)) {
+                        render(&mut p, rate, &controls, x, y);
+                    }
+                    controls[threshold] = 1.0;
+                    for start in (0..frames).step_by(257) {
+                        let n = (frames - start).min(257);
+                        render(
+                            &mut p,
+                            rate,
+                            &controls,
+                            &mut [0.; 257][..n],
+                            &mut [0.; 257][..n],
+                        );
+                    }
+                    controls[threshold] = 0.25;
+                    let mut l = vec![0.00125; delay + 1];
+                    let mut r = l.clone();
+                    render(&mut p, rate, &controls, &mut l, &mut r);
+                    [l[delay], r[delay]]
+                };
+                let reference = probe(0., 128);
+                let early = probe(0.875, 128);
+                let middle = probe(0.875, 256);
+                let late = probe(0.875, 512);
+                for i in 0..2 {
+                    assert!(
+                        // The detector still releases at the same rate. The
+                        // returning signal is one step into its 2 ms fade.
+                        early[i] > reference[i] + 0.1 * (500. / grid)
+                            && early[i] > middle[i]
+                            && middle[i] > late[i],
+                        "{name} {rate} release at 128, 256 and 512 frames: {early:?}, {middle:?}, {late:?}"
                     );
                 }
-                controls[threshold] = 0.25;
-                let mut l = [0.00125; 1];
-                let mut r = l;
-                render(&mut p, 44_100., &controls, &mut l, &mut r);
-                [l[0], r[0]]
-            };
-            let reference = probe(0., 128);
-            let early = probe(0.875, 128);
-            let middle = probe(0.875, 256);
-            let late = probe(0.875, 512);
-            for i in 0..2 {
-                assert!(
-                    // The detector still releases at the same rate. The
-                    // returning signal is one step into its 2 ms fade.
-                    early[i] > reference[i] + 0.1 * (500. / 44100.)
-                        && early[i] > middle[i]
-                        && middle[i] > late[i],
-                    "{name} release at 128, 256 and 512 frames: {early:?}, {middle:?}, {late:?}"
-                );
-            }
-            for gap in [2047, 2048, 8192] {
-                let hot = probe(0.875, gap);
-                let quiet = probe(0., gap);
-                for (x, y) in hot.into_iter().zip(quiet) {
-                    assert!(
-                        (x - y).abs() < 1e-6 && x.abs() < 0.002,
-                        "{name} after {gap} frames: {x} vs {y}"
-                    );
+                for gap in [2047, 2048, 8192] {
+                    let hot = probe(0.875, gap);
+                    let quiet = probe(0., gap);
+                    for (x, y) in hot.into_iter().zip(quiet) {
+                        assert!(
+                            (x - y).abs() < 1e-6 && x.abs() < 0.002,
+                            "{name} {rate} after {gap} frames: {x} vs {y}"
+                        );
+                    }
                 }
             }
         }
@@ -367,7 +389,7 @@ fn inverse_compression_keeps_silent_channels_quiet() {
         };
         controls[threshold..threshold + 4].copy_from_slice(&[0.25, 0., 1., 0.]);
         for render in [Vst3::process, Vst3::process_f32] {
-            for rate in [44_100., 192_000.] {
+            for rate in [44_100., 96_000., 192_000.] {
                 for [left, right] in [[0., 0.875], [0.875, 0.], [0., 0.]] {
                     p.reset();
                     if left == 0. && right == 0. {
@@ -379,14 +401,21 @@ fn inverse_compression_keeps_silent_channels_quiet() {
                             &mut [0.875; 256],
                         );
                     }
-                    for _ in 0..16 {
+                    for block in 0..16 {
                         let mut l = [left; 512];
                         let mut r = [right; 512];
                         render(&mut p, rate, &controls, &mut l, &mut r);
                         for (input, output) in [(left, &l), (right, &r)] {
                             if input == 0. {
+                                // A warm strip still owes the last input and
+                                // both FIR windows. Never skip an untouched side.
+                                let drain = if block == 0 && left == 0. && right == 0. {
+                                    2 * d.latency_at(rate) as usize
+                                } else {
+                                    0
+                                };
                                 assert!(
-                                    output.iter().all(|x| x.abs() < 1e-7),
+                                    output[drain..].iter().all(|x| x.abs() < 1e-7),
                                     "{name} noise at {rate} Hz"
                                 );
                             } else {
@@ -452,30 +481,41 @@ fn tape_has_no_memory_of_an_attack_after_sustained_bypass() {
         let d = find(name);
         let mut p = load_small(d);
         let mut controls: Vec<_> = d.params.iter().map(|c| c.default).collect();
-        for render in [Vst3::process, Vst3::process_f32] {
-            let mut probe = |level| {
-                p.reset();
-                controls[15] = 1.;
-                render(
-                    &mut p,
-                    48000.,
-                    &controls,
-                    &mut [level; 1024],
-                    &mut [level; 1024],
+        for rate in [48000., 96000., 192000.] {
+            for render in [Vst3::process, Vst3::process_f32] {
+                let mut probe = |level| {
+                    p.reset();
+                    controls[15] = 1.;
+                    render(
+                        &mut p,
+                        rate,
+                        &controls,
+                        &mut [level; 1024],
+                        &mut [level; 1024],
+                    );
+                    controls[15] = 0.;
+                    for _ in 0..64 {
+                        render(&mut p, rate, &controls, &mut [0.; 1024], &mut [0.; 1024]);
+                    }
+                    controls[15] = 1.;
+                    let mut l = [0.25; 128];
+                    let mut r = l;
+                    render(&mut p, rate, &controls, &mut l, &mut r);
+                    [l, r]
+                };
+                let clean = probe(0.);
+                let aligned = d.latency_at(rate) as usize;
+                assert!(
+                    clean[0][aligned..].iter().copied().any(|x| x > 0.3),
+                    "{name} at {rate}"
                 );
-                controls[15] = 0.;
-                for _ in 0..64 {
-                    render(&mut p, 48000., &controls, &mut [0.; 1024], &mut [0.; 1024]);
-                }
-                controls[15] = 1.;
-                let mut l = [0.25; 128];
-                let mut r = l;
-                render(&mut p, 48000., &controls, &mut l, &mut r);
-                [l, r]
-            };
-            let clean = probe(0.);
-            assert!(clean[0][0] > 0.3);
-            assert_eq!(probe(1.), clean, "{name}");
+                assert!(
+                    clean[0][aligned] > 0.15,
+                    "{name} at {rate}, {}",
+                    clean[0][aligned]
+                );
+                assert_eq!(probe(1.), clean, "{name}");
+            }
         }
     }
 }

@@ -28,6 +28,7 @@ impl Gate {
 #[derive(Debug, Default)]
 struct State {
     phase: f64,
+    rate: f64,
     gates: [Gate; 2],
     noise: noise::Stereo,
 }
@@ -42,16 +43,24 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let &[control_freq, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
-        let increment = f64::powf(f64::from(control_freq), 4.0) / (50.0 * overallscale);
+        // Count cycles in Hertz. Keep the overshoot when the oscillator
+        // wraps instead of rounding each period to the next whole frame.
+        if self.rate != sample_rate {
+            if self.rate > 0. {
+                self.phase *= sample_rate / self.rate;
+            }
+            self.rate = sample_rate;
+        }
+        let increment = f64::powf(f64::from(control_freq), 4.0) * 882.;
         let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*left_sample, *right_sample);
             self.phase += increment;
-            if self.phase > 1.0 {
-                self.phase = 0.0;
+            if self.phase >= sample_rate {
+                self.phase -= sample_rate;
             }
-            let gated = std::array::from_fn(|ch| self.gates[ch].process(dry[ch], self.phase));
+            let gated =
+                std::array::from_fn(|ch| self.gates[ch].process(dry[ch], self.phase / sample_rate));
             let mixed = math::mix(dry, gated, wet);
             [*left_sample, *right_sample] = self.noise.output(mixed, precision);
         }

@@ -9,7 +9,8 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 2, 44100>;
 
 #[derive(Debug, Default)]
 struct State {

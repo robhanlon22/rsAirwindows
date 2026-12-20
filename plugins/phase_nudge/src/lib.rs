@@ -3,9 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 2, 1, false>, 2, 0b10>;
 
 const MAX_DELAY: usize = 1501;
 // Tap zero is a real setting. Only startup and reset lack a target.
@@ -105,14 +107,13 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [phase, wet] = params.map(f64::from);
+        let [phase, _] = params.map(f64::from);
         let target = delay_tap(phase);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.retune(target);
             let output = self.allpass(dry.map(drive)).map(restore);
-            let frame = math::mix(dry, output, wet);
-            [*l, *r] = self.noise.output(frame, precision);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

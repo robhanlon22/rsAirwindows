@@ -140,14 +140,14 @@ struct Voice {
 }
 
 impl Voice {
-    fn read(&mut self, delay: &History<f64, HISTORY>, grain: &Grain, ahead: usize) -> [f64; 2] {
+    fn read(&mut self, delay: &History<f64, HISTORY>, grain: &Grain) -> [f64; 2] {
         self.sweep.configure(grain);
         self.sweep.advance(grain);
 
         // The original decrements the cursor before reading the taps.
         let mut sum = [0_i32; 2];
         for (&offset, gains) in self.sweep.offsets[..grain.count].iter().zip(&PAN).rev() {
-            let sample = delay.at(offset - 1 - ahead);
+            let sample = delay.at(offset - 1);
             for (lane, gain) in sum.iter_mut().zip(gains) {
                 *lane = lane.wrapping_add((sample * gain) as i32);
             }
@@ -160,10 +160,8 @@ impl Voice {
 pub struct Reflections<const SECOND: bool> {
     noise: noise::Stereo,
     delay: History<f64, HISTORY>,
-    clock: WetClock,
     voices: [Voice; 2],
     fade: ramp::Crossfade<Grain>,
-    mix: ramp::Control,
 }
 
 impl<const SECOND: bool> Kernel<3> for Reflections<SECOND> {
@@ -171,40 +169,30 @@ impl<const SECOND: bool> Kernel<3> for Reflections<SECOND> {
         self.delay.reset();
         self.voices = Default::default();
         self.noise = noise::Stereo::default();
-        self.clock = WetClock::default();
         self.fade = ramp::Crossfade::default();
-        self.mix = ramp::Control::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[sustain, grain, mix] = params;
+        let &[sustain, grain, _] = params;
         let grain = Grain::new(sustain, grain, SECOND);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some([left, right]) = self.clock.input(dry, rate) {
-                self.delay.push(left + right);
-                let ahead = self.clock.lookahead();
-                // Retuning changes the prime spacings, pitch sweep and
-                // wear history together. Share only the source recording.
-                let echo =
-                    self.fade
-                        .render_with(grain, WetClock::BASE, &mut self.voices, |g, voice| {
-                            voice.read(&self.delay, &g, ahead)
-                        });
-                self.clock.push(echo);
-            }
-            let wet = self.clock.aligned();
-            let gain = self.mix.at_rate(f64::from(mix), rate);
-            let dry_gain = f64::from((1.0 - gain) as f32);
-            let frame = std::array::from_fn(|i| wet[i] * gain + dry[i] * dry_gain);
-            [*l, *r] = self.noise.output(frame, precision);
+            let [left, right] = self.noise.input(*l, *r);
+            self.delay.push(left + right);
+            // Retuning changes the prime spacings, pitch sweep and
+            // wear history together. Share only the source recording.
+            let echo =
+                self.fade
+                    .render_with(grain, WetClock::BASE, &mut self.voices, |g, voice| {
+                        voice.read(&self.delay, &g)
+                    });
+            [*l, *r] = self.noise.output(echo, precision);
         }
     }
 }

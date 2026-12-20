@@ -21,13 +21,13 @@ impl<const N: usize> Default for Weights<N> {
 }
 
 impl<const N: usize> Weights<N> {
-    // Seven-point trigonometric interpolation. At rates below the design
-    // clock the earliest taps are less than one host frame old. Use
-    // causal support and match three frequency pairs plus DC.
-    fn basis(scale: f64) -> (f64, [f64; 7]) {
+    // Seven-point trigonometric interpolation with causal support.
+    // Match three frequency pairs plus DC, even when the first tap
+    // is less than one host frame old.
+    fn basis(rate: f64) -> (f64, [f64; 7]) {
         // The MCI grid covers 5.12, 10.24 and 15.36 kHz. Each barycentric
         // denominator is a signed product of distances to both sides.
-        let omega = std::f64::consts::PI * (5120. / 96000.) / scale;
+        let omega = std::f64::consts::PI * 5120. / rate;
         let mut products = [1.; 7];
         for j in 1..7 {
             products[j] = products[j - 1] * (omega * j as f64).sin();
@@ -63,10 +63,28 @@ impl<const N: usize> Weights<N> {
     /// Project a causal impulse response. A direct sample stays direct,
     /// even when the design interval is shorter than one host frame.
     pub fn new(scale: f64, coeffs: impl IntoIterator<Item = f64>) -> Self {
-        let mut out = Self::default();
         let basis = (44100. / 96000. ..1.)
             .contains(&scale)
-            .then(|| Self::basis(scale));
+            .then(|| Self::basis(scale * 96000.));
+        Self::project(scale, coeffs, basis)
+    }
+
+    /// Fit the design response at 0, 5120, 10240 and 15360 Hz. Short
+    /// cascaded windows need the phase as well as the level of each
+    /// tap, particularly at rates just above the design frequency.
+    /// Reserve seven host frames from the start of the last tap.
+    pub fn audio(rate: f64, reference: f64, coeffs: impl IntoIterator<Item = f64>) -> Self {
+        let scale = rate / reference;
+        let basis = (scale.fract() != 0.).then(|| Self::basis(rate));
+        Self::project(scale, coeffs, basis)
+    }
+
+    fn project(
+        scale: f64,
+        coeffs: impl IntoIterator<Item = f64>,
+        basis: Option<(f64, [f64; 7])>,
+    ) -> Self {
+        let mut out = Self::default();
         for (i, gain) in coeffs.into_iter().enumerate() {
             if gain == 0. {
                 continue;

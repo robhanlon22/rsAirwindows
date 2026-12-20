@@ -191,6 +191,8 @@ fn widening_an_average_reads_the_most_recent_samples() {
     fx.process(44_100., &[1., 0., 1.], &mut l, &mut r);
     // Narrow to one tap, then restore all ten. The preceding nine
     // samples are still part of the input window during the short average.
+    // Let the width settle at one tap before recording a new level.
+    fx.process(44_100., &[0., 0., 1.], &mut [0.25; 128], &mut [-0.125; 128]);
     l.fill(0.125);
     r.fill(-0.25);
     fx.process(44_100., &[0., 0., 1.], &mut l, &mut r);
@@ -840,7 +842,13 @@ fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
     // The third return is the first sample of a 384-frame fade.
     // The corrected C++ renders give 3.02160e-5 in both precisions.
     pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 3.02e-5..3.03e-5);
-    pulsed_filter("SlewSonic", 44_100., &[1., 1.], 1, 0.003..0.005);
+    // The two millisecond brightness ramp keeps the 25 kHz stage
+    // active long enough to drain its tail. Even the third pulse
+    // should now be quiet. Check the short return separately in
+    // changing_mute_with_bright_off_preserves_slew_sonic_filter_history.
+    for rate in [44100., 96000., 192000.] {
+        pulsed_filter("SlewSonic", rate, &[1., 1.], 1, 0.0..1e-5);
+    }
     pulsed_filter("Channel9", 48_000., &[0.5, 0., 1.], 0, 1e-6..0.0001);
 }
 

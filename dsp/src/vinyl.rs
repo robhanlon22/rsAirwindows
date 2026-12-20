@@ -1,5 +1,9 @@
 //! Fractional moving averages of audio or sample-to-sample velocity.
-use crate::{Precision, noise, stages};
+use crate::{
+    Precision,
+    delay::{Fir, Weights},
+    noise, stages,
+};
 pub fn weights<const N: usize>(width: f64) -> [f64; N] {
     window(width, width)
 }
@@ -58,11 +62,6 @@ impl<const N: usize> Groove<N>
 where
     [f64; N]: Default,
 {
-    fn attenuate(&mut self, gain: f64) {
-        self.previous = noise::flush_tiny(self.previous * gain);
-        self.velocity.attenuate(gain);
-    }
-
     pub fn correction(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
         let delta = sample - self.previous;
         self.previous = sample;
@@ -73,7 +72,7 @@ where
 /// GrooveWear and CrunchyGrooveWear differ in the blend at each stage.
 #[derive(Debug, Default)]
 pub struct Wear {
-    stages: [[Groove<20>; 2]; 4],
+    stages: [[Fir<128, 1>; 2]; 4],
     depth: stages::StereoDepth<4>,
     noise: noise::Stereo,
 }
@@ -82,24 +81,37 @@ impl Wear {
     pub fn process(
         &mut self,
         precision: Precision,
+        rate: f64,
         wear: f64,
         mix: [f64; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let weights = weights(wear.powf(2.0) * 19.0 + 1.0);
+        // The sum of n successive velocities telescopes to x[0]-x[n].
+        // Preserve that interval, including the fractional last velocity,
+        // instead of differentiating at the host rate.
+        let width = wear.powf(2.0) * 19.0 + 1.0;
+        let n = width as usize;
+        let mut response = [0.; 21];
+        response[0] = 1. - 1. / width;
+        response[1] = -1.;
+        response[n] += (1. - width.fract()) / width;
+        if n < 20 {
+            response[n + 1] = width.fract() / width;
+        }
+        let weights = Weights::audio(rate, 44100., response);
         let stages = self.depth.active(
             &mut self.stages,
             stages::count(&mix),
             [left, right],
-            Groove::attenuate,
+            Fir::attenuate,
         );
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for (stage, wet) in stages.iter_mut().zip(mix) {
                 frame = std::array::from_fn(|i| {
                     let dry = frame[i];
-                    let worn = dry - stage[i].correction(dry, &weights);
+                    let worn = dry - stage[i].process([dry], &weights)[0];
                     worn * wet + dry * (1. - wet)
                 });
             }

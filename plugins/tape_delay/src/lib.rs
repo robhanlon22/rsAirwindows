@@ -6,7 +6,12 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, noise, tape::fatness};
 use metadata::MAX_DELAY;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Calibrated<State, 6, State>,
+    6,
+    0b11,
+>;
 
 type Frame = [f64; 2];
 
@@ -68,6 +73,13 @@ struct State {
     filter: fatness::Filter,
     delay: Delay,
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<6> for State {
+    fn direct(input: [f64; 2], controls: &[f32; 6]) -> [f64; 2] {
+        let level = f64::from(controls[0]).powf(2.);
+        input.map(|x| noise::flush_tiny(x) * level)
+    }
 }
 
 impl Kernel<6> for State {

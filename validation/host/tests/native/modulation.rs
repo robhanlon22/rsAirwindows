@@ -7,16 +7,31 @@ fn galactic_vibe_returns_the_impulse_at_frame_two_after_phase_wrap() {
         let mut vibe = load_small(find("GalacticVibe"));
         let mut left = [0.0; 3];
         let mut right = [1.0, 0.0, 0.0];
-        // Force a phase wrap, then let the right tap slip just below 254.
-        // Adding the write cursor (3) before truncation would round up to 257.
-        for (frames, drift) in [(0..1, 0.5), (1..3, 0.036)] {
+        // Phase starts at 3 and advances by 0.4294967295 * 0.001 at
+        // maximum Drift. Place the impulse on the actual first wrap.
+        // A tiny prefill keeps denormal protection out of this null.
+        let advance = if single {
+            airwindows_host::Vst3::process_f32
+        } else {
+            airwindows_host::Vst3::process
+        };
+        let priming = ((std::f64::consts::TAU - 3.) / (0.4294967295 * 0.001)).floor() as usize;
+        for chunk in (0..priming).step_by(512) {
+            let frames = (priming - chunk).min(512);
+            advance(
+                &mut vibe,
+                44100.,
+                &[1., 1.],
+                &mut [1e-20; 512][..frames],
+                &mut [1e-20; 512][..frames],
+            );
+        }
+        // After the wrap, move the right tap to the preceding float
+        // below 254. Adding a write cursor before truncation rounds up.
+        for (frames, drift) in [(0..1, 1.), (1..3, 0.027)] {
             let l = &mut left[frames.clone()];
             let r = &mut right[frames];
-            if single {
-                vibe.process_f32(44_100.0, &[drift, 1.0], l, r);
-            } else {
-                vibe.process(44_100.0, &[drift, 1.0], l, r);
-            }
+            advance(&mut vibe, 44100., &[drift, 1.], l, r);
         }
         let tolerance = if single { 2.0e-7 } else { 1.0e-12 };
         assert!(right[0].abs() < tolerance, "{right:?}");

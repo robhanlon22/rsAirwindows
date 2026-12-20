@@ -185,6 +185,14 @@ pub fn soften_pair(
 pub struct ClipOnly2(Lookahead);
 
 impl ClipOnly2 {
+    /// Bound reconstruction overshoot only after a design-clock ClipOnly2
+    /// has returned to the host grid. Apply before any output dither.
+    /// The preceding clipper contributes one design frame of latency.
+    #[inline]
+    pub fn guard_return(sample: f64) -> f64 {
+        sample.clamp(-Self::CURVE.threshold, Self::CURVE.threshold)
+    }
+
     const CURVE: Curve = Curve {
         threshold: 0.9549925859,
         edge: 0.7058208,

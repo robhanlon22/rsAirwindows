@@ -80,7 +80,7 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
 // positions out of a continuous history on each of its eighteen lines.
 pub(super) fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
     let rate = if matches!(name, "kRockstar" | "kRockstar2") {
-        "44100./bezFraction"
+        "48000./bezFraction"
     } else {
         "22050."
     };
@@ -470,9 +470,8 @@ fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
         let nominal = if name == "FastDistance" { 44100 } else { 48000 };
         update.push_str("static DistancePoles polesL, polesR;\n");
         let filter = format!(
-            "double alpha = 1.-pow(0.5, fmin(1.,{nominal}./getSampleRate()));
-            inputSampleL = polesL.filter(mixedL,distanceSteps,distance,alpha,getSampleRate());
-            inputSampleR = polesR.filter(mixedR,distanceSteps,distance,alpha,getSampleRate());\n"
+            "inputSampleL = postRoomDistance ? mixedL : polesL.filter(mixedL,distanceSteps,distance,{nominal}.,getSampleRate());
+            inputSampleR = postRoomDistance ? mixedR : polesR.filter(mixedR,distanceSteps,distance,{nominal}.,getSampleRate());\n"
         );
         update.push_str(&filter);
     }

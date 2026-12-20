@@ -108,16 +108,26 @@ pub fn assert_direct_path(desc: &Descriptor) {
     ] {
         for single in [false, true] {
             effect.reset();
-            let mut a = std::array::from_fn::<_, 257, _>(|i| if i % 2 == 0 { 0.25 } else { -0.25 });
-            let mut b = std::array::from_fn::<_, 257, _>(|i| (i as f64 - 128.) / 512.);
-            let expected = [a, b];
+            let latency = desc.latency_at(rate) as usize;
+            let mut a: Vec<_> = (0..257 + latency)
+                .map(|i| if i % 2 == 0 { 0.25 } else { -0.25 })
+                .collect();
+            let mut b: Vec<_> = (0..257 + latency)
+                .map(|i| (i as f64 - 128.) / 512.)
+                .collect();
+            let expected = [a.clone(), b.clone()];
             if single {
                 effect.process_f32(rate, &controls, &mut a, &mut b);
             } else {
                 effect.process(rate, &controls, &mut a, &mut b);
             }
             for (actual, reference) in [a, b].iter().zip(expected) {
-                for (i, (&x, y)) in actual.iter().zip(reference).enumerate() {
+                assert!(
+                    actual[..latency].iter().all(|x| x.abs() < 1e-7),
+                    "{} leaked before its latency",
+                    desc.name
+                );
+                for (i, (&x, y)) in actual[latency..].iter().zip(reference).enumerate() {
                     assert!(
                         (x - y).abs() < 1e-7,
                         "{} {rate} Hz frame {i} returned {x} for {y}",

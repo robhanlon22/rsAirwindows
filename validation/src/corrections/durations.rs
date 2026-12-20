@@ -14,7 +14,6 @@ pub(super) fn applies(name: &str) -> bool {
             | "OrbitKickMono"
             | "BrassRider"
             | "SlewOnly"
-            | "SlewSonic"
             | "Ditherbox"
             | "Monitoring"
             | "Monitoring2"
@@ -111,15 +110,13 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 &format!("detector.push(orbit*2.0); }}\n {output} = detector.output();"),
             )
         }
-        "SlewOnly" | "SlewSonic" | "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => {
-            replace(
-                name,
-                source,
-                "trim = 2.302585092994045684017991;",
-                1,
-                "trim = 2.302585092994045684017991 * (getSampleRate()/44100.);",
-            )
-        }
+        "SlewOnly" | "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => replace(
+            name,
+            source,
+            "trim = 2.302585092994045684017991;",
+            1,
+            "trim = 2.302585092994045684017991 * (getSampleRate()/44100.);",
+        ),
         "Dattorro" | "Suzan" | "Donut" => state_variable(name, source),
         "XNotch" => replace(
             name,

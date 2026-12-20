@@ -193,12 +193,17 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
         for rate in [44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0] {
             for single in [false, true] {
                 let mut processor = load(d);
-                let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
-                let mut left = [0.0; 33];
-                let mut right = left;
+                let delay = d.latency_at(rate);
+                let mut bypass = airwindows_dsp::bypass::DryDelay::new(delay);
+                // The limiter sees the final frame of the first callback.
+                // At other rates its design-frame lookahead and the
+                // converter share one host compensation delay.
+                let arrival = 31 + delay as usize;
+                let mut left = vec![0.; arrival + 1];
+                let mut right = left.clone();
                 left[31] = 0.125;
                 right[31] = -0.125;
-                bypass.advance(&left[..32], &right[..32]);
+                bypass.advance(&left[..arrival], &right[..arrival]);
                 for (l, r) in left.chunks_mut(32).zip(right.chunks_mut(32)) {
                     if single {
                         processor.process_f32(rate, &params, l, r);
@@ -209,7 +214,7 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
                 // Allow one 16-bit quantization step before the impulse arrives.
                 for channel in [&left, &right] {
                     assert!(channel[31].abs() <= 1.0 / 32768.0, "{name} at {rate} Hz");
-                    assert!(channel[32].abs() > 1e-4, "{name} at {rate} Hz");
+                    assert!(channel[arrival].abs() > 1e-4, "{name} at {rate} Hz");
                 }
                 bypass.capture(&[0.0], &[0.0], |_, frame| {
                     assert_eq!(frame, [0.125, -0.125], "{name} at {rate} Hz");

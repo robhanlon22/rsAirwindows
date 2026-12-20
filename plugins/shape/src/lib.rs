@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, biquad, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 2, State, 96000>,
+        2,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -52,6 +59,13 @@ impl Curve {
         };
         let wet = self.shape.abs();
         (shaped - self.compensation) / self.gain * wet + input * (1.0 - wet)
+    }
+}
+
+impl airwindows_dsp::resample::Direct<2> for State {
+    fn direct(input: [f64; 2], p: &[f32; 2]) -> [f64; 2] {
+        let dry = 1. - (2. * f64::from(p[0]) - 1.).abs();
+        input.map(|x| x * dry)
     }
 }
 

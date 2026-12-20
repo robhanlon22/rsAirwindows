@@ -11,7 +11,12 @@ use airwindows_dsp::{
 };
 use std::f64::consts::TAU;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 6, 5, true>,
+    6,
+    0b100000,
+>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -48,14 +53,14 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [time, regen, freq, reso, modulation, mix] = *params;
+        let [time, regen, freq, reso, modulation, _] = *params;
         let tuning = Tuning::new(freq, reso);
         let base = f64::from(time).powf(4.0) * 25.0 + 1.0;
         let feedback = f64::from(regen).powf(2.0);
         let flutter = f64::from(modulation).powf(5.0) * base * (tuning.frequency * 0.09 + 0.025);
         self.transport.render(
             rate,
-            mix,
+            1.,
             precision,
             [left, right],
             &tuning,

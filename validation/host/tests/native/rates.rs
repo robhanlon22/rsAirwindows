@@ -219,7 +219,7 @@ fn check_arrival(name: &str, params: &[f32], expected_seconds: f64, tolerance: f
             for (l, r) in left.chunks_mut(511).zip(right.chunks_mut(511)) {
                 process(&mut fx, hz, params, l, r);
             }
-            let (i, x) = left
+            let (i, x) = left[fx.latency() as usize..]
                 .iter()
                 .enumerate()
                 .skip(skip)
@@ -312,9 +312,11 @@ fn prime_and_chorus_heads_keep_their_movement_in_seconds() {
                 for (l, r) in left.chunks_mut(511).zip(right.chunks_mut(511)) {
                     process(&mut fx, rate as f64, &[1., 0., 1.], l, r);
                 }
-                let t = left
+                let t = left[fx.latency() as usize..]
                     .iter()
-                    .position(|x| x.abs() > 0.005)
+                    // Find the main lobe of the prime echo, excluding the
+                    // lower-level skirts of the band-limited impulse.
+                    .position(|x| x.abs() > 0.035)
                     .expect("prime echo");
                 let ticks = t as f64 * 44100. / rate as f64;
                 assert!((ticks - 6118.).abs() < 5., "{name} at {rate}, tap {ticks}");
@@ -349,7 +351,12 @@ fn chorus_modulation_agrees_at_common_wall_clock_positions() {
                 for (l, r) in left.chunks_mut(509).zip(right.chunks_mut(509)) {
                     process(&mut fx, hz, params, l, r);
                 }
-                let points: Vec<_> = left.into_iter().step_by(rate / 100).skip(20).collect();
+                let points: Vec<_> = left
+                    .into_iter()
+                    .skip(fx.latency() as usize)
+                    .step_by(rate / 100)
+                    .skip(20)
+                    .collect();
                 if reference.is_empty() {
                     reference = points;
                 } else {
@@ -366,7 +373,17 @@ fn chorus_modulation_agrees_at_common_wall_clock_positions() {
 }
 
 fn check_first_reflection(name: &str, params: &[f32], expected_ms: f64) {
-    check_onset(name, params, expected_ms, |_| 1e-5);
+    // Measure the main lobe of a strong impulse. At these settings
+    // the reference peak is at least 0.03125. A floor of 1e-5 measures
+    // the beginning of the converter window instead of the reflection.
+    if matches!(
+        name,
+        "Verbity" | "Verbity2" | "Chamber" | "CrunchCoat" | "TapeDelay2"
+    ) {
+        check_onset(name, params, expected_ms, |hz| 0.01 * 44100. / hz);
+    } else {
+        check_onset(name, params, expected_ms, |_| 1e-5);
+    }
 }
 
 fn check_onset(name: &str, params: &[f32], expected_ms: f64, threshold: impl Fn(f64) -> f64) {
@@ -379,14 +396,17 @@ fn check_onset(name: &str, params: &[f32], expected_ms: f64, threshold: impl Fn(
         let origin = rate / 100;
         for process in [Vst3::process, Vst3::process_f32] {
             fx.reset();
-            let mut left = vec![0.; origin + ((expected_ms + 0.5) * hz / 1000.).ceil() as usize];
+            let delay = find(name).latency_at(hz) as usize;
+            let mut left =
+                vec![0.; origin + delay + ((expected_ms + 0.5) * hz / 1000.).ceil() as usize];
             let mut right = left.clone();
             left[origin] = 0.5;
             right[origin] = 0.25;
             for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
                 process(&mut fx, hz, params, l, r);
             }
-            let first = left[origin..]
+            assert_eq!(fx.latency() as usize, delay);
+            let first = left[origin + delay..]
                 .iter()
                 .position(|x| x.abs() > threshold(hz))
                 .unwrap_or_else(|| panic!("{name}, lost transient at {rate} Hz"));
@@ -402,12 +422,18 @@ fn check_onset(name: &str, params: &[f32], expected_ms: f64, threshold: impl Fn(
 #[test]
 fn changing_the_host_rate_by_one_hertz_cannot_resize_the_tank() {
     for (name, ms) in [
-        ("Galactic", 104.104),
-        ("Galactic3", 205.397),
+        ("Galactic", 103.878),
+        ("Galactic3", 205.215),
         ("Verbity2", 17.551),
     ] {
         let controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
-        check_first_reflection(name, &controls, ms);
+        if name.starts_with("Galactic") {
+            // The first sweep now uses the same speed range as later
+            // cycles. Measure its reflection above the conversion skirts.
+            check_onset(name, &controls, ms, |hz| 0.0005 * 44100. / hz);
+        } else {
+            check_first_reflection(name, &controls, ms);
+        }
     }
     check_first_reflection("Verbity", &[0., 0., 0., 1.], 238000. / 44100.);
     check_first_reflection("Chamber", &[0., 0., 0., 0., 1.], 545000. / 44100.);
@@ -422,9 +448,13 @@ fn a_reducer_captures_the_ramp_at_the_clock_crossing() {
             let mut baseline = Vec::new();
             for rate in RATES {
                 fx.reset();
-                let mut l: Vec<_> = (1..=rate / 5).map(|i| i as f64 / rate as f64).collect();
+                // Compare equal control and capture instants, including
+                // the host delay, with both clocks starting at t=0.
+                let lag = d.latency_at(rate as f64) as usize;
+                let mut l: Vec<_> = (0..rate / 5 + lag + 1)
+                    .map(|i| i as f64 / rate as f64)
+                    .collect();
                 let mut r: Vec<_> = l.iter().map(|x| -x).collect();
-                let mut observed = Vec::new();
                 for (i, (a, b)) in l
                     .chunks_mut(rate / 100)
                     .zip(r.chunks_mut(rate / 100))
@@ -432,8 +462,14 @@ fn a_reducer_captures_the_ramp_at_the_clock_crossing() {
                 {
                     let p = [if i < 10 { 0.25 } else { 0.5 }, 1., 1., 1.];
                     process(&mut fx, rate as f64, &p[..d.params.len()], a, b);
-                    observed.push([a[a.len() - 1], b[b.len() - 1]]);
                 }
+                assert_eq!(fx.latency() as usize, lag);
+                let observed: Vec<_> = (1..=20)
+                    .map(|i| {
+                        let index = i * rate / 100 + lag;
+                        [l[index], r[index]]
+                    })
+                    .collect();
                 if baseline.is_empty() {
                     baseline = observed;
                     continue;
@@ -678,11 +714,13 @@ fn galactic2_damping_and_decay_use_the_tank_clock() {
 #[test]
 fn stage_reflections_keep_their_arrival_in_seconds() {
     check_first_reflection("kCyberCity", &[0.5, 1., 1.], 15.5);
-    check_first_reflection("kRockstar", &[0.5, 1., 1., 1.], 5.44);
-    check_first_reflection("kRockstar", &[0.5, 0.45, 0.68, 1.], 10.87);
-    check_first_reflection("kRockstar2", &[0.5, 1., 1., 0.25, 1.], 5.78);
-    check_first_reflection("kRockstar2", &[0.5, 0.45, 0.68, 0.25, 1.], 11.55);
-    check_first_reflection("VerbSevens", &[], 28.95);
+    // kRockstar and VerbSevens specify 48 kHz, including at hosts
+    // below that rate. The slower derez settings keep their subdivisions.
+    check_first_reflection("kRockstar", &[0.5, 1., 1., 1.], 239000. / 48000.);
+    check_first_reflection("kRockstar", &[0.5, 0.45, 0.68, 1.], 477000. / 48000.);
+    check_first_reflection("kRockstar2", &[0.5, 1., 1., 0.25, 1.], 253000. / 48000.);
+    check_first_reflection("kRockstar2", &[0.5, 0.45, 0.68, 0.25, 1.], 506000. / 48000.);
+    check_first_reflection("VerbSevens", &[], 1275000. / 48000.);
 }
 
 #[test]
@@ -1034,7 +1072,9 @@ fn slew_monitors_report_the_same_slope_per_second() {
                     std::array::from_fn::<_, 512, _>(|i| i as f64 * 0.001 * 44100. / rate as f64);
                 let mut r = l.map(|x| -x);
                 process(&mut fx, rate as f64, &controls, &mut l, &mut r);
-                let expected = 0.001 * std::f64::consts::LN_10;
+                // Each monitor differentiates consecutive design ticks.
+                let reference = if name == "SlewSonic" { 96000. } else { 44100. };
+                let expected = 0.001 * std::f64::consts::LN_10 * 44100. / reference;
                 for i in 384..512 {
                     assert!(
                         (l[i] - expected).abs() < 1e-6 && (r[i] + expected).abs() < 1e-6,
@@ -1290,5 +1330,88 @@ fn console_strips_and_tape_keep_their_design_levels() {
         ("TapeHack2", 9.884234, 0.03),
     ] {
         check_response(name, &rate_controls(name), gain, tolerance);
+    }
+}
+
+#[test]
+fn distributed_console_stages_retain_their_reference_levels() {
+    for (name, gain, tolerance) in [
+        ("Console0Buss", -3.278183, 0.02),
+        ("Console0Channel", 2.219639, 0.02),
+        ("Console7Buss", -3.623766, 0.003),
+        ("Console7Cascade", 10.660329, 0.007),
+        ("Console7Channel", -2.044049, 0.003),
+        ("Console7Crunch", 10.815243, 0.007),
+        ("Console8BussHype", 0.116896, 0.003),
+        ("Console8BussIn", -0.168445, 0.003),
+        ("Console8BussOut", 5.025574, 0.003),
+        ("Console8ChannelHype", 0.494602, 0.003),
+        ("Console8ChannelIn", 0.067613, 0.003),
+        ("Console8ChannelOut", 5.417704, 0.003),
+        ("Console8LiteBuss", 4.936501, 0.003),
+        ("Console8LiteChannel", 5.478975, 0.003),
+        ("Console8SubHype", 0.314316, 0.003),
+        ("Console8SubIn", -0.037021, 0.003),
+        ("Console8SubOut", 5.292100, 0.003),
+        ("Hype", 0.420925, 0.05),
+        ("PurestConsole2Buss", 0.163049, 0.003),
+        ("PurestConsole2Channel", -0.090917, 0.003),
+    ] {
+        check_response(name, &rate_controls(name), gain, tolerance);
+    }
+}
+
+#[test]
+fn speaker_filters_averages_and_high_band_stages_keep_their_gain() {
+    for (name, gain, tolerance) in [
+        ("Cabs2", -3.369644, 0.003),
+        ("Distortion", 8.249643, 0.003),
+        ("Hull", -0.298246, 0.003),
+        ("HypersonX", -0.013914, 0.003),
+        ("Hypersonic", 0.000000, 0.003),
+        ("Nikola", 5.693765, 0.065),
+        ("PurestWarm2", -0.050878, 0.003),
+        ("Shape", 0.156172, 0.003),
+        ("SlewSonic", 2.238434, 0.003),
+        ("Tube", 4.371940, 0.003),
+        ("Tube2", 4.045796, 0.003),
+        ("UltrasonX", -0.038900, 0.003),
+        ("Ultrasonic", -0.000001, 0.003),
+        ("UltrasonicLite", -0.018010, 0.003),
+        ("UltrasonicMed", -0.047646, 0.003),
+    ] {
+        check_response(name, &rate_controls(name), gain, tolerance);
+    }
+}
+
+#[test]
+fn ultrasonic_sections_keep_the_same_treble_and_stop_band() {
+    // The named 20 and 25 kHz filters are ten- and fourteen-pole
+    // Butterworth cascades, both down 3.01 dB at the design corner.
+    for (name, cutoff) in [("Ultrasonic", 20000.), ("Hypersonic", 25000.)] {
+        for rate in [88200, 96000, 176400, 192000] {
+            for single in [false, true] {
+                let at = sine_gain(name, &[], rate, cutoff, single);
+                assert!((at + 3.0103).abs() < 0.01, "{name} at {rate} Hz: {at}");
+                let above = sine_gain(name, &[], rate, cutoff * 1.5, single);
+                assert!(above < -45., "{name} at {rate} Hz: {above}");
+            }
+        }
+    }
+    for (name, expected) in [
+        ("UltrasonicLite", -0.34806),
+        ("UltrasonicMed", -0.92118),
+        ("UltrasonX", -0.73332),
+        ("HypersonX", -0.27027),
+        ("PurestConsole2Channel", -0.40006),
+        ("Console8ChannelHype", 7.23544),
+    ] {
+        let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        for rate in RATES {
+            for single in [false, true] {
+                let db = sine_gain(name, &p, rate, 15070., single);
+                assert!((db - expected).abs() < 0.01, "{name} at {rate} Hz: {db}");
+            }
+        }
     }
 }

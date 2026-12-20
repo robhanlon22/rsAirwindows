@@ -43,13 +43,12 @@ impl MonoKernel<3> for State {
     ) {
         let span = ramp::Span::take(&mut self.block_tail, samples.len());
         let [frequency, soar, mix] = params.map(f64::from);
-        let increment = self
-            .increment
-            .update_in(span, [frequency.powf(5.) / math::scale(rate)]);
+        let increment = self.increment.update_in(span, [frequency.powf(5.)]);
+        let scale = math::scale(rate);
         let mix = Mix::new(soar, mix);
         for (sample, step) in span.mono_frames(samples) {
             let [delta] = increment.at_or_hold(step);
-            let mut output = self.carrier.process(*sample, delta, mix);
+            let mut output = self.carrier.process(*sample, delta / scale, mix);
             noise::xorshift(&mut self.seed);
             noise::dither(&mut output, self.seed, 5.5e-36);
             *sample = output;

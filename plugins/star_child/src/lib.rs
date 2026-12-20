@@ -5,4 +5,9 @@ mod metadata;
 
 use airwindows_dsp::grain::Reflections;
 
-airwindows_dsp::plugin!(stereo, Reflections<false>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<Reflections<false>, 3, 2, false>,
+    3,
+    0b100,
+>;

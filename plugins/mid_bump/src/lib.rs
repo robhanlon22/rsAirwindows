@@ -9,19 +9,13 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State, 9, State, 48000>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State, 9, airwindows_dsp::resample::Unity, 48000>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
     channels: [Equalizer; 2],
     previous: Option<mid_bump::Settings>,
-}
-
-impl airwindows_dsp::resample::Direct<9> for State {
-    fn direct(input: [f64; 2], _controls: &[f32; 9]) -> [f64; 2] {
-        input
-    }
 }
 
 impl Kernel<9> for State {

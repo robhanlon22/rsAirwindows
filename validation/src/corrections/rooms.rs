@@ -103,15 +103,8 @@ fn galactic2(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn stage(name: &str, source: &mut String) -> io::Result<()> {
-    replace(
-        name,
-        source,
-        "overallscale *= getSampleRate();",
-        1,
-        "overallscale *= 44100.;",
-    )?;
     if name == "VerbSevens" {
-        return on_clock(name, source, "inputSampleR = fpdR * 1.18e-17;", "//begin ");
+        return Ok(());
     }
     // The quiet-only rotation can leave all nine pairs at their old
     // positions indefinitely. Retain the original tap order in both paths.
@@ -131,9 +124,9 @@ fn stage(name: &str, source: &mut String) -> io::Result<()> {
                 "//begin just the distance filter, lowercase",
                 "inputSampleL += earlyReflectionL;",
                 "inner",
-                "44100./bezFraction",
+                "48000./bezFraction",
             ),
-            ("if (prevDistance < distanceSteps)", mix, "outer", "44100."),
+            ("if (prevDistance < distanceSteps)", mix, "outer", "48000."),
         ] {
             let start = unique_offset(name, source, start)?;
             let end = unique_offset(name, source, end)?;
@@ -147,20 +140,7 @@ fn stage(name: &str, source: &mut String) -> io::Result<()> {
             );
         }
     }
-    super::automation::smooth(name, source, "double drySampleL = inputSampleL;", &["wet"])?;
-    on_clock(name, source, "double drySampleR = inputSampleR;", mix)?;
-    // The room uses the same decorrelated sequence as the original
-    // 44.1 kHz output. Host dithering advances separately.
-    replace(
-        name,
-        source,
-        "*s^=*s<<5; }",
-        1,
-        "*s^=*s<<5; }
-         if(randL-randR<1073741824 || randR-randL<1073741824){
-             randR^=randR<<13; randR^=randR>>17; randR^=randR<<5;
-         }",
-    )
+    Ok(())
 }
 
 fn transport(name: &str, source: &mut String) -> io::Result<()> {
@@ -649,10 +629,13 @@ fn tank(name: &str, source: &mut String) -> io::Result<()> {
     let i = unique_offset(name, source, begin)? + begin.len();
     let j = unique_offset(name, source, "if (wet < 1.0) {")?;
     let body = &source[i..j];
-    let dry = if name.starts_with("Galactic") {
+    let balance = if name.starts_with("Galactic") {
         ""
     } else {
-        "static ControlRamp direct;
+        "static ControlRamp roomMix;
+        int span=int(getSampleRate()*0.002);
+        double w=roomMix.follow(wet,span),wet=w;
+        static ControlRamp direct;
         double d=direct.follow(dry,span),dry=d;"
     };
     source.replace_range(
@@ -667,10 +650,7 @@ fn tank(name: &str, source: &mut String) -> io::Result<()> {
             for(auto s: {{&randL,&randR}}) {{ *s^=*s<<13; *s^=*s>>17; *s^=*s<<5; }}
         }}
         monitor.smooth(inputSampleL,inputSampleR);
-        static ControlRamp roomMix;
-        int span=int(getSampleRate()*0.002);
-        double w=roomMix.follow(wet,span),wet=w;
-        {dry}
+        {balance}
         "
         ),
     );

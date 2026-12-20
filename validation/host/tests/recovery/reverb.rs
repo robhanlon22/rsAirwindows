@@ -580,9 +580,24 @@ fn pocket_verbs_updates_zarathu_feedback_in_every_two_tap_mode() {
     check_rates("PocketVerbs", &[44_100., 192_000.], |host| {
         for mode in [0.4, 0.6, 0.8] {
             host.reset();
-            host.render(&[0.6, 0., 0., 1.], &mut [0.5], &mut [-0.25]);
-            host.render(&[0., 0., 0., 1.], &mut [0.; 2], &mut [0.; 2]);
-            for _ in 0..64 {
+            // One initial design tick in Room, then two in Chamber.
+            let stride = host.rate / 44100.;
+            let first = stride as usize;
+            let second = (3. * stride) as usize - first;
+            host.render(
+                &[0.6, 0., 0., 1.],
+                &mut vec![0.5; first],
+                &mut vec![-0.25; first],
+            );
+            host.render(
+                &[0., 0., 0., 1.],
+                &mut vec![0.; second],
+                &mut vec![0.; second],
+            );
+            // Give each mode the same 65,536 tank updates before
+            // listening for Zarathu feedback at the new host rate.
+            let blocks = (64 * host.rate as usize).div_ceil(44100);
+            for _ in 0..blocks {
                 host.render(&[mode, 0., 0., 1.], &mut [0.; 1024], &mut [0.; 1024]);
             }
             for block in 0..16 {
@@ -599,16 +614,14 @@ fn pocket_verbs_updates_zarathu_feedback_in_every_two_tap_mode() {
 
 #[test]
 fn rockstar2_distance_cannot_recall_a_decayed_tail() {
-    check_rates("kRockstar2", &[44_100., 192_000.], |host| {
-        if host.rate == 44_100. {
-            check_first_distance_change(host);
-        }
+    check_rates("kRockstar2", &[44_100., 48_000., 192_000.], |host| {
+        check_first_distance_change(host);
         for downrez in [0.5, 1.] {
             let far = [0., 0.75, downrez, 1., 1.];
             let near = [0., 0.75, downrez, 0., 1.];
             for sparse in [false, true] {
                 host.reset();
-                let blocks = if downrez == 1. && host.rate == 44_100. {
+                let blocks = if downrez == 1. && host.rate <= 48_000. {
                     2
                 } else {
                     32
@@ -648,8 +661,9 @@ fn check_first_distance_change(host: &mut Offline<'_>) {
     let near = [0., 0.75, 0.5, 0., 1.];
     let far = [0., 0.75, 0.5, 1., 1.];
     host.reset();
-    // At this rate the inner filter updates once every three frames.
-    // First raise Distnce after 32,769 frames, exactly on an update.
+    // On the 48 kHz design clock the inner filter updates every
+    // third frame. Hit an update exactly there and exercise the same
+    // host edit on both sides of that clock.
     for block in 0..=32 {
         let mut left: [f64; 1024] =
             std::array::from_fn(|i| 0.25 + ((block * 1024 + i) % 5) as f64 * 0.125);
@@ -661,7 +675,13 @@ fn check_first_distance_change(host: &mut Offline<'_>) {
     host.render(&near, &mut [0.; 1023], &mut [0.; 1023]);
     // Both banks now run continuously. Pin each block of the corrected
     // C++ replay, including the early response to the second move.
-    for expected in [0.066492011, 0.142111645, 0.193505356, 0.215743314] {
+    let peaks = match host.rate as u32 {
+        44100 => [0.066959118, 0.161225393, 0.193511456, 0.224375294],
+        48000 => [0.066492017, 0.142111718, 0.193505482, 0.215743379],
+        192000 => [0.120988870, 0.113969985, 0.037859498, 0.058600257],
+        _ => unreachable!(),
+    };
+    for expected in peaks {
         let mut left = [0.; 1024];
         let mut right = left;
         host.render(&far, &mut left, &mut right);

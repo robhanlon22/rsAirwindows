@@ -3,21 +3,21 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, tape};
+use airwindows_dsp::{Kernel, Precision, delay::modulation::Playback, noise, tape};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,3>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    heads: [tape::Transport; 2],
+    head: Playback<1024>,
+    motion: [tape::Motion; 2],
     noise: noise::Stereo,
 }
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
-        for head in &mut self.heads {
-            head.reset();
-        }
+        self.head.reset();
+        self.motion = Default::default();
         self.noise = Default::default();
     }
 
@@ -30,13 +30,16 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[depth, speed, wet] = params;
-        let flutter = tape::Flutter::standalone(depth, speed, math::scale(sample_rate));
+        let flutter = tape::Flutter::standalone(depth, speed, 1.);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = flutter.independent(&mut self.heads, dry, &self.noise);
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, frame, f64::from(wet)), precision);
+            let frame = self.head.process(dry, sample_rate, f64::from(wet), |seed| {
+                [
+                    self.motion[0].offset(&flutter, seed.left),
+                    self.motion[1].offset(&flutter, seed.right),
+                ]
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

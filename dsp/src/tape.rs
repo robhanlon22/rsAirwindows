@@ -10,7 +10,7 @@ mod transport;
 pub(crate) use crate::delay::{FractionalTap as AverageWindow, Interval as Averages};
 pub use deck::{MonoDeck, Recording, StereoDeck};
 pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
-pub use transport::{Flutter, LinkedFlutter, LinkedSettings, Transport};
+pub use transport::{Flutter, LinkedFlutter, LinkedMotion, LinkedSettings, Motion, Transport};
 
 /// Nine progressively tighter slew limits, with low-level sticking below
 /// neutral bias. A short move through neutral preserves the slew history.

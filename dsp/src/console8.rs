@@ -123,8 +123,24 @@ impl Channel {
     }
 }
 
+/// The buss output clips at the end of the chain. Limit any overshoot
+/// created when interpolating the already clipped frames.
+#[derive(Debug, Default)]
+pub struct OutputCeiling;
+
+impl crate::resample::Direct<1> for OutputCeiling {
+    fn direct(_: [f64; 2], _: &[f32; 1]) -> [f64; 2] {
+        [0.; 2]
+    }
+
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output.map(clip::ClipOnly2::guard_return)
+    }
+}
+
 pub fn stride(rate: f64) -> [FractionalTap; 2] {
-    let scale = crate::math::scale(rate);
+    // At the 96 kHz operating point the middle tap is two frames old.
+    let scale = rate / 48000.;
     [FractionalTap::new(scale), FractionalTap::new(2. * scale)]
 }
 
@@ -239,7 +255,7 @@ mod tests {
         {
             let y = filter.shape(i as f64, stride(rate), Response::Hype);
             if i >= 10 {
-                let age = 2. * rate / 44100.;
+                let age = 2. * rate / 48000.;
                 // With a linear ramp the second difference is zero.
                 assert!((y - (i as f64 - age)).abs() < 1e-12);
             }
@@ -249,10 +265,10 @@ mod tests {
     #[test]
     fn hype_emphasizes_curvature_while_the_standard_input_softens_peaks() {
         let mut channel = Curvature::default();
-        assert_eq!(channel.shape(1.0, stride(44100.), Response::Channel), 0.0);
+        assert_eq!(channel.shape(1.0, stride(96000.), Response::Channel), 0.0);
         let mut hype = Curvature::default();
         assert_eq!(
-            hype.shape(1.0, stride(44100.), Response::Hype),
+            hype.shape(1.0, stride(96000.), Response::Hype),
             1.0_f64.sin() * 0.61803398
         );
     }

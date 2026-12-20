@@ -3,7 +3,7 @@
 
 mod taps;
 
-use crate::{delay::History, math, resample::WetClock};
+use crate::{delay::History, math};
 use taps::TAPS;
 
 pub type Delay<T> = History<[T; 2], 32_768>;
@@ -33,43 +33,31 @@ impl Cluster {
 
     /// Read both ends of a transition from the same write cursor.
     #[inline]
-    fn read<T: Copy + Default + Into<f64>>(
-        &self,
-        delay: &Delay<T>,
-        divisor: f64,
-        advance: usize,
-    ) -> [f64; 2] {
+    fn read<T: Copy + Default + Into<f64>>(&self, delay: &Delay<T>, divisor: f64) -> [f64; 2] {
         let mut sum = [0.; 2];
         for &[l, r] in self.0 {
-            sum[0] += delay.at(usize::from(l).saturating_sub(advance))[0].into();
-            sum[1] += delay.at(usize::from(r).saturating_sub(advance))[1].into();
+            sum[0] += delay.at(usize::from(l))[0].into();
+            sum[1] += delay.at(usize::from(r))[1].into();
         }
         sum.map(|x| x / divisor)
     }
 }
 
-/// Record once and compute the actual feedback and the aligned wet return
-/// from that same history. Moving the feedback taps would retune the room.
+/// Return the same taps to the feedback loop and wet output. Both
+/// branches share the design clock through the last feedback stage.
 pub fn reflect<T: Copy + Default + Into<f64>>(
     delay: &mut Delay<T>,
     frame: [T; 2],
-    clock: &mut WetClock,
     [(a, scale_a), (b, scale_b)]: [(Cluster, f64); 2],
     fraction: f64,
 ) -> [f64; 2] {
     delay.push(frame);
-    let read = |advance| {
-        let first = a.read(delay, scale_a, advance);
-        if fraction == 0. {
-            first
-        } else {
-            math::mix(first, b.read(delay, scale_b, advance), fraction)
-        }
-    };
-    let echoes = read(0);
-    let advance = clock.lookahead();
-    clock.push(if advance == 0 { echoes } else { read(advance) });
-    echoes
+    let first = a.read(delay, scale_a);
+    if fraction == 0. {
+        first
+    } else {
+        math::mix(first, b.read(delay, scale_b), fraction)
+    }
 }
 
 #[cfg(test)]
@@ -96,7 +84,7 @@ mod tests {
                 [0.; 2]
             };
             history.push(input);
-            let result = cluster.read(&history, 1., 0);
+            let result = cluster.read(&history, 1.);
             let expected = match frame % 32768 {
                 5 => [1., 0.],
                 7 => [0., -0.5],

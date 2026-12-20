@@ -332,6 +332,9 @@ pub(super) fn chorus(name: &str, source: &mut String) -> io::Result<()> {
     if ensemble {
         return voices(name, source);
     }
+    // Wet controls the modulation span as well as the final level.
+    // The fixture applies the latter on the host return.
+    replace(name, source, "if (wet !=1.0) {", 1, "if (false) {")?;
     replace(
         name,
         source,

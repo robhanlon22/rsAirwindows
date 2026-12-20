@@ -5,12 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    distance::{Depth, Distance},
+    distance::RoomOutput,
     noise,
     reverb::ultralight::{Delay, Room, RoomClock},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<RoomOutput<State, 7, 5>, 7, 0b100000>,
+    metadata::METADATA
+);
 
 const LENGTHS: [[usize; 4]; 4] = [
     [92, 350, 926, 93],
@@ -23,7 +27,6 @@ struct State {
     clock: RoomClock,
     predelay: Delay,
     room: Room,
-    distance: Distance,
     noise: noise::Stereo,
 }
 
@@ -33,7 +36,6 @@ impl Default for State {
             clock: RoomClock::default(),
             predelay: Delay::new(4096),
             room: Room::new(LENGTHS),
-            distance: Distance::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -44,7 +46,6 @@ impl Kernel<7> for State {
         self.clock = RoomClock::default();
         self.predelay.reset();
         self.room.reset();
-        self.distance = Distance::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -56,7 +57,7 @@ impl Kernel<7> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [rt60, furnish, solid, reflect, predelay, wet, distance] = *params;
+        let [rt60, furnish, solid, reflect, predelay, wet, _] = *params;
         let step = RoomClock::step(sample_rate);
         let decay = 0.0625 - ((f64::from(rt60) * 9.99) as i32) as f32 * 0.003_125;
         // The high-pass peaks at Nyquist with gain (1+a)/(1+a-a*b),
@@ -67,8 +68,6 @@ impl Kernel<7> for State {
         let solid = (f64::from(solid) * 4.99) as usize;
         let reflect = (f64::from(reflect) * 4.99) as usize;
         let length = (f64::from(predelay) * 64.0 * (f64::from(predelay) * 64.0)) as usize;
-        let depth = Depth::new(distance);
-        let amount = Distance::coefficient(48000., sample_rate);
 
         for (l, r) in left.iter_mut().zip(right) {
             let admitted = [*l, *r].map(noise::float_history_sample);
@@ -81,7 +80,7 @@ impl Kernel<7> for State {
                 self.clock.push(sum.map(|x| x * 0.0625));
             }
             let mixed = self.clock.mix(admitted, wet);
-            let frame = self.distance.process(mixed, &depth, amount, sample_rate);
+            let frame = mixed;
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
     }

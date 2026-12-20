@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::console8::{InputPlugin, Response, Tuning};
 
-airwindows_dsp::plugin!(stereo, InputPlugin<Model>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::resample::Serial<InputPlugin<Model>, 0, 96000>,
+    metadata::METADATA
+);
 
 struct Model;
 

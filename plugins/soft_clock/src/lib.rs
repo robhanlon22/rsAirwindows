@@ -30,7 +30,7 @@ impl Kernel<8> for State {
                 swagger: 0.0,
             },
         );
-        let pulse = clock::Pulse::new(sample_rate, accents, boost, speed);
+        let pulse = clock::Pulse::new(accents, boost, speed);
         self.0.render(&t, pulse, precision, left, right);
     }
 }

@@ -5,12 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    distance::{Depth, Distance},
+    distance::RoomOutput,
     noise,
     reverb::ultralight::{Predelay, Room, RoomClock, delay_lengths},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<RoomOutput<State, 6, 4>, 6, 0b10000>,
+    metadata::METADATA
+);
 
 const LENGTHS: [[usize; 4]; 4] = [
     [1317, 40, 71, 74],
@@ -24,7 +28,6 @@ struct State {
     monitor: airwindows_dsp::ramp::Switch,
     predelay: Predelay<2>,
     room: Room,
-    distance: Distance,
     noise: noise::Stereo,
 }
 
@@ -35,7 +38,6 @@ impl Default for State {
             monitor: Default::default(),
             predelay: Predelay::default(),
             room: Room::new(LENGTHS),
-            distance: Distance::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -47,7 +49,6 @@ impl Kernel<6> for State {
         self.monitor = Default::default();
         self.predelay.reset();
         self.room.reset();
-        self.distance = Distance::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -59,7 +60,7 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [damping, solid, reflect, predelay, wet, distance] = *params;
+        let [damping, solid, reflect, predelay, wet, _] = *params;
         let step = RoomClock::step(sample_rate);
         let bypass_predelay = if precision.is_single() {
             predelay * 998.0 < 1.0
@@ -71,8 +72,6 @@ impl Kernel<6> for State {
         let decay = 0.0625 - damping.max(1) as f32 * 0.003_125;
         let solid = (solid * 4.99) as usize;
         let reflect = (reflect * 4.99) as usize;
-        let depth = Depth::new(distance);
-        let amount = Distance::coefficient(48000., sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let admitted = [*l, *r].map(noise::float_history_sample);
             let input = self.noise.input(admitted[0], admitted[1]);
@@ -94,7 +93,7 @@ impl Kernel<6> for State {
             // Both paths advance the seeds without dither.
             self.noise.advance_decorrelated();
             let mixed = self.clock.mix(admitted, wet);
-            [*l, *r] = self.distance.process(mixed, &depth, amount, sample_rate);
+            [*l, *r] = mixed;
         }
     }
 }

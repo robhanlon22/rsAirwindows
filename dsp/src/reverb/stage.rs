@@ -5,7 +5,7 @@ use super::{
     matrix::{LateMatrix, Topology},
     render::Accumulator,
 };
-use crate::{Precision, math, noise, ramp::Control, resample::WetClock};
+use crate::{Precision, math, noise};
 use std::array;
 
 type Frame = [f64; 2];
@@ -43,17 +43,17 @@ pub struct Rate {
 }
 
 impl Rate {
-    // One 44.1 kHz frame in units of the original 48 kHz calibration.
-    pub const SCALE: f64 = (1. / 48_000.) * WetClock::BASE;
+    // At 48 kHz the original kRockstar and VerbSevens controllers
+    // divide a unity-rate interval into integer subdivisions.
+    pub const ROCKSTAR_HZ: f64 = 48000.;
 
     pub fn rockstar(control: f32) -> Self {
-        let scale = Self::SCALE;
-        let requested = f64::from(control) * (scale / (scale + 0.99999)) / scale;
-        let period = (1.0 / requested.max(0.0005).min(1.0 / scale)).floor();
+        let requested = f64::from(control) * (1. / (1. + 0.99999));
+        let period = (1. / requested.max(0.0005)).floor();
         let step = 0.99999999 / period;
         Self {
             step,
-            updates: WetClock::BASE / period,
+            updates: Self::ROCKSTAR_HZ / period,
             limit: 1.0 - step * (period / (period + 1.0)),
             trim: 1.0,
         }
@@ -64,7 +64,7 @@ impl Rate {
         // to collect one pair. Each frame carries its full amplitude.
         Self {
             step: 1.,
-            updates: WetClock::BASE * 0.5,
+            updates: 22050.,
             limit: 1.,
             trim: 0.5,
         }
@@ -98,9 +98,6 @@ impl Drift {
 #[derive(Debug)]
 pub struct Stage<V> {
     early: PositionedEarly,
-    clock: WetClock,
-    mix: Control,
-    color_noise: noise::Stereo,
     noise: noise::Stereo,
     late: LateMatrix,
     rate: Accumulator,
@@ -129,9 +126,6 @@ impl<V: Venue> Default for Stage<V> {
     fn default() -> Self {
         Self {
             early: PositionedEarly::new(V::LENGTHS),
-            clock: Default::default(),
-            mix: Default::default(),
-            color_noise: Default::default(),
             noise: Default::default(),
             late: LateMatrix::new(V::LENGTHS),
             rate: Default::default(),
@@ -146,9 +140,6 @@ impl<V: Venue> Default for Stage<V> {
 impl<V: Venue> Stage<V> {
     pub fn reset(&mut self) {
         self.early.reset();
-        self.clock = Default::default();
-        self.mix = Default::default();
-        self.color_noise = Default::default();
         self.noise = Default::default();
         self.late.reset();
         self.rate = Default::default();
@@ -166,7 +157,7 @@ impl<V: Venue> Stage<V> {
     }
 
     fn tail(&mut self, input: Frame, early: Frame, tuning: &Tuning) -> Frame {
-        let seeds = &self.color_noise;
+        let seeds = &self.noise;
         let quiet = 1.0 - input[0].abs().max(input[1].abs()).min(1.0);
 
         let target = (tuning.regen + V::boost(quiet)).min(V::MAX_FEEDBACK);
@@ -185,9 +176,8 @@ impl<V: Venue> Stage<V> {
         )
     }
 
-    /// Integrate every input frame into the room. The two filters run
-    /// respectively on late reflections and the reconstructed wet return.
-    /// The dry mix and output dither stay on the host clock.
+    /// The two filters run on the late reflections and the return.
+    /// Both room drift and excitation advance with this venue's clock.
     pub fn render(
         &mut self,
         precision: Precision,
@@ -199,13 +189,8 @@ impl<V: Venue> Stage<V> {
     ) {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.clock.input(dry, sample_rate) {
-                let frame = self.process(input, tuning, &mut inner);
-                self.color_noise.advance_decorrelated();
-                self.clock.push(outer(frame));
-            }
-            let wet = self.mix.at_rate(f64::from(mix), sample_rate);
-            let frame = math::mix(dry, self.clock.smooth(), wet);
+            let frame = self.process(dry, tuning, &mut inner, sample_rate);
+            let frame = math::mix(dry, outer(frame), f64::from(mix));
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
     }
@@ -215,6 +200,7 @@ impl<V: Venue> Stage<V> {
         dry: Frame,
         tuning: &Tuning,
         filter: impl FnOnce(Frame) -> Frame,
+        sample_rate: f64,
     ) -> Frame {
         let rate = &tuning.rate;
         // Guard noise is never a source of room tone. Preserve the original
@@ -222,8 +208,7 @@ impl<V: Venue> Stage<V> {
         // Only the injection changes. The random walk and tank run freely.
         let peak = dry[0].abs().max(dry[1].abs());
         let level = if peak < 1e-6 { 0. } else { (peak * 8.).min(1.) };
-        self.excitation =
-            noise::flush_tiny((self.excitation * (1. - 8. / WetClock::BASE)).max(level));
+        self.excitation = noise::flush_tiny((self.excitation * (1. - 8. / sample_rate)).max(level));
         if let Some(input) = self
             .rate
             .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)

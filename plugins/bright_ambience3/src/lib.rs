@@ -7,13 +7,18 @@ use airwindows_dsp::{
     Kernel, Precision,
     biquad::TransposedState,
     filters::{Bandpass, Coefficients},
-    math, noise, ramp,
+    noise, ramp,
     resample::WetClock,
     reverb::ambience::{self, Cluster, Delay},
     stages::SilentFrames,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 4, 3, false>,
+    4,
+    0b1000,
+>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -21,10 +26,8 @@ struct State {
     feedback: [f64; 2],
     filters: [TransposedState; 2],
     quiet: [SilentFrames; 2],
-    clock: WetClock,
     fade: ramp::Crossfade<Reflections>,
     feedback_level: ramp::Control,
-    mix: ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -49,14 +52,13 @@ impl Reflections {
 }
 
 impl State {
-    fn reflect(&mut self, dry: [f64; 2], settings: Reflections, target: f64) {
+    fn reflect(&mut self, dry: [f64; 2], settings: Reflections, target: f64) -> [f64; 2] {
         let (a, b, fraction) = self.fade.advance(settings, WetClock::BASE);
         let amount = self.feedback_level.at_rate(target, WetClock::BASE);
         let input = [dry[0] + self.feedback[1], dry[1] + self.feedback[0]];
         let echoes = ambience::reflect(
             &mut self.delay,
             input,
-            &mut self.clock,
             [(a.cluster, a.normalizer), (b.cluster, b.normalizer)],
             fraction,
         );
@@ -77,6 +79,7 @@ impl State {
             let band = self.filters[ch].feedback_bandpass(echoes[ch], tuning);
             noise::flush_tiny(band.sin() * amount)
         });
+        echoes
     }
 }
 
@@ -86,35 +89,26 @@ impl Kernel<4> for State {
         self.feedback = [0.; 2];
         self.filters = Default::default();
         self.quiet = Default::default();
-        self.clock = WetClock::default();
         self.fade = ramp::Crossfade::default();
         self.feedback_level = ramp::Control::default();
-        self.mix = ramp::Control::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[start, length, feedback, mix] = params;
+        let &[start, length, feedback, _] = params;
         let settings = Reflections::new(start, length);
         let target = f64::from(feedback) * 0.25;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(input) = self
-                .clock
-                .input([*l, *r].map(noise::flush_tiny), sample_rate)
-            {
-                self.reflect(input, settings, target);
-            }
-            let wet = self.mix.at_rate(f64::from(mix), sample_rate);
-            let mixed = math::mix(dry, self.clock.aligned(), wet);
-            [*l, *r] = self.noise.output(mixed, precision);
+            // Keep the input noise guard out of the recirculating signal.
+            let wet = self.reflect([*l, *r].map(noise::flush_tiny), settings, target);
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }

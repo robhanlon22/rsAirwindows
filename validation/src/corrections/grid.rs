@@ -30,7 +30,13 @@ pub(super) fn applies(name: &str) -> bool {
         || TAPE.contains(&name)
         || matches!(
             name,
-            "ConsoleMCChannel"
+            "Console0Channel"
+                | "Console0Buss"
+                | "Console7Buss"
+                | "Console7Cascade"
+                | "Console7Channel"
+                | "Console7Crunch"
+                | "ConsoleMCChannel"
                 | "ConsoleMDChannel"
                 | "ConsoleLAChannel"
                 | "Hull2"
@@ -59,6 +65,34 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "ConsoleLAChannel" | "ConsoleLABuss" | "ConsoleMCChannel" | "ConsoleMCBuss" | "SubTight"
     ) {
         bass(name, source)?;
+    }
+    if matches!(name, "Console0Buss" | "Console0Channel") {
+        for tap in ["AL", "AR", "BL", "BR"] {
+            let channel = &tap[1..];
+            let x = format!("inputSample{channel}");
+            replace(
+                name,
+                source,
+                &format!("{x} = ({x} + avg{tap}) * 0.5; avg{tap} = temp;"),
+                1,
+                &format!(
+                    "static MciHistory h{tap}; {x}=h{tap}.average({x},getSampleRate(),false);"
+                ),
+            )?;
+        }
+        return Ok(());
+    }
+    if matches!(
+        name,
+        "Console7Buss" | "Console7Cascade" | "Console7Channel" | "Console7Crunch"
+    ) {
+        return replace(
+            name,
+            source,
+            "if (chasespeed > sampleFrames) chasespeed = sampleFrames;",
+            1,
+            "chasespeed = 64.0;",
+        );
     }
     if DRAWS.contains(&name) {
         return draws(name, source);
@@ -416,7 +450,7 @@ fn curvature(name: &str, source: &mut String) -> io::Result<()> {
                     return Ok(String::new());
                 }
                 Ok("static TimedHistory curveL,curveR;
-                const double interval=getSampleRate()*(1./44100.);
+                const double interval=getSampleRate()/48000.;
                 softL[0]=inputSampleL; softR[0]=inputSampleR;
                 softL[4]=curveL.push(softL[0],interval);
                 softR[4]=curveR.push(softR[0],interval);

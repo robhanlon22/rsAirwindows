@@ -8,6 +8,7 @@ mod chase;
 mod crush;
 mod cut_fades;
 mod cuts;
+mod delay_rates;
 mod delays;
 mod desk;
 mod dub;
@@ -341,6 +342,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     grid::apply(name, source)?;
     durations::apply(name, source)?;
     cabinets::apply(name, source)?;
+    delay_rates::apply(name, source)?;
     poles::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
@@ -527,6 +529,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
                 | "WoodenChest"
         ) || console5_servo(name)
             || grid::applies(name)
+            || delay_rates::applies(name)
             || durations::applies(name)
             || desk::applies(name)
             || automation::applies(name)

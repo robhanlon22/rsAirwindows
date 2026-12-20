@@ -9,7 +9,8 @@ use airwindows_dsp::{
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<State, 4, 0b1000>;
 
 const STAGES: usize = STAGE_DELAYS.len();
 const Z: usize = STAGES - 1;
@@ -110,7 +111,6 @@ enum Mode {
 
 struct Controls {
     mode: Mode,
-    release: f64,
     mix: f64,
     gain: f64,
 }
@@ -279,18 +279,16 @@ impl Tuning {
     }
 }
 
-struct State {
+struct Tank {
     network: Network,
-    peak: Frame,
     noise: noise::Stereo,
     tuning: Tuning,
 }
 
-impl Default for State {
+impl Default for Tank {
     fn default() -> Self {
         Self {
             network: Network::new(),
-            peak: [1.0; 2],
             noise: noise::Stereo::default(),
             tuning: Tuning::default(),
         }
@@ -309,7 +307,6 @@ impl Controls {
                 4 => Mode::Stretch,
                 _ => Mode::Zarathustra,
             },
-            release: 8e-5 * f64::from(params[2]).powf(3.0),
             mix,
             gain: 0.5 + mix * 0.5,
         }
@@ -323,7 +320,7 @@ impl Controls {
         })
     }
 
-    fn gate(&self, wet: Frame, dry: Frame, peak: &mut Frame) -> Frame {
+    fn decode(&self, wet: Frame) -> Frame {
         std::array::from_fn(|ch| {
             let mut output = wet[ch];
             let correction = 1.0 - output.abs().cos();
@@ -332,20 +329,14 @@ impl Controls {
             } else {
                 output += correction;
             }
-            output /= self.gain;
-            peak[ch] = (peak[ch] - self.release)
-                .max((dry[ch] * 2.0).abs())
-                .min(1.0);
-            let amount = self.mix * peak[ch];
-            output * amount + dry[ch] * (1.0 - amount)
+            output / self.gain
         })
     }
 }
 
-impl Kernel<4> for State {
+impl Kernel<4> for Tank {
     fn reset(&mut self) {
         self.network.reset();
-        self.peak = [1.0; 2];
         self.noise = noise::Stereo::default();
         self.tuning = Tuning::default();
     }
@@ -359,9 +350,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let controls = Controls::new(params);
-        if controls.release == 0.0 {
-            self.peak = [1.0; 2];
-        }
         self.tuning.set_size(&mut self.network, params[1]);
 
         for (l, r) in left.iter_mut().zip(right) {
@@ -371,8 +359,75 @@ impl Kernel<4> for State {
             let dry = self.noise.input(*l, *r);
             let input = controls.drive(dry);
             let wet = self.network.process(input, dry, &controls);
-            let mixed = controls.gate(wet, dry, &mut self.peak);
+            let mixed = controls.decode(wet);
             [*l, *r] = self.noise.output(mixed, precision);
+        }
+    }
+}
+
+// Gating follows each channel's original level. Keep the attack at
+// host bandwidth and move the dry/wet balance after reconstruction.
+struct State {
+    tank: airwindows_dsp::resample::Serial<Tank, 4, 44100>,
+    gate: airwindows_dsp::delay::History<(Frame, Frame), 256>,
+    peak: Frame,
+    rate: f64,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            tank: Default::default(),
+            gate: Default::default(),
+            peak: [1.; 2],
+            rate: 0.,
+        }
+    }
+}
+impl Kernel<4> for State {
+    fn reset(&mut self) {
+        self.tank.reset();
+        self.gate.reset();
+        self.peak = [1.; 2];
+        self.rate = 0.;
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        const BLOCK: usize = 32;
+        let release = 8e-5 * f64::from(params[2]).powf(3.) * (44100. / rate);
+        let mix = f64::from(params[3]);
+        let lag = airwindows_dsp::resample::latency::<44100>(rate) as usize;
+        if release == 0. {
+            self.peak = [1.; 2];
+        }
+        if rate != self.rate {
+            self.gate.reset();
+            self.rate = rate;
+        }
+        for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+            let mut dry = [([0.; 2], [0.; 2]); BLOCK];
+            for (out, (&x, &y)) in dry.iter_mut().zip(l.iter().zip(r.iter())) {
+                let frame = [x, y];
+                let amount = std::array::from_fn(|ch| {
+                    self.peak[ch] = (self.peak[ch] - release)
+                        .max((frame[ch] * 2.).abs())
+                        .min(1.);
+                    mix * self.peak[ch]
+                });
+                self.gate.push((frame, amount));
+                *out = self.gate.at(lag);
+            }
+            self.tank.render(precision, rate, params, l, r);
+            for ((x, y), (frame, amount)) in l.iter_mut().zip(r).zip(dry) {
+                let wet = [*x, *y];
+                [*x, *y] =
+                    std::array::from_fn(|ch| wet[ch] * amount[ch] + frame[ch] * (1. - amount[ch]));
+            }
         }
     }
 }
@@ -476,7 +531,7 @@ mod tests {
 
     #[test]
     fn rapid_size_changes_cannot_starve_later_stages() {
-        let mut state = State::default();
+        let mut state = super::Tank::default();
         state.tuning.set_size(&mut state.network, 1.);
         assert_eq!(state.tuning.next_stage(), None);
         for n in 0..super::STAGES {

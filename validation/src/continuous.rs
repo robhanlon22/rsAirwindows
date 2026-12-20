@@ -10,7 +10,17 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "ConsoleX2Pre" => (1 << 17) - 2 - (1 << 10),
         "ConsoleX2Buss" => (1 << 11) - 1 - (1 << 8),
         "ConsoleXChannel" | "ConsoleXPre" | "ConsoleXBuss" => (1 << 37) - 1 - (3 << 6) - (3 << 14),
-        "Fracture"
+        "PurestWarm2"
+        | "Console8ChannelOut"
+        | "Console8LiteChannel"
+        | "Console8SubOut"
+        | "Console8BussOut"
+        | "Console8LiteBuss"
+        | "Nikola"
+        | "Shape"
+        | "SlewSonic"
+        | "Hull"
+        | "Fracture"
         | "BassDrive"
         | "ZOutputStage"
         | "HardVacuum"
@@ -90,6 +100,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "FireAmp"
         | "LeadAmp"
         | "GrindAmp"
+        | "Cabs2"
         | "FathomFive" => u64::MAX,
         "ToTape7" | "ToTape7Mono" => 0b1100111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b100111111,
@@ -97,24 +108,33 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" => 0b1111,
         "Distortion" | "BitGlitter" => 0b1101,
         "XRegion" | "ZRegion" => 0b11111,
-        "SmoothEQ" => 0b111,
+        "SmoothEQ" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix" => 0b111,
         "BezEQ" => 0b10101,
         "EQ" => 0b10000000,
         "CStrip" => 0b100000000000,
         "Logical4" | "Biquad" | "BiquadOneHalf" | "BiquadDouble" | "BiquadTriple"
-        | "BiquadStereo" => 0b1000,
+        | "BiquadStereo" | "kRockstar" | "Chamber2" | "Verbity" | "Verbity2" | "CrunchCoat"
+        | "BrightAmbience2" | "BrightAmbience3" | "Melt" | "Ensemble" | "PocketVerbs"
+        | "DeRez2" => 0b1000,
         "BeziComp" | "BeziCompMono" => 0b101,
         "StoneFireComp" => 0b10001000,
-        "Point" => 0b1,
-        "Isolator" => 0b110,
-        "Texturize" => 0b100,
+        "Point" | "FastDistance2" => 0b1,
+        "Isolator" | "Pockey2" => 0b110,
+        "TapeDelay" | "Average" | "GrooveWear" | "CrunchyGrooveWear" => 0b11,
+        "Texturize" | "kCyberCity" | "StarChild" | "StarChild2" | "Chorus" | "ChorusEnsemble" => {
+            0b100
+        }
         "TexturizeMS" => 0b100100,
         "AutoPan" => 0b1100,
-        "OrbitKick" | "OrbitKickMono" => 0b100000,
-        "Preponderant" => 0b10000,
+        "OrbitKick" | "OrbitKickMono" | "Ultralight" | "TapeDelay2" | "Galactic3" => 0b100000,
+        "Preponderant" | "Ultralight2" | "kRockstar2" | "Chamber" | "kChamberAR" | "Galactic" => {
+            0b10000
+        }
         "PurestEcho" | "BiquadNonLin" => 0b11110,
         "Vibrato" => 0b11100,
         "ADT" => 0b110101,
+        "Ultralight3" => 0b11110000,
+        "PhaseNudge" | "GalacticVibe" | "Hombre" => 0b10,
         _ => 0,
     }
 }
@@ -131,5 +151,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 691);
+    assert_eq!(selected, 762);
 }

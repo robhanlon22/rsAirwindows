@@ -3,9 +3,17 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, distortion::Shaper, math, noise};
+use airwindows_dsp::{Kernel, Precision, distortion::Shaper, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b1101>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Return<State, 4, 3, false, 96000>,
+        4,
+        0b1101,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct Channel {
@@ -45,7 +53,7 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[input, mode, output, wet] = params;
+        let &[input, mode, output, _] = params;
         let gain = |control: f32| 10.0_f64.powf((f64::from(control) - 0.5) * 24.0 / 20.0);
         let input = gain(input);
         let output = gain(output);
@@ -63,9 +71,7 @@ impl Kernel<4> for State {
             let shaped = std::array::from_fn(|ch| {
                 self.channels[ch].process(dry[ch] * input, count, shaper) * output
             });
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, shaped, f64::from(wet)), precision);
+            [*l, *r] = self.noise.output(shaped, precision);
         }
     }
 }

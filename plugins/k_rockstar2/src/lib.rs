@@ -6,7 +6,6 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, noise,
     ramp::Control,
-    resample::WetClock,
     reverb::{
         self,
         matrix::Topology,
@@ -14,7 +13,11 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 5, 4, 48000>, 5, 0b10000>,
+    metadata::METADATA
+);
 
 struct Rockstar2;
 
@@ -94,7 +97,7 @@ impl Kernel<5> for State {
             [left, right],
             (
                 |tail| self.inner.process(tail, distance, updates),
-                |frame| self.outer.process(frame, distance, WetClock::BASE),
+                |frame| self.outer.process(frame, distance, Rate::ROCKSTAR_HZ),
             ),
         );
     }

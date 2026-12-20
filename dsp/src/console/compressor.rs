@@ -1,6 +1,6 @@
 //! The detector in Dynamics3 and Dynamics4 and their console versions.
-//! Dynamics3 and ConsoleX3 take a frame peak. Dynamics4 and ConsoleR use
-//! the host block peak, then apply their own saturation after the mix.
+//! Dynamics3 and ConsoleX3 take a frame peak. ConsoleR also measures each
+//! design frame before applying the mode-dependent corrections.
 use super::Timing;
 
 const GOLDEN: f64 = 0.6180339887498949;

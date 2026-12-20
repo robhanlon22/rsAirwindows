@@ -1,6 +1,42 @@
 //! Timing controls shared by the three clock processors.
 use crate::Menu;
 
+const REFERENCE_HZ: f64 = 44100.;
+
+/// A control oscillator calibrated on design frames. The residual measures
+/// the portion of the current design interval still to play. Count Hertz
+/// rather than rounded time steps so 147:160 and 147:640 close exactly.
+#[derive(Debug, Default)]
+pub struct Interval {
+    rate: f64,
+    remaining: f64,
+}
+
+impl Interval {
+    #[inline]
+    pub fn advance(&mut self, rate: f64) -> bool {
+        if self.rate != rate {
+            if self.rate > 0. {
+                self.remaining *= rate / self.rate;
+            }
+            self.rate = rate;
+        }
+        self.remaining -= REFERENCE_HZ;
+        if self.remaining < 0. {
+            self.remaining += rate;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Fraction of the latest design interval left after this frame.
+    #[inline]
+    pub fn remaining(&self) -> f64 {
+        self.remaining / self.rate
+    }
+}
+
 pub fn tempo(x: f64) -> f64 {
     (x * 200.99).trunc() + 40.0
 }
@@ -105,6 +141,8 @@ struct Beat {
 
 #[derive(Debug)]
 pub struct Clock {
+    interval: Interval,
+    previous: f64,
     phase: f64,
     position: f64,
     step: f64,
@@ -118,6 +156,8 @@ pub struct Clock {
 impl Default for Clock {
     fn default() -> Self {
         Self {
+            interval: Interval::default(),
+            previous: 0.,
             phase: 0.0,
             position: 0.0,
             step: 1.0,
@@ -148,9 +188,9 @@ pub struct Pulse {
 }
 
 impl Pulse {
-    pub fn new(rate: f64, accent: f32, boost: f32, speed: f32) -> Self {
+    pub fn new(accent: f32, boost: f32, speed: f32) -> Self {
         let speed = f64::from(speed);
-        let chase = (speed * 0.00016 + 1.6e-05) / crate::math::scale(rate);
+        let chase = speed * 0.00016 + 1.6e-05;
         Self {
             accent: 1.0 - (1.0 - f64::from(accent)).powf(2.0),
             chase,
@@ -162,6 +202,7 @@ impl Pulse {
 
 #[derive(Debug)]
 pub struct Timing {
+    rate: f64,
     pub bpm: f64,
     pub samples: f64,
     step: f64,
@@ -178,8 +219,9 @@ impl Timing {
         // Advance by BPM times pulses per beat. This is an exact multiple
         // of 1/8 even when the period in samples is fractional.
         let step = bpm * pulses_per_beat;
-        let period = rate * 60.0;
+        let period = REFERENCE_HZ * 60.0;
         Self {
+            rate,
             bpm,
             samples: period / step,
             step,
@@ -249,28 +291,37 @@ impl Clock {
     }
 
     fn tick(&mut self, t: &Timing, p: &Pulse) -> f64 {
-        self.position += t.step;
-        if self.position >= t.period {
-            self.next_beat(t);
+        // Advance the envelope exactly once per design frame. Synthesize
+        // the sine at every host instant, including between these steps.
+        if self.interval.advance(t.rate) {
+            self.previous = self.increment;
+            self.position += t.step;
+            if self.position >= t.period {
+                self.next_beat(t);
+            }
+            let beat = self.beat;
+            if self.position < (p.width + beat.offset) * t.step
+                && self.position > beat.offset * t.step
+            {
+                self.increment = (beat.accent * p.accent + (1.0 - p.accent)) * p.chase
+                    + self.increment * (1.0 - p.chase);
+            } else {
+                self.increment *= p.decay;
+            }
+            // A silent pulse can keep decaying inside either branch. Stop
+            // before the oscillator product can enter the subnormal range.
+            if self.increment < f64::MIN_POSITIVE.sqrt() {
+                self.increment = 0.0;
+            }
+            self.phase += self.increment;
+            if self.phase > std::f64::consts::TAU {
+                self.phase -= std::f64::consts::TAU;
+            }
         }
-        let beat = self.beat;
-        if self.position < (p.width + beat.offset) * t.step && self.position > beat.offset * t.step
-        {
-            self.increment = (beat.accent * p.accent + (1.0 - p.accent)) * p.chase
-                + self.increment * (1.0 - p.chase);
-        } else {
-            self.increment *= p.decay;
-        }
-        // A silent pulse can keep decaying inside either branch. Stop
-        // before the oscillator product can enter the subnormal range.
-        if self.increment < f64::MIN_POSITIVE.sqrt() {
-            self.increment = 0.0;
-        }
-        self.phase += self.increment;
-        if self.phase > std::f64::consts::TAU {
-            self.phase -= std::f64::consts::TAU;
-        }
-        self.phase.sin() * self.increment
+        let left = self.interval.remaining();
+        let phase = self.phase - self.increment * left;
+        let amplitude = self.increment + (self.previous - self.increment) * left;
+        phase.sin() * amplitude
     }
 
     pub fn render(
@@ -318,7 +369,7 @@ mod tests {
             swing: 0.,
             swagger: 0.,
         };
-        let pulse = Pulse::new(44_100., 1., 1., 1.);
+        let pulse = Pulse::new(1., 1., 1.);
         clock.pattern(&slow, pattern);
         clock.position = 8_000. * slow.step;
         clock.pattern(&fast, pattern);
@@ -349,7 +400,7 @@ mod tests {
         clock.pattern(&two, pattern);
         assert_eq!(clock.beat.offset, 2.);
         clock.position = two.period - two.step;
-        clock.tick(&two, &Pulse::new(44_100., 1., 1., 1.));
+        clock.tick(&two, &Pulse::new(1., 1., 1.));
         assert_eq!((clock.index, clock.beat.offset), (1, 0.));
     }
 
@@ -368,9 +419,9 @@ mod tests {
                     swagger: 0.,
                 },
             );
-            let initial_pulse = Pulse::new(44_100., 0., 1., 0.75);
+            let initial_pulse = Pulse::new(0., 1., 0.75);
             assert!(clock.tick(&timing, &initial_pulse) > 0.);
-            let silent = Pulse::new(44_100., 1., boost, 0.75);
+            let silent = Pulse::new(1., boost, 0.75);
             for _ in 0..2_500_000 {
                 let sample = clock.tick(&timing, &silent);
                 assert!(!sample.is_subnormal() && !clock.increment.is_subnormal());

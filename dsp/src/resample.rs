@@ -4,6 +4,24 @@ mod wet;
 pub use parallel::{Detector, Generator, Parallel, latency, parallel_latency};
 pub use wet::{Blend, Calibrated, Direct, Linear, Return, Serial, Wet};
 
+/// A parallel correction that adds to or subtracts from the original
+/// signal at unity gain. Keep this branch at full host bandwidth.
+#[derive(Debug, Default)]
+pub struct Unity;
+
+impl<const N: usize> Direct<N> for Unity {
+    fn direct(input: [f64; 2], _controls: &[f32; N]) -> [f64; 2] {
+        input
+    }
+}
+
+/// Combined group delay of the converter and a fixed design-frame
+/// lookahead. Keep the fractional delay in the signal and round once,
+/// when reporting the result to a host that counts whole frames.
+pub fn latency_with_lookahead<const HZ: usize, const FRAMES: usize>(rate: f64) -> u32 {
+    (f64::from(latency::<HZ>(rate)) + FRAMES as f64 * rate / HZ as f64).round() as u32
+}
+
 /// Fractional clock for a wet path tuned in samples at a specific rate.
 /// Count Hz rather than adding a rounded fraction of a period. For instance
 /// 160 frames at 48 kHz must always yield exactly 147 ticks at 44.1 kHz.

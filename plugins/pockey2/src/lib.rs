@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 3, 2>, 3, 0b110>;
 
 fn quantize(input: f64, levels: f64) -> f64 {
     // The original compressor normalizes by ln(255), while the expansion
@@ -66,7 +68,7 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [frequency, resolution, wet] = params.map(f64::from);
+        let [frequency, resolution, _] = params.map(f64::from);
         let scale = math::scale(rate);
         let period = (frequency.powf(3.0) * 32.0 * scale).floor() as usize;
         let levels = 2.0_f64.powf(4.0 + resolution * 12.0).trunc();
@@ -76,7 +78,7 @@ impl Kernel<3> for State {
             let processed = std::array::from_fn(|ch| {
                 self.channels[ch].process(dry[ch], levels, scale, capture)
             });
-            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
+            [*l, *r] = self.noise.output(processed, precision);
         }
     }
 }

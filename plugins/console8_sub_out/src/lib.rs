@@ -7,7 +7,11 @@ use airwindows_dsp::{
     Kernel, Precision, clip, console::strip::LinearControl, console8, noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 1, 96000>, 1>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {

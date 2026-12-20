@@ -11,8 +11,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     gains: airwindows_dsp::ramp::Gains<2>,
     noise: noise::Stereo,
-    pre: console::Average,
-    post: console::Average,
+    pre: airwindows_dsp::delay::Fir<8>,
+    post: airwindows_dsp::delay::Fir<8>,
 }
 
 impl Kernel<2> for State {
@@ -25,13 +25,14 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let &[volume, pan] = params;
+        let taps = airwindows_dsp::delay::Weights::new(rate / 96000., [0.5, 0.5]);
         let gain = bit_shift::pan(bit_shift::volume_steps(volume), pan);
         for (l, r) in left.iter_mut().zip(right) {
             let gain = self.gains.follow(gain, rate);
             let input = self.noise.input(*l, *r);
-            let smooth = self.pre.push(input);
+            let smooth = self.pre.process(input, &taps);
             let shaped = std::array::from_fn(|i| console::curve::zero_buss(smooth[i] * gain[i]));
-            let output = self.post.push(shaped);
+            let output = self.post.process(shaped, &taps);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

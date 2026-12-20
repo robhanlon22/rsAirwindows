@@ -6,15 +6,26 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     delay::modulation::{ChorusLine, advance_phase},
-    math, noise, ramp,
+    noise, ramp,
 };
 use std::f64::consts::FRAC_PI_2;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Calibrated<
+        State,
+        4,
+        airwindows_dsp::delay::modulation::ChorusDirect,
+        44100,
+        airwindows_dsp::resample::Blend<3>,
+    >,
+    4,
+    0b1000,
+>;
 
-// At 192 kHz the last tap reaches 49 * 0.002 / 0.4^10 * 192000/44100
-// frames, plus the half-sample offset and the interpolation wings.
-const SPAN: usize = 4096;
+// All 48 voices share a 44.1 kHz delay line. The longest tap is
+// 49 * 0.002 / 0.4^10 frames plus two interpolation neighbors.
+const SPAN: usize = 1024;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Layout {
@@ -80,7 +91,7 @@ struct State {
     delay: ChorusLine<SPAN>,
     voices: [Voices; 2],
     fade: ramp::Crossfade<Layout>,
-    controls: ramp::Controls<2>,
+    controls: ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -100,8 +111,8 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [voices, fullness, brighten, wet] = *params;
-        let scale = math::scale(rate.clamp(44100., 192000.));
+        let [voices, fullness, brighten, _] = *params;
+        let scale = 1.;
         let speed = (0.4 + f64::from(fullness / 12.0)).powf(10.0);
         let count = (f64::from(voices) * 46.0 + 2.9).floor();
         let layout = Layout {
@@ -111,9 +122,7 @@ impl Kernel<4> for State {
             volume: 4. * count.sqrt(),
         };
         for (l, r) in left.iter_mut().zip(right) {
-            let [tone, mix] = self
-                .controls
-                .follow([f64::from(brighten), f64::from(wet)], rate);
+            let tone = self.controls.at_rate(f64::from(brighten), rate);
             let dry = self.noise.float_history_input(*l, *r);
             let direct = self.delay.record(dry, tone, scale);
             let echo = self
@@ -121,7 +130,7 @@ impl Kernel<4> for State {
                 .render_with(layout, rate, &mut self.voices, |layout, voices| {
                     voices.read(layout, &self.delay, direct, scale)
                 });
-            [*l, *r] = self.noise.output(math::mix(dry, echo, mix), precision);
+            [*l, *r] = self.noise.output(echo, precision);
         }
     }
 }

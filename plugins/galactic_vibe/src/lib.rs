@@ -3,21 +3,29 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, reverb::galactic::Vibrato};
+use airwindows_dsp::{
+    Kernel, Precision, delay::modulation::Playback, noise, reverb::galactic::Drift,
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,2,0b10>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    vibrato: Vibrato,
+    motion: Drift,
+    head: Playback<1280>,
     noise: noise::Stereo,
 }
 
 impl Kernel<2> for State {
+    fn reset(&mut self) {
+        self.head.reset();
+        self.motion = Default::default();
+        self.noise = Default::default();
+    }
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -26,8 +34,13 @@ impl Kernel<2> for State {
         let drift = drift.powf(3.0) * 0.001;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let modulated = self.vibrato.process(dry, drift, self.noise.left);
-            [*l, *r] = self.noise.output(math::mix(dry, modulated, wet), precision);
+            // The 257-slot forward ring reads one slot after the write.
+            let modulated = self.head.process(dry, sample_rate, wet, |seed| {
+                self.motion
+                    .offsets(drift, seed.left)
+                    .map(|offset| 256. - offset)
+            });
+            [*l, *r] = self.noise.output(modulated, precision);
         }
     }
 }

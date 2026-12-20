@@ -366,22 +366,33 @@ fn console_r_normalizes_gain_at_the_current_frequency_and_q() {
 
 #[test]
 fn changing_mute_with_bright_off_preserves_slew_sonic_filter_history() {
-    let mut p = load_small(find("SlewSonic"));
-    for render in [Vst3::process, Vst3::process_f32] {
-        for bright in [0.25, 0.5, 1.] {
-            let mut resume = |mute| {
-                p.reset();
-                let on = [0., bright];
-                render(&mut p, 44_100., &on, &mut [0.01], &mut [-0.02]);
-                render(&mut p, 44_100., &[mute, 0.], &mut [0.], &mut [0.]);
-                let mut left = [0.; 32];
-                let mut right = left;
-                render(&mut p, 44_100., &on, &mut left, &mut right);
-                [left, right]
-            };
-            let original = resume(0.);
-            assert!(original[0].iter().any(|v| v.abs() > 1e-4));
-            assert_eq!(original, resume(1.));
+    let d = find("SlewSonic");
+    let mut p = load_small(d);
+    for rate in [44100., 48000., 96000., 192000.] {
+        let delay = d.latency_at(rate) as usize;
+        for render in [Vst3::process, Vst3::process_f32] {
+            for bright in [0.25, 0.5, 1.] {
+                let mut resume = |mute| {
+                    p.reset();
+                    let on = [0., bright];
+                    // Drive at least one design frame even at double rate.
+                    let n = (rate / 96000.).ceil() as usize;
+                    render(&mut p, rate, &on, &mut [0.01; 2][..n], &mut [-0.02; 2][..n]);
+                    render(&mut p, rate, &[mute, 0.], &mut [0.], &mut [0.]);
+                    let mut left = vec![0.; delay + 128];
+                    let mut right = left.clone();
+                    render(&mut p, rate, &on, &mut left, &mut right);
+                    [left, right]
+                };
+                let original = resume(0.);
+                let peak = original[0][delay..]
+                    .iter()
+                    .copied()
+                    .map(f64::abs)
+                    .fold(0., f64::max);
+                assert!(peak > 1e-4, "rate={rate}, bright={bright}, peak={peak}");
+                assert_eq!(original, resume(1.));
+            }
         }
     }
 }

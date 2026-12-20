@@ -18,8 +18,21 @@ pub mod x3;
 /// H, X and X2 have feedback spanning multiple sections. Ramp edits
 /// before sampling those controls on the common 96 kHz grid, leaving
 /// discrete trims and detector thresholds on their own clocks.
-pub type Strip<T, const N: usize, const MASK: u64> =
-    crate::ramp::Continuous<crate::resample::Serial<T, N, 96000>, N, MASK>;
+pub type Strip<T, const N: usize, const MASK: u64, R = ()> =
+    crate::ramp::Continuous<crate::resample::Calibrated<T, N, R, 96000>, N, MASK>;
+
+/// The preamp already has an 8x soft knee. Limit only the overshoot
+/// introduced by interpolating between samples near its 16x ceiling.
+#[derive(Debug, Default)]
+pub struct Preamp;
+impl<const N: usize> crate::resample::Direct<N> for Preamp {
+    fn direct(_: [f64; 2], _: &[f32; N]) -> [f64; 2] {
+        [0.; 2]
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output.map(|x| x.clamp(-16., 16.))
+    }
+}
 
 /// The clean and oversampled driver share Mackity's input law and curve.
 pub fn mackity_gain(drive: f64) -> f64 {
@@ -69,7 +82,7 @@ impl Timing {
 }
 
 /// Console4, Console5 and PD ramp toward a new gain more slowly when
-/// controls keep moving. Console7 uses a shorter, block-limited ramp.
+/// controls keep moving. Console7 uses a shorter, fixed ramp.
 #[derive(Debug)]
 pub struct Chase<const MINIMUM: u16 = 350> {
     target: f64,
@@ -94,8 +107,9 @@ impl Chase {
 }
 
 impl Chase<64> {
-    pub fn set_fader(&mut self, target: f64, frames: usize) {
-        self.retarget(target, self.current != target, frames as f64);
+    pub fn set_fader(&mut self, target: f64) {
+        // Preserve the fastest original setting, independent of buffer length.
+        self.retarget(target, false, 64.);
     }
 }
 
@@ -308,9 +322,9 @@ pub struct Cascade {
 }
 
 impl Cascade {
-    pub fn tune(&mut self, rate: f64, frames: usize, control: f32, resonance: [f64; 5]) {
+    pub fn tune(&mut self, rate: f64, control: f32, resonance: [f64; 5]) {
         self.chase
-            .set_fader(1.0 - (1.0 - f64::from(control)).powf(2.0), frames);
+            .set_fader(1.0 - (1.0 - f64::from(control)).powf(2.0));
         for (filter, q) in self.filters.iter_mut().zip(resonance) {
             filter.tune(20000.0 / rate, q);
         }
@@ -351,9 +365,9 @@ mod tests {
     #[test]
     fn console7_short_blocks_keep_a_minimum_fader_ramp() {
         let mut fader = Chase::<64>::default();
-        fader.set_fader(0.0, 8);
+        fader.set_fader(0.0);
         assert_eq!(fader.advance(), 0.0);
-        fader.set_fader(1.0, 8);
+        fader.set_fader(1.0);
         assert_eq!(fader.advance(), 1.0 / 65.0);
     }
 }

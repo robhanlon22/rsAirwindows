@@ -9,17 +9,20 @@ use airwindows_dsp::{
     reverb::ambience::{self, Cluster, Delay},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 4, 3, false>,
+    4,
+    0b1000,
+>;
 
 #[derive(Debug, Default)]
 struct State {
     delay: Delay<f32>,
     feedback: [f64; 2],
     return_scale: f64,
-    clock: WetClock,
     fade: ramp::Crossfade<Reflections>,
     feedback_level: ramp::Control,
-    mix: ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -44,7 +47,7 @@ impl Reflections {
 }
 
 impl State {
-    fn reflect(&mut self, source: [f64; 2], settings: Reflections, target: f64) {
+    fn reflect(&mut self, source: [f64; 2], settings: Reflections, target: f64) -> [f64; 2] {
         let (a, b, fraction) = self.fade.advance(settings, WetClock::BASE);
         let amount = self.feedback_level.at_rate(target, WetClock::BASE);
         // Match the return divisor to the two normalized sums. Keep
@@ -60,7 +63,6 @@ impl State {
         let echoes = ambience::reflect(
             &mut self.delay,
             input,
-            &mut self.clock,
             [(a.cluster, a.normalizer), (b.cluster, b.normalizer)],
             fraction,
         );
@@ -79,6 +81,7 @@ impl State {
                 scale
             };
         }
+        echoes
     }
 }
 
@@ -87,34 +90,26 @@ impl Kernel<4> for State {
         self.delay.reset();
         self.feedback = [0.; 2];
         self.return_scale = 0.;
-        self.clock = WetClock::default();
         self.fade = ramp::Crossfade::default();
         self.feedback_level = ramp::Control::default();
-        self.mix = ramp::Control::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[start, length, feedback, mix] = params;
+        let &[start, length, feedback, _] = params;
         let settings = Reflections::new(start, length);
         let target = 1.0 - (1.0 - f64::from(feedback)).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
             // Keep the input noise guard out of the recirculating signal.
-            if let Some(input) = self.clock.input([*l, *r], sample_rate) {
-                self.reflect(input, settings, target);
-            }
-            let wet = self.mix.at_rate(f64::from(mix), sample_rate);
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, self.clock.aligned(), wet), precision);
+            let wet = self.reflect([*l, *r], settings, target);
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }

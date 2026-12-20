@@ -11,7 +11,11 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 3, 2, 44100>, 3, 0b100>,
+    metadata::METADATA
+);
 
 struct CyberCity;
 

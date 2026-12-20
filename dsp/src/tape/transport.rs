@@ -46,20 +46,24 @@ impl Delay {
 
 /// Flutter and ToTape6 share a phase, a smoothed speed and the left seed.
 /// Their sweep always restarts in the negative half of the sine wave.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct LinkedFlutter {
     // The phase stays in the negative half-cycle. Even at 192 kHz,
     // 70 * 192000 / 44100 needs at most frames 304 and 305.
     delay: History<[f64; 2], 512>,
+    motion: LinkedMotion,
+}
+
+#[derive(Debug)]
+pub struct LinkedMotion {
     phase: f64,
     speed: f64,
     target: f64,
 }
 
-impl Default for LinkedFlutter {
+impl Default for LinkedMotion {
     fn default() -> Self {
         Self {
-            delay: Default::default(),
             phase: PI,
             speed: 0.5,
             target: 0.5,
@@ -85,16 +89,9 @@ impl LinkedSettings {
     }
 }
 
-impl LinkedFlutter {
-    pub fn reset(&mut self) {
-        self.delay.reset();
-        self.phase = PI;
-        self.speed = 0.5;
-        self.target = 0.5;
-    }
-
-    #[inline(always)]
-    pub fn process(&mut self, input: [f64; 2], seed: u32, settings: &LinkedSettings) -> [f64; 2] {
+impl LinkedMotion {
+    #[inline]
+    pub fn offset(&mut self, seed: u32, settings: &LinkedSettings) -> f64 {
         let LinkedSettings { depth, step } = *settings;
         let offset = depth + depth * self.speed.powf(2.0) * self.phase.sin();
         self.speed = self.speed * (1.0 - step) + self.target * step;
@@ -103,6 +100,17 @@ impl LinkedFlutter {
             self.phase -= PI;
             self.target = flutter_speed(seed);
         }
+        offset
+    }
+}
+impl LinkedFlutter {
+    pub fn reset(&mut self) {
+        self.delay.reset();
+        self.motion = LinkedMotion::default();
+    }
+    #[inline(always)]
+    pub fn process(&mut self, input: [f64; 2], seed: u32, settings: &LinkedSettings) -> [f64; 2] {
+        let offset = self.motion.offset(seed, settings);
         // The sweep always leaves a following tap, even at maximum
         // depth. Both channels read the same pair of frames.
         self.delay.push(input);
@@ -117,38 +125,50 @@ impl LinkedFlutter {
 
 /// Variable-delay read head. The mono processor uses just the current seed.
 /// Stereo chooses between two speeds using the other channel's sweep.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Transport {
     delay: Delay,
+    motion: Motion,
+}
+
+#[derive(Debug)]
+pub struct Motion {
     phase: f64,
     speed: f64,
 }
 
-impl Default for Transport {
+impl Default for Motion {
     fn default() -> Self {
         Self {
-            delay: Delay::default(),
             phase: PI,
             speed: 0.5,
         }
     }
 }
 
-impl Transport {
-    pub fn reset(&mut self) {
-        self.delay.reset();
-        self.phase = PI;
-        self.speed = 0.5;
-    }
-
+impl Motion {
     #[inline]
-    fn read(&mut self, input: f64, flutter: &Flutter, next_speed: impl FnOnce() -> f64) -> f64 {
+    pub fn offset(&mut self, flutter: &Flutter, seed: u32) -> f64 {
+        self.advance(flutter, || flutter_speed(seed))
+    }
+    fn advance(&mut self, flutter: &Flutter, next_speed: impl FnOnce() -> f64) -> f64 {
         let offset = flutter.depth + flutter.depth * self.phase.sin();
         self.phase += self.speed * flutter.frequency;
         if self.phase > TAU {
             self.phase -= TAU;
             self.speed = next_speed();
         }
+        offset
+    }
+}
+impl Transport {
+    pub fn reset(&mut self) {
+        self.delay.reset();
+        self.motion = Motion::default();
+    }
+    #[inline]
+    fn read(&mut self, input: f64, flutter: &Flutter, next_speed: impl FnOnce() -> f64) -> f64 {
+        let offset = self.motion.advance(flutter, next_speed);
         self.delay.process(input, offset)
     }
 
@@ -156,7 +176,7 @@ impl Transport {
         let a = flutter_speed(*seed);
         noise::xorshift(seed);
         let b = flutter_speed(*seed);
-        let target = (self.phase + self.speed).sin();
+        let target = (self.motion.phase + self.motion.speed).sin();
         if (a - target).abs() < (b - target).abs() {
             a
         } else {
@@ -241,7 +261,7 @@ mod tests {
             depth: 0.5,
             frequency: 0.0,
         };
-        head.phase = 0.0;
+        head.motion.phase = 0.0;
         assert_eq!(flutter.mono(&mut head, 1.0, 0), 0.5);
         assert_eq!(flutter.mono(&mut head, 0.25, 0), 0.625);
         head.reset();
@@ -257,7 +277,7 @@ mod tests {
         let mut next_left = noise.left;
         let right = noise.right;
         noise::xorshift(&mut next_left);
-        heads[0].phase = TAU;
+        heads[0].motion.phase = TAU;
         Flutter::new(1.0, 1.0, 1.0).stereo(&mut heads, [0.0; 2], &mut noise);
         assert_eq!((noise.left, noise.right), (next_left, right));
     }
@@ -274,14 +294,14 @@ mod tests {
         };
         let stereo = [0.25, -0.5];
         for head in &mut heads {
-            head.phase = TAU;
+            head.motion.phase = TAU;
         }
         assert_eq!(bypass.stereo(&mut heads, stereo, &mut noise), stereo);
         assert_eq!(bypass.mono(&mut heads[0], 0.75, noise.left), 0.75);
         assert_eq!((noise.left, noise.right), seeds);
         for head in &mut heads {
-            assert_eq!(head.phase, TAU);
-            head.phase = 0.0;
+            assert_eq!(head.motion.phase, TAU);
+            head.motion.phase = 0.0;
         }
         assert_eq!(one.stereo(&mut heads, [0.0; 2], &mut noise), [0.75, -0.5]);
     }
@@ -298,8 +318,8 @@ mod tests {
             frequency: 0.0,
         };
         for head in &mut heads {
-            assert!(head.phase > PI);
-            head.phase = 0.0;
+            assert!(head.motion.phase > PI);
+            head.motion.phase = 0.0;
         }
         assert_eq!(one.independent(&mut heads, [0.0; 2], &noise), input);
     }
@@ -326,11 +346,14 @@ mod tests {
         let mut heads = LinkedFlutter::default();
         let settings = LinkedSettings::new(1.0, 1.0);
         let storage = heads.delay.as_slices().0.as_ptr();
-        heads.phase = TAU;
+        heads.motion.phase = TAU;
         heads.process([1.0, -1.0], 1, &settings);
-        assert!((PI..TAU).contains(&heads.phase));
+        assert!((PI..TAU).contains(&heads.motion.phase));
         heads.reset();
-        assert_eq!((heads.phase, heads.target, heads.speed), (PI, 0.5, 0.5));
+        assert_eq!(
+            (heads.motion.phase, heads.motion.target, heads.motion.speed),
+            (PI, 0.5, 0.5)
+        );
         let (first, second) = heads.delay.as_slices();
         assert!(second.is_empty());
         assert_eq!(first.as_ptr(), storage);

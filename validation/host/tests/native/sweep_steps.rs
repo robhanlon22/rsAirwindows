@@ -812,31 +812,48 @@ fn coat_changes_follow_the_old_return_until_it_is_silent() {
     // A high-Sustain allpass can have sharp steps on its own. Compare
     // each sample against an identical performance with the knob held.
     const LEAD: usize = 48_000 + 64;
-    for name in ["CloudCoat", "ClearCoat", "CreamCoat", "CrunchCoat"] {
+    for (name, rate) in [
+        ("CloudCoat", 48000.),
+        ("ClearCoat", 48000.),
+        ("CreamCoat", 48000.),
+        ("CrunchCoat", 44100.),
+        ("CrunchCoat", 48000.),
+    ] {
         let descriptor = find(name);
         let mut fx = load(descriptor);
+        let lag = descriptor.latency_at(rate) as usize;
+        let fade = (rate / 500.).ceil() as usize;
         for process in [Vst3::process, Vst3::process_f32] {
             let mut run = |pattern: f32| {
                 fx.reset();
                 let mut knobs: Vec<_> = descriptor.params.iter().map(|p| p.default).collect();
                 knobs[0] = 0.;
                 *knobs.last_mut().unwrap() = 1.;
-                let (mut l, mut r): (Vec<_>, Vec<_>) =
-                    (0..LEAD + 96).map(|i| <(f64, f64)>::from(input(i))).unzip();
+                let (mut l, mut r): (Vec<_>, Vec<_>) = (0..LEAD + lag + fade)
+                    .map(|i| <(f64, f64)>::from(input(i)))
+                    .unzip();
                 for (x, y) in l[..LEAD].chunks_mut(512).zip(r[..LEAD].chunks_mut(512)) {
-                    process(&mut fx, 48_000., &knobs, x, y);
+                    process(&mut fx, rate, &knobs, x, y);
                 }
                 knobs[0] = pattern;
-                process(&mut fx, 48_000., &knobs, &mut l[LEAD..], &mut r[LEAD..]);
+                process(&mut fx, rate, &knobs, &mut l[LEAD..], &mut r[LEAD..]);
                 [l, r]
             };
             let held = run(0.);
             for (a, b) in held.into_iter().zip(run(1. / 16.)) {
                 let peak = a[LEAD..].iter().copied().map(f64::abs).fold(0., f64::max);
                 assert!(peak > 0.001, "{name} needs a live return");
-                for i in 0..96 {
-                    let expected = a[LEAD + i] * (1. - (i + 1) as f64 / 96.);
-                    assert!((b[LEAD + i] - expected).abs() < 3e-7, "{name} frame {i}");
+                // A clocked return fades on the design grid. Between
+                // knots allow a single design step for reconstruction.
+                let tolerance = if lag == 0 { 3e-7 } else { peak * 500. / 44100. };
+                for i in 0..fade {
+                    let k = LEAD + lag + i;
+                    let expected = a[k] * (1. - (i + 1) as f64 * 500. / rate).max(0.);
+                    assert!(
+                        (b[k] - expected).abs() < tolerance,
+                        "{name} at {rate}, frame {i}: {} vs {expected}, peak={peak}",
+                        b[k]
+                    );
                 }
             }
         }

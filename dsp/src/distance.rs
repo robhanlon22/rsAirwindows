@@ -1,5 +1,128 @@
 //! Cascaded averaging and point interpolation for FastDistance and Ultralight.
 
+use crate::{Kernel, Precision, noise, resample};
+
+/// The room's direct signal stays at host bandwidth. Reject peaks that
+/// would overflow a float history before sending either branch to a filter.
+#[derive(Debug, Default)]
+pub struct Routing<const WET: usize, const VELOCITY: bool>;
+impl<const N: usize, const WET: usize, const VELOCITY: bool> resample::Direct<N>
+    for Routing<WET, VELOCITY>
+{
+    fn admit(input: [f64; 2]) -> [f64; 2] {
+        input.map(noise::float_history_sample)
+    }
+
+    fn direct(input: [f64; 2], params: &[f32; N]) -> [f64; 2] {
+        const {
+            assert!(N > 0 && WET <= N);
+        }
+        if WET == N {
+            return [0.; 2];
+        }
+        let gain = 1. - f64::from(params[WET]);
+        let amount = if VELOCITY {
+            (f64::from(params[N - 1]) * 8.).min(1.)
+        } else {
+            0.
+        };
+        input.map(|x| x * (gain * (1. - amount)))
+    }
+}
+
+/// The room runs at 48 kHz, followed by the distance cascade on the host
+/// grid. Pair each returning sample with its distance setting, including
+/// during edits that are shorter than the conversion latency.
+#[derive(Debug)]
+pub struct RoomOutput<T, const N: usize, const WET: usize> {
+    room: resample::Calibrated<T, N, Routing<WET, false>, 48000>,
+    distance: Distance,
+    controls: [f32; 256],
+    index: usize,
+    rate: f64,
+}
+
+impl<T: Default, const N: usize, const WET: usize> Default for RoomOutput<T, N, WET> {
+    fn default() -> Self {
+        Self {
+            room: Default::default(),
+            distance: Distance::default(),
+            controls: [0.; 256],
+            index: 0,
+            rate: 0.,
+        }
+    }
+}
+
+impl<T: Kernel<N>, const N: usize, const WET: usize> Kernel<N> for RoomOutput<T, N, WET> {
+    fn reset(&mut self) {
+        self.room.reset();
+        self.distance = Distance::default();
+        self.rate = 0.;
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.room.render(precision, rate, params, left, right);
+        let delay = resample::latency::<48000>(rate) as usize;
+        let pole = Pole::new(48000., rate);
+        let target = params[N - 1];
+        if rate != self.rate {
+            self.controls.fill(target);
+            self.index = 0;
+            self.rate = rate;
+        }
+        for (l, r) in left.iter_mut().zip(right) {
+            let mut control = target;
+            if delay > 0 {
+                std::mem::swap(&mut self.controls[self.index], &mut control);
+                self.index += 1;
+                if self.index == delay {
+                    self.index = 0;
+                }
+            }
+            [*l, *r] = self
+                .distance
+                .process([*l, *r], &Depth::new(control), pole, rate);
+        }
+    }
+}
+
+/// H(z) = (1 + q (1-z^-1)) / (1 + p (1-z^-1)). In the design version
+/// p=1 and q=0. Moving only its pole changes the air loss on every pass,
+/// up to 53 times. Match the squared magnitude near DC and at a quarter
+/// of the design rate. |1+p(1-z^-1)|² = 1 + 4p(p+1)sin²(πf/rate).
+#[derive(Debug, Clone, Copy)]
+pub struct Pole {
+    amount: f64,
+    lead: f64,
+}
+impl Pole {
+    const ORIGINAL: Self = Self {
+        amount: 0.5,
+        lead: 0.,
+    };
+    pub fn new(reference: f64, rate: f64) -> Self {
+        if reference == rate {
+            return Self::ORIGINAL;
+        }
+        let ratio = rate / reference;
+        let slope = 2. * ratio * ratio;
+        let anchor = (std::f64::consts::FRAC_PI_4 / ratio).sin();
+        let q = (slope - 1. / (anchor * anchor)) * 0.25;
+        let p = q + slope;
+        Self {
+            amount: 2. / (1. + (1. + 4. * p).sqrt()),
+            lead: 0.5 * ((1. + 4. * q).sqrt() - 1.),
+        }
+    }
+}
+
 const STAGES: usize = 52;
 // The fractional stage must be the *next* pole of the same cascade.
 const POLES: usize = STAGES + 1;
@@ -26,7 +149,8 @@ pub struct Distance {
     phase: f32,
     previous: [f32; 2],
     current: [f32; 2],
-    history: [[f32; POLES]; 2],
+    last_input: [f64; 2],
+    history: [[f64; POLES]; 2],
     initialized: usize,
     stages: crate::stages::Depth<POLES>,
     skipped: usize,
@@ -39,6 +163,7 @@ impl Default for Distance {
             phase: 0.0,
             previous: [0.0; 2],
             current: [0.0; 2],
+            last_input: [0.; 2],
             history: [[0.0; POLES]; 2],
             initialized: 0,
             stages: Default::default(),
@@ -70,14 +195,9 @@ impl Distance {
         });
     }
 
-    /// Preserve each pole's time constant when processing at the host rate.
-    pub fn coefficient(reference: f64, rate: f64) -> f64 {
-        1. - 0.5_f64.powf(reference.min(rate) / rate)
-    }
-
     /// Slew large edits in pole units so crossing several stages in one
     /// host edit cannot replace the entire output in one sample.
-    pub fn process(&mut self, input: [f64; 2], depth: &Depth, amount: f64, rate: f64) -> [f64; 2] {
+    pub fn process(&mut self, input: [f64; 2], depth: &Depth, pole: Pole, rate: f64) -> [f64; 2] {
         let position = self.position.follow(
             depth.steps as f64 + f64::from(depth.fraction),
             (rate * 0.002) as usize,
@@ -86,26 +206,36 @@ impl Distance {
             steps: position as usize,
             fraction: position.fract() as f32,
         };
-        self.filter(input, &depth, amount)
+        self.filter(input, &depth, pole)
     }
 
     /// Blend the outputs of adjacent prefixes. Crossing an integer now keeps
     /// the same history, even when the next edit reverses the move.
-    pub fn filter(&mut self, input: [f64; 2], depth: &Depth, amount: f64) -> [f64; 2] {
+    pub fn filter(&mut self, input: [f64; 2], depth: &Depth, pole: Pole) -> [f64; 2] {
         let count = depth.steps + usize::from(depth.fraction > 0.);
         self.select(count);
         // Keep recently demoted stages following the signal until they
         // expire. Otherwise reversing a sweep can play an old waveform.
         let live = self.initialized.max(count).min(self.stages.recent_end());
         let output = std::array::from_fn(|ch| {
+            let mut last = std::mem::replace(&mut self.last_input[ch], input[ch]);
             let mut sample = input[ch];
             let mut selected = sample;
             for (i, memory) in self.history[ch][..live].iter_mut().enumerate() {
                 let previous = sample;
                 if i < self.initialized {
-                    sample = previous * amount + f64::from(*memory) * (1. - amount);
+                    let corrected = previous + pole.lead * (previous - last);
+                    sample = corrected * pole.amount + *memory * (1. - pole.amount);
+                    last = *memory;
                 }
-                *memory = sample as f32;
+                // The original halves converge exactly in float. On the
+                // finer grid rounding every step can leave all 53 stages
+                // a few ulps short of a constant input, even after silence.
+                *memory = if pole.lead == 0. {
+                    f64::from(sample as f32)
+                } else {
+                    sample
+                };
                 if i < depth.steps {
                     selected = sample;
                 } else if i == depth.steps {
@@ -120,7 +250,7 @@ impl Distance {
 
     pub fn push(&mut self, input: [f64; 2], depth: &Depth) {
         self.previous = self.current;
-        self.current = self.filter(input, depth, 0.5).map(|x| x as f32);
+        self.current = self.filter(input, depth, Pole::ORIGINAL).map(|x| x as f32);
     }
 
     pub fn push_f32(&mut self, input: [f32; 2], depth: &Depth) {
@@ -161,7 +291,7 @@ mod tests {
                     steps: n,
                     fraction: f32::EPSILON,
                 };
-                let amount = Distance::coefficient(44100., rate);
+                let amount = Pole::new(44100., rate);
                 for t in 0..96 {
                     let x = [0.25 * (f64::from(t) / 8.).sin(); 2];
                     let left = a.filter(x, &below, amount);
@@ -180,7 +310,7 @@ mod tests {
             let x = (f64::from(i) * std::f64::consts::TAU / 320.).sin() * 0.25;
             let n = i / 32 % 64;
             let depth = Depth::new(n.min(64 - n) as f32 / 32.);
-            let frame = distance.process([x; 2], &depth, 0.5, 48000.);
+            let frame = distance.process([x; 2], &depth, Pole::new(44100., 48000.), 48000.);
             assert!((frame[0] - previous).abs() < 0.01);
             previous = frame[0];
         }

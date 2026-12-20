@@ -1,7 +1,123 @@
 //! Delay taps, pre-emphasis and sweep phases for chorus and pitch modulation.
 use super::History;
-use crate::{math, noise, ramp};
+use crate::{noise, ramp};
 use std::f64::consts::TAU;
+
+/// The original interpolation needs two *design* taps. Allow seven
+/// host frames of support on each side of a fractional tap, even at
+/// zero depth. Integer ratios read the original taps with no latency.
+pub fn playback_latency(rate: f64) -> u32 {
+    if (rate / 44100.).fract() == 0. { 0 } else { 7 }
+}
+
+/// Interpolate only the trajectory of a random-speed moving head.
+/// The original time grid determines random draws, acceleration and
+/// wrap decisions. Record and read the actual audio at the host rate.
+#[derive(Debug, Default)]
+pub struct Playback<const N: usize> {
+    history: super::Recording<[f64; 2], N>,
+    interval: crate::clock::Interval,
+    seeds: noise::Stereo,
+    previous: [f64; 2],
+    current: Option<[f64; 2]>,
+    aligned: [([f64; 2], f64); 7],
+    write: usize,
+    rate: f64,
+}
+
+impl<const N: usize> Playback<N> {
+    pub fn reset(&mut self) {
+        self.history.reset();
+        self.interval = Default::default();
+        self.seeds = Default::default();
+        self.current = None;
+        self.rate = 0.;
+    }
+    // This is an integer tap on the design grid. Avoid adding the
+    // rolloff of a second short interpolator to the tape's deliberate
+    // two-point blur. Keep a centered window for every non-integer age.
+    #[inline]
+    fn at(&self, frames: f64, ch: usize) -> f64 {
+        // Lagrange denominators, (-1)^(15-i) / (i! (15-i)!).
+        const WEIGHTS: [f64; 16] = {
+            let mut w = [0.; 16];
+            w[0] = -1. / 1_307_674_368_000.;
+            let mut i = 1;
+            while i < 16 {
+                w[i] = -w[i - 1] * (16 - i) as f64 / i as f64;
+                i += 1;
+            }
+            w
+        };
+        if frames.fract() == 0. {
+            return self.history.at(frames as usize)[ch];
+        }
+        let first = frames as usize - 7;
+        let x = frames - first as f64;
+        let mut prefix = [1.; 16];
+        for i in 1..16 {
+            prefix[i] = prefix[i - 1] * (x - (i - 1) as f64);
+        }
+        let mut suffix = 1.;
+        let mut sum = 0.;
+        for i in (0..16).rev() {
+            let weight = prefix[i] * suffix * WEIGHTS[i];
+            sum += self.history.at(first + i)[ch] * weight;
+            suffix *= x - i as f64;
+        }
+        sum
+    }
+    #[inline]
+    pub fn process(
+        &mut self,
+        input: [f64; 2],
+        rate: f64,
+        wet: f64,
+        offset: impl FnOnce(&noise::Stereo) -> [f64; 2],
+    ) -> [f64; 2] {
+        if rate != self.rate {
+            self.history.reset();
+            self.aligned.fill(([0.; 2], 0.));
+            self.write = 0;
+            self.rate = rate;
+        }
+        self.history.push(input);
+        let mut left = 0.;
+        if let Some(current) = self.current {
+            if self.interval.advance(rate) {
+                self.previous = current;
+                self.current = Some(offset(&self.seeds));
+                self.seeds.advance();
+            }
+            left = self.interval.remaining();
+        } else {
+            self.current = Some(offset(&self.seeds));
+            self.seeds.advance();
+        }
+        let current = self.current.expect("the first frame initializes the head");
+        let scale = rate / 44100.;
+        let lag = playback_latency(rate) as usize;
+        let offsets =
+            std::array::from_fn(|ch| current[ch] + left * (self.previous[ch] - current[ch]));
+        let (ages, wet) = if lag == 0 {
+            (offsets, wet)
+        } else {
+            let pair = std::mem::replace(&mut self.aligned[self.write], (offsets, wet));
+            self.write = (self.write + 1) % 7;
+            pair
+        };
+        let dry = self.history.at(lag);
+        std::array::from_fn(|ch| {
+            let age = ages[ch];
+            let point = age.floor();
+            let a = self.at(point * scale + lag as f64, ch);
+            let b = self.at((point + 1.) * scale + lag as f64, ch);
+            let fraction = age.fract();
+            let out = a * (1. - fraction) + b * fraction;
+            dry[ch] * (1. - wet) + out * wet
+        })
+    }
+}
 
 /// Advance a forward sweep at less than one turn per tick.
 #[inline]
@@ -127,12 +243,23 @@ impl<const SPAN: usize> ChorusLine<SPAN> {
     }
 }
 
-/// Chorus and ChorusEnsemble share the same pitch sweep. At 192 kHz
-/// even the longest single-voice tap needs fewer than 36,000 frames
-/// (8176 * 0.499 * 2 * 192000 / 44100 plus the interpolation wings).
+/// The alternating emphasis and three-sample tap form one response.
+/// Keep their separation on the design grid. The longest tap plus two
+/// interpolation neighbors fits 8192 frames at 44.1 kHz.
+#[derive(Debug, Default)]
+pub struct ChorusDirect;
+impl<const N: usize> crate::resample::Direct<N> for ChorusDirect {
+    fn admit(input: [f64; 2]) -> [f64; 2] {
+        input.map(noise::float_history_sample)
+    }
+    fn direct(input: [f64; 2], p: &[f32; N]) -> [f64; 2] {
+        input.map(|x| x * (1. - f64::from(p[N - 1])))
+    }
+}
+
 #[derive(Debug)]
 pub struct Chorus<const MULTI: bool> {
-    delay: ChorusLine<36_000>,
+    delay: ChorusLine<8192>,
     phase: f64,
     taps: ramp::Crossfade<[f64; 2]>,
     controls: ramp::Controls<2>,
@@ -169,7 +296,7 @@ impl<const MULTI: bool> crate::Kernel<3> for Chorus<MULTI> {
         right: &mut [f64],
     ) {
         let [speed, range, wet] = params.map(f64::from);
-        let scale = math::scale(rate.clamp(44100., 192000.));
+        let scale = 1.;
         let power = if MULTI { 3. } else { 4. };
         let speed = speed.powf(power) * 0.001 / scale;
         let range = range.powf(power) * 8176. * if MULTI { 0.12 } else { 0.499 };
@@ -194,7 +321,7 @@ impl<const MULTI: bool> crate::Kernel<3> for Chorus<MULTI> {
                 }
             });
             advance_phase(&mut self.phase, step);
-            [*l, *r] = self.noise.output(math::mix(dry, echo, mix), precision);
+            [*l, *r] = self.noise.output(echo, precision);
         }
     }
 }

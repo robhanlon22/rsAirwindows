@@ -4,8 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise,
-    resample::WetClock,
+    Kernel, Precision, noise,
     reverb::{
         RoomTap, diffuse_five,
         verbity::{Lowpass, Return},
@@ -13,7 +12,12 @@ use airwindows_dsp::{
 };
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 4, 3, true>,
+    4,
+    0b1000,
+>;
 
 type Frame = [f64; 2];
 
@@ -94,8 +98,7 @@ impl Room {
 struct State {
     input: Lowpass,
     room: Room,
-    interpolation: WetClock,
-    blend: airwindows_dsp::ramp::Controls<2>,
+
     output: Lowpass,
     noise: noise::Stereo,
     modulation: noise::Stereo,
@@ -105,8 +108,7 @@ impl Kernel<4> for State {
     fn reset(&mut self) {
         self.input = Lowpass::default();
         self.room.reset();
-        self.interpolation = WetClock::default();
-        self.blend = Default::default();
+
         self.output = Lowpass::default();
         self.noise = noise::Stereo::default();
         self.modulation = noise::Stereo::default();
@@ -115,38 +117,30 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let size = f64::from(params[0]).powf(2.0) * 0.9 + 0.1;
         let lengths = LENGTHS.map(|row| row.map(|x| (x as f64 * size) as usize));
-        let [_, sustain, mulch, wetness] = *params;
+        let [_, sustain, mulch, _] = *params;
         let regen = (1.0 - (1.0 - f64::from(sustain)).powf(3.0)) * 0.00032;
         let mulch = f64::from(mulch);
         let lowpass = 1.0 - mulch * 0.75;
         let highpass = 0.007 + mulch * 0.022;
         let depth = 0.07 + mulch * 0.4;
 
-        let mix = math::WetDry::new(wetness);
-
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(send) = self.interpolation.input(dry, sample_rate) {
-                let low = self.input.process(send, highpass);
-                let input = array::from_fn(|ch| send[ch] - low[ch]);
-                let interpolate = [self.modulation.left, self.modulation.right]
-                    .map(|seed| depth + depth * (f64::from(seed) / noise::UINT_MAX));
-                self.modulation.advance();
-                let wet = self.room.process(input, &lengths, regen, interpolate);
-                self.interpolation.push(self.output.process(wet, lowpass));
-            }
-            let output = self.interpolation.smooth();
-            [*l, *r] = self.noise.output(
-                mix.ramped(&mut self.blend, sample_rate).mix(output, dry),
-                precision,
-            );
+            let send = self.noise.input(*l, *r);
+            let low = self.input.process(send, highpass);
+            let input = array::from_fn(|ch| send[ch] - low[ch]);
+            let interpolate = [self.modulation.left, self.modulation.right]
+                .map(|seed| depth + depth * (f64::from(seed) / noise::UINT_MAX));
+            self.modulation.advance();
+            let wet = self.room.process(input, &lengths, regen, interpolate);
+            let wet = self.output.process(wet, lowpass);
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }

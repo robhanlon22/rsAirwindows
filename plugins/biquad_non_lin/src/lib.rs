@@ -80,3 +80,30 @@ impl Kernel<5> for State {
         }
     }
 }
+
+#[test]
+fn the_last_tick_of_an_edit_does_not_ramp_over_the_next_callback() {
+    // The 96 kHz host emits some control steps between filter ticks.
+    // Commit the last step at the same time even if it precedes a long
+    // run of identical, fully settled controls.
+    let render = |chunk| {
+        let mut processor = (DESCRIPTOR.create)();
+        let mut samples = Vec::new();
+        for (block, size) in [1, 7, 32, 173, 512, 257, 409, 1024].into_iter().enumerate() {
+            let params: [f32; 5] =
+                std::array::from_fn(|i| 0.18 + ((i * 29 + block * 7) % 32) as f32 * 0.02);
+            let mut l: Vec<_> = (0..size)
+                .map(|i| 0.25 * ((samples.len() + i) as f64 * 0.097).cos())
+                .collect();
+            let mut r = l.clone();
+            for (a, b) in l.chunks_mut(chunk).zip(r.chunks_mut(chunk)) {
+                processor.process(96000., &params, a, b);
+            }
+            samples.extend(l);
+        }
+        samples
+    };
+    for (i, (a, b)) in render(1024).into_iter().zip(render(1)).enumerate() {
+        assert!((a - b).abs() < 1e-10, "frame {i}: {a} vs {b}");
+    }
+}

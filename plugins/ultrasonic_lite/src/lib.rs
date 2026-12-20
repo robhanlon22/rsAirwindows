@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, filters::limits};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 0, 96000>, metadata::METADATA);
 
 #[derive(Default)]
 struct State(limits::Cut<1>);

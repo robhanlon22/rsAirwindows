@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::x2, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 17, { (1 << 17) - 2 - (1 << 10) }>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 17, { (1 << 17) - 2 - (1 << 10) },airwindows_dsp::console::Preamp>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

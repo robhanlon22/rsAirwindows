@@ -8,7 +8,20 @@ use airwindows_dsp::{
     reverb::ultralight::{FixedDelay, Predelay, RoomClock, delay_lengths, feedback},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<
+            State,
+            8,
+            airwindows_dsp::distance::Routing<4, true>,
+            48000,
+        >,
+        8,
+        0b11110000,
+    >,
+    metadata::METADATA
+);
 
 const LENGTHS: [[usize; 4]; 4] = [
     [1626, 650, 470, 47],

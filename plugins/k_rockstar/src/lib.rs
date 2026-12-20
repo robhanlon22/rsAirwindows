@@ -12,7 +12,11 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 4, 3, 48000>, 4, 0b1000>,
+    metadata::METADATA
+);
 
 struct Rockstar;
 
@@ -63,7 +67,7 @@ impl Kernel<4> for State {
             &tuning,
             [left, right],
             (std::convert::identity, |room| {
-                self.filter.process(room, Rate::SCALE, 0.096)
+                self.filter.process(room, 1., 0.096)
             }),
         );
     }

@@ -7,13 +7,17 @@ use airwindows_dsp::{
     Kernel, Precision, biquad,
     console::curve::zero_channel,
     linked::curve::Follower,
-    math, noise,
-    ramp::Controls,
+    noise,
     resample::WetClock,
     reverb::{self, Banks, Diffusion, Early, diffuse_five},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 5, 4, true>,
+    5,
+    0b10000,
+>;
 
 type Frame = [f64; 2];
 const EARLY: [[usize; 3]; 3] = [[17, 503, 43], [71, 653, 353], [641, 5, 439]];
@@ -201,8 +205,7 @@ struct State {
     input: Input,
     tail: Tail,
     output: Output,
-    monitor: WetClock,
-    mix: Controls<2>,
+
     noise: noise::Stereo,
 }
 
@@ -215,8 +218,7 @@ impl Default for State {
             input: Input::default(),
             tail: Tail::default(),
             output: Output::default(),
-            monitor: WetClock::default(),
-            mix: Controls::default(),
+
             noise: noise::Stereo::default(),
         }
     }
@@ -230,15 +232,14 @@ impl Kernel<5> for State {
         self.input = Input::default();
         self.tail = Tail::default();
         self.output = Output::default();
-        self.monitor = WetClock::default();
-        self.mix = Controls::default();
+
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
@@ -259,19 +260,14 @@ impl Kernel<5> for State {
         self.input
             .after_delay
             .tune_bandpass(217.0 / rate, 0.0039204);
-        let mix = math::WetDry::new(params[4]);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(sample) = self.monitor.input(dry, sample_rate) {
-                let input = self.input.process(sample, &mut self.predelay, &settings);
-                let reflections = self.early.sum(input);
-                let tail = self.tail.process(&mut self.delays, input);
-                let output = self.output.process(reflections, tail, sample);
-                self.monitor.push(output.map(decode));
-            }
-            let wet = self.monitor.smooth();
-            let mixed = mix.ramped(&mut self.mix, sample_rate).mix(wet, dry);
-            [*l, *r] = self.noise.output(mixed, precision);
+            let sample = self.noise.input(*l, *r);
+            let input = self.input.process(sample, &mut self.predelay, &settings);
+            let reflections = self.early.sum(input);
+            let tail = self.tail.process(&mut self.delays, input);
+            let output = self.output.process(reflections, tail, sample);
+            let wet = output.map(decode);
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }
@@ -297,23 +293,39 @@ mod tests {
             airwindows_dsp::Precision::Single,
             airwindows_dsp::Precision::Double,
         ] {
-            for rate in [44_100., 57_600., 64_000., 88_199.999, 88_200., 192_000.] {
-                chamber.reset();
-                assert_eq!(frames, chamber.predelay.frames.as_ptr());
-                let length = 44_100;
-                let samples = (2.0_f64 * rate / length as f64).ceil() as usize;
-                let mut left = vec![0.25; samples];
-                let mut right = vec![-0.25; samples];
-                chamber.render(
-                    precision,
-                    rate,
-                    &[1.0, 1.0, 0.0, 0.0, 1.0],
-                    &mut left,
-                    &mut right,
-                );
-                assert_eq!(chamber.predelay.position as usize, length - 2);
-                assert_ne!(chamber.predelay.frames[length - 1], [0.0; 2]);
-            }
+            chamber.reset();
+            assert_eq!(frames, chamber.predelay.frames.as_ptr());
+            // The predelay now receives only design-clock samples.
+            chamber.render(
+                precision,
+                44100.,
+                &[1., 1., 0., 0., 1.],
+                &mut [0.25; 2],
+                &mut [-0.25; 2],
+            );
+            assert_eq!(chamber.predelay.position as usize, MAX_PREDELAY - 2);
+            assert_ne!(chamber.predelay.frames[MAX_PREDELAY - 1], [0.; 2]);
+        }
+    }
+
+    #[test]
+    fn the_exported_predelay_keeps_its_length_between_clock_boundaries() {
+        for rate in [44100., 57600., 64000., 88199.999, 88200., 192000.] {
+            let mut fx = (DESCRIPTOR.create)();
+            let delay = DESCRIPTOR.latency_at(rate) as usize;
+            let mut l = vec![0.; (1.01 * rate) as usize + delay];
+            let mut r = l.clone();
+            l[0] = 0.5;
+            r[0] = 0.25;
+            fx.process(rate, &[1., 1., 0.5, 0., 1.], &mut l, &mut r);
+            let i = l[delay..]
+                .iter()
+                .position(|x| x.abs() > 1e-5)
+                .expect("first return");
+            assert!(
+                (i as f64 / rate - 1.001791).abs() < 0.0001,
+                "{rate} returned at {i}"
+            );
         }
     }
 

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 1, 96000>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -24,7 +24,7 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         self.gain
-            .set_fader(f64::from(params[0]) * 1.272019649514069, left.len());
+            .set_fader(f64::from(params[0]) * 1.272019649514069);
         self.pre.tune(20000.0 / rate, 1.618033988749895);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

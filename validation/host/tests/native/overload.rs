@@ -102,24 +102,39 @@ fn point_controls_expansion_before_the_first_transient_and_after_reset() {
 fn console_pre_bounds_stacked_gain_without_losing_clean_trim() {
     let desc = find("ConsoleX2Pre");
     for single in [false, true] {
-        for rate in [44_100., 192_000.] {
+        for rate in [44_100., 96_000., 192_000.] {
             let mut plugin = load(desc);
             let mut params = desc.params.iter().map(|p| p.default).collect::<Vec<_>>();
             params[0] = 1.;
-            let mut l = [1.];
-            let mut r = [-0.125];
+            // At 96 kHz this is the first sample. Otherwise require the
+            // same trim as soon as the conversion windows are full.
+            let end = 2 * desc.latency_at(rate) as usize;
+            let mut l = vec![1.; end + 1];
+            let mut r = vec![-0.125; end + 1];
             run(&mut plugin, single, rate, &params, &mut l, &mut r);
-            assert!((l[0] - 8.).abs() < 2e-6 && (r[0] + 1.).abs() < 2e-6);
+            assert!(
+                (l[end] - 8.).abs() < 2e-6 && (r[end] + 1.).abs() < 2e-6,
+                "{rate} {} {}",
+                l[end],
+                r[end]
+            );
             plugin.reset();
             params[2..6].fill(1.);
             params[10] = 0.;
             params[11] = 1.;
             params[16] = 1.;
-            let mut l = [0.25];
-            let mut r = [-0.25];
+            l.fill(0.25);
+            r.fill(-0.25);
             run(&mut plugin, single, rate, &params, &mut l, &mut r);
-            assert!((8.0..=16.000_01).contains(&l[0]), "left {}", l[0]);
-            assert!((-16.000_01..=-8.0).contains(&r[0]), "right {}", r[0]);
+            let peak = l.iter().chain(&r).map(|x| x.abs()).fold(0., f64::max);
+            assert!(peak <= 16.000_01, "{rate} peak {peak}");
+            let first = desc.latency_at(rate) as usize;
+            assert!((8.0..=16.000_01).contains(&l[first]), "left {}", l[first]);
+            assert!(
+                (-16.000_01..=-8.0).contains(&r[first]),
+                "right {}",
+                r[first]
+            );
         }
     }
 }

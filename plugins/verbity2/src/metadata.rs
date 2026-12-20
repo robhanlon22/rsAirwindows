@@ -8,4 +8,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Mulch", 0.5),
         Parameter::percent("Wetness", 1.0),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::latency::<44100>, 0);

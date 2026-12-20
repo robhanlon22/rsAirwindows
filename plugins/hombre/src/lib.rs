@@ -3,101 +3,74 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision, clock::Interval, delay::Recording, math, noise, ramp::Crossfade,
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,2,0b10>, metadata::METADATA);
 
+// At the longest setting the second head reaches
+// floor(3.85 * 80.2 + 41) + 14 design frames, under 1600 at 192 kHz.
 #[derive(Debug)]
 struct State {
-    p_l: Box<[f64]>,
-    p_r: Box<[f64]>,
+    history: Recording<[f64; 2], 1600>,
+    motion: Interval,
+    taps: Crossfade<[usize; 2]>,
     slide: f64,
-    gcount: i32,
     noise: noise::Stereo,
 }
-
 impl Default for State {
     fn default() -> Self {
         Self {
-            p_l: vec![0.0; 4001].into_boxed_slice(),
-            p_r: vec![0.0; 4001].into_boxed_slice(),
+            history: Default::default(),
+            motion: Default::default(),
+            taps: Default::default(),
             slide: 0.421,
-            gcount: 0,
-            noise: noise::Stereo::default(),
+            noise: Default::default(),
         }
     }
 }
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
-        self.p_l.fill(0.0);
-        self.p_r.fill(0.0);
+        self.history.reset();
+        self.motion = Default::default();
+        self.taps = Default::default();
         self.slide = 0.421;
-        self.gcount = 0;
-        self.noise = noise::Stereo::default();
+        self.noise = Default::default();
     }
+
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_voicing, control_intensity] = params;
-        let overallscale = math::scale(sample_rate);
-        let target = f64::from(control_voicing);
-        let mut offset_a: f64;
-        let mut offset_b: f64;
-        let width_a: i32 = (1.0 * overallscale) as i32;
-        let width_b: i32 = (7.0 * overallscale) as i32;
-        let wet = f64::from(control_intensity);
-        let mut total_l: f64;
-        let mut total_r: f64;
-        let mut count: i32;
-        for (left_sample, right_sample) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*left_sample, *right_sample);
-            let [mut input_sample_l, mut input_sample_r] = dry;
-            self.slide = self.slide * 0.9997 + target * 0.0003;
-            offset_a = f64::powf(self.slide, 2.0) * 77.0 + 3.2;
-            offset_b = 3.85 * offset_a + 41.0;
-            offset_a *= overallscale;
-            offset_b *= overallscale;
-            if self.gcount < 1 || self.gcount > 2000 {
-                self.gcount = 2000;
+        let [voicing, wet] = params.map(f64::from);
+        let scale = rate / 44100.;
+        for (l, r) in left.iter_mut().zip(right) {
+            let dry = self.noise.input(*l, *r);
+            self.history.push(dry);
+            if self.motion.advance(rate) {
+                self.slide = self.slide * 0.9997 + voicing * 0.0003;
             }
-            count = self.gcount;
-            self.p_l[(count + 2000) as usize] = {
-                self.p_l[count as usize] = input_sample_l;
-                self.p_l[count as usize]
-            };
-            self.p_r[(count + 2000) as usize] = {
-                self.p_r[count as usize] = input_sample_r;
-                self.p_r[count as usize]
-            };
-            count = (f64::from(self.gcount) + f64::floor(offset_a)) as i32;
-            total_l = self.p_l[count as usize] * 0.391;
-            total_l += self.p_l[(count + width_a) as usize];
-            total_l += self.p_l[(count + width_a + width_a) as usize] * 0.391;
-            total_r = self.p_r[count as usize] * 0.391;
-            total_r += self.p_r[(count + width_a) as usize];
-            total_r += self.p_r[(count + width_a + width_a) as usize] * 0.391;
-            input_sample_l += total_l * 0.274;
-            input_sample_r += total_r * 0.274;
-            count = (f64::from(self.gcount) + f64::floor(offset_b)) as i32;
-            total_l = self.p_l[count as usize] * 0.918;
-            total_l += self.p_l[(count + width_b) as usize];
-            total_l += self.p_l[(count + width_b + width_b) as usize] * 0.918;
-            total_r = self.p_r[count as usize] * 0.918;
-            total_r += self.p_r[(count + width_b) as usize];
-            total_r += self.p_r[(count + width_b + width_b) as usize] * 0.918;
-            input_sample_l -= total_l * 0.629;
-            input_sample_r -= total_r * 0.629;
-            input_sample_l /= 4.0;
-            input_sample_r /= 4.0;
-            self.gcount -= 1;
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+            let a = self.slide.powf(2.) * 77. + 3.2;
+            let b = 3.85 * a + 41.;
+            // Quantize the original spacings once, before converting the
+            // three taps independently. Width does not follow host samples.
+            let read = |i| self.history.at_design(i, scale);
+            let tilted = self.taps.render([a as usize, b as usize], rate, |[a, b]| {
+                let near = [a, a + 1, a + 2].map(read);
+                let far = [b, b + 7, b + 14].map(read);
+                std::array::from_fn(|ch| {
+                    let near = near[0][ch] * 0.391 + near[1][ch] + near[2][ch] * 0.391;
+                    let far = far[0][ch] * 0.918 + far[1][ch] + far[2][ch] * 0.918;
+                    (dry[ch] + near * 0.274 - far * 0.629) / 4.
+                })
+            });
+            [*l, *r] = self.noise.output(math::mix(dry, tilted, wet), precision);
         }
     }
 }

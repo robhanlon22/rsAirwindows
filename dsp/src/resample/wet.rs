@@ -38,6 +38,10 @@ pub trait Direct<const N: usize>: Default + Send {
     fn send(input: [f64; 2]) -> [f64; 2] {
         input
     }
+    /// Enforce an output ceiling after the interpolation filter.
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output
+    }
     fn direct(input: [f64; 2], controls: &[f32; N]) -> [f64; 2];
 }
 
@@ -100,6 +104,7 @@ impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> PostLevel<N>
 pub struct Calibrated<T, const N: usize, R = T, const HZ: usize = 44100, P = ()> {
     wet: T,
     post: P,
+    last: Option<[f32; N]>,
     converter: Bridge<[f32; N], HZ>,
     routing: std::marker::PhantomData<R>,
 }
@@ -111,6 +116,7 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N
         self.wet.reset();
         self.converter = Bridge::default();
         self.post = P::default();
+        self.last = None;
     }
 
     fn render(
@@ -123,11 +129,13 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N
     ) {
         self.converter.start_at_zero(rate);
         if !P::SEPARATE && rate == HZ as f64 {
+            self.last = Some(*params);
             self.wet.render(precision, rate, params, left, right);
             return;
         }
         convert::<N, R, HZ, P>(
             &mut self.post,
+            &mut self.last,
             &mut self.converter,
             params,
             left,
@@ -147,6 +155,7 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLev
         self.wet.reset();
         self.converter = Bridge::default();
         self.post = P::default();
+        self.last = None;
     }
     fn render_mono(
         &mut self,
@@ -157,6 +166,7 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLev
     ) {
         self.converter.start_at_zero(rate);
         if !P::SEPARATE && rate == HZ as f64 {
+            self.last = Some(*params);
             self.wet.render_mono(precision, rate, params, samples);
             return;
         }
@@ -164,6 +174,7 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLev
             let mut empty = [0.; BLOCK];
             convert::<N, R, HZ, P>(
                 &mut self.post,
+                &mut self.last,
                 &mut self.converter,
                 params,
                 left,
@@ -185,12 +196,25 @@ const TICKS: usize = (BLOCK * 96000).div_ceil(44100);
 
 fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>>(
     post: &mut P,
+    last: &mut Option<[f32; N]>,
     converter: &mut Bridge<[f32; N], HZ>,
     params: &[f32; N],
     left: &mut [f64],
     right: &mut [f64],
-    mut render: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
+    mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
 ) {
+    // Some cores still interpolate coefficients over their callback.
+    // The last tick of a control ramp can share a run with held ticks.
+    // Commit an edit on its own tick before batching the constant tail.
+    let mut render = |controls: &[f32; N], a: &mut [f64], b: &mut [f64]| {
+        let changed = last.as_ref().is_some_and(|old| old != controls);
+        *last = Some(*controls);
+        let start = usize::from(changed && a.len() > 1);
+        if start > 0 {
+            run_kernel(controls, &mut a[..1], &mut b[..1]);
+        }
+        run_kernel(controls, &mut a[start..], &mut b[start..]);
+    };
     for (left, right) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
         let mut a = [0.; TICKS];
         let mut b = [0.; TICKS];
@@ -235,8 +259,7 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>>(
                 pushed += 1;
             }
             let [x, y] = converter.reconstruct(phase[i]);
-            *l += x * gain[i];
-            *r += y * gain[i];
+            [*l, *r] = R::finish([*l + x * gain[i], *r + y * gain[i]]);
         }
     }
 }

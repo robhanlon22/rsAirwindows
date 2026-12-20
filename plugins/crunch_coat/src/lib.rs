@@ -4,20 +4,21 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, noise,
-    ramp::{Controls, Switch},
-    resample::WetClock,
-    stages::HISTORY_FRAMES,
+    Kernel, Precision, noise, ramp::Switch, resample::WetClock, stages::HISTORY_FRAMES,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 4, 3, true>,
+    4,
+    0b1000,
+>;
 
 use airwindows_dsp::reverb::four::Coat;
 
 struct State {
     tank: Coat,
-    monitor: WetClock,
-    mix: Controls<2>,
+
     phase: f64,
     idle: usize,
     audible: Switch,
@@ -31,8 +32,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             tank: Coat::default(),
-            monitor: Default::default(),
-            mix: Default::default(),
+
             phase: 1.0,
             idle: 0,
             audible: Switch::default(),
@@ -46,7 +46,6 @@ impl Default for State {
 
 impl State {
     fn restart(&mut self) {
-        self.monitor = Default::default();
         self.phase = 1.;
         self.modulation = 0.001;
         self.previous = [0.; 2];
@@ -80,7 +79,7 @@ impl Kernel<4> for State {
         self.idle = 0;
         self.audible = Switch::default();
         self.restart();
-        self.mix = Default::default();
+
         self.noise = noise::Stereo::default();
     }
 
@@ -92,17 +91,13 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [select, regen, resolution, mix] = *params;
+        let [select, regen, resolution, _] = *params;
         self.tank.regeneration(regen);
         let step = (f64::from(resolution) * 0.99).powf(2.0);
         // A clock below one update per second is effectively stopped.
         // A single live sample between holds must not preserve an old room.
         let running = step * WetClock::BASE >= 1.;
-        let balance = f64::from(mix) * 2.0;
-        let dry_gain = (2.0 - balance).min(1.0);
-        let wet_gain = balance.min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
             // Unity regeneration would integrate the dry path's noise.
             let input = [*l, *r].map(noise::flush_tiny);
             let (change, pattern) = self.tank.select(select, rate);
@@ -124,16 +119,10 @@ impl Kernel<4> for State {
                     self.restart();
                     [0.; 2]
                 } else {
-                    if let Some(sample) = self.monitor.input(input, rate) {
-                        let frame = self.reflections(sample, step);
-                        self.monitor.push(frame);
-                    }
-                    self.monitor.smooth().map(|x| x * level)
+                    self.reflections(input, step).map(|x| x * level)
                 }
             };
-            let [wet_gain, dry_gain] = self.mix.follow([wet_gain, dry_gain], rate);
-            let mixed = std::array::from_fn(|i| wet[i] * pattern * wet_gain + dry[i] * dry_gain);
-            [*l, *r] = self.noise.output(mixed, precision);
+            [*l, *r] = self.noise.output(wet.map(|x| x * pattern), precision);
         }
     }
 }
