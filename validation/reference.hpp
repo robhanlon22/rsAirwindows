@@ -2233,7 +2233,11 @@ struct DesignClock : ParallelCorrection<37> {
                 filterMix=(1000.*filterMix+(2.*controls[4]-1.))/1001.;
                 clean={l*(1.-fabs(filterMix)),r*(1.-fabs(filterMix))};
             }
-            if(chasedInput){fx.setParameter(0,1.f);l*=controls[0];r*=controls[0];}
+            if constexpr (N == 1) if (chasedInput) {
+                fx.setParameter(0, 1.f);
+                l*=controls[0];
+                r*=controls[0];
+            }
             double a, b;
             double *x[2] = {&l,&r}, *y[2] = {&a,&b};
             measureVariMu=effect=="VariMu";
