@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 406 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 408 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 233 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 235 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 67 | Intermediate revisions introduced 54 processor errors, 3 API errors, 3 host errors and 7 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **386 defect families**. The 153 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **388 defect families**. The 153 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -158,6 +158,18 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | DSP-01 | [D065](https://github.com/robhanlon22/rsAirwindows/blob/550de9bb85542df76ef79cdc76752cb3bb92c01c/validation/host/tests/native/float_range.rs#L50) | FastDistance, Ultralight, Ultralight2, Ultralight3 | Separating the dry path bypassed rejection of maximum finite spikes. Check the input range before the split and leave normal dry samples unchanged. |
 | POP-09 | [D066](https://github.com/robhanlon22/rsAirwindows/blob/475d696644f85523affa6338ed9806475da98d3a/validation/host/tests/native/envelopes.rs#L284) | BussColors4 | The first calibration fade could carry the old cabinet into the first attack after silence. Use the requested calibration immediately after both channels have been quiet for a millisecond. |
 
+### Continuous automation
+
+| Audit | Ledger | Affected | Failure mechanism and evidence |
+| --- | --- | --- | --- |
+| POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/sweep_steps.rs#L270) | Fracture, BassDrive, ZOutputStage, HardVacuum, NCSeventeen, Drive, DrumSlam, Dyno, Loud, Spiral2, SquareRoot, Facet, Mojo, PurestSaturation, OneCornerClip, Coils, Longhand, TapeHack, TapeHack2, uLawEncode, uLawDecode, MultiBandDistortion, Pafnuty, Distortion | Drive and level steps reached nonlinear curves in one sample. At 48 kHz a 1/32 Fracture Drive edit added 0.835 to the sample at frame 1600 of the triangle sweep. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Fracture/FractureProc.cpp) |
+| POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/sweep_steps.rs#L270) | PearEQ, PearLiteEQ, FatEQ, SmoothEQ, SmoothEQ2, SmoothEQ3, BezEQ, BezEQ3, BezEQ4, PunchyDeluxe2, PointyDeluxe2, ChimeyDeluxe, Srsly2, Srsly3, MackEQ, Parametric, EQ, CStrip | Block-rate band and level steps could add a click as loud as the program. PointyDeluxe2 Top added 1.003 on the edit frame. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/PearEQ/PearEQProc.cpp) |
+| POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/sweep_steps.rs#L270) | Pressure4, Pressure4Mono, Pressure5, Pressure6, Pressure6Mono, Pyewacket, PyewacketMono, Dynamics2, Dynamics2Mono, Logical4, BeziComp, BeziCompMono, StoneFireComp, VariMu, PurestSquish, Point, Thunder, Pop, Pop2, Surge, SurgeTide, SurgeTideMono | Instant changes in compressor gain, trim and mix reached the audio even when the envelope was moving smoothly. A Logical4 makeup edit added 0.306. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Pressure4/Pressure4Proc.cpp) |
+| POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/sweep_steps.rs#L270) | Dirt, Edge, XHighpass, XLowpass, XBandpass, ZLowpass, ZHighpass, ZNotch, ZBandpass, YNotBandpass, YNotLowpass, YNotHighpass, YNotNotch, Biquad, BiquadOneHalf, BiquadDouble, BiquadTriple, BiquadStereo, Isolator | Several distortion filters applied drive, depth or wet gain abruptly. A Dirt step added 0.148 on one frame. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Dirt/DirtProc.cpp) |
+| POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/dsp/src/ramp/continuous.rs#L157) | BigAmp, MidAmp, LilAmp, FireAmp, LeadAmp, GrindAmp, CrickBass | Input gain and tone edits changed the signal presented to the valve and cabinet in a single step. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BigAmp/BigAmpProc.cpp) |
+| POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/sweep_steps.rs#L270) | Dubly, Dubly3, Texturize, TexturizeMS, MidSide, TapeBias, Tape, AutoPan, BitGlitter, BassKit, DubCenter, DubSub, FathomFive, OrbitKick, OrbitKickMono, Preponderant, ADT | Level and blend controls could add a large edge even on a quiet sine. BitGlitter Output Gain added 0.764 on the edit frame. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Dubly/DublyProc.cpp) |
+| POP-26 | [U235](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/idle_stages.rs#L838) | ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 | Z2 filters interpolated coefficients over the remaining buffer but switched trim and clipping immediately. Their response to the same sweep depended on the location of the block edge. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ZBandpass2/ZBandpass2Proc.cpp) |
+
 ## Native IDs and controls
 
 The [tested revision](https://github.com/robhanlon22/rsAirwindows/commit/d1e52c1d675ec1e63a7eb96a8b5868fe2e7e79b7) includes the control metadata and adapter changes. See the [render and installation checks](../VALIDATION.md#native-ids-and-control-readouts).
@@ -187,7 +199,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 233 upstream findings, 211 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 235 upstream findings, 213 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

@@ -6185,5 +6185,172 @@
       "Cabs"
     ],
     "note": "Changes of speaker or depth overlap for two milliseconds without a sudden cut to another part of the recording."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "Fracture",
+      "BassDrive",
+      "ZOutputStage",
+      "HardVacuum",
+      "NCSeventeen",
+      "Drive",
+      "DrumSlam",
+      "Dyno",
+      "Loud",
+      "Spiral2",
+      "SquareRoot",
+      "Facet",
+      "Mojo",
+      "PurestSaturation",
+      "OneCornerClip",
+      "Coils",
+      "Longhand",
+      "TapeHack",
+      "TapeHack2",
+      "uLawEncode",
+      "uLawDecode",
+      "MultiBandDistortion",
+      "Pafnuty",
+      "Distortion"
+    ],
+    "note": "Fast changes in gain or drive ease into the new sound over about two milliseconds."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "PearEQ",
+      "PearLiteEQ",
+      "FatEQ",
+      "SmoothEQ",
+      "SmoothEQ2",
+      "SmoothEQ3",
+      "BezEQ",
+      "BezEQ3",
+      "BezEQ4",
+      "PunchyDeluxe2",
+      "PointyDeluxe2",
+      "ChimeyDeluxe",
+      "Srsly2",
+      "Srsly3",
+      "MackEQ",
+      "Parametric",
+      "EQ",
+      "CStrip"
+    ],
+    "note": "Short ramps soften level jumps during automation. The first preset still takes effect immediately."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "Pressure4",
+      "Pressure4Mono",
+      "Pressure5",
+      "Pressure6",
+      "Pressure6Mono",
+      "Pyewacket",
+      "PyewacketMono",
+      "Dynamics2",
+      "Dynamics2Mono",
+      "Logical4",
+      "BeziComp",
+      "BeziCompMono",
+      "StoneFireComp",
+      "VariMu",
+      "PurestSquish",
+      "Point",
+      "Thunder",
+      "Pop",
+      "Pop2",
+      "Surge",
+      "SurgeTide",
+      "SurgeTideMono"
+    ],
+    "note": "Gain changes follow a short ramp so a sudden edit is less likely to click."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "Dirt",
+      "Edge",
+      "XHighpass",
+      "XLowpass",
+      "XBandpass",
+      "ZLowpass",
+      "ZHighpass",
+      "ZNotch",
+      "ZBandpass",
+      "YNotBandpass",
+      "YNotLowpass",
+      "YNotHighpass",
+      "YNotNotch",
+      "Biquad",
+      "BiquadOneHalf",
+      "BiquadDouble",
+      "BiquadTriple",
+      "BiquadStereo",
+      "Isolator"
+    ],
+    "note": "Rapid changes to the blend or level ease into place."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "BigAmp",
+      "MidAmp",
+      "LilAmp",
+      "FireAmp",
+      "LeadAmp",
+      "GrindAmp",
+      "CrickBass"
+    ],
+    "note": "Rapid changes to the amp controls feed a smoother signal into the cabinet."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "Dubly",
+      "Dubly3",
+      "Texturize",
+      "TexturizeMS",
+      "MidSide",
+      "TapeBias",
+      "Tape",
+      "AutoPan",
+      "BitGlitter",
+      "BassKit",
+      "DubCenter",
+      "DubSub",
+      "FathomFive",
+      "OrbitKick",
+      "OrbitKickMono",
+      "Preponderant",
+      "ADT"
+    ],
+    "note": "A short ramp helps prevent clicks when the level or blend changes rapidly."
+  },
+  {
+    "records": [
+      "U235"
+    ],
+    "effects": [
+      "ZBandpass2",
+      "ZHighpass2",
+      "ZLowpass2",
+      "ZNotch2"
+    ],
+    "note": "The cutoff, drive and filter depth now move together even when the host sends very short buffers."
   }
 ]
