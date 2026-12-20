@@ -67,11 +67,11 @@ impl SideFilter {
         right: &mut [f64],
         select: impl Fn(f64, f64) -> f64,
     ) {
-        let amount = f64::from(cutoff).powf(3.0) / crate::math::scale(rate);
+        let filter = crate::math::Lowpass::new(f64::from(cutoff).powf(3.0), rate);
         for (l, r) in left.iter_mut().zip(right) {
             let [mid, side] = sum_difference(self.noise.input(*l, *r));
-            self.low = crate::math::one_pole(self.low, side, amount);
-            let output = decode(mid, select(side, self.low));
+            let low = filter.process(&mut self.low, side);
+            let output = decode(mid, select(side, low));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

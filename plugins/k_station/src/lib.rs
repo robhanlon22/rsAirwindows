@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::reverb::{Reverb, Room};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
 
 type State = Reverb<Station>;
 struct Station;

@@ -6,12 +6,36 @@ use super::integrator::{Stereo, Tuning};
 /// processed it. Each bank therefore advances at half the design rate.
 pub type Smoothed<T> = crate::resample::Calibrated<T, 2, T, 44100, ShelfMotion>;
 
+/// DubPlate2 encodes the input before either shelf. The first control
+/// is a shared drive, the following two belong to alternating filters.
+pub type Cutter<T> = crate::resample::Calibrated<T, 3, (), 44100, ShelfBanks>;
+
 #[derive(Debug, Default)]
 pub struct ShelfMotion {
-    primary: ShelfRamp,
-    alternate: ShelfRamp,
+    banks: ShelfBanks,
     full_band: crate::ramp::Gains<2>,
-    odd: bool,
+}
+
+#[derive(Debug, Default)]
+pub struct ShelfBanks {
+    ramps: [ShelfRamp; 2],
+    phase: usize,
+}
+
+impl ShelfBanks {
+    fn follow(&mut self, p: [f32; 2], wide: bool) -> [f32; 2] {
+        let bank = &mut self.ramps[self.phase];
+        self.phase ^= 1;
+        bank.follow(p, wide)
+    }
+}
+
+impl crate::resample::Routing<3> for ShelfBanks {
+    const PER_TICK: bool = true;
+    fn controls(&mut self, [drive, treble, bass]: [f32; 3]) -> [f32; 3] {
+        let [treble, bass] = self.follow([treble, bass], false);
+        [drive, treble, bass]
+    }
 }
 
 #[derive(Debug, Default)]
@@ -20,11 +44,11 @@ struct ShelfRamp {
     previous: [f32; 2],
 }
 impl ShelfRamp {
-    fn follow(&mut self, p: [f32; 2]) -> [f32; 2] {
+    fn follow(&mut self, p: [f32; 2], wide: bool) -> [f32; 2] {
         for (i, target) in p.iter().enumerate() {
             // On a large cut release the previous +24 dB setting
             // before it can amplify the ringing of that crossover.
-            if self.previous[i] - target > 0.125 {
+            if wide && self.previous[i] - target > 0.125 {
                 self.gains.remap(i, |v| v.min(f64::from(*target) + 0.125));
             }
         }
@@ -38,12 +62,7 @@ impl ShelfRamp {
 impl crate::resample::Routing<2> for ShelfMotion {
     const PER_TICK: bool = true;
     fn controls(&mut self, p: [f32; 2]) -> [f32; 2] {
-        self.odd = !self.odd;
-        if self.odd {
-            self.primary.follow(p)
-        } else {
-            self.alternate.follow(p)
-        }
+        self.banks.follow(p, true)
     }
     fn direct<R: crate::resample::Direct<2>>(
         &mut self,

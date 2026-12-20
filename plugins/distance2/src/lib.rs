@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::channel::Atmosphere, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Keep the thirteen limiting references and the offset-corrected feedback in sync.
+type Clocked = airwindows_dsp::resample::Wet<State, 3, 2>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Debug)]
 struct Settings {

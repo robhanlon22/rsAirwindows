@@ -3,7 +3,7 @@ mod parallel;
 mod wet;
 pub use parallel::{Detector, Generator, Parallel, latency, parallel_latency};
 pub(crate) use wet::Routing;
-pub use wet::{Blend, Calibrated, Direct, Linear, Return, Serial, Switched, Wet};
+pub use wet::{Balance, Blend, Calibrated, Direct, Linear, Ramped, Return, Serial, Switched, Wet};
 
 /// A parallel correction that adds to or subtracts from the original
 /// signal at unity gain. Keep this branch at full host bandwidth.

@@ -318,8 +318,7 @@ impl CoatReflections {
 pub struct Headphones {
     room: Studio,
     pattern: Pattern,
-    monitor: WetClock,
-    controls: Controls<2>,
+    controls: crate::ramp::Control,
     noise: crate::noise::Stereo,
 }
 
@@ -383,7 +382,6 @@ impl Headphones {
         room.input = Frame::default();
         room.output = Frame::default();
         room.sampler = Resampler::default();
-        self.monitor = Default::default();
     }
     pub fn reset(&mut self) {
         self.clear();
@@ -398,17 +396,16 @@ impl Headphones {
         precision: crate::Precision,
         rate: f64,
         studio: usize,
-        settings: [f64; 4],
+        settings: [f64; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         const CURVE: f64 = 1.618033988749895;
-        let [diffusion, damping, crossfeed, mix] = settings;
+        let [diffusion, damping, crossfeed] = settings;
         let diffuse = (diffusion.powf(CURVE) * 16.0) as usize;
         let damping = 1.0 - (1.0 - damping).powf(CURVE);
         let crossfade = 1.0 - (1.0 - crossfeed).powf(CURVE);
-        let wet = mix.powf(CURVE);
-        let clock = Clock::fixed(1., WetClock::BASE);
+        let clock = Clock::fixed(1.);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let (change, level) = self.pattern.advance(studio, rate);
@@ -416,22 +413,16 @@ impl Headphones {
                 self.clear();
                 self.room.tank.select(&STUDIOS[studio]);
             }
-            let [wet, crossfade] = self.controls.follow([wet, crossfade], rate);
-            if let Some(frame) = self.monitor.input(dry, rate) {
-                let room = &mut self.room;
-                let input = array::from_fn(|i| smooth(frame[i], &mut room.input[i], damping));
-                if let Some(frame) = room.sampler.accumulate(input, &clock) {
-                    let reflected = room.reflect(frame, damping, diffuse, crossfade);
-                    room.sampler.push(reflected);
-                }
-                let output = room.sampler.interpolate(&clock, 0.125);
-                self.monitor.push(array::from_fn(|i| {
-                    smooth(output[i], &mut room.output[i], damping)
-                }));
+            let crossfade = self.controls.at_rate(crossfade, rate);
+            let frame = dry;
+            let room = &mut self.room;
+            let input = array::from_fn(|i| smooth(frame[i], &mut room.input[i], damping));
+            if let Some(frame) = room.sampler.accumulate(input, &clock) {
+                let reflected = room.reflect(frame, damping, diffuse, crossfade);
+                room.sampler.push(reflected);
             }
-            let output = self.monitor.smooth();
-            let mixed =
-                array::from_fn(|i| (output[i] * level * wet + dry[i] * (1. - wet)).clamp(-1., 1.));
+            let output = room.sampler.interpolate(&clock, 0.125);
+            let mixed = array::from_fn(|i| smooth(output[i], &mut room.output[i], damping) * level);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
@@ -486,7 +477,7 @@ impl Pattern {
 #[derive(Debug)]
 pub struct Resonator {
     pattern: Pattern,
-    controls: Controls<3>,
+    controls: Controls<2>,
     tank: Tank,
     feedback: Lines,
     sampler: super::render::Accumulator,
@@ -500,7 +491,6 @@ pub struct Resonance {
     pub regen: f64,
     pub host_rate: f64,
     pub speed: f64,
-    pub mix: f64,
     pub gain: f64,
 }
 
@@ -559,7 +549,6 @@ impl Resonator {
         let rate = settings.host_rate;
         let period = (1. / settings.speed.clamp(0.0001, 1.)).floor();
         let step = 1. / period;
-        let wet = 1.0 - (1.0 - settings.mix).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let (change, level) = self.pattern.advance(index, rate);
@@ -568,7 +557,7 @@ impl Resonator {
                 self.sampler = Default::default();
                 self.feedback = Lines::default();
             }
-            let [speed, regen, wet] = self.controls.follow([step, settings.regen, wet], rate);
+            let [speed, regen] = self.controls.follow([step, settings.regen], rate);
             // At unity regeneration the four reflections multiply DC by
             // sixteen, exactly cancelling Echojam's 1/16 return gain.
             // Keep input noise out of that loop even before Regen rises.
@@ -588,7 +577,7 @@ impl Resonator {
                 self.sampler.push(response);
             }
             let output = self.sampler.interpolate(1., settings.gain);
-            let mixed = array::from_fn(|ch| output[ch] * level * wet + dry[ch] * (1. - wet));
+            let mixed = output.map(|x| x * level);
             [*l, *r] = if feedback != Feedback::DualMono {
                 self.noise.output_decorrelated(mixed, precision)
             } else {
@@ -628,14 +617,7 @@ mod tests {
             let mut left = [0.0; 256];
             let mut right = left;
             let mut render = |damping, left: &mut [f64], right: &mut [f64]| {
-                room.render(
-                    precision,
-                    44_100.0,
-                    4,
-                    [1.0, damping, 1.0, 1.0],
-                    left,
-                    right,
-                );
+                room.render(precision, 44_100.0, 4, [1.0, damping, 1.0], left, right);
             };
             for _ in 0..2 {
                 left = array::from_fn(|i| 0.5 * (i as f64 * 0.024).sin());

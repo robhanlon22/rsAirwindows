@@ -179,7 +179,7 @@ fn allpass_echoes_keep_their_spacing_and_accept_every_input_phase() {
                     }
                     assert!(right.iter().all(|x| x.abs() < 1e-7));
                     for echo in [1, 2] {
-                        let center = phase + (2088 * echo * rate) / 44100;
+                        let center = phase + fx.latency() as usize + (2088 * echo * rate) / 44100;
                         let radius = rate / 50;
                         let (i, x) = left[center - radius..center + radius]
                             .iter()
@@ -387,6 +387,7 @@ fn check_first_reflection(name: &str, params: &[f32], expected_ms: f64) {
 }
 
 fn check_onset(name: &str, params: &[f32], expected_ms: f64, threshold: impl Fn(f64) -> f64) {
+    let mut lobe = 0.;
     let mut fx = load(find(name));
     for rate in RATES
         .into_iter()
@@ -406,9 +407,26 @@ fn check_onset(name: &str, params: &[f32], expected_ms: f64, threshold: impl Fn(
                 process(&mut fx, hz, params, l, r);
             }
             assert_eq!(fx.latency() as usize, delay);
-            let first = left[origin + delay..]
+            let response = &left[origin + delay..];
+            // Count the main reflection, not the low-level sidelobes
+            // before it. Anchor its level to the original four samples
+            // at 44.1 kHz. Keep the exact original threshold there.
+            if rate == 44100 && delay == 0 {
+                let start = (expected_ms * 44.1).round() as usize;
+                lobe = response[start..][..4]
+                    .iter()
+                    .copied()
+                    .map(f64::abs)
+                    .fold(0., f64::max);
+            }
+            let floor = if delay == 0 {
+                threshold(hz)
+            } else {
+                threshold(hz).max(0.2 * lobe * 44100. / hz)
+            };
+            let first = response
                 .iter()
-                .position(|x| x.abs() > threshold(hz))
+                .position(|x| x.abs() > floor)
                 .unwrap_or_else(|| panic!("{name}, lost transient at {rate} Hz"));
             let time = first as f64 * 1000. / hz;
             assert!(

@@ -5,7 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, bass::Subsonic, math, noise, tape::tone};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Align the native gain path with the correction from the three rotating tape banks.
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], p: &[f32; 5]) -> [f64; 2] {
+        let gain = 1. - f64::from(p[4]) + 4. * f64::from(p[0]) * f64::from(p[3]) * f64::from(p[4]);
+        input.map(|x| x * gain)
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 5>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,5,0b11011>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

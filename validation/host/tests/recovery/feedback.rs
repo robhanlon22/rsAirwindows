@@ -149,13 +149,30 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
     let enabled = [0.04, 1., 0., 1., 1.];
     let bypass = [0., 1., 0., 1., 1.];
     let rate = host.rate as usize;
-    let frames = |ticks: usize| (ticks * rate).div_ceil(44_100);
-    // Excite exactly the first internal sample with 0.5, even when
-    // the end of that period falls between two host frames.
+    // A control at the frame immediately preceding a design tick
+    // governs that tick. Rounding up can add a whole tick to a gap.
+    let frames = |ticks: usize| ticks * rate / 44_100;
+    let scale = host.rate / 44_100.;
+    // Evaluate the continuous Blackman-windowed sinc independently of
+    // the converter's lookup tables. A single impulse centered at tick
+    // zero is orthogonal to every other integer design tick. Normalize
+    // its host amplitude to produce 0.5 at the input of the allpass.
+    let kernel = |t: f64| {
+        let x = std::f64::consts::PI * t;
+        if t == 0. {
+            1.
+        } else if t.abs() >= 24. {
+            0.
+        } else {
+            x.sin() / x * (0.42 + 0.5 * (x / 24.).cos() + 0.08 * (x / 12.).cos())
+        }
+    };
+    let norm = (-105..=105)
+        .map(|i| kernel(f64::from(i) / scale))
+        .sum::<f64>();
     let excite = |host: &mut Offline<'_>, params: &[f32; 5]| {
         let mut pulse = [0.; 5];
-        let whole = rate / 44_100;
-        pulse[..whole].fill(0.5 * rate as f64 / (whole * 44_100) as f64);
+        pulse[0] = norm * 0.5;
         host.render(params, &mut pulse[..frames(1)], &mut [0.; 5][..frames(1)]);
     };
     for gap in [2047, 2048] {
@@ -163,19 +180,29 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
         excite(host, &enabled);
         // The fading stage is still writing for 88 ticks.
         mv_peak(host, &bypass, frames(1 + 88 + gap) - frames(1));
-        let peak = mv_peak(host, &enabled, frames(4096));
+        let (peak, index) = mv_peak_at(host, &enabled, frames(4096));
+        let frame = frames(1 + 88 + gap) + index;
         if gap == 2047 {
-            // The delayed pulse arrives 2,088 active ticks later. Sample
-            // the interpolated peak at the closest actual host frame.
-            let tick = (1 + 2088 + gap + 1) as f64;
-            let nearest = (tick * host.rate / 44_100.).round();
-            let weight = 1. - (tick - nearest * 44_100. / host.rate).abs();
+            // The first stage returns (1-g²) sin(input), g=1/2, at
+            // 2088 active ticks. Only the return filter has a fractional
+            // phase. Check its height and the exact compensated frame.
+            let arrival = (2088 + gap) as f64 * scale;
+            let phase = (arrival.round() - arrival) / scale;
+            let weight = kernel(phase)
+                / (-24..=24)
+                    .map(|i| kernel(phase + f64::from(i)))
+                    .sum::<f64>();
+            let expected = (0.75 * 0.5_f64.sin()).asin() * weight;
+            assert_eq!(
+                frame,
+                arrival.round() as usize + host.desc.latency_at(host.rate) as usize
+            );
             assert!(
-                (peak - 0.3678061253 * weight).abs() < 1e-6,
-                "{gap} ticks, peak {peak}"
+                (peak - expected).abs() < 1e-6,
+                "{gap} ticks, peak {peak:?}, expected {expected}"
             );
         } else {
-            assert!(peak < 1e-7, "{gap} ticks, peak {peak}");
+            assert!(peak < 1e-7, "{gap} ticks, peak {peak:?}");
         }
     }
 
@@ -196,8 +223,27 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
     // An exact number of host frames at both rates.
     let after_silence = sparse_return(7 * 147, 25);
     assert!(
-        (immediate - after_silence).abs() < 1e-6,
+        immediate > 0.35 && (immediate - after_silence).abs() < 1e-6,
         "first-use peaks {immediate} and {after_silence}"
+    );
+
+    // The analysis pre-ring of a wide pulse can reach an earlier
+    // Depth setting while the host input was still silent. Opening
+    // the stage on the first live frame must use that frame's Depth.
+    let mut live = |previous: &[f32; 5]| {
+        host.reset();
+        mv_peak(host, previous, frames(147) + 1);
+        let mut pulse = [0.25; 5];
+        let n = frames(1);
+        host.render(&enabled, &mut pulse[..n], &mut [0.; 5][..n]);
+        mv_peak(host, &bypass, frames(128) - n);
+        mv_peak(host, &enabled, frames(4096))
+    };
+    let armed = live(&enabled);
+    let later = live(&bypass);
+    assert!(
+        armed > 0.1 && (armed - later).abs() < 1e-6,
+        "early Depth {armed}, at onset {later}"
     );
 
     let dark = [0.08, 0., 0., 1., 1.];
@@ -209,15 +255,21 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
 }
 
 fn mv_peak(host: &mut Offline<'_>, params: &[f32; 5], frames: usize) -> f64 {
-    let mut peak = 0_f64;
+    mv_peak_at(host, params, frames).0
+}
+
+fn mv_peak_at(host: &mut Offline<'_>, params: &[f32; 5], frames: usize) -> (f64, usize) {
+    let mut peak = (0_f64, 0);
     for start in (0..frames).step_by(1024) {
         let n = (frames - start).min(1024);
         let mut left = [0.; 1024];
         let mut right = left;
         host.render(params, &mut left[..n], &mut right[..n]);
         assert!(right[..n].iter().all(|x| x.abs() < 1e-7));
-        for x in &left[..n] {
-            peak = peak.max(x.abs());
+        for (i, x) in left[..n].iter().enumerate() {
+            if x.abs() > peak.0 {
+                peak = (x.abs(), start + i);
+            }
         }
     }
     peak

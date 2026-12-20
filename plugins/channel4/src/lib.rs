@@ -12,7 +12,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     bank: usize,
-    bass: [[f64; 2]; 2],
+    bass: [channel::Bass; 2],
     previous: [f64; 2],
     error: [[f64; 2]; 2],
 }
@@ -36,8 +36,8 @@ impl Kernel<2> for State {
             let bank = self.bank;
             self.bank ^= 1;
             let output = std::array::from_fn(|i| {
-                let bass = &mut self.bass[bank][i];
-                let dry = channel::highpass(input[i], bass, model.bass);
+                let dry = self.bass[i]
+                    .process(&model, |bass| channel::highpass(input[i], bass, model.bass));
                 let driven = channel::rectifier(dry, density);
                 let limited = channel::limit(driven, self.previous[i], model.slew / scale);
                 self.previous[i] = limited;

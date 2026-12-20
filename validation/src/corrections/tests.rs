@@ -227,7 +227,7 @@ fn compressor_edits_require_ordered_markers() {
                     .count(),
                 2
             );
-            assert!(method.contains(&format!("quiet{lane} && d{lane}[dCount]==0.")));
+            assert!(method.contains(&format!("quiet{lane} && fabs(d{lane}[dCount])<1.e-18")));
             assert!(method.contains(&format!("if (idle{lane}==lastWidth{lane} ||")));
             assert!(method.contains(&format!(
                 "soft{lane}==lastWidth{lane} && padFactor{lane}>lastWidth{lane}*1.e-6"

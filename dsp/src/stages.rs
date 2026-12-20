@@ -225,13 +225,12 @@ impl SilentFrames {
 
     /// Count a whole block muted before the stage, without scanning the source.
     pub(crate) fn count_silence(&mut self, frames: usize) -> usize {
-        let hold = HISTORY_FRAMES.saturating_sub(self.0);
+        self.count_silence_at(frames, Hold::ORIGINAL)
+    }
+    fn count_silence_at(&mut self, frames: usize, timing: Hold) -> usize {
+        let hold = timing.frames.saturating_sub(self.0);
         self.0 = self.0.saturating_add(frames);
         frames.saturating_sub(hold)
-    }
-
-    fn ends_live_before_timeout(&self, input: &[f64]) -> bool {
-        self.ends_live_before(input, Hold::ORIGINAL)
     }
 
     fn ends_live_before(&self, input: &[f64], hold: Hold) -> bool {
@@ -244,21 +243,25 @@ impl SilentFrames {
     /// Count just the samples beyond the unmodified tail. This can span
     /// several separate quiet passages in a long buffer.
     pub fn count_block(&mut self, input: &[f64]) -> usize {
+        self.count_block_at(input, Hold::ORIGINAL)
+    }
+
+    pub fn count_block_at(&mut self, input: &[f64], timing: Hold) -> usize {
         // A live final sample resets the timer. If even an all-zero
         // block couldn't have crossed the tail, no scan is needed.
-        if self.ends_live_before_timeout(input) {
+        if self.ends_live_before(input, timing) {
             self.0 = 0;
             return 0;
         }
         let mut elapsed = 0;
-        for chunk in input.chunks(HISTORY_FRAMES) {
+        for chunk in input.chunks(timing.frames.max(1)) {
             let tail = quiet_tail(chunk);
             // A run starting inside this chunk cannot exceed the hold.
             // Only the leading run can count, and only the last carries.
             if tail == chunk.len() {
-                elapsed += self.count_silence(tail);
+                elapsed += self.count_silence_at(tail, timing);
             } else {
-                let hold = HISTORY_FRAMES.saturating_sub(self.0);
+                let hold = timing.frames.saturating_sub(self.0);
                 if chunk.len() > hold {
                     let leading = chunk
                         .iter()
@@ -410,9 +413,15 @@ impl StereoSilence {
     }
 
     #[inline]
-    pub fn count_block(&mut self, [left, right]: [&[f64]; 2]) -> [usize; 2] {
+    pub fn count_block(&mut self, input: [&[f64]; 2]) -> [usize; 2] {
+        self.count_block_at(input, Hold::ORIGINAL)
+    }
+    pub fn count_block_at(&mut self, [left, right]: [&[f64]; 2], timing: Hold) -> [usize; 2] {
         debug_assert_eq!(left.len(), right.len());
-        [self.0[0].count_block(left), self.0[1].count_block(right)]
+        [
+            self.0[0].count_block_at(left, timing),
+            self.0[1].count_block_at(right, timing),
+        ]
     }
 }
 
@@ -423,8 +432,11 @@ pub struct Idle(usize);
 impl Idle {
     /// Count inactive frames. Return true only on reactivation after at least 2,048 frames.
     pub fn expired_on_resume(&mut self, enabled: bool, frames: usize) -> bool {
+        self.expired_at(enabled, frames, Hold::ORIGINAL)
+    }
+    pub fn expired_at(&mut self, enabled: bool, frames: usize, timing: Hold) -> bool {
         if enabled {
-            self.visit(0, 0)
+            std::mem::take(&mut self.0) >= timing.frames
         } else {
             self.0 = self.0.saturating_add(frames);
             false
@@ -507,7 +519,21 @@ impl DampedIdle {
 
     #[inline]
     pub fn advance(&mut self, enabled: bool, frames: usize, quiet: [usize; 2]) -> Resume {
-        let reset = self.idle.expired_on_resume(enabled, frames);
+        self.advance_at(enabled, frames, quiet, Hold::ORIGINAL)
+    }
+
+    /// Pass quiet frames from StereoSilence::count_block_at with the same
+    /// timing. Returned decay lengths remain in host frames so a filter
+    /// can raise its current pole radius directly to that power.
+    #[inline]
+    pub fn advance_at(
+        &mut self,
+        enabled: bool,
+        frames: usize,
+        quiet: [usize; 2],
+        timing: Hold,
+    ) -> Resume {
+        let reset = self.idle.expired_at(enabled, frames, timing);
         self.transition(enabled, quiet, reset)
     }
 
@@ -769,7 +795,9 @@ impl<const N: usize> StereoDepth<N> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+    use super::{
+        DampedIdle, Depth, HISTORY_FRAMES, Hold, Idle, Resume, SilentFrames, StereoSilence,
+    };
 
     #[test]
     fn physical_hold_and_release_cross_the_same_boundaries_in_seconds() {
@@ -983,6 +1011,35 @@ mod tests {
         assert_eq!(depth.split(&mut stages, 1, 1023).1, [2, 3, 4]);
         assert_eq!(depth.split(&mut stages, 1, 1).1, [2, 3]);
         assert_eq!(depth.split(&mut stages, 4, 1).0, [1, 2, 3, 0]);
+    }
+
+    #[test]
+    fn an_idle_filter_counts_real_time_but_releases_in_host_samples() {
+        for rate in [44100, 48000, 96000, 192000] {
+            let timing = Hold::new(rate as f64, 44_100.);
+            let frames = HISTORY_FRAMES * rate / 44100;
+            for split in [1, 197, 4096] {
+                let mut silence = StereoSilence::default();
+                let mut idle = DampedIdle::default();
+                for n in [frames - 1, frames, 19] {
+                    for block in vec![0.; n].chunks(split) {
+                        let quiet = silence.count_block_at([block, block], timing);
+                        assert_eq!(
+                            idle.advance_at(false, block.len(), quiet, timing),
+                            Resume::Hold
+                        );
+                    }
+                    let expected = if n == frames {
+                        Resume::Reset
+                    } else if n == 19 {
+                        Resume::Release([19; 2])
+                    } else {
+                        Resume::Hold
+                    };
+                    assert_eq!(idle.advance_at(true, 32, [0; 2], timing), expected);
+                }
+            }
+        }
     }
 
     #[test]

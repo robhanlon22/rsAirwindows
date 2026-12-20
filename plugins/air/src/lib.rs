@@ -9,7 +9,15 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Only the correction from the two-, three- and four-phase resonators needs conversion.
+impl airwindows_dsp::resample::Direct<6> for State {
+    fn direct(input: [f64; 2], p: &[f32; 6]) -> [f64; 2] {
+        let gain = 1. - f64::from(p[5]) + f64::from(p[5]) * f64::from(p[4]);
+        input.map(|x| x * gain)
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 6>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

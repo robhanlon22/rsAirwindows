@@ -1034,7 +1034,8 @@ fn tape_speed_edits_begin_on_the_existing_waveform() {
                 let rate = hz as f64;
                 let mut probe = |time| {
                     p.reset();
-                    let mut l: Vec<_> = (0..frames + 100 * hz / 44_100)
+                    let lag = find(name).latency_at(rate) as usize;
+                    let mut l: Vec<_> = (0..frames + lag + 100 * hz / 44_100)
                         .map(|i| {
                             (std::f64::consts::TAU * (i as f64 * 150. / rate + 0.19)).sin() * 0.25
                         })
@@ -1054,7 +1055,7 @@ fn tape_speed_edits_begin_on_the_existing_waveform() {
                         &mut l[frames..],
                         &mut r[frames..],
                     );
-                    l.split_off(frames)
+                    l.split_off(frames + lag)
                 };
                 let held = probe(0.);
                 let moved = probe(1.);

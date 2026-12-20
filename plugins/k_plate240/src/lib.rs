@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::plate::{Modulated, ModulatedTuning};
 
-airwindows_dsp::plugin!(stereo, Modulated<Tuning>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::resample::Ramped<Modulated<Tuning>, 5, airwindows_dsp::reverb::Squared<4>>;
 
 struct Tuning;
 

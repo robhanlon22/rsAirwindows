@@ -28,6 +28,12 @@ pub struct Compression {
 }
 
 impl Compression {
+    pub fn native(params: [f64; 4], scale: f64) -> Self {
+        let mut settings = Self::new(params, 1.);
+        settings.attack = super::pole_rate(settings.attack, scale);
+        settings.release = super::pole_rate(settings.release, scale);
+        settings
+    }
     pub fn new([threshold, ratio, attack, release]: [f64; 4], scale: f64) -> Self {
         let threshold = threshold.powf(4.0);
         Self {

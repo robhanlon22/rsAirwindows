@@ -48,7 +48,7 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -59,8 +59,6 @@ impl Kernel<6> for State {
         let feedback = f64::from(regen).powf(2.0);
         let flutter = f64::from(modulation).powf(5.0) * base * (tuning.frequency * 0.09 + 0.025);
         self.transport.render(
-            rate,
-            1.,
             precision,
             [left, right],
             &tuning,

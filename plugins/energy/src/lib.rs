@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The two through nine phase resonators add a bipolar correction to unchanged audio.
+impl airwindows_dsp::resample::Direct<9> for State {
+    fn direct(input: [f64; 2], _p: &[f32; 9]) -> [f64; 2] {
+        input
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 9>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

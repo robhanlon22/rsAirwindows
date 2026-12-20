@@ -146,3 +146,98 @@ impl Triplet {
         correction
     }
 }
+
+/// Match the predictor's four feedback ages without decimating the input.
+/// At 192 kHz the fourth age plus interpolation support fits in 21 frames.
+#[derive(Debug, Default)]
+pub struct Timed {
+    states: [[f64; 3]; 32],
+    pos: usize,
+}
+// Seven causal taps match DC and the three grid pairs used by the
+// fractional windows (5.12, 10.24 and 15.36 kHz). Near 48 kHz the
+// shortest lag must be interpolated right at the causal edge.
+#[derive(Debug, Default)]
+struct Phase {
+    start: usize,
+    weights: [f64; 7],
+}
+impl Phase {
+    fn new(scale: f64, age: f64) -> Self {
+        let start = (age as usize).saturating_sub(3);
+        let phase = age - start as f64;
+        let omega = std::f64::consts::PI * (5120. / 44100.) / scale;
+        let weights = std::array::from_fn(|i| {
+            (0..7)
+                .filter(|j| i != *j)
+                .map(|j| ((phase - j as f64) * omega).sin() / ((i as f64 - j as f64) * omega).sin())
+                .product()
+        });
+        Self { start, weights }
+    }
+}
+#[derive(Debug, Default)]
+pub struct Timing {
+    rate: f64,
+    lags: [Phase; 4],
+}
+impl Timing {
+    pub fn prepare(&mut self, rate: f64) {
+        if self.rate != rate {
+            let scale = crate::math::scale(rate);
+            self.lags = std::array::from_fn(|i| Phase::new(scale, (i + 1) as f64 * scale - 1.));
+            self.rate = rate;
+        }
+    }
+}
+impl Timed {
+    #[inline]
+    pub fn process(&mut self, x: f64, gains: &Gains, timing: &Timing) -> f64 {
+        let ground = self.ground(x, &gains.tuning, timing);
+        mix(x, ground, gains.air, ground * gains.ground)
+    }
+
+    #[inline]
+    pub fn ground(&mut self, x: f64, tuning: &Tuning, timing: &Timing) -> f64 {
+        let taps = |i: usize, ch: usize| {
+            timing.lags[i]
+                .weights
+                .iter()
+                .enumerate()
+                .map(|(j, w)| w * self.states[(j + timing.lags[i].start + self.pos) & 31][ch])
+                .sum::<f64>()
+        };
+        let mut predictor = Predictor {
+            history: std::array::from_fn(|i| taps(i, 0)),
+            gain: taps(0, 1).clamp(0., tuning.ceiling),
+            ground: taps(0, 2),
+        };
+        let out = predictor.ground(x, tuning);
+        self.pos = self.pos.wrapping_sub(1) & 31;
+        self.states[self.pos] = [predictor.history[0], predictor.gain, predictor.ground];
+        out
+    }
+}
+
+/// The adaptive Kalman crossover couples its velocity, acceleration and
+/// gain history. Convert just the low band and align the native input.
+#[derive(Debug, Default)]
+pub struct Crossover {
+    bass: [crate::filters::kalman::Predictor; 2],
+    clock: crate::resample::Parallel<f64>,
+}
+
+impl Crossover {
+    pub fn prepare(&mut self, rate: f64) {
+        self.clock.start_at_zero(rate);
+    }
+    #[inline]
+    pub fn split(&mut self, source: [f64; 2], range: f64) -> ([f64; 2], [f64; 2]) {
+        if let Some((input, control)) = self.clock.capture(source, source, range) {
+            self.clock.push(std::array::from_fn(|ch| {
+                self.bass[ch].process(input[ch], control) * 0.777
+            }));
+        }
+        self.clock.frame()
+    }
+}

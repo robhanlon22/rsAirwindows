@@ -9,6 +9,7 @@ mod automation;
 mod bass;
 mod catalog;
 mod cathedral;
+mod channel_rates;
 mod clip_rates;
 mod clip_timing;
 mod clock;

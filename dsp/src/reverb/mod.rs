@@ -24,6 +24,58 @@ pub mod wide;
 
 use std::array;
 
+/// Output bound after the return and direct signal are combined.
+#[derive(Debug, Default)]
+pub struct Ceiling<const MAX: u8>;
+impl<const N: usize, const MAX: u8> crate::resample::Direct<N> for Ceiling<MAX> {
+    fn direct(input: [f64; 2], _: &[f32; N]) -> [f64; 2] {
+        input
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        let limit = f64::from(MAX);
+        output.map(|x| x.clamp(-limit, limit))
+    }
+}
+
+/// Reduce the direct gain by a power of the remaining mix.
+#[derive(Debug)]
+pub struct Depth<const MIX: usize, const EXP: u8 = 2>;
+impl<const N: usize, const MIX: usize, const EXP: u8> crate::resample::Balance<N>
+    for Depth<MIX, EXP>
+{
+    fn gains(params: &[f32; N]) -> [f64; 2] {
+        const {
+            assert!(MIX < N);
+        }
+        let dry = (1. - f64::from(params[MIX])).powf(f64::from(EXP));
+        [1. - dry, dry]
+    }
+}
+
+/// MatrixVerb and Reverb fade the send inside the tank. Their returned
+/// tail continues at unity after a move to fully dry.
+#[derive(Debug)]
+pub struct SendGain<const MIX: usize>;
+impl<const N: usize, const MIX: usize> crate::resample::Balance<N> for SendGain<MIX> {
+    fn gains(params: &[f32; N]) -> [f64; 2] {
+        const {
+            assert!(MIX < N);
+        }
+        [1., 1. - f64::from(params[MIX])]
+    }
+}
+
+/// Unity at the midpoint, with a squared send below it. Keep the
+/// dry attenuation linear above the midpoint.
+#[derive(Debug)]
+pub struct Squared<const MIX: usize>;
+impl<const N: usize, const MIX: usize> crate::resample::Balance<N> for Squared<MIX> {
+    fn gains(params: &[f32; N]) -> [f64; 2] {
+        let [wet, dry] = crate::resample::Linear::<MIX, true>::gains(params);
+        [wet * wet, dry]
+    }
+}
+
 pub use delay::{Delay, ReverseAllpass, StereoDelay, reverse_index};
 pub(crate) use history::CompensatedDelay;
 pub use history::{RoomHistory, VariableDelay};
@@ -357,7 +409,6 @@ enum Sampling {
 
 #[derive(Debug)]
 pub struct Clock {
-    host_rate: f64,
     pub step: f64,
     trim: f64,
     mode: Sampling,
@@ -374,18 +425,14 @@ impl Clock {
         }
     }
 
-    pub fn fixed(control: f32, sample_rate: f64) -> Self {
+    pub fn fixed(control: f32) -> Self {
         let period = (1. / f64::from(control)).floor().clamp(1., 2000.);
-        Self {
-            host_rate: sample_rate,
-            ..Self::legacy(1. / period)
-        }
+        Self::legacy(1. / period)
     }
 
     /// Earlier reverbs use a fixed step without input or output averaging.
     pub fn legacy(step: f64) -> Self {
         Self {
-            host_rate: crate::resample::WetClock::BASE,
             step,
             trim: 1.0,
             mode: Sampling::Legacy,
@@ -395,15 +442,15 @@ impl Clock {
     /// The left half of a rate control snaps to integer subdivisions. Its right
     /// half is continuous. Both subdivisions belong to the original
     /// 44.1 kHz grid. Convert the wet path only at the outer boundary.
-    pub fn room(control: f32, host_rate: f64) -> Self {
-        Self::reduction(control, Some(host_rate))
+    pub fn room(control: f32) -> Self {
+        Self::reduction(control, true)
     }
 
     pub fn filter(control: f32) -> Self {
-        Self::reduction(control, None)
+        Self::reduction(control, false)
     }
 
-    fn reduction(control: f32, host_rate: Option<f64>) -> Self {
+    fn reduction(control: f32, room: bool) -> Self {
         let mut step = f64::from(control) * 2.0;
         let stepped = step <= 1.0;
         if !stepped {
@@ -415,13 +462,12 @@ impl Clock {
             step = 1.0 / fraction;
             1.0 - step * (fraction / (fraction + 1.0))
         } else {
-            if host_rate.is_some() {
+            if room {
                 step *= 0.5;
             }
             1.0 - (step * 0.5).powf(1.0 / (step * 0.5))
         };
         Self {
-            host_rate: host_rate.unwrap_or(crate::resample::WetClock::BASE),
             step,
             trim,
             mode: if stepped {
@@ -523,8 +569,6 @@ pub struct Reverb<R> {
     tail: Tail,
     room: Resampler,
     filter: Resampler,
-    monitor: crate::resample::WetClock,
-    mix: crate::ramp::Control,
     noise: crate::noise::Stereo,
     tuning: std::marker::PhantomData<R>,
 }
@@ -536,8 +580,6 @@ impl<R: Room> Default for Reverb<R> {
             tail: Tail::new(R::LENGTHS),
             room: Resampler::default(),
             filter: Default::default(),
-            monitor: Default::default(),
-            mix: Default::default(),
             noise: crate::noise::Stereo::default(),
             tuning: std::marker::PhantomData,
         }
@@ -575,42 +617,32 @@ impl<R: Room> crate::Kernel<6> for Reverb<R> {
         self.tail.reset();
         self.room = Resampler::default();
         self.filter = Default::default();
-        self.monitor = Default::default();
-        self.mix = Default::default();
         self.noise = crate::noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[regen, rate, filter, early, position, mix] = params;
+        let &[regen, rate, filter, early, position, _] = params;
         let feedback = (0.0009765625 + 0.0009765625 + 0.001953125) * 0.3333333;
         let regen = (1.0 - (1.0 - f64::from(regen)).powf(R::REGEN_EXPONENT)) * feedback;
-        let room_clock = Clock::room(rate, sample_rate);
+        let room_clock = Clock::room(rate);
         let filter_clock = Clock::filter(filter);
         let early_gain = f64::from(early);
         self.early.set_position(position);
-        let wet = f64::from(mix);
-
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(frame) = self.monitor.input(dry, sample_rate) {
-                if let Some(input) = self.room.accumulate(frame, &room_clock) {
-                    let output = self.reflections(input, &filter_clock, regen, early_gain);
-                    self.room.push(output);
-                }
-                self.monitor
-                    .push(self.room.interpolate(&room_clock, -0.0625));
+            let frame = self.noise.input(*l, *r);
+            if let Some(input) = self.room.accumulate(frame, &room_clock) {
+                let output = self.reflections(input, &filter_clock, regen, early_gain);
+                self.room.push(output);
             }
-            let wet = self.mix.at_rate(wet, sample_rate);
-            let output = self.monitor.smooth();
-            let mixed = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output(mixed, precision);
+            let output = self.room.interpolate(&room_clock, -0.0625);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

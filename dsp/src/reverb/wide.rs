@@ -59,7 +59,7 @@ pub struct Room<P> {
     mono: Tank,
     room: Accumulator,
     filter: Accumulator,
-    controls: crate::ramp::Controls<5>,
+    controls: crate::ramp::Controls<4>,
     noise: crate::noise::Stereo,
     profile: std::marker::PhantomData<P>,
 }
@@ -115,16 +115,15 @@ impl<P: Profile> Kernel<5> for Room<P> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [replace, derez, filter, width, wet] = params.map(f64::from);
+        let [replace, derez, filter, width, _] = params.map(f64::from);
         let targets = [
             1.0 - (1.0 - replace).powf(2.0),
             derez.powf(2.).max(0.0001),
             filter.powf(2.).max(0.0001),
             width * 2.,
-            wet,
         ];
         for (l, r) in left.iter_mut().zip(right) {
-            let [replace, step, frequency, width, wet] = self.controls.follow(targets, sample_rate);
+            let [replace, step, frequency, width] = self.controls.follow(targets, sample_rate);
             let regen = 0.03125 + replace * 0.03125;
             let dry = self.noise.input(*l, *r);
             let send = dry.map(|x| x * (1.0 - replace));
@@ -137,8 +136,7 @@ impl<P: Profile> Kernel<5> for Room<P> {
                 self.filter.push(frame);
             }
             let output = self.filter.interpolate(1., 0.5);
-            let mixed = array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output(mixed, precision);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

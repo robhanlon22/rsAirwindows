@@ -145,13 +145,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 ),
             )
         }
-        "SlewSonic" => replace(
-            name,
-            source,
-            "trim = 2.302585092994045684017991;",
-            1,
-            "trim = 2.302585092994045684017991 * (getSampleRate()/44100.);",
-        ),
         "Dattorro" | "Suzan" | "Donut" => state_variable(name, source),
         "XNotch" => replace(
             name,

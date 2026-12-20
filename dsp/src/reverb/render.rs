@@ -7,9 +7,7 @@ use crate::pear::Pole;
 #[derive(Debug, Default)]
 pub struct Interpolator {
     sampler: Resampler,
-    monitor: crate::resample::WetClock,
     frames: usize,
-    mix: crate::ramp::Control,
     noise: crate::noise::Stereo,
 }
 
@@ -19,40 +17,31 @@ impl Interpolator {
         &mut self,
         rate: &Clock,
         gain: f64,
-        wet: f64,
         precision: crate::Precision,
         buffers: [&mut [f64]; 2],
         mut network: impl FnMut([f64; 2]) -> [f64; 2],
     ) {
-        self.render_at(rate, gain, wet, precision, buffers, |_, input| {
-            network(input)
-        });
+        self.render_at(rate, gain, precision, buffers, |_, input| network(input));
     }
 
     fn render_at(
         &mut self,
         rate: &Clock,
         gain: f64,
-        wet: f64,
         precision: crate::Precision,
         buffers: [&mut [f64]; 2],
         mut network: impl FnMut(usize, [f64; 2]) -> [f64; 2],
     ) {
         let [left, right] = buffers;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(frame) = self.monitor.input(dry, rate.host_rate) {
-                // History ages on the grid where the delay lengths were measured.
-                self.frames = self.frames.wrapping_add(1);
-                if let Some(input) = self.sampler.accumulate(frame, rate) {
-                    self.sampler.push(network(self.frames, input));
-                }
-                self.monitor.push(self.sampler.interpolate(rate, gain));
+            let frame = self.noise.input(*l, *r);
+            // History ages on the grid where the delay lengths were measured.
+            self.frames = self.frames.wrapping_add(1);
+            if let Some(input) = self.sampler.accumulate(frame, rate) {
+                self.sampler.push(network(self.frames, input));
             }
-            let output = self.monitor.smooth();
-            let wet = self.mix.at_rate(wet, rate.host_rate);
-            let mixed = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output(mixed, precision);
+            let output = self.sampler.interpolate(rate, gain);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }
@@ -192,23 +181,17 @@ impl PredelayedRoom {
     pub fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
         params: &[f32; 6],
         gain: f64,
         buffers: [&mut [f64]; 2],
         mut filter: impl FnMut([f64; 2]) -> [f64; 2],
     ) {
-        let &[regen, derez, _, early, predelay, mix] = params;
-        let rate = Clock::fixed(derez, sample_rate);
+        let &[regen, derez, _, early, predelay, _] = params;
+        let rate = Clock::fixed(derez);
         let regen = regeneration(regen);
         let length = Predelay::length(predelay, &rate);
-        self.sampler.render_at(
-            &rate,
-            gain,
-            f64::from(mix),
-            precision,
-            buffers,
-            |frame, input| {
+        self.sampler
+            .render_at(&rate, gain, precision, buffers, |frame, input| {
                 let input = self.predelay.process_at(input, length, frame);
                 self.room.process(
                     input,
@@ -217,8 +200,7 @@ impl PredelayedRoom {
                     FirstTap::Signed,
                     &mut filter,
                 )
-            },
-        );
+            });
     }
 }
 

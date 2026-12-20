@@ -295,3 +295,107 @@ fn sparse_tap_changes_fade_between_whole_responses() {
         }
     }
 }
+
+#[test]
+fn aligned_room_returns_preserve_the_full_band_foreground() {
+    // At zero mix the signal must bypass both conversion filters. Include
+    // a near-Nyquist component and check both output ports independently.
+    for name in [
+        "MV",
+        "MV2",
+        "VerbThic",
+        "VerbTiny",
+        "kAlienSpaceship",
+        "kStation",
+        "kGuitarHall2",
+        "kCathedral4",
+        "kCathedral5",
+        "kBeyond",
+        "kWoodRoom",
+        "kCathedral3",
+        "kGuitarHall",
+        "kPlate140",
+        "kPlate240",
+        "CreamCoat",
+        "kPlateA",
+        "kPlateB",
+        "kPlateC",
+        "kPlateD",
+        "kCathedral",
+        "kCathedral2",
+        "ClearCoat",
+        "CloudCoat",
+        "Infinity",
+        "Infinity2",
+        "NonlinearSpace",
+        "MatrixVerb",
+        "Reverb",
+        "Echojam",
+        "WoodenBox",
+        "WoodenChest",
+        "Cans",
+        "CansAW",
+        "Galactic2",
+        "PitchDelay",
+        "kCosmos",
+        "TakeCare",
+    ] {
+        let d = find(name);
+        let mut p: Vec<_> = d.params.iter().map(|x| x.default).collect();
+        *p.last_mut().unwrap() = 0.;
+        for rate in [44100., 48000., 192000.] {
+            let lag = d.latency_at(rate) as usize;
+            for single in [false, true] {
+                let mut a: Vec<_> = (0..640)
+                    .map(|i| if i % 2 == 1 { 0.25 } else { -0.125 })
+                    .collect();
+                let mut b: Vec<_> = a.iter().map(|x| x * (-0.5)).collect();
+                render_in_blocks(d, &p, single, rate, 113, &mut a, &mut b);
+                for (i, (l, r)) in a.into_iter().zip(b).enumerate() {
+                    let expected = if i < lag {
+                        0.
+                    } else if (i - lag) % 2 == 1 {
+                        0.25
+                    } else {
+                        -0.125
+                    };
+                    assert!(
+                        (l - expected).abs().max((r + expected * 0.5).abs()) < 2e-7,
+                        "{name} at {rate} frame {i} received {l},{r}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn aligned_room_gain_follows_host_edits_at_the_reported_delay() {
+    // Full predelay holds off the entire wet lobe. Observe the isolated
+    // direct ramp through a split in the middle of the conversion window.
+    use airwindows_host::Vst3;
+    for name in ["kPlateA", "kPlate140", "kGuitarHall"] {
+        let d = find(name);
+        for rate in RATES {
+            let hz = rate as f64;
+            let lag = d.latency_at(hz) as usize;
+            for render in [Vst3::process, Vst3::process_f32] {
+                let mut fx = super::load_small(d);
+                let mut a = [0.25; 1024];
+                let mut b = a;
+                let mut p = [1., 0.5, 1., 1., 0.];
+                render(&mut fx, hz, &p, &mut a[..71], &mut b[..71]);
+                p[4] = 1.;
+                render(&mut fx, hz, &p, &mut a[71..], &mut b[71..]);
+                for (i, x) in a[lag..].iter().enumerate() {
+                    let elapsed = (i + 1).saturating_sub(71) as f64;
+                    let expected = 0.25 * (1. - elapsed / (hz * 0.002).floor()).max(0.);
+                    assert!(
+                        (x - expected).abs() < 2e-7,
+                        "{name} at {rate} frame {i} gave {x}, expected {expected}"
+                    );
+                }
+            }
+        }
+    }
+}

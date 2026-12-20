@@ -24,6 +24,36 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "StarChild" | "StarChild2" => grain(name, source),
         "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
+    }?;
+    match name {
+        "Cans" | "CansAW" | "Galactic2" => {
+            // Restore the output clamp after the host-rate mix.
+            let start = if name == "Galactic2" {
+                "inputSampleL = (inputSampleL * wet) + (drySampleL * (1.0-wet));"
+            } else {
+                "inputSampleL = (inputSampleL*wet)+(drySampleL*(1.0-wet));"
+            };
+            let end = if name == "Galactic2" {
+                "if (inputSampleR < -2.0) inputSampleR = -2.0;"
+            } else {
+                "if (inputSampleR < -1.0) inputSampleR = -1.0;"
+            };
+            let i = unique_offset(name, source, start)?;
+            let j = unique_offset(name, &source[i..], end)?;
+            source.replace_range(i..i + j + end.len(), "");
+            Ok(())
+        }
+        "Infinity" | "MatrixVerb" | "Reverb" => {
+            // Keep the input send and remove only the final dry mix.
+            blocks(
+                name,
+                source,
+                "if (wet !=1.0) {",
+                1,
+                |_, _| Ok(String::new()),
+            )
+        }
+        _ => Ok(()),
     }
 }
 
@@ -950,6 +980,18 @@ fn subdivision(name: &str, source: &mut String) -> io::Result<()> {
             1,
             "((int)(1.0/fmax(derez,0.0005)))",
         )?;
+    }
+    if name == "TakeCare" {
+        for parameter in ["derez", "out"] {
+            let a = format!("{parameter}A");
+            let b = format!("{parameter}B");
+            let current =
+                format!("double {parameter} = ({a} == {b} ? {b} : ({a}*temp)+({b}*(1.0-temp)));");
+            let fixed = format!(
+                "static ControlRamp {parameter}Ramp; double {parameter}={parameter}Ramp.follow({b},int(getSampleRate()*0.002));"
+            );
+            replace(name, source, &current, 1, &fixed)?;
+        }
     }
     match name {
         "TakeCare" => on_clock(

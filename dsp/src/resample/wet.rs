@@ -143,6 +143,75 @@ impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> Routing<N>
     }
 }
 
+/// Run one tank on its 44.1 kHz grid. Smooth the two output gains on
+/// the host, preserving the curve and the order of the original faders.
+/// The kernel supplies only the wet return. An input send, if present,
+/// still uses the settings at each design tick.
+pub type Ramped<T, const N: usize, Law, R = ()> = Calibrated<T, N, R, 44100, Levels<Law>>;
+
+pub trait Balance<const N: usize>: Send {
+    /// Wet and dry gains, before smoothing.
+    fn gains(p: &[f32; N]) -> [f64; 2];
+}
+
+impl<const N: usize, const MIX: usize, const CENTER: bool> Balance<N> for Linear<MIX, CENTER> {
+    fn gains(p: &[f32; N]) -> [f64; 2] {
+        const {
+            assert!(MIX < N);
+        }
+        let wet = f64::from(p[MIX]);
+        if CENTER {
+            [(2. * wet).min(1.), (2. - 2. * wet).min(1.)]
+        } else {
+            [wet, 1. - wet]
+        }
+    }
+}
+
+#[derive(Debug)]
+pub struct Levels<Law> {
+    levels: crate::ramp::Controls<2>,
+    wet: f64,
+    delayed: [f64; HOST],
+    law: std::marker::PhantomData<Law>,
+}
+
+impl<Law> Default for Levels<Law> {
+    fn default() -> Self {
+        Self {
+            levels: Default::default(),
+            wet: 0.,
+            delayed: [0.; HOST],
+            law: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<const N: usize, Law: Balance<N>> Routing<N> for Levels<Law> {
+    const SEPARATE: bool = true;
+
+    #[inline]
+    fn direct<R: Direct<N>>(
+        &mut self,
+        input: [f64; 2],
+        controls: &[f32; N],
+        rate: f64,
+        _: bool,
+    ) -> [f64; 2] {
+        // Capture both gains on this very frame. The dry sample carries
+        // its own level through the converter's existing delay line.
+        let [wet, dry] = self.levels.follow(Law::gains(controls), rate);
+        self.wet = wet;
+        input.map(|x| x * dry)
+    }
+
+    #[inline]
+    fn level(&mut self, _: &[f32; N], (write, read): (usize, usize)) -> f64 {
+        self.delayed[write] = self.wet;
+        self.delayed[read]
+    }
+}
+
 /// Only kernels with independent sample updates can use this path.
 #[derive(Debug, Default)]
 pub struct Calibrated<T, const N: usize, R = T, const HZ: usize = 44100, P = ()> {
@@ -151,6 +220,15 @@ pub struct Calibrated<T, const N: usize, R = T, const HZ: usize = 44100, P = ()>
     last: Option<[f32; N]>,
     converter: Bridge<[f32; N], HZ>,
     routing: std::marker::PhantomData<R>,
+}
+
+impl<T, const N: usize, R, const HZ: usize, P> Calibrated<T, N, R, HZ, P> {
+    /// Initialize the analysis window at the first non-silent input.
+    /// Only use this before the wet state is active. This leaves the
+    /// native foreground, output gains and sample clock untouched.
+    pub(crate) fn prime(&mut self, controls: [f32; N]) {
+        self.converter.prime(controls);
+    }
 }
 
 impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>> Kernel<N>

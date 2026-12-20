@@ -139,6 +139,13 @@ impl<const N: usize, const HZ: usize> Default for Analysis<N, HZ> {
 }
 
 fn coefficient(kernel: &[f64], position: f64) -> f64 {
+    // A nonzero sinc root must cancel exactly. After an integral
+    // phase wrap, a few ulps of error in the window center can otherwise
+    // open a silent detector before the impulse that should trigger it.
+    let root = position.round();
+    if root != 0. && (position - root).abs() <= 64. * f64::EPSILON {
+        return 0.;
+    }
     let position = position.abs() * PHASES as f64;
     if position >= (PHASES * RADIUS) as f64 {
         return 0.;
@@ -372,6 +379,13 @@ impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
             self.configure(rate);
             self.source.wait = self.source.delay;
         }
+    }
+
+    pub(super) fn prime(&mut self, controls: T) {
+        // Use the first active settings for the leading part of the
+        // analysis window. The native foreground has its own history.
+        self.initial = Some(controls);
+        self.settings.fill(Some(controls));
     }
 
     /// The center of the input window selects the controls. An edit on
@@ -618,6 +632,34 @@ mod tests {
             check::<48000>(host);
             check::<96000>(host);
         }
+    }
+
+    #[test]
+    fn aligned_impulses_do_not_wake_the_filter_on_rounding_noise() {
+        for rate in [48000., 88200., 96000., 176400., 192000.] {
+            let mut converter = Parallel::default();
+            converter.configure(rate);
+            // Both clocks reach an integral phase every 10 ms. Choose
+            // the host frame whose delayed center lands on that phase.
+            let instant = (rate / 100.) as usize;
+            let input = instant - converter.source.delay;
+            let mut nonzero = 0;
+            for i in 0..2 * instant {
+                let pulse = if i == input { [1., -1.] } else { [0.; 2] };
+                if let Some((frame, ())) = converter.capture(pulse, [0.; 2], ())
+                    && frame != [0.; 2]
+                {
+                    assert_eq!(i, instant, "{rate}: {frame:?}");
+                    assert!(frame[0] > 0.2 && frame[0] == -frame[1]);
+                    nonzero += 1;
+                }
+            }
+            assert_eq!(nonzero, 1);
+        }
+        // Preserve tiny, real fractional offsets on both sides.
+        let (before, after) = (1. - 1e-10, 1. + 1e-10);
+        assert!(coefficient(window(), before) > 0.);
+        assert!(coefficient(window(), after) < 0.);
     }
 
     #[test]

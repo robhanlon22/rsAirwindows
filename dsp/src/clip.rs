@@ -3,7 +3,9 @@
 //! that sample and its clipping decisions carry over to the next frame.
 
 use crate::Precision;
+mod differences;
 mod timed;
+pub use differences::TimedCompensation;
 pub use timed::{Timed, TimedClipOnly2, lookahead_latency};
 
 #[expect(

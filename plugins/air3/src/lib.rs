@@ -3,14 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, air, math, noise};
+use airwindows_dsp::{Kernel, Precision, air, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    channels: [air::Predictor; 2],
+    channels: [air::Timed; 2],
+    timing: air::Timing,
 }
 
 impl Kernel<2> for State {
@@ -22,11 +23,12 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = math::scale(rate);
-        let gains = air::Gains::new(params[0], params[1], scale);
+        let gains = air::Gains::new(params[0], params[1], 1.);
+        self.timing.prepare(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let output = std::array::from_fn(|i| self.channels[i].process(input[i], &gains));
+            let output =
+                std::array::from_fn(|i| self.channels[i].process(input[i], &gains, &self.timing));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

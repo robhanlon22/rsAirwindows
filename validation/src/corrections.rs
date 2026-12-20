@@ -4,6 +4,7 @@ mod amps;
 mod angle;
 mod automation;
 mod cabinets;
+mod channel_rates;
 mod chase;
 mod clip_rates;
 mod crush;
@@ -362,6 +363,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     rooms::apply(name, source)?;
     dynamics_rates::apply(name, source)?;
+    channel_rates::apply(name, source)?;
     quantization::apply(name, source)
 }
 
@@ -544,6 +546,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || poles::applies(name)
             || dynamics::applies(name)
             || dynamics_rates::applies(name)
+            || channel_rates::applies(name)
             || recovery::applies(name)
             || listening::applies(name)
             || modulation::applies(name)

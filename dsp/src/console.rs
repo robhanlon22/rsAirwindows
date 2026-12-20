@@ -85,6 +85,8 @@ impl Timing {
 /// controls keep moving. Console7 uses a shorter, fixed ramp.
 #[derive(Debug)]
 pub struct Chase<const MINIMUM: u16 = 350> {
+    elapsed: f64,
+    decay: f64,
     target: f64,
     current: f64,
     speed: f64,
@@ -96,13 +98,26 @@ impl<const MINIMUM: u16> Default for Chase<MINIMUM> {
             target: -1.0,
             current: -1.0,
             speed: f64::from(MINIMUM),
+            elapsed: 1.,
+            decay: 0.9999,
         }
     }
 }
 
 impl Chase {
     pub fn set(&mut self, target: f64) {
-        self.retarget(target, self.target != target, 2500.0);
+        self.set_at(target, 44_100., 44_100.);
+    }
+
+    /// Preserve the original gain chase and its changing time constant
+    /// without delaying or converting audio.
+    pub fn set_at(&mut self, target: f64, host_rate: f64, design_rate: f64) {
+        let elapsed = design_rate / host_rate;
+        if elapsed != self.elapsed {
+            self.elapsed = elapsed;
+            self.decay = 0.9999_f64.powf(elapsed);
+        }
+        self.retarget(target, self.target != target, 2500.);
     }
 }
 
@@ -126,8 +141,24 @@ impl<const MINIMUM: u16> Chase<MINIMUM> {
     }
 
     pub fn advance(&mut self) -> f64 {
-        self.speed = (self.speed * 0.9999 - 0.01).max(f64::from(MINIMUM));
-        self.current = (self.current * self.speed + self.target) / (self.speed + 1.0);
+        if self.elapsed == 1. {
+            self.speed = (self.speed * 0.9999 - 0.01).max(f64::from(MINIMUM));
+            self.current = (self.current * self.speed + self.target) / (self.speed + 1.0);
+        } else {
+            // speed' = 0.9999 * speed - 0.01 has fixed point -100.
+            self.speed = ((self.speed + 100.) * self.decay - 100.).max(f64::from(MINIMUM));
+            if self.current != self.target {
+                // 1-(1-x)^t through fifth order. Here x <= 1/351,
+                // so the omitted terms are below double epsilon.
+                let x = 1. / (self.speed + 1.);
+                let t = self.elapsed;
+                let mut weight = 1.;
+                for k in [4., 3., 2., 1.] {
+                    weight = 1. + x * (k - t) / (k + 1.) * weight;
+                }
+                self.current += (self.target - self.current) * (t * x * weight);
+            }
+        }
         self.current
     }
 }

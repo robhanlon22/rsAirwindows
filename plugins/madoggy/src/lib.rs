@@ -7,11 +7,11 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    console::{Lowpass, channel::highpass, mackity_gain, mackity_saturate},
+    console::{Lowpass, channel, mackity_gain, mackity_saturate},
     math,
     oversampling::{Oversampler, drive_latency},
     ramp::Smoother,
-    stages::SilentFrames,
+    stages::{Hold, SilentFrames},
 };
 use metadata::{INPUT, QUALITY};
 
@@ -71,17 +71,26 @@ impl TrimBranch {
     }
 }
 
-#[derive(Default)]
 struct Coupling {
     bass: f64,
     capacitor: Capacitor,
-    original: f64,
+    original: math::Lowpass,
     desk: f64,
 }
 
+impl Default for Coupling {
+    fn default() -> Self {
+        Self {
+            bass: 0.,
+            capacitor: Capacitor::default(),
+            original: math::Lowpass::new(0., 44100.),
+            desk: 0.,
+        }
+    }
+}
 impl Coupling {
     fn tune(&mut self, rate: f64, amount: f64, resistance: f64) {
-        self.original = amount / math::scale(rate);
+        self.original = math::Lowpass::new(amount, rate);
         self.desk = 1.0 / (1.0 + 2.0 * rate * resistance * 22e-6);
     }
 
@@ -90,7 +99,7 @@ impl Coupling {
         if self.bass.abs() < 1e-37 {
             self.bass = 0.0;
         }
-        let original = highpass(x, &mut self.bass, self.original);
+        let original = x - self.original.process(&mut self.bass, x);
         let desk = x - self.capacitor.low(x, self.desk);
         (original, desk)
     }
@@ -106,11 +115,11 @@ struct Channel {
 }
 
 impl Channel {
-    fn input(&mut self, x: f64, branch: &TrimBranch, blend: f64, bleed: f64) -> f64 {
+    fn input(&mut self, x: f64, branch: &TrimBranch, blend: f64, bleed: f64, hold: Hold) -> f64 {
         // Leave short trim rides and the circuit under signal alone. Once
         // the digital mute has settled in silence, drain the hidden charge
         // over 10 ms. Otherwise a later 40 dB boost amplifies the old bias.
-        if self.muted.advance_while(bleed != 1. && x.abs() < 1e-12) > 0 {
+        if self.muted.advance_at(bleed != 1. && x.abs() < 1e-12, hold) > 0 {
             self.line.bass *= bleed;
             self.line.capacitor.0 *= bleed;
             self.trim.0 *= bleed;
@@ -201,6 +210,7 @@ struct State {
     channels: [Channel; 2],
     pre: Lowpass,
     post: Lowpass,
+    drive: channel::DriveMatch,
     rate: f64,
     stages: usize,
 }
@@ -214,8 +224,11 @@ impl State {
             self.rate = rate;
             self.stages = stages;
             let cutoff = (19160.0 / rate).min(0.45);
-            self.pre.tune(cutoff, 0.431684981684982);
-            self.post.tune(cutoff, 1.1582298);
+            let [pre, post] =
+                self.drive
+                    .tune(rate, 44_100., 19160., [0.431684981684982, 1.1582298]);
+            self.pre.tune(cutoff, pre);
+            self.post.tune(cutoff, post);
             for channel in &mut self.channels {
                 channel.line.tune(rate, 0.001860867, LINE);
                 channel.insert.tune(rate, 0.000287496, INSERT);
@@ -224,7 +237,7 @@ impl State {
         self.automation.update(rate, trim, pad, input, changed);
     }
 
-    fn process(&mut self, input: [f64; 2], delay: usize) -> [f64; 2] {
+    fn process(&mut self, input: [f64; 2], delay: usize, hold: Hold) -> [f64; 2] {
         let (gain, blend, output) = self.automation.advance(delay);
         let branch = TrimBranch::new(self.rate, gain);
         let bleed = if gain == 0. {
@@ -233,13 +246,15 @@ impl State {
             1.
         };
         let driven = self.pre.filter_flushed(std::array::from_fn(|i| {
-            self.channels[i].input(input[i], &branch, blend, bleed) * gain
+            self.channels[i].input(input[i], &branch, blend, bleed, hold) * gain
         }));
-        let shaped = self.post.filter_flushed(std::array::from_fn(|i| {
+        let driven = self.drive.before(driven);
+        let shaped = std::array::from_fn(|i| {
             self.channels[i]
                 .drive
                 .process(self.stages, driven[i], |_, x| mackity_saturate(x))
-        }));
+        });
+        let shaped = self.post.filter_flushed(self.drive.after(shaped));
         std::array::from_fn(|i| self.channels[i].output(shaped[i], output))
     }
 }
@@ -255,8 +270,9 @@ impl Kernel<4> for State {
     ) {
         self.prepare(rate, *params);
         let delay = drive_latency(self.stages);
+        let hold = Hold::new(rate, 44_100.);
         for (l, r) in left.iter_mut().zip(right) {
-            [*l, *r] = self.process([*l, *r], delay);
+            [*l, *r] = self.process([*l, *r], delay, hold);
         }
     }
 }
@@ -394,7 +410,9 @@ mod tests {
 
     #[test]
     fn oversampling_rejects_the_folded_fifth_and_seventh_harmonics() {
-        for (quality, expected) in [(0.0, [-34.0, -35.1]), (2.0 / 3.0, [-89.4, -84.4])] {
+        // The 48 kHz drive now sees the same pre-emphasis as the
+        // 44.1 kHz design. Preserve the rejection of both folded tones.
+        for (quality, expected) in [(0.0, [-32.72, -35.24]), (2.0 / 3.0, [-90.61, -85.06])] {
             let mut signal = tone(7_000.0, 0.25);
             let mut silent = vec![0.0; signal.len()];
             (DESCRIPTOR.create)().process(
@@ -406,7 +424,10 @@ mod tests {
             let carrier = magnitude(&signal, 7_000.0);
             for (hz, db) in [13_000.0, 1_000.0].into_iter().zip(expected) {
                 let measured = 20.0 * (magnitude(&signal, hz) / carrier).log10();
-                assert!((measured - db).abs() < 1.0, "{quality} at {hz}: {measured}");
+                assert!(
+                    (measured - db).abs() < 0.25,
+                    "{quality} at {hz}: {measured}"
+                );
             }
         }
     }

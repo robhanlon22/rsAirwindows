@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, propagation};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Each smoothed slope drives a discontinuity delay, then the next two stages.
+type Clocked = airwindows_dsp::resample::Wet<State, 3, 2>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Default)]
 struct Stage {

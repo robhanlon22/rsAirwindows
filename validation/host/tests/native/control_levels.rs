@@ -11,17 +11,33 @@ fn increasing_distance_does_not_raise_the_tail_above_the_previous_level() {
             let mut r = [-0.0625; 1024];
             render(&mut p, rate, &[0., 1.], &mut l, &mut r);
             let end = [l[1023], r[1023]];
+            // The distance ramp begins at the outgoing setting. Compare
+            // the first release sample against the same input stop with
+            // the edit withheld, allowing for converter latency.
+            l.fill(0.);
+            r.fill(0.);
+            render(&mut p, rate, &[0., 1.], &mut l, &mut r);
+            let latency = find("Distance").latency_at(rate) as usize;
+            let previous = [l[latency], r[latency]];
+            p.reset();
+            render(
+                &mut p,
+                rate,
+                &[0., 1.],
+                &mut [0.125; 1024],
+                &mut [-0.0625; 1024],
+            );
             l.fill(0.);
             r.fill(0.);
             render(&mut p, rate, &[1., 1.], &mut l, &mut r);
-            for (tail, last) in [&l, &r].into_iter().zip(end) {
+            for ((tail, last), reference) in [&l, &r].into_iter().zip(end).zip(previous) {
                 assert!(last.abs() > 0.05);
                 assert!(
-                    (tail[0] - last).abs() < 0.001,
-                    "{rate} Hz, {last} to {}",
-                    tail[0]
+                    (tail[latency] - reference).abs() < 0.001,
+                    "{rate} Hz, {reference} to {}",
+                    tail[latency]
                 );
-                assert!(tail.iter().all(|x| x.abs() < last.abs() + 0.001));
+                assert!(tail[latency..].iter().all(|x| x.abs() < last.abs() + 0.001));
             }
         }
     }

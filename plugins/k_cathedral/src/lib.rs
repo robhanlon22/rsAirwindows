@@ -6,10 +6,8 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     linked::curve::Follower,
-    math, noise,
+    noise,
     pear::Pole,
-    ramp::Controls,
-    resample::WetClock,
     reverb::{
         Banks, Delay, Diffusion, Early, delay_banks, diffuse_five,
         hall::{CathedralInput, Row},
@@ -19,7 +17,8 @@ use airwindows_dsp::{
 };
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 1, airwindows_dsp::resample::Linear<0, true>>;
 
 type Frame = [f64; 2];
 
@@ -74,8 +73,6 @@ struct State {
     gain: [Follower<1>; 2],
     excitation: Average,
     return_path: Average,
-    monitor: WetClock,
-    mix: Controls<2>,
     noise: noise::Stereo,
 }
 
@@ -89,8 +86,6 @@ impl Default for State {
             gain: Default::default(),
             excitation: Default::default(),
             return_path: Default::default(),
-            monitor: Default::default(),
-            mix: Default::default(),
             noise: Default::default(),
         }
     }
@@ -134,29 +129,21 @@ impl Kernel<1> for State {
         self.gain = Default::default();
         self.excitation = Default::default();
         self.return_path = Default::default();
-        self.monitor = Default::default();
-        self.mix = Default::default();
         self.noise = Default::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
-        &[wetness]: &[f32; 1],
+        _rate: f64,
+        _: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let mix = math::WetDry::new(wetness);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(sample) = self.monitor.input(dry, sample_rate) {
-                let output = self.reflect(sample);
-                self.monitor.push(output.map(expand));
-            }
-            let wet = self.monitor.smooth();
-            let mix = mix.ramped(&mut self.mix, sample_rate);
-            [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
+            let sample = self.noise.input(*l, *r);
+            let output = self.reflect(sample);
+            [*l, *r] = self.noise.output(output.map(expand), precision);
         }
     }
 }

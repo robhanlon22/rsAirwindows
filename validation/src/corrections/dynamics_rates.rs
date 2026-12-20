@@ -1086,6 +1086,13 @@ fn compresaturator(name: &str, source: &mut String) -> io::Result<()> {
         replace(
             name,
             source,
+            &format!("quiet{ch} && d{ch}[dCount]==0."),
+            1,
+            &format!("quiet{ch} && fabs(d{ch}[dCount])<1.e-18"),
+        )?;
+        replace(
+            name,
+            source,
             &format!("double(fpd{ch})"),
             1,
             &format!("double(width{ch})"),
@@ -1110,4 +1117,34 @@ fn compresaturator(name: &str, source: &mut String) -> io::Result<()> {
         auto shape=[](double x){return copysign(sin(fmin(1.57079633,fabs(x))),x);};
         inputSampleL=shape(drySampleL*gainL);inputSampleR=shape(drySampleR*gainR);",
     )
+}
+
+/// Console4 calls the target gain. Later consoles use inputgain.
+pub(super) fn chase(name: &str, source: &mut String, design_hz: u32) -> io::Result<()> {
+    let target = if name.starts_with("Console4") {
+        "gain"
+    } else {
+        "inputgain"
+    };
+    let start = "chasespeed *= 0.9999;";
+    let end = format!("gainchase = (((gainchase*chasespeed)+{target})/(chasespeed+1.0));");
+    let a = unique_offset(name, source, start)?;
+    let b = unique_offset(name, source, &end)? + end.len();
+    if b <= a {
+        return Err(super::source_changed(name, start));
+    }
+    let block = &source[a..b];
+    unique_offset(name, block, "chasespeed -= 0.01;")?;
+    unique_offset(name, block, "if (chasespeed < 350.0) chasespeed = 350.0;")?;
+    source.replace_range(
+        a..b,
+        &format!(
+            "if(getSampleRate()=={design_hz}.){{{block}}}else{{
+        const double dt={design_hz}./getSampleRate();
+        chasespeed=fmax(350.,(chasespeed+100.)*pow(.9999,dt)-100.);
+        gainchase+=({target}-gainchase)*-expm1(-log1p(1./chasespeed)*dt);
+    }}"
+        ),
+    );
+    Ok(())
 }

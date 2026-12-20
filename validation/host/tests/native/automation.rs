@@ -718,12 +718,12 @@ fn take_care_preserves_the_tick_before_a_rate_change() {
         let mut run = |width| {
             p.reset();
             let mut settings = [0., 0., 0., 0., 0.0546875, 0., 1., 1.];
-            let mut l = vec![0.; 14_368];
+            let mut l = vec![0.; 14_400];
             let mut r = l.clone();
             l[0] = 0.5;
             r[0] = -0.25;
-            // Four ticks at 1/9. Both schedules then change the rate
-            // over one frame and run until the first return.
+            // Four ticks at 1/9. Both schedules then request full
+            // speed and ease into it over 88 design samples (34 ticks).
             for i in (0..28).step_by(width) {
                 render(
                     &mut p,
@@ -743,7 +743,8 @@ fn take_care_preserves_the_tick_before_a_rate_change() {
         let split = run(1);
         let grouped = run(28);
         for (a, b) in split.iter().zip(grouped) {
-            assert!(a[14_358].abs() > 1e-4);
+            assert!(a[..14_376].iter().all(|x| x.abs() < 1e-6));
+            assert!(a[14_376].abs() > 1e-4);
             assert!(a.iter().eq(&b), "TakeCare moved the first echo");
         }
     }

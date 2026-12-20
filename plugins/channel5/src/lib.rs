@@ -10,8 +10,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    bank: usize,
-    bass: [[f64; 2]; 2],
+    bass: [channel::Bass; 2],
     previous: [f64; 2],
     error: [f64; 2],
 }
@@ -32,14 +31,13 @@ impl Kernel<3> for State {
         let density = f64::from(drive).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r];
-            let bank = self.bank;
-            self.bank ^= 1;
             let output = std::array::from_fn(|i| {
-                let bass = &mut self.bass[bank][i];
-                let dry = channel::highpass(input[i], bass, model.bass);
-                // Unlike the other Channel variants there is no input
-                // noise to stop the two bass filters decaying indefinitely.
-                *bass = noise::flush_tiny(*bass);
+                let dry = self.bass[i].process(&model, |bass| {
+                    let dry = channel::highpass(input[i], bass, model.bass);
+                    // This version does not feed denormal noise into the filter.
+                    *bass = noise::flush_tiny(*bass);
+                    dry
+                });
                 let driven = channel::rectifier(dry, density);
                 let limited = channel::limit(driven, self.previous[i], model.slew / scale);
                 self.previous[i] = limited;
@@ -104,6 +102,6 @@ mod tests {
                 &mut [0.; 1024],
             );
         }
-        assert_eq!(state.bass, [[0.; 2]; 2]);
+        assert!(state.bass.iter().all(channel::Bass::silent));
     }
 }

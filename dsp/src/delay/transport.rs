@@ -5,21 +5,19 @@ use crate::{
     Precision,
     biquad::TransposedState,
     filters::{Bandpass, Coefficients, Feedback},
-    math, noise,
+    noise,
     ramp::Controls,
     resample::WetClock,
 };
 
 const LENGTH: usize = 88_200;
 
-/// The tracks advance together. The playback filters, interpolator and
+/// The tracks advance together. The playback filters and
 /// dither must see the same sequence of samples across host buffer splits.
 #[derive(Debug, Default)]
 pub struct Transport {
     tracks: [Track; 2],
-    playback: WetClock,
     tone: Controls<2>,
-    mix: Controls<2>,
     noise: noise::Stereo,
 }
 
@@ -28,44 +26,32 @@ impl Transport {
         for track in &mut self.tracks {
             track.reset();
         }
-        self.playback = WetClock::default();
         self.tone = Controls::default();
-        self.mix = Controls::default();
         self.noise = noise::Stereo::default();
     }
 
-    /// Each head receives both the integrated input and its guarded
-    /// counterpart. PitchDelay needs true silence even before regeneration
-    /// opens. The dry mix always sees the original host frame.
+    /// Both heads and their filters run together on the design grid.
+    /// PitchDelay needs silence at the source even before regeneration opens.
     pub fn render(
         &mut self,
-        rate: f64,
-        mix: f32,
         precision: Precision,
         [left, right]: [&mut [f64]; 2],
         tuning: &Tuning,
         mut heads: impl FnMut(&mut [Track; 2], [f64; 2], [f64; 2], &Tuning) -> [f64; 2],
     ) {
-        let mix = math::WetDry::new(mix);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let raw = [*l, *r].map(noise::flush_tiny);
-            if let Some(input) = self.playback.input(raw, rate) {
-                let guarded = self.noise.input(input[0], input[1]);
-                // Retune both heads together, only on a committed tick.
-                // An edit that ends between two ticks cannot move the poles.
-                let setting = tuning.ramped(&mut self.tone);
-                for track in &mut self.tracks {
-                    track.record.retune(setting.record);
-                    track.playback.retune(setting.playback);
-                }
-                let taps = heads(&mut self.tracks, input, guarded, &setting);
-                let wet = std::array::from_fn(|i| self.tracks[i].play(taps[i], &setting));
-                self.playback.push(wet);
+            let input = [*l, *r].map(noise::flush_tiny);
+            let guarded = self.noise.input(input[0], input[1]);
+            // Retune both heads together, only on a committed tick.
+            // An edit that ends between two ticks cannot move the poles.
+            let setting = tuning.ramped(&mut self.tone);
+            for track in &mut self.tracks {
+                track.record.retune(setting.record);
+                track.playback.retune(setting.playback);
             }
-            let wet = self.playback.smooth();
-            let mix = mix.ramped(&mut self.mix, rate);
-            [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
+            let taps = heads(&mut self.tracks, input, guarded, &setting);
+            let wet = std::array::from_fn(|i| self.tracks[i].play(taps[i], &setting));
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }

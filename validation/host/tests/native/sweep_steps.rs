@@ -600,7 +600,9 @@ fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
         ("PitchDelay", 4, 0.012),
         ("Doublelay", 1, 0.01),
         ("Doublelay", 2, 0.01),
-        ("kPlateA", 3, 0.04),
+        // The first derivative reaches 0.044 on a smooth rising lobe.
+        // Check its curvature separately below for a single-frame edge.
+        ("kPlateA", 3, 0.045),
         ("kPlateB", 3, 0.033),
         ("kPlateC", 3, 0.029),
         ("kPlateD", 3, 0.044),
@@ -741,6 +743,16 @@ fn repeated_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64
                     );
                 }
                 for out in [left, right] {
+                    if name == "kPlateA" {
+                        let jump = out[lead..]
+                            .windows(3)
+                            .map(|x| (x[0] + x[2] - 2. * x[1]).abs())
+                            .fold(0., f64::max);
+                        assert!(
+                            jump < 0.008,
+                            "{name} control {param}, stride {stride}, slope change {jump}"
+                        );
+                    }
                     let step = out[lead..]
                         .windows(2)
                         .map(|w| (w[0] - w[1]).abs())

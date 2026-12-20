@@ -11,8 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    bank: usize,
-    bass: [[f64; 2]; 2],
+    bass: [channel::Bass; 2],
     slew: [channel::Slew; 2],
 }
 
@@ -32,14 +31,12 @@ impl Kernel<3> for State {
         let drive = channel::Drive::new(drive);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let bank = self.bank;
-            self.bank ^= 1;
             let output = std::array::from_fn(|i| {
-                let bass = &mut self.bass[bank][i];
-                let low = drive.track_bass(input[i], bass, model.bass);
+                let low = self.bass[i]
+                    .process(&model, |bass| drive.track_bass(input[i], bass, model.bass));
                 let dry = input[i] - low;
                 let driven = drive.saturate(dry);
-                let limited = self.slew[i].limit(driven, model.slew);
+                let limited = self.slew[i].limit(driven, &model);
                 limited * trim
             });
             [*l, *r] = self.noise.output(output, precision);

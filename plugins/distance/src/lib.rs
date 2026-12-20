@@ -9,7 +9,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The adaptive slope and both audio feedback delays share one design interval.
+type Clocked = airwindows_dsp::resample::Wet<State, 2, 1>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,2>, metadata::METADATA);
 
 #[derive(Default)]
 struct Channel {

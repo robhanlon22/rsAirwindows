@@ -3,38 +3,18 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, air, filters::kalman, math, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, air, noise, ramp, resample};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo,ramp::Continuous<State,4,0b111>,metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    block_tail: usize,
-    channels: [Channel; 2],
-    gains: ramp::Targets<3>,
+    air: [air::Timed; 2],
+    timing: air::Timing,
+    bass: air::Crossover,
+    dry: airwindows_dsp::delay::History<[f64; 2], 256>,
     noise: noise::Stereo,
 }
-
-#[derive(Debug, Default)]
-struct Channel {
-    air: air::Predictor,
-    bass: kalman::Predictor,
-}
-
-impl Channel {
-    fn process(
-        &mut self,
-        input: f64,
-        tuning: &air::Tuning,
-        range: f64,
-        [air, fire, stone]: [f64; 3],
-    ) -> f64 {
-        let ground = self.air.ground(input, tuning);
-        let low = self.bass.process(ground, range) * 0.777;
-        air::mix(input, ground, air, low * stone + (ground - low) * fire)
-    }
-}
-
 fn gain(level: f64, band: usize, air_exponent: f64) -> f64 {
     if level < 1.0 {
         1.0 - (1.0 - level).powf(2.0)
@@ -46,8 +26,12 @@ fn gain(level: f64, band: usize, air_exponent: f64) -> f64 {
 }
 
 impl Kernel<4> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
+    fn reset(&mut self) {
+        self.air = Default::default();
+        self.timing = Default::default();
+        self.bass = Default::default();
+        self.dry.reset();
+        self.noise = Default::default();
     }
 
     fn render(
@@ -58,21 +42,28 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
-        let &[air, fire, stone, range] = params;
-        let scale = math::scale(sample_rate);
-        let tuning = air::Tuning::new(scale);
-        let exponent = 3.0 + scale.sqrt();
-        let levels = self
-            .gains
-            .update_in(span, [air, fire, stone].map(|x| f64::from(x) * 2.0));
-        let range = 1.0 - f64::from(range).powf(2.0);
-        for (l, r, ramp) in span.frames(left, right) {
-            let dry = self.noise.input(*l, *r);
-            let linear = levels.at(ramp);
-            let gains = std::array::from_fn(|i| gain(linear[i], i, exponent));
-            let frame =
-                std::array::from_fn(|i| self.channels[i].process(dry[i], &tuning, range, gains));
+        let tuning = air::Tuning::new(1.);
+        let [air, fire, stone, range] = params.map(f64::from);
+        let [treble, mid, bass] = std::array::from_fn(|i| gain([air, fire, stone][i] * 2., i, 4.));
+        let range = 1. - range.powf(2.);
+        self.bass.prepare(sample_rate);
+        self.timing.prepare(sample_rate);
+        let lag = resample::parallel_latency(sample_rate) as usize;
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.input(*l, *r);
+            let ground =
+                std::array::from_fn(|i| self.air[i].ground(input[i], &tuning, &self.timing));
+            let (low, ground) = self.bass.split(ground, range);
+            self.dry.push(input);
+            let dry = self.dry.at(lag);
+            let frame = std::array::from_fn(|i| {
+                air::mix(
+                    dry[i],
+                    ground[i],
+                    treble,
+                    low[i] * bass + (ground[i] - low[i]) * mid,
+                )
+            });
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

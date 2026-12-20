@@ -12,7 +12,8 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
 
 type Frame = [f64; 2];
 type Row = [f64; 5];
@@ -179,28 +180,19 @@ impl Room {
 
 #[derive(Debug, Default)]
 struct State {
-    block_tail: usize,
     room: Room,
     clock: Accumulator,
-    monitor: airwindows_dsp::resample::WetClock,
-    mix: ramp::Control,
     previous: Frame,
-    step: Option<f64>,
+    step: ramp::Control,
     noise: noise::Stereo,
 }
 
 impl Kernel<6> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn reset(&mut self) {
         self.room.reset();
         self.clock = Accumulator::default();
         self.previous = [0.0; 2];
-        self.step = None;
-        self.monitor = Default::default();
-        self.mix = Default::default();
+        self.step = Default::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -212,8 +204,7 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
-        let &[regen, derez, tone, early, predelay, wet] = params;
+        let &[regen, derez, tone, early, predelay, _] = params;
         let stepped = f64::from(derez) > 0.9999;
         let reset = if stepped {
             PhaseReset::Restart
@@ -225,7 +216,6 @@ impl Kernel<6> for State {
         } else {
             (f64::from(derez) * 0.5).max(0.0005)
         };
-        let previous = span.retarget(&mut self.step, target, |a, b, r| r.between_or_hold(a, b));
         let block = Block {
             predelay: Predelay::length(predelay, &Clock::legacy(target)),
             filter: Filter::new(tone),
@@ -233,22 +223,16 @@ impl Kernel<6> for State {
             early_mix: f64::from(early),
             regen_max: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.000321,
         };
-        let wet = f64::from(wet);
-        for (l, r, ramp) in span.frames(left, right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(sample) = self.monitor.input(dry, rate) {
-                let at = self.room.predelay.begin_block(1);
-                let step = ramp.between_or_hold(previous, target);
-                let pair = [sample[0] + self.previous[0], sample[1] + self.previous[1]];
-                self.previous = sample;
-                if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {
-                    self.clock.push(self.room.reflect(input, &block, at));
-                }
-                self.monitor.push(self.clock.interpolate(1., 0.125));
+        for (l, r) in left.iter_mut().zip(right) {
+            let sample = self.noise.input(*l, *r);
+            let at = self.room.predelay.begin_block(1);
+            let step = self.step.at_rate(target, rate);
+            let pair = [sample[0] + self.previous[0], sample[1] + self.previous[1]];
+            self.previous = sample;
+            if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {
+                self.clock.push(self.room.reflect(input, &block, at));
             }
-            let wet = self.mix.at_rate(wet, rate);
-            let frame = self.monitor.smooth();
-            let output = std::array::from_fn(|ch| frame[ch] * wet + dry[ch] * (1.0 - wet));
+            let output = self.clock.interpolate(1., 0.125);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

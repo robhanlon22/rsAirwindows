@@ -15,13 +15,13 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    bank: usize,
-    bass: [[f64; 2]; 2],
+    bass: [channel::Bass; 2],
     slew: [channel::Slew; 2],
     silence: stages::StereoSilence,
     filter_idle: stages::DampedIdle,
     pre: console::Lowpass,
     post: console::Lowpass,
+    drive: channel::DriveMatch,
 }
 
 impl Kernel<3> for State {
@@ -41,44 +41,52 @@ impl Kernel<3> for State {
         let cutoff = model.cutoff / rate;
         let filter = cutoff < 0.49999;
         // At lower rates some desks bypass both ultrasonic filters.
-        let quiet = self.silence.count_block([left, right]);
-        match self.filter_idle.advance(filter, left.len(), quiet) {
+        let hold = stages::Hold::new(rate, 44_100.);
+        let quiet = self.silence.count_block_at([left, right], hold);
+        match self.filter_idle.advance_at(filter, left.len(), quiet, hold) {
             stages::Resume::Release(missed) => {
+                self.drive.release(missed);
                 self.pre.release(missed);
                 self.post.release(missed);
             }
             stages::Resume::Reset => {
+                self.drive = channel::DriveMatch::default();
                 self.pre = console::Lowpass::default();
                 self.post = console::Lowpass::default();
             }
             _ => {}
         }
         if filter {
-            self.pre.tune(cutoff, 1.618033988749895);
-            self.post.tune(cutoff, 0.6180339887498949);
+            let [pre, post] = self.drive.tune(
+                rate,
+                44_100.,
+                model.cutoff,
+                [1.618033988749895, 0.6180339887498949],
+            );
+            self.pre.tune(cutoff, pre);
+            self.post.tune(cutoff, post);
         }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let input = if filter {
-                self.pre.filter_flushed(input)
+                self.drive.before(self.pre.filter_flushed(input))
             } else {
                 input
             };
-            let bank = self.bank;
-            self.bank ^= 1;
             let output = std::array::from_fn(|i| {
-                let bass = &mut self.bass[bank][i];
-                if bass.abs() < 1.18e-37 {
-                    *bass = 0.0;
-                }
-                let low = drive.track_bass(input[i], bass, model.bass);
+                let low = self.bass[i].process(&model, |bass| {
+                    if bass.abs() < 1.18e-37 {
+                        *bass = 0.;
+                    }
+                    drive.track_bass(input[i], bass, model.bass)
+                });
                 let dry = input[i] - low;
                 let driven = drive.saturate(dry);
-                let limited = self.slew[i].limit(driven, model.slew);
+                let limited = self.slew[i].limit(driven, &model);
                 limited * trim
             });
             let output = if filter {
-                self.post.filter_flushed(output)
+                self.post.filter_flushed(self.drive.after(output))
             } else {
                 output
             };

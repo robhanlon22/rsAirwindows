@@ -10,7 +10,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    channels: [air::Predictor; 2],
+    channels: [air::Timed; 2],
+    timing: air::Timing,
     previous: [f64; 2],
 }
 
@@ -31,13 +32,14 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let scale = math::scale(rate);
-        let gains = air::Gains::new(params[0], params[1], scale);
+        let gains = air::Gains::new(params[0], params[1], 1.);
+        self.timing.prepare(rate);
         let threshold = f64::from(params[2]).powf(2.0) / scale;
         let ratio = f64::from(params[3]);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let output = std::array::from_fn(|i| {
-                let sample = self.channels[i].process(input[i], &gains);
+                let sample = self.channels[i].process(input[i], &gains, &self.timing);
                 darken(sample, &mut self.previous[i], threshold, ratio)
             });
             [*l, *r] = self.noise.output(output, precision);

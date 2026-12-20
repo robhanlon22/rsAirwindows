@@ -19,11 +19,10 @@ struct Settings {
     first_damped: usize,
     feedback: f64,
     gain: f64,
-    wet: f64,
 }
 
 impl Settings {
-    fn new(&[depth, bright, regen, output, wet]: &[f32; 5]) -> Self {
+    fn new(&[depth, bright, regen, output, _]: &[f32; 5]) -> Self {
         // Depth adds stages from the short end. Both 26 and 27 run the
         // entire cascade, but only 27 can damp the longest delay.
         let depth = (f64::from(depth) * 27.0) as usize;
@@ -33,7 +32,6 @@ impl Settings {
             first_damped: STAGE_DELAYS.len() + 1 - damp,
             feedback: feedback_level(f64::from(regen)),
             gain: f64::from(output),
-            wet: f64::from(wet),
         }
     }
 }
@@ -56,22 +54,14 @@ fn feedback_level(regen: f64) -> f64 {
 
 #[derive(Debug, Default)]
 pub struct Reverb {
-    cascade: Cascade,
-    excited: bool,
-    resample: WetClock,
-    gains: ramp::Controls<2>,
-    mix: ramp::Control,
-    noise: noise::Stereo,
+    started: bool,
+    output: crate::resample::Ramped<Tank, 5, crate::resample::Linear<4>>,
 }
 
 impl Kernel<5> for Reverb {
     fn reset(&mut self) {
-        self.cascade.reset();
-        self.excited = false;
-        self.resample = WetClock::default();
-        self.gains = ramp::Controls::default();
-        self.mix = ramp::Control::default();
-        self.noise = noise::Stereo::default();
+        self.started = false;
+        self.output.reset();
     }
 
     fn render(
@@ -82,24 +72,60 @@ impl Kernel<5> for Reverb {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        // Analysis pre-ringing reaches the tank before the leading
+        // edge. Use the controls at the first real input for that
+        // onset, keeping the filter history and host dry ramp intact.
+        if !self.started
+            && left
+                .iter()
+                .chain(right.iter())
+                .any(|&x| noise::flush_tiny(x) != 0.)
+        {
+            self.output.prime(*params);
+            self.started = true;
+        }
+        self.output.render(precision, rate, params, left, right);
+    }
+}
+
+#[derive(Debug, Default)]
+struct Tank {
+    cascade: Cascade,
+    excited: bool,
+    gains: ramp::Controls<2>,
+    noise: noise::Stereo,
+}
+
+impl Kernel<5> for Tank {
+    fn reset(&mut self) {
+        self.cascade.reset();
+        self.excited = false;
+        self.gains = ramp::Controls::default();
+        self.noise = noise::Stereo::default();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        _rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
         let settings = Settings::new(params);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            // There is no previous sound to fade from on first use.
-            // Silent preroll still advances the input sampler.
-            if let Some(input) = self.resample.input([*l, *r].map(noise::flush_tiny), rate)
-                && (self.excited || input != [0.; 2])
-            {
+            let input = [*l, *r].map(noise::flush_tiny);
+            let output = if self.excited || input != [0.; 2] {
                 self.excited = true;
                 let mut audible = self.cascade.select(settings, 1, WetClock::BASE);
                 [audible.feedback, audible.gain] = self
                     .gains
                     .follow([settings.feedback, settings.gain], WetClock::BASE);
-                self.resample.push(self.cascade.process(input, &audible));
-            }
-            let wet = self.mix.at_rate(settings.wet, rate);
-            let mixed = math::mix(dry, self.resample.output(), wet);
-            [*l, *r] = self.noise.output(mixed, precision);
+                self.cascade.process(input, &audible)
+            } else {
+                [0.; 2]
+            };
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

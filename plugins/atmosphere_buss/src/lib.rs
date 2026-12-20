@@ -27,8 +27,11 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.gain.set(f64::from(params[0]));
-        let thresholds = Atmosphere::thresholds(rate);
+        self.gain.set_at(f64::from(params[0]), rate, 44_100.);
+        for lane in &mut self.history {
+            lane.prepare(rate);
+        }
+        let thresholds = Atmosphere::thresholds(44_100.);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.advance();

@@ -5,14 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, math, noise,
-    ramp::{Control, Controls, Crossfade},
+    ramp::{Controls, Crossfade},
     resample::WetClock,
     reverb::STAGE_DELAYS,
 };
 use metadata::MODES;
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
 
 // Only SmpRate changes the delay lengths. Reserve enough for its
 // largest setting, regardless of the host's processing rate.
@@ -206,8 +207,6 @@ struct State {
     bank: usize,
     cutoff: Controls<2>,
     last_scale: Option<f64>,
-    monitor: WetClock,
-    mix: Control,
     noise: noise::Stereo,
 }
 
@@ -223,8 +222,6 @@ impl Default for State {
             bank: 0,
             cutoff: Default::default(),
             last_scale: None,
-            monitor: Default::default(),
-            mix: Default::default(),
             noise: Default::default(),
         }
     }
@@ -266,46 +263,38 @@ impl State {
         precision: Precision,
         params: &[f32; 6],
         scale: f64,
-        rate: f64,
         [left, right]: [&mut [f64]; 2],
     ) {
-        let &[_, liveness, treble, bass, nonlinear, mix] = params;
+        let &[_, liveness, treble, bass, nonlinear, _] = params;
         let nonlinearity = (f64::from(nonlinear) * 2.0 - 1.0).powf(3.0);
         let liveness = f64::from(liveness).powf(2.0) * 0.05;
         let treble = 1.0 - (1.0 - f64::from(treble)).powf(2.0);
         let treble = ((treble + treble / scale) / 2.0).min(1.1);
         let bass = ((1.0 - f64::from(bass).powf(2.0)) * 0.09 / scale + 0.001).clamp(0.001, 1.0);
-        let target = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let wet = self.mix.at_rate(target, rate);
-            if let Some(input) = self.monitor.input([*l, *r].map(noise::flush_tiny), rate) {
-                let [bass, treble] = self.cutoff.follow([bass, treble], WetClock::BASE);
-                let feedback = self.detector.feedback(nonlinearity, liveness);
+            let input = [*l, *r].map(noise::flush_tiny);
+            let [bass, treble] = self.cutoff.follow([bass, treble], WetClock::BASE);
+            let feedback = self.detector.feedback(nonlinearity, liveness);
 
-                // At unity regeneration the combs retain even a small
-                // positive DC input. Keep the dry path's noise outside.
-                let (input, energy) = self.diffuse(input);
-                let mut sum = [0.0; 2];
-                // A/C/E feed the left sum, B/D/F the right. Preserve the
-                // addition order on each channel as the two advance together.
-                for pair in self.combs.as_chunks_mut::<2>().0 {
-                    for ch in 0..2 {
-                        sum[ch] += pair[ch].process(input[ch], feedback);
-                    }
+            // At unity regeneration the combs retain even a small
+            // positive DC input. Keep the dry path's noise outside.
+            let (input, energy) = self.diffuse(input);
+            let mut sum = [0.0; 2];
+            // A/C/E feed the left sum, B/D/F the right. Preserve the
+            // addition order on each channel as the two advance together.
+            for pair in self.combs.as_chunks_mut::<2>().0 {
+                for ch in 0..2 {
+                    sum[ch] += pair[ch].process(input[ch], feedback);
                 }
-                let frame = array::from_fn(|ch| {
-                    let output = self.tone[ch].process(sum[ch], self.bank, bass, treble);
-                    self.feedback[ch] = output * (0.5 - feedback);
-                    output
-                });
-                self.detector.observe(energy, self.feedback);
-                self.bank ^= 1;
-                self.monitor.push(frame);
             }
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, self.monitor.smooth(), wet), precision);
+            let frame = array::from_fn(|ch| {
+                let output = self.tone[ch].process(sum[ch], self.bank, bass, treble);
+                self.feedback[ch] = output * (0.5 - feedback);
+                output
+            });
+            self.detector.observe(energy, self.feedback);
+            self.bank ^= 1;
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }
@@ -322,15 +311,13 @@ impl Kernel<6> for State {
         self.feedback = [0.0; 2];
         self.detector = Detector::default();
         self.bank = 0;
-        self.monitor = Default::default();
-        self.mix = Default::default();
         self.noise = Default::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -352,7 +339,7 @@ impl Kernel<6> for State {
             self.tune(scale);
             self.last_scale = Some(scale);
         }
-        self.process_room(precision, params, scale, sample_rate, [left, right]);
+        self.process_room(precision, params, scale, [left, right]);
     }
 }
 

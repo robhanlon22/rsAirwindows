@@ -1,12 +1,17 @@
 //! Channel strip models in menu order. Later versions add two desks,
 //! a signal-dependent high-pass and a three-sample slew detector.
+mod drive_match;
+pub use drive_match::{DriveMatch, lowpass_pair};
+
 use super::curve;
+use crate::delay::FractionalTap;
 
 #[derive(Debug)]
 pub struct Model {
     pub bass: f64,
     pub slew: f64,
     pub cutoff: f64,
+    taps: [FractionalTap; 3],
 }
 
 impl Model {
@@ -19,7 +24,10 @@ impl Model {
             _ => (0.005832, 0.33362176, 28811.0), // Neve
         };
         Self {
-            bass: bass / scale,
+            bass,
+            // Feedback reads precede this frame's write. Tap zero is the
+            // preceding host frame, one sample closer than the physical lag.
+            taps: std::array::from_fn(|i| FractionalTap::new((i + 1) as f64 * scale - 1.)),
             slew,
             cutoff,
         }
@@ -40,14 +48,56 @@ fn constrain(sample: f64, previous: f64, delta: f64, limit: f64) -> f64 {
     }
 }
 
+/// Histories for the two interleaved high-pass lanes and the three-tap
+/// slew detector. At the design rate these read exactly the original
+/// odd/even memories and 1, 2, 3 sample delays.
 #[derive(Debug, Default)]
-pub struct Slew([f64; 3]);
+struct Feedback {
+    previous: [f64; 16],
+    newest: usize,
+}
+impl Feedback {
+    #[inline]
+    fn read(&self, tap: &FractionalTap) -> f64 {
+        tap.read(|i| self.previous[(self.newest + i) & 15])
+    }
+    #[inline]
+    fn push(&mut self, value: f64) {
+        self.newest = self.newest.wrapping_sub(1) & 15;
+        self.previous[self.newest] = value;
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Bass(Feedback);
+impl Bass {
+    #[inline]
+    pub fn process(&mut self, model: &Model, process: impl FnOnce(&mut f64) -> f64) -> f64 {
+        self.process_at(model.taps[1], process)
+    }
+    /// Delay of the preceding update on an alternating lane, measured
+    /// from the most recent completed host frame.
+    #[inline]
+    pub fn process_at(&mut self, tap: FractionalTap, process: impl FnOnce(&mut f64) -> f64) -> f64 {
+        let mut state = self.0.read(&tap);
+        let output = process(&mut state);
+        self.0.push(state);
+        output
+    }
+
+    pub fn silent(&self) -> bool {
+        self.0.previous.iter().all(|&v| v == 0.)
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Slew(Feedback);
 impl Slew {
-    pub fn limit(&mut self, x: f64, threshold: f64) -> f64 {
-        let [a, b, c] = self.0;
+    pub fn limit(&mut self, x: f64, model: &Model) -> f64 {
+        let [a, b, c] = model.taps.map(|tap| self.0.read(&tap));
         let delta = (b - c) * 0.381966011250105 - (a - b) * 0.6180339887498949 + (x - a);
-        let y = constrain(x, a, delta, threshold);
-        self.0 = [x * 0.381966011250105 + y * 0.6180339887498949, a, b];
+        let y = constrain(x, a, delta, model.slew);
+        self.0.push(x * 0.381966011250105 + y * 0.6180339887498949);
         y
     }
 }
@@ -125,8 +175,12 @@ impl Drive {
 }
 
 #[derive(Debug, Default)]
-pub struct Atmosphere([f64; 13]);
+pub struct Atmosphere(crate::delay::TapHistory<13, 1, 64>);
 impl Atmosphere {
+    pub fn prepare(&mut self, rate: f64) {
+        self.0.prepare(crate::math::scale(rate));
+    }
+
     pub fn thresholds(rate: f64) -> [f64; 13] {
         let scale = crate::math::scale(rate);
         [
@@ -148,12 +202,10 @@ impl Atmosphere {
     }
 
     pub fn constrain(&mut self, dry: f64, mut shaped: f64, thresholds: &[f64; 13]) -> f64 {
-        for (&previous, &threshold) in self.0.iter().zip(thresholds) {
+        self.0.push([dry]);
+        for ([previous], &threshold) in self.0.frames().zip(thresholds) {
             shaped = limit(shaped, previous, threshold);
         }
-        // Store the pre-curve signal even when the current frame was limited.
-        self.0.rotate_right(1);
-        self.0[0] = dry;
         shaped
     }
 }

@@ -155,6 +155,8 @@ inline double detectorDuration(double frames,double scale) {
     return (frames-0.5)*scale+0.5;
 }
 
+
+
 struct ControlRamp {
     double current = 0., target = 0., increment = 0.;
     int left = 0;
@@ -431,6 +433,81 @@ struct TimedHistory {
     }
 };
 
+// Higher-order differences of the loss through a nonlinear stage.
+// Keep the four C++ derivative intervals fixed as host spacing changes.
+struct TimedCompensation {
+    TimedHistory history;
+    double apply(double dry,double shaped,double scale) {
+        return correct(dry-shaped,shaped,scale);
+    }
+    void skip() { history.data.push_back(0.); }
+    double correct(double change,double shaped,double scale) {
+        history.data.push_back(change);
+        double lane[5],derivative[4];
+        for(int j=0;j<5;++j) lane[j]=history.read(j*scale);
+        for(int i=0;i<4;++i){
+            for(int j=0;j<4-i;++j) lane[j]=lane[j+1]-lane[j];
+            derivative[i]=lane[0];
+        }
+        return shaped*(1.+fabs(derivative[1])*0.0618-fabs(derivative[2])*0.05982+fabs(derivative[3])*0.0206);
+    }
+};
+
+// Restore a co-tuned pair's passband and its level at the nonlinear
+// stage. The shelves are inverse filters around that stage.
+struct DriveMatch {
+    double state[2][2]{}, level[2]{}, step[2]{};
+    void tune(double rate,double design,double hz,double& pre,double& post) {
+        if(rate==design || hz*2.>=rate || hz<=0.) { *this=DriveMatch{}; return; }
+        const double before=pre;
+        auto order=[&](double lo,double hi) {
+            if(pre<post) {pre=lo;post=hi;} else {pre=hi;post=lo;}
+        };
+        double d=M_PI*hz/design,h=M_PI*hz/rate;
+        if(hz*2.>=design) order(0.541196100146197,1.306562964876377);
+        else {
+            auto anchor=[&](double ratio) {
+                double x=tan(d*ratio)/tan(d),y=tan(h*ratio)/tan(h);
+                x*=x;y*=y;
+                const double value=(1.+x*(1./(pre*pre)-2.+x))*(1.+x*(1./(post*post)-2.+x));
+                return std::array<double,2>{y+1./y,(value-1.-(y*y)*(y*y))/(y*y)};
+            };
+            const auto a=anchor(0.5),b=anchor(0.8);
+            const double sum=(a[1]-b[1])/(a[0]-b[0]);
+            const double product=a[1]-sum*a[0]-2.;
+            const double disc=sum*sum-4.*product;
+            if(disc>=0.) {
+                const double low=2.+0.5*(sum+sqrt(disc)), high=2.+0.5*(sum-sqrt(disc));
+                if(high>=0.125 && low<=16.) order(1./sqrt(low),1./sqrt(high));
+            }
+        }
+        const double angle=M_PI*hz;
+        auto power=[&](double fs,double q) {
+            double r=tan(0.8*angle/fs)/tan(angle/fs);
+            r*=r;
+            return 1.+r*(1./(q*q)-2.+r);
+        };
+        const double reference=hz>=0.5*design ? 1. : power(design,before);
+        const double ratio=power(rate,pre)/reference;
+        const double scale=tan(0.8*angle/rate);
+        const double a=sqrt(1.125*std::max(1.,ratio)-1.)/scale;
+        const double b=sqrt(1.125*std::max(1.,1./ratio)-1.)/scale;
+        level[0]=(a-b)/(1.+b);step[0]=2./(1.+b);
+        level[1]=(b-a)/(1.+a);step[1]=2./(1.+a);
+    }
+    double shelf(int side,int ch,double value) {
+        if(level[side]==0.) return value;
+        auto& z=state[side][ch];
+        const double delta=value-z;
+        z+=step[side]*delta;
+        if(fabs(z)<1.18e-23)z=0.;
+        return value+level[side]*delta;
+    }
+    double before(int ch,double value) {return shelf(0,ch,value);}
+    double after(int ch,double value) {return shelf(1,ch,value);}
+};
+
+
 // The oscillator and its random draws use a 44.1 kHz control clock.
 // Read the two original integer taps in the full-rate host recording.
 struct NativeHead {
@@ -618,6 +695,8 @@ struct ParallelCorrection {
             }
             return a;
         }();
+        const double root=std::round(x);
+        if(root!=0. && fabs(x-root)<=64.*std::numeric_limits<double>::epsilon()) return 0.;
         double index=fabs(x)*1024.;
         if(index>=24*1024) return 0.;
         int lo=int(index);
@@ -1069,7 +1148,7 @@ struct DesignClock : ParallelCorrection<37> {
 
     static bool strip(std::string_view name) {
         return name=="ConsoleHChannel" || name=="ConsoleHPre" || name=="ConsoleHBuss" ||
-            name=="ConsoleX2Channel" || name=="ConsoleX2Pre" || name=="ConsoleX2Buss" ||
+            name=="ConsoleX2Channel" || name=="ConsoleX2Pre" || name=="ConsoleX2Buss" || name=="X2Buss" ||
             name=="ConsoleXChannel" || name=="ConsoleXPre" || name=="ConsoleXBuss";
     }
 
@@ -1086,7 +1165,50 @@ struct DesignClock : ParallelCorrection<37> {
         return returnSlot(name);
     }
 
+    static int roomSlot(std::string_view name){
+        if(name=="kCosmos") return 5;
+        if(name=="TakeCare") return 7;
+        if(name=="Infinity" || name=="Echojam" || name=="Galactic2") return 3;
+        if(name=="Infinity2" || name=="NonlinearSpace" || name=="PitchDelay") return 5;
+        if(name=="MatrixVerb") return 6;
+        if(name=="Reverb") return 1;
+        if(name=="WoodenBox" || name=="WoodenChest") return 2;
+        if(name=="Cans") return 4;
+        if(name=="CansAW") return 0;
+        if(name=="MV" || name=="MV2" || name=="VerbThic" || name=="VerbTiny" || name=="kCathedral3" || name=="kGuitarHall" || name=="kPlate140" || name=="kPlate240" || name=="CreamCoat" || name=="kPlateA" || name=="kPlateB" || name=="kPlateC" || name=="kPlateD") return 4;
+        if(name=="kAlienSpaceship" || name=="kStation" || name=="kGuitarHall2" || name=="kCathedral4" || name=="kCathedral5" || name=="kBeyond" || name=="kWoodRoom") return 5;
+        if(name=="kCathedral" || name=="kCathedral2") return 0;
+        if(name=="ClearCoat") return 1;
+        if(name=="CloudCoat") return 2;
+        return -1;
+    }
+
+    bool tankStarted{};
+    ControlRamp roomWet,roomDry;
+    std::vector<double> roomLevels;
+    Frame roomGains(std::string_view name,double p){
+        double wet=p,dry=1.-p;
+        const bool squared=name=="kCathedral3" || name=="kGuitarHall" || name=="kPlate140" || name=="kPlate240" || name=="CreamCoat";
+        if(name=="PitchDelay" || squared || name=="kPlateA" || name=="kPlateB" || name=="kPlateC" || name=="kPlateD" || name=="kCathedral" || name=="kCathedral2" || name=="ClearCoat" || name=="CloudCoat"){
+            wet=fmin(1.,2.*p);
+            dry=fmin(1.,2.-2.*p);
+            if(squared) wet*=wet;
+        }
+        if(name=="MatrixVerb" || name=="Reverb") wet=1.;
+        if(name=="Cans" || name=="CansAW"){
+            static const double seat[]={0.,0.319380,0.395308,0.853204};
+            wet=pow(name=="Cans"?p:seat[int(p*3.999)],1.618033988749894848204586);
+            dry=1.-wet;
+        }
+        if(name=="TakeCare" || name=="Echojam" || name=="WoodenBox" || name=="WoodenChest" || name=="Galactic2"){
+            dry=pow(1.-p,name=="Galactic2"?4.:2.);
+            wet=1.-dry;
+        }
+        return {roomWet.follow(wet,int(rate*0.002)),roomDry.follow(dry,int(rate*0.002))};
+    }
+
     static int returnSlot(std::string_view name) {
+        if(int i=roomSlot(name);i>=0)return i;
         if(name=="ElectroHat" || name=="Disintegrate") return 4;
         if(name=="DeRez2") return 3;
         if(name=="DeRez3" || name=="Pockey" || name=="Pockey2") return 2;
@@ -1153,6 +1275,7 @@ struct DesignClock : ParallelCorrection<37> {
             name=="Console8ChannelOut" || name=="Console8LiteChannel" || name=="Console8SubOut" ||
             name=="PurestConsole2Buss" || name=="PurestConsole2Channel" || name=="PurestWarm2" ||
             name=="Tube" || name=="Tube2") return 96000.;
+        if(name=="VerbSixes")return 44100.;
         if(name=="BrightAmbience")return 96000.;
         if(name=="Noise" || name=="Cojones" || name=="TapeFat" || name=="Silhouette" || name=="VoiceOfTheStarship") return 44100.;
         if(name=="BitGlitter" || name=="Creature" || name=="DeRez" || name=="DeBez")return 44100.;
@@ -1173,6 +1296,8 @@ struct DesignClock : ParallelCorrection<37> {
         if (speakerStack(name)) return 44100.;
         if (yFilter(name) || zFilter(name) || region(name) || name=="XNotch" ||
             name=="ZAcidLowpass" || name=="ZOutputStage") return 44100.;
+        if (name=="DubPlate2" || name=="FromTape") return 44100.;
+        if (name=="Distance" || name=="Distance2" || name=="Distance3" || name=="Air" || name=="Energy") return 44100.;
         if (name=="Logical4") return 44100.;
         if (name=="BlockParty") return 44100.;
         if (name=="Slew2") return 44100.;
@@ -1195,6 +1320,13 @@ struct DesignClock : ParallelCorrection<37> {
     GainRamp shelves[2][2]{}, directShelf[2]{};
     int shelfPhase=0;
     Frame direct(double l,double r,const Settings &p, BypassFade &fade, double clockRate) const {
+        if(effect=="DubPlate2") return {};
+        if(effect=="FromTape") {const double gain=1.-p[4]+4.*double(p[0])*double(p[3])*double(p[4]);return {l*gain,r*gain};}
+        if(effect=="Distance") {const double gain=1.-p[1];return {l*gain,r*gain};}
+        if(effect=="Distance2") {const double gain=1.-p[2];return {l*gain,r*gain};}
+        if(effect=="Distance3") {const double gain=1.-p[2];return {l*gain,r*gain};}
+        if(effect=="Air") {const double gain=1.-p[5]+p[5]*double(p[4]);return {l*gain,r*gain};}
+        if(effect=="Energy") return {l,r};
         if(effect=="Logical4") {const double gain=(1.-p[4])+p[4]*pow(10.,(p[3]*40.-20.)/20.)*fmax(0.,2.-sqrt((p[1]*p[1])*15.+1.));return {l*gain,r*gain};}
         if(effect=="BlockParty") {const double gain=1.-p[1];return {std::clamp(l,-.999,.999)*gain,std::clamp(r,-.999,.999)*gain};}
         if(effect=="Slew2") return {l,r};
@@ -1226,7 +1358,7 @@ struct DesignClock : ParallelCorrection<37> {
             effect=="Console8ChannelOut" || effect=="Console8LiteChannel" || effect=="Console8SubOut" ||
             effect=="PurestConsole2Buss" || effect=="PurestConsole2Channel" || effect=="PurestWarm2" ||
             effect=="Tube" || effect=="Tube2") return {};
-        if(effect=="DeRez") return {};
+        if(effect=="DeRez" || effect=="VerbSixes") return {};
         if(effect=="DeBez" || effect=="Creature"){
             double dry=fmin(1.,2.-2.*p[2]);
             return {l*dry,r*dry};
@@ -1404,16 +1536,31 @@ struct DesignClock : ParallelCorrection<37> {
         }
         // Chorus also uses the mix setting to set its modulation and
         // emphasis. Suppress only the final crossfade in that source.
-        const bool sendMix=amp(effect) || effect=="Chorus" || effect=="ChorusEnsemble";
+        const bool sendMix=amp(effect) || effect=="Chorus" || effect=="ChorusEnsemble" || effect=="MatrixVerb" ||
+            effect=="Reverb" || effect=="Infinity" || effect=="CansAW";
+        const int room=roomSlot(effect);
+        if(!tankStarted && (effect=="MV" || effect=="MV2") &&
+           (fabs(l)>=1.18e-23 || fabs(r)>=1.18e-23)){
+            // The first live host controls also govern the pre-ring.
+            std::fill(settings.begin(),settings.end(),p);
+            tankStarted=true;
+        }
+        if(room>=0){
+            auto levels=roomGains(effect,p[room]);
+            passthrough={l*levels[1],r*levels[1]};
+            roomLevels.push_back(levels[0]);
+        }
         for (bool valid=capture(l,r,passthrough,p);valid;valid=half && tick(l,r)) {
-            if (effect=="Baxandall2") {
+            if (effect=="Baxandall2" || effect=="DubPlate2") {
+                const int offset=effect=="DubPlate2";
                 for(int k : {0,1}) {
+                    auto& control=controls[k+offset];
                     auto& pair=shelves[shelfPhase][k];
-                    double ceiling=controls[k]+.125;
-                    if(pair.first.target>ceiling)
+                    double ceiling=control+.125;
+                    if(!offset && pair.first.target>ceiling)
                         for(auto *r:{&pair.first,&pair.second})
                             if(r->current>ceiling) r->follow(ceiling,0);
-                    controls[k]=float(pair.follow(controls[k],44));
+                    control=float(pair.follow(control,44));
                 }
                 shelfPhase^=1;
             }
@@ -1450,7 +1597,8 @@ struct DesignClock : ParallelCorrection<37> {
         if(mix>=0){
             int i=int(settings.size())-1-2*half;
             double gain=i>=0 ? settings[i][mix] : 0.;
-            if(unityCenter(effect)) gain=fmin(1.,2.*gain);
+            if(room>=0) gain=i>=0?roomLevels[i]:0.;
+            else if(unityCenter(effect)) gain=fmin(1.,2.*gain);
             l*=gain; r*=gain;
         }
         if(effect=="PocketVerbs"){
@@ -1494,7 +1642,10 @@ struct DesignClock : ParallelCorrection<37> {
                     return std::clamp(x,-0.9549925859,0.9549925859);
                 if (effect=="SlewSonic" || effect=="Exciter") return std::clamp(x,-1.,1.);
                 if (effect=="ConsoleX2Pre" || effect=="ConsoleHPre") return std::clamp(x,-16.,16.);
+                if(effect=="Cans"||effect=="CansAW")return fmin(1.,fmax(-1.,x));
+                if(effect=="Galactic2")return fmin(2.,fmax(-2.,x));
                 return x;
+
             };
             *dst[0] = S(end(l+dl));
             *dst[1] = S(end(r+dr));
@@ -1528,7 +1679,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     const std::string_view effect(name);
     DesignClock clock(rate,effect);
     guitarSidechain = false;
-    const bool design=!upstream && (rate!=clock.hz || effect=="Baxandall2" || effect=="PocketVerbs" || DesignClock::postMix(effect)>=0);
+    const bool design=!upstream && (rate!=clock.hz || effect=="Baxandall2" || effect=="DubPlate2" || effect=="PocketVerbs" || DesignClock::postMix(effect)>=0);
     initialRate = design ? clock.hz : rate;
     postRoomDistance=design && (effect=="Ultralight" || effect=="Ultralight2");
     reference_random::reset();

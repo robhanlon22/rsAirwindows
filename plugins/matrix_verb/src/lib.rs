@@ -8,7 +8,8 @@ use airwindows_dsp::{
     reverb::modulated::{Cutoff, Settings, Tank},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 7, airwindows_dsp::reverb::SendGain<6>>;
 
 #[derive(Default)]
 struct State(Tank);

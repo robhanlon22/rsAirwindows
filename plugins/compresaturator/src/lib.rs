@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, clip, delay::History, math, noise};
 use metadata::{MAX_EXPAND, expansion_samples};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,5,0b11001>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -130,8 +130,12 @@ impl Window {
         };
         let tap = self.push(spill, target, seed);
         // A clipped input at exactly ±1 can also leave a zero tap.
-        // Only count zero taps during the detector's quiet release.
-        self.release_residual(silent || s.strength == 0.0 || (quiet && tap == 0.0), quiet);
+        // During a drive ramp tiny negative spills can round well below
+        // the precision of unity gain. Retire those as silent too.
+        self.release_residual(
+            silent || s.strength == 0.0 || (quiet && tap.abs() < 1e-18),
+            quiet,
+        );
     }
 }
 

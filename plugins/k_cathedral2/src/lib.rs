@@ -4,10 +4,8 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise,
+    Kernel, Precision, noise,
     pear::Pole,
-    ramp::Controls,
-    resample::WetClock,
     reverb::{
         Banks, Delay, delay_banks, diffuse_five, four,
         hall::{Bass, CathedralInput, Row, Vibrato},
@@ -16,7 +14,8 @@ use airwindows_dsp::{
 };
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 1, airwindows_dsp::resample::Linear<0, true>>;
 
 type Frame = [f64; 2];
 const PEAR: f64 = 0.388;
@@ -114,8 +113,6 @@ struct State {
     early: Banks<4>,
     late: Banks<5>,
     channels: [Channel; 2],
-    monitor: WetClock,
-    mix: Controls<2>,
     random: noise::Stereo,
     noise: noise::Stereo,
 }
@@ -127,8 +124,6 @@ impl Default for State {
             early: delay_banks(EARLY),
             late: delay_banks(LATE),
             channels: channels(),
-            monitor: Default::default(),
-            mix: Default::default(),
             random: Default::default(),
             noise: Default::default(),
         }
@@ -162,8 +157,6 @@ impl Kernel<1> for State {
         reset_banks(&mut self.early);
         reset_banks(&mut self.late);
         self.channels = channels();
-        self.monitor = Default::default();
-        self.mix = Default::default();
         self.random = Default::default();
         self.noise = Default::default();
     }
@@ -171,24 +164,17 @@ impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
-        &[wetness]: &[f32; 1],
+        _rate: f64,
+        _: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let mix = math::WetDry::new(wetness);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(sample) = self.monitor.input(dry, sample_rate) {
-                let room = self.reflect(sample);
-                self.random.advance();
-                let wet =
-                    array::from_fn(|ch| self.channels[ch].output.process(room[ch], PEAR * 0.388));
-                self.monitor.push(wet);
-            }
-            let wet = self.monitor.smooth();
-            let mix = mix.ramped(&mut self.mix, sample_rate);
-            [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
+            let sample = self.noise.input(*l, *r);
+            let room = self.reflect(sample);
+            self.random.advance();
+            let wet = array::from_fn(|ch| self.channels[ch].output.process(room[ch], PEAR * 0.388));
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }

@@ -4,15 +4,15 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise, ramp::Control, resample::WetClock, reverb::infinity::Network,
+    Kernel, Precision, noise, ramp::Control, resample::WetClock, reverb::infinity::Network,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 4, airwindows_dsp::resample::Linear<3>>;
 
 #[derive(Debug, Default)]
 struct State {
     network: Network,
-    clock: WetClock,
     mix: Control,
     noise: noise::Stereo,
 }
@@ -20,7 +20,6 @@ struct State {
 impl Kernel<4> for State {
     fn reset(&mut self) {
         self.network.reset();
-        self.clock = Default::default();
         self.mix = Default::default();
         self.noise = noise::Stereo::default();
     }
@@ -41,7 +40,7 @@ impl Kernel<4> for State {
             filter,
             size.powf(2.0) * 90.0 + 10.0,
             damping,
-            self.clock.ticks(sample_rate, left.len()),
+            left.len(),
         );
         self.process(precision, sample_rate, [left, right], wet);
     }
@@ -58,17 +57,12 @@ impl State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let wet = self.mix.at_rate(target, rate);
-            if let Some(dry) = self.clock.input(dry, rate) {
-                let input = self.network.filter(dry).map(|x| x * wet * 0.5);
-                // Infinity feeds its first group in reverse allpass order.
-                let [a, b, c, d] = self.network.diffuse(input);
-                let sends = [d, c, b, a, a, b, c, d];
-                let output = self.network.output(sends, dry, 1.0);
-                self.clock.push(output);
-            }
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, self.clock.smooth(), wet), precision);
+            let input = self.network.filter(dry).map(|x| x * wet * 0.5);
+            // Infinity feeds its first group in reverse allpass order.
+            let [a, b, c, d] = self.network.diffuse(input);
+            let sends = [d, c, b, a, a, b, c, d];
+            let output = self.network.output(sends, dry, 1.0);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

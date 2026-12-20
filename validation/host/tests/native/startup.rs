@@ -191,8 +191,10 @@ fn standalone_x2_buss_does_not_decode_an_ordinary_mix() {
     let d = find("X2Buss");
     let controls = settings(d);
     for single in [false, true] {
-        for rate in [44_100., 88_200., 192_000.] {
+        for rate in [44_100., 88_200., 96_000., 192_000.] {
             let mut processor = load(d);
+            // Use a steady plateau away from the converter's impulse response.
+            let point = d.latency_at(rate) as usize + 128;
             let mut l = [0.; 512];
             let mut r = l;
             // Leave the startup block out of this precision check.
@@ -200,8 +202,8 @@ fn standalone_x2_buss_does_not_decode_an_ordinary_mix() {
                 if block == 1 {
                     l.fill(0.);
                     r.fill(0.);
-                    l[0] = 0.25;
-                    r[0] = -0.125;
+                    l[..256].fill(0.25);
+                    r[..256].fill(-0.125);
                 }
                 if single {
                     processor.process_f32(rate, &controls, &mut l, &mut r);
@@ -210,14 +212,14 @@ fn standalone_x2_buss_does_not_decode_an_ordinary_mix() {
                 }
             }
             assert!(
-                (l[1] - 0.25).abs() < 1e-7,
+                (l[point] - 0.25).abs() < 1e-7,
                 "left {}, single={single} at {rate}",
-                l[1]
+                l[point]
             );
             assert!(
-                (r[1] + 0.125).abs() < 1e-7,
+                (r[point] + 0.125).abs() < 1e-7,
                 "right {}, single={single} at {rate}",
-                r[1]
+                r[point]
             );
         }
     }

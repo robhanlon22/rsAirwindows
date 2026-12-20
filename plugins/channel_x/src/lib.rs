@@ -19,15 +19,19 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    bank: usize,
-    bass: [[f64; 2]; 2],
+    bass: [channel::Bass; 2],
     slew: [channel::Slew; 2],
-    bias: [[purest::Compensation; 2]; 2],
-    shape: [purest::Compensation; 2],
+    bias: [airwindows_dsp::clip::TimedCompensation; 2],
+    shape: [airwindows_dsp::clip::TimedCompensation; 2],
 }
 
-fn biased_sample(sample: f64, bass: f64, compensation: &mut purest::Compensation) -> f64 {
+fn biased_sample(
+    sample: f64,
+    bass: f64,
+    compensation: &mut airwindows_dsp::clip::TimedCompensation,
+) -> f64 {
     if bass.abs() <= 1.18e-37 {
+        compensation.skip();
         return sample;
     }
     let shaped = console::curve::bias(sample, bass * 0.96);
@@ -56,19 +60,23 @@ impl Kernel<3> for State {
         let scale = math::scale(rate);
         let model = channel::Model::new(MODES.index(desk), scale);
         let drive = channel::Drive::new(drive);
+        for lane in &mut self.bias {
+            lane.prepare(rate, 22_050.);
+        }
+        for lane in &mut self.shape {
+            lane.prepare(rate, 44_100.);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let bank = self.bank;
-            self.bank ^= 1;
             let output = std::array::from_fn(|i| {
-                let bass = &mut self.bass[bank][i];
-                let low = drive.track_bass(input[i], bass, model.bass);
-                let dry = biased_sample(input[i], low, &mut self.bias[bank][i]) - low * 0.92;
+                let low = self.bass[i]
+                    .process(&model, |bass| drive.track_bass(input[i], bass, model.bass));
+                let dry = biased_sample(input[i], low, &mut self.bias[i]) - low * 0.92;
                 // Limit the reference as well as the curve. A large difference
                 // here is amplified again and stored in the slew detector.
                 let dry = dry.clamp(-8.0, 8.0);
                 let driven = self.shape[i].apply(dry, polynomial_drive(&drive, dry));
-                let limited = self.slew[i].limit(driven, model.slew);
+                let limited = self.slew[i].limit(driven, &model);
                 limited * trim
             });
             [*l, *r] = self.noise.output_decorrelated(output, precision);

@@ -114,9 +114,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" => 0b1111,
         "Distortion" | "BitGlitter" => 0b1101,
         "XRegion" | "ZRegion" | "Cojones" => 0b11111,
-        "AngleFilter" | "Isolator" | "SmoothEQ" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix" => {
-            0b111
-        }
+        "AngleFilter" | "Isolator" | "Stonefire" | "SmoothEQ" | "DeRez3" | "DeBez" | "Pockey"
+        | "AverMatrix" => 0b111,
         "BezEQ" => 0b10101,
         "EQ" => 0b10000000,
         "CStrip" => 0b100000000000,
@@ -125,14 +124,16 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Chamber2" | "Verbity" | "Verbity2" | "CrunchCoat" | "BrightAmbience2"
         | "BrightAmbience3" | "Melt" | "Ensemble" | "PocketVerbs" | "DeRez2" => 0b1000,
         "BeziComp" | "BeziCompMono" | "BrightAmbience" => 0b101,
+        "X2Buss" => (1 << 10) - 1,
         "StoneFireComp" => 0b10001000,
-        "Point" | "FastDistance2" | "TapeFat" | "Silhouette" | "VoiceOfTheStarship" => 0b1,
+        "DubPlate2" | "Point" | "FastDistance2" | "TapeFat" | "Silhouette"
+        | "VoiceOfTheStarship" => 0b1,
         "Pockey2" => 0b110,
-        "ADClip7" | "ADClip8" | "TapeDelay" | "Average" | "GrooveWear" | "CrunchyGrooveWear" => {
-            0b11
-        }
+        "Distance" | "ADClip7" | "ADClip8" | "TapeDelay" | "Average" | "GrooveWear"
+        | "CrunchyGrooveWear" => 0b11,
         "Texturize" | "Creature" | "kCyberCity" | "StarChild" | "StarChild2" | "Chorus"
         | "ChorusEnsemble" => 0b100,
+        "FromTape" => 0b11011,
         "TexturizeMS" => 0b100100,
         "AutoPan" => 0b1100,
         "YBandpass" | "YHighpass" | "YLowpass" | "YNotch" | "OrbitKick" | "OrbitKickMono"
@@ -146,7 +147,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "Ultralight3" => 0b11110000,
         "PhaseNudge" | "GalacticVibe" | "Hombre" => 0b10,
         "Noise" => 0b111001,
-        "Disintegrate" => 0b11001,
+        "Compresaturator" | "Disintegrate" => 0b11001,
         _ => 0,
     }
 }
@@ -163,5 +164,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 829);
+    assert_eq!(selected, 852);
 }

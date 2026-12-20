@@ -12,7 +12,8 @@ use airwindows_dsp::{
 };
 use std::f64::consts::{PI, TAU};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5, true>>;
 
 #[derive(Debug, Default)]
 struct Heads {
@@ -85,20 +86,18 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [time, regen, freq, reso, modulation, mix] = *params;
+        let [time, regen, freq, reso, modulation, _] = *params;
         let tuning = Tuning::new(freq, reso);
         let speed = f64::from(time).powf(4.0) * 20.0 + 1.0;
         let regen = f64::from(regen);
         let sweep = (f64::from(modulation) - 0.5) * 61.8;
         let depth = sweep.abs() * 20.0 * speed + 1.0;
         self.transport.render(
-            rate,
-            mix,
             precision,
             [left, right],
             &tuning,

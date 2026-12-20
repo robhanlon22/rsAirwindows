@@ -250,7 +250,7 @@ fn feedback(name: &str) -> &'static [Edit] {
             ),
             (
                 "double derez = (derezA*temp)+(derezB*(1.0-temp));",
-                "double derez = derezA == derezB ? derezB : (derezA*temp)+(derezB*(1.0-temp));",
+                "static ControlRamp timing; double derez = timing.follow(derezB,int(getSampleRate()*0.002));",
             ),
         ],
         "TapeDelay2" => &[

@@ -7,12 +7,18 @@ use airwindows_dsp::{
     Kernel, Precision,
     linked::curve::gain_delta,
     noise,
-    ramp::{Control, Controls, Switch},
+    ramp::{Control, Switch},
     resample::WetClock,
     reverb::{self, Banks, four::diffuse},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<
+    State,
+    4,
+    airwindows_dsp::reverb::Depth<3, 4>,
+    airwindows_dsp::reverb::Ceiling<2>,
+>;
 
 type Frame = [f64; 2];
 
@@ -149,10 +155,9 @@ fn decode(x: f64) -> f64 {
 struct State {
     delays: Banks<4>,
     tank: Tank,
-    clock: WetClock,
     feedback: Control,
     final_output: Damping,
-    levels: Controls<2>,
+    levels: Control,
     noise: noise::Stereo,
 }
 
@@ -161,7 +166,6 @@ impl Default for State {
         Self {
             delays: reverb::delay_banks(DELAYS),
             tank: Tank::default(),
-            clock: WetClock::default(),
             feedback: Default::default(),
             final_output: Damping::default(),
             levels: Default::default(),
@@ -174,7 +178,6 @@ impl Kernel<4> for State {
     fn reset(&mut self) {
         reverb::reset_banks(&mut self.delays);
         self.tank = Tank::default();
-        self.clock = WetClock::default();
         self.feedback = Default::default();
         self.final_output = Damping::default();
         self.levels = Default::default();
@@ -189,25 +192,15 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [drive, sustain, darken, wetness] = params.map(f64::from);
+        let [drive, sustain, darken, _] = params.map(f64::from);
         let drive = drive.powf(4.0);
         let regen = (1.0 - (1.0 - sustain).powf(4.0)) * 0.063;
-        let wet = 1.0 - (1.0 - wetness).powf(4.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let [gain, mix] = self.levels.follow([drive, wet], sample_rate);
-            let dry = self.noise.input(*l, *r);
-            // Gain belongs to the original input frame. The full wet path
-            // from the first average to the last one uses the tank clock.
-            if let Some(input) = self.clock.input(dry.map(|x| x * gain), sample_rate) {
-                let feedback = self.feedback.at_rate(regen, WetClock::BASE);
-                let tail = self.tank.tick(&mut self.delays, input, feedback, darken);
-                self.clock
-                    .push(self.final_output.process(tail.map(decode), darken, OUTPUT));
-            }
-            let effect = self.clock.smooth();
-            let output = std::array::from_fn(|ch| {
-                (effect[ch] * mix + dry[ch] * (1.0 - mix)).clamp(-2.0, 2.0)
-            });
+            let gain = self.levels.at_rate(drive, sample_rate);
+            let input = self.noise.input(*l, *r).map(|x| x * gain);
+            let feedback = self.feedback.at_rate(regen, WetClock::BASE);
+            let tail = self.tank.tick(&mut self.delays, input, feedback, darken);
+            let output = self.final_output.process(tail.map(decode), darken, OUTPUT);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

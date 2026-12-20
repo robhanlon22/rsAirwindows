@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -23,14 +23,13 @@ impl Kernel<0> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = math::scale(rate);
-        let range = 0.1 / scale;
-        let settings = Settings {
-            side: 0.287496 * range,
-            mid: 0.20123 * range,
-            slew: [0.15 / scale, 0.127 / scale],
-            blend: [0.414, 0.586],
-        };
+        let settings = Settings::new(
+            rate,
+            0.287496 * 0.1,
+            0.20123 * 0.1,
+            [0.15, 0.127],
+            [0.414, 0.586],
+        );
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = self.cutter.process(input, &settings);
