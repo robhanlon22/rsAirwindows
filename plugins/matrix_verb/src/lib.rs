@@ -28,7 +28,7 @@ impl Kernel<7> for State {
     ) {
         let [filter, damping, speed, vibrato, room, flavor, wet] = params.map(f64::from);
         let settings = Settings {
-            cutoff: Cutoff::Swept((filter * 9000.0 + 1000.0) / sample_rate),
+            cutoff: Cutoff::Swept((filter * 9000.0 + 1000.0) / 44100.),
             size: room.powf(2.0) * 90.0 + 10.0,
             damping: damping * 0.5,
             speed: 0.06 + speed,
@@ -36,6 +36,7 @@ impl Kernel<7> for State {
             cross: ((flavor - 0.5) * 2.0).powf(3.0) * 0.5,
             wet,
         };
-        self.0.render(precision, &settings, left, right);
+        self.0
+            .render(precision, sample_rate, &settings, left, right);
     }
 }

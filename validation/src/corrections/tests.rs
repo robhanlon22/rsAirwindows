@@ -694,6 +694,7 @@ fn add_nonlinear_space_markers(method: &mut String) {
 
     method.push_str(
         "drySampleR = inputSampleR;
+                 drySampleL *= dryness; flip = !flip;
                  dpreR[onepre] = inputSampleR;
                  inputSampleL = (dpreL[onepre]);
                  mid -= dMid[allpasstemp]*constallpass;

@@ -13,13 +13,11 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Default)]
 struct State {
     tank: Tank,
-    rate: f64,
 }
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
         self.tank.reset();
-        self.rate = 0.;
     }
 
     fn render(
@@ -34,16 +32,7 @@ impl Kernel<2> for State {
             return;
         }
         let [big, wet] = params.map(f64::from);
-        let frequency = (10000.0 - big * wet * 3000.0) / sample_rate;
-        // Big and Wet move the filters only between 7 and 10 kHz. A
-        // change of host rate can move the poles by several octaves
-        // in one frame. Transfer the ringing state on those jumps.
-        let cutoff = if self.rate == sample_rate || self.rate == 0. {
-            Cutoff::Room(frequency)
-        } else {
-            Cutoff::Swept(frequency)
-        };
-        self.rate = sample_rate;
+        let cutoff = Cutoff::Room((10000.0 - big * wet * 3000.0) / 44100.);
         let settings = Settings {
             cutoff,
             size: big.powf(2.0) * 75.0 + 25.0,
@@ -53,7 +42,8 @@ impl Kernel<2> for State {
             cross: 0.0,
             wet,
         };
-        self.tank.render(precision, &settings, left, right);
+        self.tank
+            .render(precision, sample_rate, &settings, left, right);
     }
 }
 

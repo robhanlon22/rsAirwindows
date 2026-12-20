@@ -16,6 +16,33 @@ pub struct WetClock {
 impl WetClock {
     pub const BASE: f64 = 44_100.;
 
+    /// How many network updates a block will perform. Only committed
+    /// writes can retire an old tap. A block without a clock boundary
+    /// must not retune filters or advance the delay history.
+    pub fn ticks(&self, rate: f64, frames: usize) -> usize {
+        if rate <= Self::BASE {
+            return frames;
+        }
+        let mut start = self.position;
+        if self.rate != 0. && self.rate != rate {
+            start *= rate / self.rate;
+        }
+        if start.fract() == 0. && rate.fract() == 0. {
+            return ((start + frames as f64 * Self::BASE) / rate) as usize;
+        }
+        // Follow the actual floating-point additions at unusual host
+        // rates, including a partial frame preserved by a rate change.
+        let mut count = 0;
+        for _ in 0..frames {
+            start += Self::BASE;
+            if start >= rate {
+                start -= rate;
+                count += 1;
+            }
+        }
+        count
+    }
+
     #[inline]
     pub fn input(&mut self, input: [f64; 2], rate: f64) -> Option<[f64; 2]> {
         self.accumulate(input, rate, Self::BASE)
@@ -348,6 +375,20 @@ impl Smoothed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tick_forecast_matches_writes_across_partial_blocks_and_rate_changes() {
+        let mut clock = WetClock::default();
+        for rate in [48_000., 192_000., 88_199., 96_000.5, 44_100., 48_000.] {
+            for len in [0, 1, 1, 3, 2, 512, 7, 257, 4096, 160] {
+                let expected = clock.ticks(rate, len);
+                let actual = (0..len)
+                    .filter(|_| clock.input([1.; 2], rate).is_some())
+                    .count();
+                assert_eq!(actual, expected, "{rate} Hz, {len} frames");
+            }
+        }
+    }
 
     #[test]
     fn inactive_periods_count_host_frames_even_between_updates() {

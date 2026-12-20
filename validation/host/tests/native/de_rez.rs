@@ -130,10 +130,15 @@ fn brightness_tracks_polarity_and_bass_can_touch_zero_for_one_frame() {
         let bright = defaults.len() - 3;
         let bass = bright + 1;
         for render in [Vst3::process, Vst3::process_f32] {
-            for slot in [bright, bass] {
+            // Check both the old host-scaled threshold and the new
+            // sqrt(0.75) crossing on the fixed capture clock.
+            for (slot, active, other) in [
+                (bright, 886. / 1024., 887. / 1024.),
+                (bright, 898. / 1024., 899. / 1024.),
+                (bass, 0.5, 0.),
+            ] {
                 p.reset();
                 let mut params = defaults.clone();
-                let active = if slot == bright { 898. / 1024. } else { 0.5 };
                 params[slot] = active;
                 let mut last = 0.;
                 for _ in 0..8 {
@@ -146,7 +151,7 @@ fn brightness_tracks_polarity_and_bass_can_touch_zero_for_one_frame() {
                 } else {
                     (1, 0.25)
                 };
-                params[slot] = if slot == bright { 899. / 1024. } else { 0. };
+                params[slot] = other;
                 let mut left = [x; 251];
                 render(
                     &mut p,

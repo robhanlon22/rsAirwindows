@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "Infinity" | "Infinity2" | "MatrixVerb" | "Reverb" => matrix(name, source),
         "VerbThic" | "VerbTiny" => wide(name, source),
         "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
             tank(name, source)
@@ -423,4 +424,50 @@ fn wide(name: &str, source: &mut String) -> io::Result<()> {
         )?;
     }
     Ok(())
+}
+
+fn matrix(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "getSampleRate()",
+        if name == "MatrixVerb" { 2 } else { 1 },
+        "44100.",
+    )?;
+    let begin = "double drySampleR = inputSampleR;";
+    let i = unique_offset(name, source, begin)? + begin.len();
+    let j = unique_offset(name, source, "if (wet !=1.0) {")?;
+    let body = &source[i..j];
+    source.replace_range(
+        i..j,
+        &format!(
+            "static ControlRamp roomMix;
+        double w=roomMix.follow(wet,int(getSampleRate()*0.002)),wet=w;
+        if(monitor.tick(inputSampleL,inputSampleR,getSampleRate())) {{
+            double drySampleL=inputSampleL, drySampleR=inputSampleR;
+            {body}
+            monitor.push(inputSampleL,inputSampleR);
+        }}
+        monitor.smooth(inputSampleL,inputSampleR);
+        "
+        ),
+    );
+    if name.starts_with("Infinity") {
+        replace(
+            name,
+            source,
+            "if (sampleFrames>0) {",
+            1,
+            "static WetClock monitor;
+             if (monitor.phase+44100.*sampleFrames>=getSampleRate()) {",
+        )
+    } else {
+        replace(
+            name,
+            source,
+            "while (--sampleFrames >= 0)",
+            1,
+            "static WetClock monitor; while (--sampleFrames >= 0)",
+        )
+    }
 }

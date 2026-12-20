@@ -485,3 +485,20 @@ fn wide_rooms_keep_their_reflections_and_level_through_two_clock_conversions() {
         check_response(name, &controls, gain, 0.1);
     }
 }
+
+#[test]
+fn a_room_keeps_its_predelay_and_first_echo_in_seconds() {
+    for (name, controls, ms) in [
+        ("Infinity", &[0.68, 0.68, 0.68, 1.][..], 55.011),
+        ("Infinity2", &[0.68, 0.68, 0.68, 0.68, 0.68, 1.], 49.819),
+        ("NonlinearSpace", &[0.3, 0.68, 0.68, 0.68, 0.68, 1.], 47.937),
+        (
+            "MatrixVerb",
+            &[0.68, 0.68, 0.68, 0.68, 0.68, 0.68, 1.],
+            86.961,
+        ),
+        ("Reverb", &[0.68, 1.], 102.789),
+    ] {
+        check_first_reflection(name, controls, ms);
+    }
+}

@@ -5,6 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, math, noise,
+    ramp::Control,
+    resample::WetClock,
     reverb::{STAGE_DELAYS, reverse_index},
 };
 use metadata::MODES;
@@ -263,6 +265,8 @@ struct State {
     span: u64,
     last_scale: Option<f64>,
     remaining: usize,
+    monitor: WetClock,
+    mix: Control,
     noise: noise::Stereo,
 }
 
@@ -280,6 +284,8 @@ impl Default for State {
             span: 2,
             last_scale: None,
             remaining: SPAN,
+            monitor: Default::default(),
+            mix: Default::default(),
             noise: Default::default(),
         }
     }
@@ -319,8 +325,8 @@ impl State {
         precision: Precision,
         params: &[f32; 6],
         scale: f64,
-        left: &mut [f64],
-        right: &mut [f64],
+        rate: f64,
+        [left, right]: [&mut [f64]; 2],
     ) {
         let &[_, liveness, treble, bass, nonlinear, mix] = params;
         let nonlinearity = (f64::from(nonlinear) * 2.0 - 1.0).powf(3.0);
@@ -328,43 +334,62 @@ impl State {
         let treble = 1.0 - (1.0 - f64::from(treble)).powf(2.0);
         let treble = ((treble + treble / scale) / 2.0).min(1.1);
         let bass = ((1.0 - f64::from(bass).powf(2.0)) * 0.09 / scale + 0.001).clamp(0.001, 1.0);
-        let wet = f64::from(mix);
+        let target = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let feedback = self.detector.feedback(nonlinearity, liveness);
+            let wet = self.mix.at_rate(target, rate);
+            if let Some(input) = self.monitor.input([*l, *r].map(noise::flush_tiny), rate) {
+                if TRACK && self.last_scale != Some(scale) {
+                    if self.last_scale.is_some() {
+                        // Finish this span and a complete lap at the new size.
+                        // Once stable, freeze the clock at a boundary. Every
+                        // active slot belongs to the preceding span and every
+                        // inactive slot is older, even if the next edit is years away.
+                        self.remaining = 2 * SPAN - self.clock;
+                    }
+                    self.last_scale = Some(scale);
+                    self.tune(scale);
+                }
+                let feedback = self.detector.feedback(nonlinearity, liveness);
 
-            // At unity regeneration the combs retain even a small
-            // positive DC input. Keep the dry path's noise outside.
-            let input = self.diffuse::<TRACK>([*l, *r].map(noise::flush_tiny));
-            let mut sum = [0.0; 2];
-            let refresh = self.clock == 0;
-            // A/C/E feed the left sum, B/D/F the right. Preserve the
-            // addition order on each channel as the two advance together.
-            for pair in self.combs.as_chunks_mut::<2>().0 {
-                for ch in 0..2 {
-                    sum[ch] += pair[ch].process::<TRACK>(input[ch], feedback, self.span, refresh);
+                // At unity regeneration the combs retain even a small
+                // positive DC input. Keep the dry path's noise outside.
+                let input = self.diffuse::<TRACK>(input);
+                let mut sum = [0.0; 2];
+                let refresh = self.clock == 0;
+                // A/C/E feed the left sum, B/D/F the right. Preserve the
+                // addition order on each channel as the two advance together.
+                for pair in self.combs.as_chunks_mut::<2>().0 {
+                    for ch in 0..2 {
+                        sum[ch] +=
+                            pair[ch].process::<TRACK>(input[ch], feedback, self.span, refresh);
+                    }
+                }
+                let frame = array::from_fn(|ch| {
+                    let output = self.tone[ch].process(sum[ch], self.bank, bass, treble);
+                    self.feedback[ch] = output * (0.5 - feedback);
+                    output
+                });
+                self.detector.observe(
+                    self.diffusion
+                        .each_ref()
+                        .map(|line| line.read::<TRACK>(line.cursor, self.span)),
+                    self.feedback,
+                );
+                self.bank ^= 1;
+                self.monitor.push(frame);
+                if TRACK && self.remaining > 0 {
+                    self.remaining -= 1;
+                    self.clock += 1;
+                    if self.clock == SPAN {
+                        self.clock = 0;
+                        self.span = self.span.wrapping_add(1);
+                    }
                 }
             }
-            let frame = array::from_fn(|ch| {
-                let output = self.tone[ch].process(sum[ch], self.bank, bass, treble);
-                self.feedback[ch] = output * (0.5 - feedback);
-                output * wet + dry[ch] * (1.0 - wet)
-            });
-            self.detector.observe(
-                self.diffusion
-                    .each_ref()
-                    .map(|line| line.read::<TRACK>(line.cursor, self.span)),
-                self.feedback,
-            );
-            self.bank ^= 1;
-            [*l, *r] = self.noise.output(frame, precision);
-            if TRACK {
-                self.clock += 1;
-                if self.clock == SPAN {
-                    self.clock = 0;
-                    self.span = self.span.wrapping_add(1);
-                }
-            }
+            [*l, *r] = self
+                .noise
+                .output(math::mix(dry, self.monitor.smooth(), wet), precision);
         }
     }
 }
@@ -385,13 +410,15 @@ impl Kernel<6> for State {
         self.feedback = [0.0; 2];
         self.detector = Detector::default();
         self.bank = 0;
+        self.monitor = Default::default();
+        self.mix = Default::default();
         self.noise = Default::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -409,26 +436,10 @@ impl Kernel<6> for State {
             2.0,
             MAX_SCALE,
         ][MODES.index(mode)];
-        if self.last_scale != Some(scale) {
-            if self.last_scale.is_some() {
-                // Finish this span and a complete lap at the new size.
-                // Once stable, freeze the clock at a boundary. Every
-                // active slot belongs to the preceding span and every
-                // inactive slot is older, even if the next edit is years away.
-                self.remaining = 2 * SPAN - self.clock;
-            }
-            self.last_scale = Some(scale);
-            self.tune(scale);
-        }
-        let tracked = self.remaining.min(left.len());
-        let (moving_l, fixed_l) = left.split_at_mut(tracked);
-        let (moving_r, fixed_r) = right.split_at_mut(tracked);
-        if tracked > 0 {
-            self.process_room::<true>(precision, params, scale, moving_l, moving_r);
-            self.remaining -= tracked;
-        }
-        if !fixed_l.is_empty() {
-            self.process_room::<false>(precision, params, scale, fixed_l, fixed_r);
+        if self.remaining > 0 || self.last_scale != Some(scale) {
+            self.process_room::<true>(precision, params, scale, sample_rate, [left, right]);
+        } else {
+            self.process_room::<false>(precision, params, scale, sample_rate, [left, right]);
         }
     }
 }

@@ -6,6 +6,16 @@ use std::io;
 const NAME: &str = "NonlinearSpace";
 
 pub(super) fn apply(source: &mut String) -> io::Result<()> {
+    replace(NAME, source, "flip = !flip;", 1, "")?;
+    replace(
+        NAME,
+        source,
+        "drySampleL *= dryness;",
+        1,
+        "flip = !flip; monitor.push(inputSampleL,inputSampleR); }
+        monitor.smooth(inputSampleL,inputSampleR);
+        drySampleL *= dryness;",
+    )?;
     replace(
         NAME,
         source,
@@ -15,6 +25,10 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
         drySampleR = inputSampleR;
         if (fabs(*in1)<1.18e-23) inputSampleL = 0.;
         if (fabs(*in2)<1.18e-23) inputSampleR = 0.;
+        static WetClock monitor;
+        static ControlRamp roomMix;
+        double w=roomMix.follow(wetness,int(getSampleRate()*0.002)),wetness=w,dryness=1.-w;
+        if (monitor.tick(inputSampleL,inputSampleR,getSampleRate())) {
         // The longest predelay is 3659 frames plus a write slot.
         // Once the size has held for a full span, use that span for
         // all subsequent writes until the next room change.

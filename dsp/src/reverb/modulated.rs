@@ -2,7 +2,7 @@
 //! delay lines. The first taps of the banks can feed into one another.
 pub use super::tone::Cutoff;
 use super::{VariableDelay, delay::fractional_tap, four::diffuse, tone::Filters};
-use crate::{Precision, noise};
+use crate::{Precision, noise, ramp::Control, resample::WetClock};
 use std::array;
 
 type Frame = [f64; 2];
@@ -65,6 +65,8 @@ impl Channel {
 #[derive(Debug)]
 pub struct Tank {
     filters: Filters,
+    clock: WetClock,
+    mix: Control,
     channels: [Channel; 2],
     delays: [VariableDelay<Frame>; 13],
     noise: noise::Stereo,
@@ -75,6 +77,8 @@ impl Default for Tank {
         const MAX_SIZE: usize = 100;
         let mut tank = Self {
             filters: Default::default(),
+            clock: Default::default(),
+            mix: Default::default(),
             channels: Default::default(),
             delays: BASE.map(|n| VariableDelay::with_span(n * MAX_SIZE, BASE[0] * MAX_SIZE + 1)),
             noise: Default::default(),
@@ -96,6 +100,8 @@ impl Tank {
         self.seed_phases();
         self.noise = Default::default();
         self.filters = Default::default();
+        self.clock = Default::default();
+        self.mix = Default::default();
         for ch in &mut self.channels {
             ch.feedback.fill(0.0);
         }
@@ -148,27 +154,34 @@ impl Tank {
     pub fn render(
         &mut self,
         precision: Precision,
+        rate: f64,
         s: &Settings,
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let tuning = s.tune();
-        self.filters
-            .tune(s.cutoff, 1.618033988749895, 0.6180339887498949);
+        if self.clock.ticks(rate, left.len()) > 0 {
+            self.filters
+                .tune(s.cutoff, 1.618033988749895, 0.6180339887498949);
+        }
         for (left, right) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*left, *right);
-            let delayed = self.delays[12].push(dry, tuning.lengths[12]);
-            let input = self
-                .filters
-                .input(delayed)
-                .map(|sample| (sample * s.wet).sin());
-            let [i, j, k, l] = self.diffuse_input(input, &tuning);
-            let taps = self.modulate([l, k, j, i, i, j, k, l], s, &tuning);
-            let tail = array::from_fn(|ch| self.channels[ch].mix(taps[ch], s, &tuning));
-            let mut frame = self.filters.decode(tail);
-            if s.wet != 1.0 {
-                frame[0] += dry[0] * (1.0 - s.wet);
-                frame[1] += dry[1] * (1.0 - s.wet);
+            let wet = self.mix.at_rate(s.wet, rate);
+            if let Some(input) = self.clock.input(dry, rate) {
+                let delayed = self.delays[12].push(input, tuning.lengths[12]);
+                let input = self
+                    .filters
+                    .input(delayed)
+                    .map(|sample| (sample * wet).sin());
+                let [i, j, k, l] = self.diffuse_input(input, &tuning);
+                let taps = self.modulate([l, k, j, i, i, j, k, l], s, &tuning);
+                let tail = array::from_fn(|ch| self.channels[ch].mix(taps[ch], s, &tuning));
+                self.clock.push(self.filters.decode(tail));
+            }
+            // The wet gain acts on the send. Closing it does not cut the tail.
+            let mut frame = self.clock.smooth();
+            for ch in 0..2 {
+                frame[ch] += dry[ch] * (1. - wet);
             }
             [*left, *right] = self.noise.output(frame, precision);
         }
