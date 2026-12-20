@@ -6093,5 +6093,35 @@
       "ConsoleLABuss"
     ],
     "note": "The low end stays at the selected level when the project switches sample rate."
+  },
+  {
+    "records": [
+      "U227"
+    ],
+    "effects": [
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "Discontinuity",
+      "Discontapeity",
+      "ConsoleXChannel",
+      "ConsoleXPre",
+      "ConsoleXBuss",
+      "Distance3"
+    ],
+    "note": "Changing the project rate no longer changes the level that drives the tape or distance effect."
+  },
+  {
+    "records": [
+      "U228"
+    ],
+    "effects": [
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre"
+    ],
+    "note": "Fast Trim edits land on the same gain steps through a short fade. Returning to tape no longer uncovers a paused recording."
   }
 ]
