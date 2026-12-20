@@ -7,6 +7,8 @@ pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
+        "PrimeFIR" => Some(|source| fir(source, "PrimeFIR")),
+        "Silken" => Some(|source| fir(source, "Silken")),
         "kCathedral5" => Some(|source| early_positions(source, "kCathedral5")),
         "kStation" => Some(|source| early_positions(source, "kStation")),
         "kAlienSpaceship" => Some(|source| early_positions(source, "kAlienSpaceship")),
@@ -301,6 +303,41 @@ fn fractional_taps(source: &mut String, name: &str, lines: &str) -> io::Result<(
             )?;
         }
     }
+    Ok(())
+}
+
+// Keep both original tap designers and Silken's softening delay.
+fn fir(source: &mut String, name: &str) -> io::Result<()> {
+    let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
+    let tune = if name == "Silken" {
+        "const int aligned = unprime[int(fmin(998.,256.*overallscale+2.))/2];
+         static FirFade fade;
+         fade.tune(fir,unprime,window,aligned-unprime[middle],sqrt(freq*0.6180339887498949),getSampleRate());"
+    } else {
+        "static FirFade fade;
+         fade.tune(fir,nonPrime ? nullptr : prime,window,0,sqrt(freq)*(nonPrime ? .25 : .5),getSampleRate());"
+    };
+    let begin = super::unique_offset(name, source, "firBufferL[firp] = inputSampleL;")?;
+    let end = super::unique_offset(name, source, "firPosition--;")?;
+    if name == "Silken" {
+        let dry = super::unique_offset(name, source, "if (firp+unprime[middle] < 32768)")?;
+        let after = super::unique_offset(name, source, "}//dry/wet must use a sample")? + 1;
+        source.replace_range(
+            dry..after,
+            "inputSampleL = firBufferL[(firp+aligned)%32768]*(wet+1.) - inputSampleL*wet;
+             inputSampleR = firBufferR[(firp+aligned)%32768]*(wet+1.) - inputSampleR*wet;",
+        );
+    }
+    let input = if name == "Silken" {
+        "firBufferL[firp] = *in1; firBufferR[firp] = *in2;"
+    } else {
+        "firBufferL[firp] = inputSampleL; firBufferR[firp] = inputSampleR;"
+    };
+    source.replace_range(
+        begin..end,
+        &format!("{input} fade.convolve(firBufferL,firBufferR,firp,inputSampleL,inputSampleR);"),
+    );
+    source.insert_str(start, tune);
     Ok(())
 }
 

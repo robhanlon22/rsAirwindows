@@ -3,28 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, math, noise,
-    sinc::{Filter, Spacing, UNPRIME},
-};
+use airwindows_dsp::{Kernel, Precision, math, noise, sinc::Moving};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    filter: Filter,
+    filter: Moving<true>,
     noise: noise::Stereo,
     previous: [f64; 2],
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            filter: Filter::new(&UNPRIME),
-            noise: noise::Stereo::default(),
-            previous: [0.0; 2],
-        }
-    }
 }
 
 fn soften(previous: &mut f64, input: f64) -> f64 {
@@ -54,13 +41,11 @@ impl Kernel<3> for State {
         let wet = f64::from(silken);
         let scale = math::scale(sample_rate);
         let length = (f64::from(window * window) * 256.0 * scale + 2.0) as usize;
-        let mut response = self.filter.tune(length, control, scale, Spacing::Sparse);
-        let gain = (response.frequency() * 0.6180339887498949).sqrt();
+        self.filter.tune_silken(length, control, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let (sum, aligned) = response.process(dry);
+            let (sum, aligned) = self.filter.process([*l, *r]);
             let frame = std::array::from_fn(|i| {
-                aligned[i] * (wet + 1.0) - soften(&mut self.previous[i], sum[i] * gain) * wet
+                aligned[i] * (wet + 1.0) - soften(&mut self.previous[i], sum[i]) * wet
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

@@ -71,6 +71,39 @@ struct AlignedBand {
     }
 };
 
+// Reuse the upstream sinc table, sample buffer and read direction.
+// Interpolate complete impulse responses at their actual sample offsets.
+struct FirFade {
+    std::array<double,8192> current = {}, target = {};
+    int last = 0, remaining = 0;
+    void tune(double *taps, const int *offsets, int n, int pad, double gain, double rate) {
+        std::array<double,8192> next = {};
+        for (int i = 1; i < n; ++i) {
+            const int delay = pad+(offsets ? offsets[i] : i);
+            next[delay] = taps[i]*gain;
+        }
+        if (last == 0) current = next;
+        else if (next != target) remaining = int(0.002*rate);
+        last = std::max(last, pad+(offsets ? offsets[n-1] : n-1));
+        target = next;
+    }
+    void convolve(double *l, double *r, int pos, double &left, double &right) {
+        left = right = 0.;
+        for (int i = 1; i <= last; ++i) {
+            double &v = current[i];
+            if (remaining == 1) v = target[i];
+            if (remaining > 1) {
+                v += (target[i]-v)/remaining;
+                if (fabs(v) < 1e-30) v = 0.;
+            }
+            if (!v) continue;
+            left += l[(pos+i)%32768]*v;
+            right += r[(pos+i)%32768]*v;
+        }
+        if (remaining > 0) --remaining;
+    }
+};
+
 // Prefix outputs of the same cascade meet at integer distances. The
 // fractional pole is a real stage with a history, including its idle time.
 struct DistancePoles {

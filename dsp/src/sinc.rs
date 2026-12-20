@@ -1,4 +1,7 @@
 //! Windowed sinc used by PrimeFIR and Silken.
+mod automation;
+pub use automation::{Moving, silken_latency};
+
 use std::sync::{Arc, Mutex, Weak};
 
 type Frame = [f64; 2];
@@ -140,7 +143,7 @@ impl Filter {
     ) -> Response<'_> {
         let tuning = Tuning::new(length, control, scale, spacing);
         if self.tuning != Some(tuning) {
-            self.update_taps(tuning);
+            self.update_taps::<false>(tuning);
             self.tuning = Some(tuning);
         }
         Response {
@@ -151,7 +154,7 @@ impl Filter {
         }
     }
 
-    fn update_taps(&mut self, tuning: Tuning) {
+    fn update_taps<const BATCH: bool>(&mut self, tuning: Tuning) {
         let Tuning {
             center,
             frequency,
@@ -167,12 +170,21 @@ impl Filter {
         }
         // Sinc is even. Both sides share one evaluation per distance.
         let radius = center.max(length - 1 - center);
-        for d in self.radius + 1..=radius {
-            let phase = match spacing {
-                Spacing::Uniform => d as f64,
-                Spacing::Sparse => f64::from(self.offsets[d]),
-            } * frequency;
-            self.lobes[d] = phase.sin() / phase;
+        if BATCH && radius > self.radius + 64 {
+            automation::sinc(
+                &mut self.lobes[1..=radius],
+                self.offsets,
+                spacing,
+                frequency,
+            );
+        } else {
+            for d in self.radius + 1..=radius {
+                let phase = match spacing {
+                    Spacing::Uniform => d as f64,
+                    Spacing::Sparse => f64::from(self.offsets[d]),
+                } * frequency;
+                self.lobes[d] = phase.sin() / phase;
+            }
         }
         self.radius = self.radius.max(radius);
         let window = self.windows.row(length);
