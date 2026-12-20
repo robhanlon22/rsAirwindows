@@ -30,6 +30,83 @@ The first two schedules cover all 570 effects. Each uses seven standard rates, 4
 
 A separate test used 11 threads to compare the prepared and reference processors at concurrent rates. All 50,061,820 channel samples matched. Instrumenting the coefficient cache across 5,130 lifecycle cases found no cache entry during rendering or reset, no hot allocations and no retained heap after dropping both instances. The cache instrumentation was excluded from the timing builds.
 
+### Native verification
+
+On an Apple M4 Pro with macOS 27.2.1 and Rust 1.93.1, `cargo xtask test` passed 3,351 tests on the [DSP revision](https://github.com/robhanlon22/rsAirwindows/tree/fc9bc3624fa91c4d6f0aeccabd760cea9a1dacfd). The [packaging update](https://github.com/robhanlon22/rsAirwindows/tree/c67b7159406c43f14ae7c0db0405e0c084b1f9fc) passed the 18 package tests and `cargo xtask check`. Its new regression assertion caught the old Mac build number before the rebuild. All three archives matched the files tested locally. Every bundle had a valid local signature, its own identifier, release 0.3.0 and build 3.
+
+- `cargo xtask verify all` checked all 1,710 Apple Silicon AU, CLAP and VST3 bundles against their kernels. The [extended host command](CONTRIBUTING.md#full-catalog-checks) passed 636 tests with `STRESS_BLOCKS=512`, including the three packaged smoke tests and the seven-rate automation sweep. Together these runs exercised all 1,714 cases skipped by the ordinary workspace command.
+- The [VST3 comparison](validation/README.md#comparing-rust-revisions) matched all 570 effects against 0.2.0 at six rates and both precisions. Each case used 64 variable blocks of 1 to 2,048 frames. Thirteen effects also ran for 640 blocks per case. All 544,320,000 channel samples and reported block delays matched. Reset reproduced the same output.
+- The CLAP comparison covered all 570 effects at 44.1, 47.952048, 48, 96 and 192 kHz in both precisions. For each plug-in the separate-buffer stream matched 0.2.0. The left, right and both-channel in-place layouts each matched that stream. Across the four layouts, 597,360,000 channel samples matched in 1,094,400 callbacks, including bypass changes, fast automation and nonfinite inputs.
+
+### CPU and callback time
+
+For each release the harness measured the same 570 processors individually with 48 kHz stereo Float64 input in 32-frame blocks. The two channels carry 501 Hz and 230 Hz. Held controls stay at 0.68. During sweeps every continuous control moves one step per block on a 64-block triangle. Stepped controls retain their defaults.
+
+Each workload has one warm-up and three timed passes of 512 blocks. For each effect the harness recorded the median of the pass means and the p99 callback time from the fastest pass. The table takes the median again for each effect over three runs with different build orders. The time totals add the individual means. The p99 rows give the median of the 570 individual p99 measurements. Heap totals add the retained DSP allocations for one instance of each effect, then for an additional copy while the first is active.
+
+| 48 kHz, 32 frames | 0.1.0 | 0.2.0 | 0.3.0 | Change since 0.2.0 |
+| --- | ---: | ---: | ---: | ---: |
+| Held total, µs/frame | 31.04 | 63.39 | 46.17 | -27.2% |
+| Sweep total, µs/frame | 30.14 | 98.66 | 67.32 | -31.8% |
+| Held callback p99, µs | 0.75 | 2.92 | 1.83 | -37.1% |
+| Sweep callback p99, µs | 0.83 | 5.12 | 2.94 | -42.7% |
+| First DSP heap, MiB | 64.13 | 439.70 | 83.33 | -81.0% |
+| Additional DSP heap, MiB | 56.52 | 66.57 | 54.70 | -17.8% |
+
+Against 0.1.0 the catalog still took 48.7% more time with held controls and 123.3% more under automation. The savings recover 53.2% and 45.7% of the increases introduced in 0.2.0. A DAW’s CPU use depends on which processors are active and how it schedules them.
+
+Across the seven rates in the memory table below, processing time fell by 15.7–32.4% with held controls and 17.8–39.2% during sweeps compared with 0.2.0. At 48 kHz, 366 effects were at least 10% faster in one or both workloads.
+
+The focused sweep repeated the same control changes over five timed passes of 2,048 blocks in each of five rotations. Each cell gives ns per stereo frame followed by p99 µs per callback.
+
+| Effect | 0.1.0 | 0.2.0 | 0.3.0 |
+| --- | ---: | ---: | ---: |
+| ADClip7 | 145 / 5.88 | 976 / 38.33 | 396 / 15.96 |
+| ConsoleHChannel | 244 / 10.17 | 1070 / 40.46 | 677 / 26.96 |
+| ConsoleXChannel | 135 / 5.58 | 1131 / 42.83 | 707 / 28.12 |
+| ConsoleXBuss | 132 / 5.21 | 1141 / 42.71 | 755 / 29.58 |
+| ConsoleXPre | 105 / 4.29 | 1070 / 40.38 | 640 / 25.88 |
+| ConsoleX2Channel | 258 / 10.88 | 1034 / 40.00 | 655 / 26.67 |
+| ConsoleX3Mono | 352 / 21.58 | 1629 / 72.79 | 609 / 32.12 |
+| ConsoleX3 | 299 / 20.79 | 1056 / 52.83 | 597 / 31.96 |
+
+A separate CLAP host processed 20 plug-ins serially on one thread at 48 kHz and 32 frames. Each plug-in received the same input in its own call. The table shows the median mean and median p99 across nine passes of 2,048 callbacks. Both numbers are µs for the whole group, including host dispatch.
+
+| Workload | 0.1.0 | 0.2.0 | 0.3.0 |
+| --- | ---: | ---: | ---: |
+| Defaults | 24.1 / 30.5 | 89.5 / 99.5 | 49.9 / 57.5 |
+| One control per block | 27.2 / 33.6 | 127.3 / 145.4 | 77.4 / 93.0 |
+| One control every frame | 42.7 / 48.8 | 150.2 / 167.6 | 98.0 / 115.5 |
+| Every eligible control per block | 48.6 / 80.7 | 220.8 / 264.2 | 131.3 / 168.9 |
+
+All 73,728 measured 0.3.0 group callbacks finished within the 666.7 µs block duration. These offline measurements exclude other DAW tasks and system audio I/O.
+
+### Slowdowns and latency
+
+To check individual slowdowns at 48 kHz, a follow-up alternated builds six times for 31 effects, with five passes of 2,048 blocks per run. ConsoleLAChannel rose from 182 to 202 ns/frame with held controls and from 190 to 208 during sweeps. Its held p99 increased from 7.56 to 8.58 µs. Pear’s held p99 increased from 3.17 to 3.60 µs and Righteous4’s sweep p99 from 6.21 to 7.06 µs. The apparent sweep slowdown for ChimeyGuitar in the shorter runs did not repeat.
+
+Four more alternating runs checked outliers at each of the other rates and at 48 kHz with 128-frame blocks. At 44.1 kHz and its integer multiples, ADT, Vibrato and PurestEcho took longer during sweeps. At 44.1 kHz ADT went from 32 to 53 ns/frame held and from 88 to 105 ns/frame swept. Its heap fell from 338,600 to 82,408 bytes. At 48 kHz, where ADT interpolates fractional taps, its sweep time fell from 281 to 183 ns/frame. Other increases at 44.1 kHz included ADClip7 with controls held and Smooth and SoftGateMono under automation.
+
+Host delay compensation stayed the same as in 0.2.0. At 48 kHz with defaults, 367 effects still reported more latency than in 0.1.0. Among those, the median increase was 54 frames (1.125 ms). The largest was BezEQ2 at 4,511 frames (93.98 ms).
+
+### Host memory
+
+Each measurement started a fresh CLAP host, loaded one of every plug-in and rendered 64 blocks of 128 stereo frames per instance. All used one project rate. Three more sets were added without releasing any earlier instances. The table gives the median increase in macOS physical footprint over the empty host, in MiB, across three runs per build and rate. This includes native loading and adapter costs. It excludes the rest of a DAW.
+
+| Host kHz | 570 in 0.1.0 | 570 in 0.2.0 | 570 in 0.3.0 | 2,280 in 0.1.0 | 2,280 in 0.2.0 | 2,280 in 0.3.0 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 44.1 | 113.88 | 517.38 | 126.78 | 233.27 | 674.86 | 256.75 |
+| 48 | 113.91 | 517.06 | 149.59 | 233.58 | 672.97 | 280.56 |
+| 88.2 | 112.58 | 513.94 | 119.73 | 228.05 | 660.22 | 244.31 |
+| 96 | 112.61 | 513.75 | 174.81 | 228.30 | 659.39 | 298.03 |
+| 132.3 | 111.27 | 512.16 | 132.11 | 222.52 | 652.49 | 256.67 |
+| 176.4 | 109.97 | 510.38 | 116.41 | 217.61 | 643.30 | 234.42 |
+| 192 | 109.98 | 509.84 | 228.64 | 217.77 | 642.25 | 345.88 |
+
+At 48 kHz the first set recovered 91.1% of the added footprint but still used 31.3% more physical memory than 0.1.0. With four copies the difference was 20.1%. With one set the increase over 0.1.0 was 5.9% at 176.4 kHz and 107.9% at 192 kHz. The extra cost depends on the conversion ratio. At 192 kHz the 44.1 kHz filters need many more phases and taps. At 176.4 kHz the clocks have an integer ratio and share a much smaller set of phases.
+
+Each standalone binary has its own cache. In a separate experiment, all 570 effects remained active in one linked Rust program. Sharing coefficients between effects lowered the 0.3.0 DSP heap for the first set from 83.33 to 55.26 MiB at 48 kHz and from 172.62 to 63.98 MiB at 192 kHz. These are requested heap bytes before native host costs. The distributed bundles remain independently installable.
+
 ## 0.2.0
 
 Tested [0aa34feca](https://github.com/robhanlon22/rsAirwindows/commit/0aa34fecaad0e801faada06c6aaa0bdd09ee827e) on Apple Silicon with macOS 27.2.1 and rustc 1.93.1. This covers 570 effects and 2,210 controls. See the [causes and changes](validation/PROVENANCE.md#audio-and-host-changes-in-020), the [reference chosen for each effect](validation/design-rates.csv) and [how to run the reference checks](validation/README.md). The measurements below come from offline processing. They do not establish that every mix will sound the same across hosts.
@@ -438,7 +515,7 @@ Use the [direct Rust checks](validation/src/checks/tape.rs) to change the rate w
 | ConsoleHChannel and ConsoleX2Channel | 0.299728 | < 3e−7 |
 | ConsoleHBuss and ConsoleX2Buss | 0.033552 | < 1e−7 |
 
-The old averages added a four-sample stage at 88.2 kHz and an eight-sample stage at 176.4 kHz. The previous history fix extended the last input when a longer window switched on. Its 20,736 fixed-setting VST3 renders matched the build before that fix. In 0.2.0 the [averages](dsp/src/tape/averages.rs) use a single continuous recording. The lag between the two samples and the timing of the transient detector both follow the 44.1 kHz design. Repeat the kernel test at 192 → 96 → 192 and 96 → 44.1 → 96 kHz in both precisions. AU and VST3 require reinitialization for a rate change.
+The old averages added a four-sample stage at 88.2 kHz and an eight-sample stage at 176.4 kHz. The previous history fix extended the last input when a longer window switched on. Its 20,736 fixed-setting VST3 renders matched the build before that fix. In 0.2.0 the [averages](dsp/src/delay/interval.rs) use a single continuous recording. The lag between the two samples and the timing of the transient detector both follow the 44.1 kHz design. Repeat the kernel test at 192 → 96 → 192 and 96 → 44.1 → 96 kHz in both precisions. AU and VST3 require reinitialization for a rate change.
 
 ### Console, crossover and resonance timing
 
