@@ -6,7 +6,7 @@ use crate::{
     filters::{Highpass, Lowpass, kalman, limits::THREE, parametric, sections::Cut},
     linked::pop,
     math, noise,
-    propagation::Discontinuity,
+    propagation::{Discontinuity, Drive},
     ramp::Ramp,
 };
 
@@ -153,7 +153,7 @@ pub struct Block {
     range: f64,
     fire: pop::Settings,
     stone: pop::Settings,
-    top_db: f64,
+    top_db: Drive,
 }
 
 #[derive(Debug, Default)]
@@ -177,6 +177,8 @@ pub struct Mixer {
     stone: pop::Pop,
     faders: Faders,
     top_db: [Discontinuity; 2],
+    level: crate::ramp::Control,
+    band: crate::propagation::Band,
 }
 
 impl Mixer {
@@ -257,7 +259,7 @@ impl Mixer {
                 [sg_threshold, sg_ratio, sg_sustain, sg_release],
                 scale,
             ),
-            top_db: Discontinuity::gain(top_db, rate),
+            top_db: Drive::top(top_db, rate),
         }
     }
 
@@ -305,7 +307,9 @@ impl Mixer {
     #[inline(always)]
     fn finish(&mut self, mix: [f64; 2], ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
         let frame = self.faders.apply(mix, ramp, trim);
-        std::array::from_fn(|i| self.top_db[i].limited(frame[i], block.top_db))
+        let drive = block.top_db.follow(&mut self.level);
+        let frame = self.band.process(frame, drive);
+        std::array::from_fn(|i| self.top_db[i].limited(frame[i], drive))
     }
 
     #[inline(always)]

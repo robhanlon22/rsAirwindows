@@ -294,6 +294,18 @@ struct CaptureInterval {
     }
 };
 
+struct TapeBand {
+    double last=0.,older=0.,out1=0.,out2=0.;
+    double apply(double x,double scale) {
+        if(scale<=1.) return x;
+        double g=tan(M_PI*fmin(0.499,0.5/scale));
+        double denom=1.+sqrt(2.)*g+g*g;
+        double y=(g*g*(x+2.*last+older)-2.*(g*g-1.)*out1-(1.-sqrt(2.)*g+g*g)*out2)/denom;
+        older=last; last=x; out2=out1; out1=y;
+        return y;
+    }
+};
+
 // Keep complete histories in the reference. The processor uses fixed
 // rings and precomputed taps. Evaluate the cubic directly here.
 struct TimedHistory {
@@ -317,6 +329,20 @@ struct TimedHistory {
     double hull(double input,double age) {
         double recent = input*0.5 + push(input,age)*0.5;
         return recent+recent*0.125-read(2*age)*0.0625-read(3*age)*0.0625;
+    }
+};
+
+struct MovingHead {
+    TimedHistory history;
+    double position=0.;
+    double sample(double driven,double gain,int length,double scale) {
+        history.data.push_back(driven/gain);
+        double retain=pow(0.5,1./scale);
+        position=fmin(1.,position*retain+fabs(driven*(driven*0.25-0.5))*(1.-retain));
+        double offset=fmin(position*length,length-1.);
+        int age=int(offset);
+        double f=offset-age;
+        return (history.read(age*scale)*(1.-f) + history.read((age+1)*scale)*f)*gain;
     }
 };
 

@@ -576,6 +576,21 @@ fn hiss_turns_do_not_switch_air_discontinuously() {
     }
 }
 
+#[test]
+fn tape_trim_steps_and_bypass_reversals_are_continuous() {
+    for name in [
+        "ConsoleHChannel",
+        "ConsoleHPre",
+        "ConsoleX2Channel",
+        "ConsoleX2Pre",
+    ] {
+        let settings: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        for rate in [44100., 96000.] {
+            repeated_sweep(name, &[0, 1], &settings, 0.04, rate);
+        }
+    }
+}
+
 fn repeated_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64, hz: f64) {
     let mut fx = load(find(name));
     let lead = 48000;

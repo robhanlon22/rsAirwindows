@@ -738,6 +738,12 @@ fn resonant_eq_and_bass_keep_their_design_gain() {
     check_response("ConsoleMDChannel", &[0.68; 6], -0.0038, 0.1);
 }
 
+#[test]
+fn moving_heads_keep_the_design_drive_and_lag() {
+    check_response("Discontinuity", &[0.68], -1.0088, 0.35);
+    check_response("Discontapeity", &[0.68], 5.3159, 0.16);
+}
+
 fn compare_neighbors(names: &[&str], boundaries: &[usize], limit: f64) {
     for &rate in boundaries {
         let signals = [rate - 1, rate].map(|hz| (hz, tones(hz), multitone(hz, 0.062, -0.817)));

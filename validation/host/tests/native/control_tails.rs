@@ -13,7 +13,9 @@ fn check_tail(name: &str, control: &str, limit: f64) {
         .expect("control");
     let mut values: Vec<_> = d.params.iter().map(|p| p.default).collect();
     for process in [Vst3::process, Vst3::process_f32] {
-        for rate in [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.] {
+        for rate in [
+            44_100., 48_000., 88_200., 96_000., 132_300., 176_400., 192_000.,
+        ] {
             // Test just inside the range as well as hard bypass. Include
             // rises and cuts, excluding holds at the maximum shelf boost.
             for (start, end) in [

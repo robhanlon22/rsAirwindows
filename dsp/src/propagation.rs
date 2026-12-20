@@ -43,59 +43,131 @@ impl<const CHANNELS: usize> ScaledFrame<CHANNELS> {
     }
 }
 
-#[derive(Debug)]
-pub struct Discontinuity<const LENGTH: usize = 90> {
-    history: [ScaledFrame<1>; LENGTH],
-    write: usize,
-    position: f64,
+/// Drive is a level, independent of the recording clock. The head
+/// position has a half-life of one 44.1 kHz sample.
+#[derive(Clone, Copy, Debug)]
+pub struct Drive {
+    pub gain: f64,
+    scale: f64,
+    retain: f64,
 }
 
-impl<const LENGTH: usize> Default for Discontinuity<LENGTH> {
-    fn default() -> Self {
-        const { assert!(LENGTH >= 2) };
+impl Drive {
+    pub fn new(gain: f64, scale: f64) -> Self {
         Self {
-            history: [ScaledFrame::default(); LENGTH],
-            write: 1,
-            position: 0.0,
+            gain,
+            scale,
+            retain: 0.5_f64.powf(1. / scale),
+        }
+    }
+
+    pub fn top(control: impl Into<f64>, rate: f64) -> Self {
+        let reference = control.into() * 70.0 + 70.0;
+        Self::new(
+            7.5e-08 * 10.0f64.powf(reference / 20.0),
+            crate::math::scale(rate),
+        )
+    }
+
+    #[inline]
+    #[must_use]
+    pub fn follow(mut self, control: &mut crate::ramp::Control) -> Self {
+        self.gain = control.at_rate(self.gain, self.scale * 44100.);
+        self
+    }
+}
+
+/// Keep ultrasound out of the level detector. Above 44.1 kHz it
+/// would otherwise modulate the read head at an audible difference tone.
+#[derive(Debug, Default)]
+pub struct Band {
+    scale: f64,
+    ultrasonic: crate::biquad::Stereo,
+}
+
+impl Band {
+    #[inline]
+    pub fn process(&mut self, frame: [f64; 2], drive: Drive) -> [f64; 2] {
+        if self.scale != drive.scale {
+            self.scale = drive.scale;
+            if self.scale > 1. {
+                self.ultrasonic.retune::<crate::filters::Lowpass>(
+                    (0.5 / self.scale).min(0.499),
+                    std::f64::consts::FRAC_1_SQRT_2,
+                );
+            } else {
+                self.ultrasonic = Default::default();
+            }
+        }
+        if self.scale > 1. {
+            self.ultrasonic.frame(frame)
+        } else {
+            frame
         }
     }
 }
 
-impl Discontinuity {
-    pub fn gain(control: impl Into<f64>, sample_rate: f64) -> f64 {
-        let reference = control.into() * 70.0 + 70.0;
-        7.5e-08 * 10.0f64.powf(reference / 20.0) * crate::math::scale(sample_rate)
+#[derive(Debug)]
+pub struct Discontinuity<const LENGTH: usize = 90, const BANKS: usize = 5> {
+    // The host can run up to 4.36 times faster than the design clock.
+    // Reverbs with their own design clock need only one bank.
+    history: [[f64; LENGTH]; BANKS],
+    write: usize,
+    position: f64,
+}
+
+impl<const LENGTH: usize, const BANKS: usize> Default for Discontinuity<LENGTH, BANKS> {
+    fn default() -> Self {
+        const { assert!(LENGTH >= 2 && BANKS >= 1) };
+        Self {
+            history: [[0.; LENGTH]; BANKS],
+            write: 0,
+            position: 0.,
+        }
     }
 }
 
-impl<const LENGTH: usize> Discontinuity<LENGTH> {
-    /// Reset in place, including when a console reopens its tape stage.
+impl<const LENGTH: usize, const BANKS: usize> Discontinuity<LENGTH, BANKS> {
     pub fn reset(&mut self) {
-        self.history.fill(ScaledFrame::default());
-        self.write = 1;
+        self.history.as_flattened_mut().fill(0.);
+        self.write = 0;
         self.position = 0.;
     }
 
     /// The short console and room taps use the same drive limit.
     #[inline]
-    pub fn limited(&mut self, input: f64, gain: f64) -> f64 {
-        self.process_scaled((input * gain).clamp(-0.222, 0.222), gain) / gain
+    pub fn limited(&mut self, input: f64, drive: Drive) -> f64 {
+        self.process_scaled((input * drive.gain).clamp(-0.222, 0.222), drive) / drive.gain
     }
 
-    /// Stop at one revolution. Discontapeity drives this tap directly,
-    /// whereas the shorter console and room delays limit their input first.
-    /// Input and output use the same positive gain.
+    /// The oldest addressable design sample is one before the write
+    /// head wraps. Pin a driven head there instead of splicing to now.
     #[inline]
-    pub fn process_scaled(&mut self, input: f64, gain: f64) -> f64 {
-        self.history[self.write] = ScaledFrame::new([input], gain);
-        self.position = (self.position * 0.5 + (input * (input * 0.25 - 0.5) * 0.5).abs()).min(1.0);
-        let offset = self.position * LENGTH as f64;
-        let fraction = offset - offset.floor();
-        let first = (self.write + LENGTH - offset as usize) % LENGTH;
-        let second = (first + LENGTH - 1) % LENGTH;
-        self.write = (self.write + 1) % LENGTH;
-        self.history[first].read(0, gain) * (1.0 - fraction)
-            + self.history[second].read(0, gain) * fraction
+    pub fn process_scaled(&mut self, input: f64, drive: Drive) -> f64 {
+        let history = self.history.as_flattened_mut();
+        history[self.write] = input / drive.gain;
+        let force = (input * (input * 0.25 - 0.5)).abs();
+        self.position = (self.position * drive.retain + force * (1. - drive.retain)).min(1.);
+        let samples = (self.position * LENGTH as f64).min((LENGTH - 1) as f64);
+        // The original two-point blend is part of the response. Its
+        // two end points stay one design sample apart, even at 192 kHz.
+        let at = |age| history[(self.write + age) % history.len()];
+        let sample = |lag: usize| {
+            if lag == 0 {
+                at(0)
+            } else {
+                crate::delay::FractionalTap::new(lag as f64 * drive.scale).read(at)
+            }
+        };
+        let whole = samples as usize;
+        let fraction = samples - whole as f64;
+        let out = if fraction == 0. {
+            sample(whole)
+        } else {
+            sample(whole) * (1. - fraction) + sample(whole + 1) * fraction
+        };
+        self.write = (self.write + history.len() - 1) % history.len();
+        out * drive.gain
     }
 }
 
@@ -143,21 +215,44 @@ mod tests {
         let mut delay = Discontinuity::<8>::default();
         // Pick a position that reads half of each previous tap after
         // the next input of zero halves it.
-        delay.history[7] = ScaledFrame::new([0.25], 0.5);
-        delay.history[6] = ScaledFrame::new([-0.25], 1.);
+        delay.history[0][1] = 0.25 / 0.5;
+        delay.history[0][2] = -0.25;
         for gain in [0.00001, 1., 3.] {
             delay.position = 3.0 / 8.;
             delay.write = 0;
-            let actual = delay.process_scaled(0., gain) / gain;
+            let actual = delay.process_scaled(0., Drive::new(gain, 1.)) / gain;
             assert!((actual - 0.125).abs() < 1e-15);
+        }
+    }
+
+    #[test]
+    fn drive_and_head_position_are_independent_of_the_host_clock() {
+        for multiplier in 1..=4 {
+            let drive = Drive::top(0.9, 44100. * f64::from(multiplier));
+            let mut delay = Discontinuity::<90>::default();
+            assert_eq!(drive.gain, Drive::top(0.9, 44100.).gain);
+            for time in 1..=8 {
+                for _ in 0..multiplier {
+                    delay.process_scaled(0.2, drive);
+                }
+                let expected = 0.09 * (1. - 0.5_f64.powi(time));
+                assert!((delay.position - expected).abs() < 1e-14);
+            }
         }
     }
 
     #[test]
     fn driven_delay_stops_at_one_turn() {
         let mut delay = Discontinuity::<256>::default();
-        for x in [1000.0, -500.0, 20.0] {
-            assert_eq!(delay.process_scaled(x, 1.), x);
+        let drive = Drive::new(1., 4.);
+        for i in 0..2048 {
+            let x = f64::from(i + 100);
+            let expected = if i < 255 * 4 {
+                0.
+            } else {
+                x - f64::from(255 * 4)
+            };
+            assert_eq!(delay.process_scaled(x, drive), expected);
         }
         assert_eq!(delay.position, 1.0);
     }

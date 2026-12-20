@@ -101,7 +101,7 @@ struct Channel {
     vibrato: Vibrato,
     feedback: Row,
     filters: [[Pole; 2]; 5],
-    delays: [Discontinuity; 5],
+    delays: [Discontinuity<90, 1>; 5],
     output: Pole,
 }
 
@@ -143,7 +143,7 @@ impl Channel {
 struct Tuning {
     predelay: usize,
     bass_delay: usize,
-    gain: f64,
+    gain: crate::propagation::Drive,
     damping: f64,
     regen: f64,
 }
@@ -266,7 +266,12 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         let mut tuning = Tuning {
             predelay: (f64::from(PREDELAY as f32 * predelay) * step) as usize,
             bass_delay: (BASS_DELAY as f64 * step) as usize,
-            gain: Discontinuity::gain(top, crate::resample::WetClock::BASE) * 2.5e-05,
+            gain: {
+                let mut drive =
+                    crate::propagation::Drive::top(top, crate::resample::WetClock::BASE);
+                drive.gain *= 2.5e-05;
+                drive
+            },
             damping: self.damping.unwrap_or(target),
             regen: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.00029,
         };

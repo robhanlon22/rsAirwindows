@@ -55,7 +55,7 @@ impl Kernel<17> for State {
         ] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let quiet = self.silence.count_block([left, right]);
-        let tape = self.tape.prepare(trim, more, scale, left.len(), quiet);
+        let tape = x2::TapeSettings::new(trim, more, scale);
         self.eq.prepare(eq, sample_rate, left.len(), quiet);
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);

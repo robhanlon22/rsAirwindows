@@ -64,7 +64,7 @@ impl Kernel<18> for State {
         ] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let (quiet, linked_quiet) = self.silence.count_linked([left, right]);
-        let tape = self.tape.prepare(trim, more, scale, left.len(), quiet);
+        let tape = x2::TapeSettings::new(trim, more, scale);
         self.eq.prepare(eq, sample_rate, left.len(), quiet);
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         // On a short bypass discard the partial sum but keep the

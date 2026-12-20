@@ -11,17 +11,19 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct Channel([propagation::Discontinuity; 3]);
 
 impl Channel {
-    fn process(&mut self, input: f64, gain: f64) -> f64 {
-        let mut signal = (input * gain).clamp(-0.222, 0.222);
+    fn process(&mut self, input: f64, gain: propagation::Drive) -> f64 {
+        let mut signal = (input * gain.gain).clamp(-0.222, 0.222);
         for delay in &mut self.0 {
             signal = delay.process_scaled(signal, gain);
         }
-        signal / gain
+        signal / gain.gain
     }
 }
 
 #[derive(Default)]
 struct State {
+    band: airwindows_dsp::propagation::Band,
+    level: airwindows_dsp::ramp::Control,
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
@@ -35,9 +37,10 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let gain = propagation::Discontinuity::gain(params[0], sample_rate);
+        let gain = propagation::Drive::top(params[0], sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let gain = gain.follow(&mut self.level);
+            let dry = self.band.process(self.noise.input(*l, *r), gain);
             let frame = std::array::from_fn(|ch| self.channels[ch].process(dry[ch], gain));
             [*l, *r] = self.noise.output(frame, precision);
         }
