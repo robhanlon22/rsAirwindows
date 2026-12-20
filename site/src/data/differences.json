@@ -6352,5 +6352,45 @@
       "ZNotch2"
     ],
     "note": "The cutoff, drive and filter depth now move together even when the host sends very short buffers."
+  },
+  {
+    "records": [
+      "U236"
+    ],
+    "effects": [
+      "Surge",
+      "SurgeMono",
+      "SurgeTide",
+      "SurgeTideMono",
+      "BrassRider",
+      "OrbitKick",
+      "OrbitKickMono"
+    ],
+    "note": "The same transient now triggers the same gain or kick envelope at high rates. The detector responds about half a millisecond later there. The direct path stays in time."
+  },
+  {
+    "records": [
+      "U237"
+    ],
+    "effects": [
+      "Dattorro",
+      "Suzan",
+      "Donut"
+    ],
+    "note": "Filter sweeps keep their center frequency and the band keeps its level when changing project rate."
+  },
+  {
+    "records": [
+      "U238"
+    ],
+    "effects": [
+      "SlewOnly",
+      "SlewSonic",
+      "Ditherbox",
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Slew monitoring stays equally loud for the same rising or falling signal at higher project rates."
   }
 ]
