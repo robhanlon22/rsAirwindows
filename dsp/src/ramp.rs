@@ -219,6 +219,48 @@ impl Chase {
     }
 }
 
+/// Crossfade between two read positions or discrete settings. A reversal
+/// retraces the fade. A third destination waits for the current fade to
+/// finish, then the latest request starts from a single audible endpoint.
+/// Retargeting every sample therefore costs at most two reads per sample.
+#[derive(Debug)]
+pub struct Crossfade<T> {
+    endpoints: Option<(T, T)>,
+    mix: f64,
+}
+
+impl<T> Default for Crossfade<T> {
+    fn default() -> Self {
+        Self {
+            endpoints: None,
+            mix: 0.,
+        }
+    }
+}
+
+impl<T: PartialEq + Copy> Crossfade<T> {
+    #[inline]
+    pub fn advance(&mut self, requested: T, rate: f64) -> (T, T, f64) {
+        let (a, b) = self.endpoints.get_or_insert((requested, requested));
+        if a == b {
+            if requested == *a {
+                return (*a, *a, 0.);
+            }
+            *b = requested;
+        }
+        let step = 500. / rate;
+        self.mix += if requested == *a { -step } else { step };
+        if self.mix <= 0. || self.mix >= 1. {
+            if self.mix >= 1. {
+                *a = *b;
+            }
+            *b = *a;
+            self.mix = 0.;
+        }
+        (*a, *b, self.mix)
+    }
+}
+
 /// A linear control ramp with an immediate first value. A new edit starts
 /// from the last rendered value, even when it arrives mid-transition.
 #[derive(Debug, Default)]
@@ -275,6 +317,25 @@ impl Smoother {
 #[cfg(test)]
 mod tests {
     use super::{Chase, Smoother, Span, Targets, frames, mono_frames};
+
+    #[test]
+    fn switching_reads_reverse_and_finish_under_dense_automation() {
+        let mut fade = super::Crossfade::default();
+        assert_eq!(fade.advance(0, 32000.), (0, 0, 0.));
+        assert_eq!(fade.advance(1, 32000.), (0, 1, 1. / 64.));
+        assert_eq!(fade.advance(0, 32000.), (0, 0, 0.));
+        for target in 1..=64 {
+            let (a, b, mix) = fade.advance(target, 32000.);
+            assert_eq!(
+                f64::from(a) + f64::from(b - a) * mix,
+                f64::from(target) / 64.
+            );
+        }
+        for _ in 0..64 {
+            fade.advance(47, 32000.);
+        }
+        assert_eq!(fade.advance(47, 32000.), (47, 47, 0.));
+    }
 
     #[test]
     fn a_later_edit_does_not_accelerate_an_earlier_ramp() {

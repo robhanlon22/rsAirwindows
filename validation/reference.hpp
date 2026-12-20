@@ -48,6 +48,29 @@ struct ControlRamp {
     }
 };
 
+// The two complementary bands in BezEQ2 read different positions in
+// their own histories. Share the read position between stereo channels.
+struct AlignedBand {
+    int a = -1, b = -1;
+    double mix = 0.;
+    void advance(int age, double rate) {
+        if (a == -1) a = b = age;
+        if (a == b) b = age;
+        if (a == b) return;
+        mix += (age == a ? -500. : 500.) / rate;
+        if (mix <= 0. || mix >= 1.) {
+            if (mix >= 1.) a = b;
+            b = a;
+            mix = 0.;
+        }
+    }
+    double read(double* ring, int write) const {
+        double x = ring[(write-a+4096)%4096];
+        double y = ring[(write-b+4096)%4096];
+        return x+(y-x)*mix;
+    }
+};
+
 // Prefix outputs of the same cascade meet at integer distances. The
 // fractional pole is a real stage with a history, including its idle time.
 struct DistancePoles {

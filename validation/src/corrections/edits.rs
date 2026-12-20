@@ -1207,12 +1207,14 @@ fn timing(name: &str) -> &'static [Edit] {
                 "p[count] = inputSample; double drySample = p[(count+hostDelay)%(maxtime+1)];",
             ),
         ],
-        // Keep the C++ rings and both interpolators. Read the dry and
-        // low-mid taps at their combined ages before applying any gain.
+        // Keep both upstream interpolators. Align the dry, low-mid and
+        // bass bands to the longest combined delay before applying gains.
         "BezEQ2" => &[
+            ("aL[countA] = inputSampleL;", "aL[countA] = *in1;"),
+            ("aR[countA] = inputSampleR;", "aR[countA] = *in2;"),
             (
                 "countA++; if (countA < 0 || countA > midDelay) countA = 0;",
-                "int dry = (countA + predelay - midDelay - bassDelay) % predelay; countA = (countA+1) % predelay;",
+                "int dry = (countA + predelay - 4094) % predelay; countA = (countA+1) % predelay;",
             ),
             ("aL[countA-((countA > midDelay)?midDelay+1:0)]", "aL[dry]"),
             ("aR[countA-((countA > midDelay)?midDelay+1:0)]", "aR[dry]"),
@@ -1224,31 +1226,31 @@ fn timing(name: &str) -> &'static [Edit] {
             ),
             (
                 "countB++; if (countB < 0 || countB > bassDelay) countB = 0;",
-                "int body = (countB + predelay - bassDelay) % predelay; countB = (countB+1) % predelay;",
+                "static AlignedBand body, base;
+                 static double lowL[predelay] = {}, lowR[predelay] = {};
+                 lowL[countB] = bassL; lowR[countB] = bassR;
+                 body.advance(4094-midDelay,getSampleRate());
+                 base.advance(4094-midDelay-bassDelay,getSampleRate());
+                 bassL = base.read(lowL,countB);
+                 bassR = base.read(lowR,countB);",
             ),
             (
                 "bL[countB-((countB > bassDelay)?bassDelay+1:0)]",
-                "bL[body]",
+                "body.read(bL,countB)",
             ),
             (
                 "bR[countB-((countB > bassDelay)?bassDelay+1:0)]",
-                "bR[body]",
+                "body.read(bR,countB)",
+            ),
+            ("midL -= bassL;", "countB = (countB+1) % predelay;"),
+            ("midR -= bassR;", ""),
+            (
+                "inputSampleL = (bassL*bassGain) + (midL*midGain);",
+                "inputSampleL = inputSampleL*trebleGain + midL*(midGain-trebleGain) + bassL*(bassGain-midGain);",
             ),
             (
-                "midL -= bassL;",
-                "double trebleL = inputSampleL - midL; midL -= bassL;",
-            ),
-            (
-                "midR -= bassR;",
-                "double trebleR = inputSampleR - midR; midR -= bassR;",
-            ),
-            (
-                "+ (midL*midGain);",
-                "+ (midL*midGain) + (trebleL*trebleGain);",
-            ),
-            (
-                "+ (midR*midGain);",
-                "+ (midR*midGain) + (trebleR*trebleGain);",
+                "inputSampleR = (bassR*bassGain) + (midR*midGain);",
+                "inputSampleR = inputSampleR*trebleGain + midR*(midGain-trebleGain) + bassR*(bassGain-midGain);",
             ),
         ],
         "Pop2" => &[

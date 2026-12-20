@@ -560,14 +560,20 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
                 effect.reset();
                 let mut left: [f64; 1024] =
                     std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
-                let mut right = left.map(|x| -x * 0.5);
-                process(
-                    &mut effect,
-                    rate,
-                    &[1., 0.75, mid, 0.25, 0.],
-                    &mut left,
-                    &mut right,
-                );
+                let signal = left;
+                let mut right = [0.; 1024];
+                for _ in 0..5 {
+                    left = signal;
+                    right = left.map(|x| -x * 0.5);
+                    process(
+                        &mut effect,
+                        rate,
+                        &[1., 0.75, mid, 0.25, 0.],
+                        &mut left,
+                        &mut right,
+                    );
+                }
+                assert_eq!(effect.latency(), 4094);
                 // A zero Mid gain must still leave the high band audible.
                 assert!(left[900..].iter().any(|x| x.abs() > 0.1));
                 left.fill(0.);
@@ -593,7 +599,8 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
 #[test]
 fn bez_eq2_preserves_the_first_frame_at_equal_gains() {
     // At 44.1 kHz the two crossover delays span 0 through 2,047 frames each.
-    for (upper, lower, delay) in [(1., 1., 0), (0.75, 0.25, 7), (0., 0., 4094)] {
+    let delay = 4094;
+    for (upper, lower) in [(1., 1.), (0.75, 0.25), (0., 0.)] {
         for single in [false, true] {
             let mut left = vec![0.; 8192];
             let mut right = left.clone();

@@ -9,4 +9,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Lower Crossover", 0.25).short("Lower Split"),
         Parameter::percent("Bass", 0.5),
     ],
-);
+)
+.with_latency(4094);
