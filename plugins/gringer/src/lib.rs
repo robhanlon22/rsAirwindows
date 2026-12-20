@@ -28,8 +28,9 @@ impl Kernel<0> for State {
         right: &mut [f64],
     ) {
         let frequency = 0.025 / math::scale(rate);
-        self.pre.tune_bandpass(frequency, 0.001);
-        self.post.tune_bandpass(frequency, 0.001);
+        let q = airwindows_dsp::filters::matched_q(1102.5, rate, 0.001);
+        self.pre.tune_bandpass(frequency, q);
+        self.post.tune_bandpass(frequency, q);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let encoded = input.map(f64::sin);

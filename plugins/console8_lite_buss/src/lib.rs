@@ -10,7 +10,7 @@ use airwindows_dsp::{
 airwindows_dsp::plugin!(
     stereo,
     airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Calibrated<State, 1, console8::OutputCeiling, 96000>,
+        airwindows_dsp::resample::Lookahead<State, 1, console8::OutputCeiling, 96000>,
         1,
     >,
     metadata::METADATA

@@ -36,7 +36,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                         source,
                         &slow,
                         1,
-                        &format!("fmax(({slow})/designScale, (1.0-{gain})*(10.0/getSampleRate()))"),
+                        &format!("fmax({slow}, (1.0-{gain})*(10.0/getSampleRate()))"),
                     )?;
                 }
             }

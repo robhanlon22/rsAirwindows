@@ -19,17 +19,23 @@ impl<const N: usize> Direct<N> for Unity {
     }
 }
 
-/// Combined group delay of the converter and a fixed design-frame
-/// lookahead. Keep the fractional delay in the signal and round once,
-/// when reporting the result to a host that counts whole frames.
-pub fn latency_with_lookahead<const HZ: usize, const FRAMES: usize>(rate: f64) -> u32 {
-    (f64::from(latency::<HZ>(rate)) + FRAMES as f64 * rate / HZ as f64).round() as u32
+/// Delay the converted branch to the first host frame on or after the
+/// design lookahead. The phase offset is in host-frame × design-Hz units.
+#[inline]
+fn alignment<const HZ: usize, const FRAMES: usize>(rate: f64) -> (usize, f64) {
+    let span = FRAMES as f64 * rate;
+    let whole = (span / HZ as f64).ceil();
+    (whole as usize, whole * HZ as f64 - span)
 }
 
-/// Whole-frame compensation for Lookahead. The reconstruction phase
-/// includes the extra wait on top of one design tick.
+/// Whole-frame latency for an aligned design-frame delay.
+pub fn latency_with_lookahead<const HZ: usize, const FRAMES: usize>(rate: f64) -> u32 {
+    latency::<HZ>(rate) + alignment::<HZ, FRAMES>(rate).0 as u32
+}
+
+/// Whole-frame compensation for the one-tick Lookahead processor.
 pub fn aligned_latency<const HZ: usize>(rate: f64) -> u32 {
-    latency::<HZ>(rate) + (rate / HZ as f64).ceil() as u32
+    latency_with_lookahead::<HZ, 1>(rate)
 }
 
 /// Fractional clock for a wet path tuned in samples at a specific rate.

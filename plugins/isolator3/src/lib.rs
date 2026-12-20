@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, clip, filters::sections::IsolatorBank, m
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 2, 44100>, 2>,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Lookahead<State, 2, ()>, 2>,
     metadata::METADATA
 );
 

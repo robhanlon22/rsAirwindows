@@ -1,5 +1,5 @@
 //! Wall-clock regression tests for the calibrated timing families.
-use super::{find, render_in_blocks};
+use super::{find, render_in_blocks, window};
 const RATES: [usize; 6] = [44100, 48000, 88200, 96000, 176400, 192000];
 
 #[test]
@@ -154,6 +154,13 @@ fn neutral_returns_keep_the_native_foreground() {
         ("Disintegrate", &[0.7, 0.25, 0.4, 0.6, 0.]),
         ("BrightAmbience", &[0., 0.6, 0.6]),
         ("DeRez5", &[1., 1., 0., 1., 0., 1.]),
+        ("TapeDust", &[0., 1.]),
+        ("TapeDustFix", &[0., 1.]),
+        ("IronOxide5", &[0.5; 7]),
+        ("ToTape5", &[0.; 6]),
+        ("ToTape6", &[0.; 6]),
+        ("Dubly", &[1., 0.]),
+        ("Dubly2", &[1., 1., 1., 1., 1., 1., 0.]),
         ("GlitchShifter", &[0.5, 0.5, 0.5, 0.5, 0.]),
         ("TripleSpread", &[0.5, 0.5, 0.]),
     ] {
@@ -446,6 +453,256 @@ fn pitch_taps_and_sine_weighted_filter_shelves_keep_their_upper_band() {
                 (level - reference).abs() < 0.08,
                 "{name} at {rate} Hz, {level} vs {reference}"
             );
+        }
+    }
+}
+
+// Integrate the actual host input at design instants, process that
+// signal at 44.1 kHz, and reconstruct every expected output frame.
+// An off-grid impulse is spread over different neighboring samples at
+// each offset. A nonlinear insert can legitimately respond differently.
+pub(super) fn check_tape_pulse(name: &str, rate: f64, offset: usize, single: bool, clip: bool) {
+    use airwindows_dsp::bypass::DryDelay;
+    let d = find(name);
+    let p: Vec<_> = d
+        .params
+        .iter()
+        .map(|p| if p.name == "Flutter" { 0. } else { p.default })
+        .collect();
+    let scale = rate / 44100.;
+    let lag = if rate == 44100. {
+        0
+    } else {
+        2 * (24. * scale).ceil() as usize
+    };
+    let latency = lag + if clip { scale.ceil() as usize } else { 0 };
+    // The design rendering already contains one tick of lookahead.
+    // Delay reconstruction by the remaining fraction of a host frame.
+    let phase = if clip { scale.ceil() - scale } else { 0. };
+    assert_eq!(d.latency_at(rate) as usize, latency);
+    let mut left = [0.; 512];
+    left[offset] = 0.125;
+    let mut right = left.map(|x| -x);
+
+    // Include a block ending at the impulse. The dry bypass history
+    // must be present even if every earlier callback was fully wet.
+    let mut bypass = DryDelay::new(d.latency_at(rate));
+    bypass.advance(&left[..=offset], &right[..=offset]);
+    for (block, (a, b)) in left[offset + 1..]
+        .chunks(32)
+        .zip(right[offset + 1..].chunks(32))
+        .enumerate()
+    {
+        bypass.capture(a, b, |i, frame| {
+            let pulse = 32 * block + i + 1 == latency;
+            assert_eq!(
+                frame,
+                if pulse { [0.125, -0.125] } else { [0.; 2] },
+                "{name} {rate}"
+            );
+        });
+    }
+
+    let mut a: Vec<_> = (0..512)
+        .map(|i| window::sample(&left, f64::from(i) * scale, scale))
+        .collect();
+    let mut b: Vec<_> = a.iter().map(|x| -x).collect();
+    render_in_blocks(d, &p, false, 44100., 113, &mut a, &mut b);
+    render_in_blocks(d, &p, single, rate, 32, &mut left, &mut right);
+    for (actual, design) in [(&left, a), (&right, b)] {
+        let peak = actual.iter().copied().map(f64::abs).fold(0., f64::max);
+        assert!(peak > 0.01, "{name} {rate} offset {offset} peak {peak}");
+        for (i, &x) in actual.iter().enumerate() {
+            // Only IronOxide5 has a separate mix fader. There are no
+            // mix commands before time zero, including the pre-ring.
+            let expected = if name == "IronOxide5" && i < lag {
+                0.
+            } else {
+                window::sample(&design, (i as f64 - lag as f64 - phase) / scale, 1.)
+            };
+            assert!(
+                (expected - x).abs() < 2e-6,
+                "{name} {rate} offset {offset} frame {i} expected {expected} got {x}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tape_clip_lookahead_and_bypass_span_host_blocks() {
+    for name in [
+        "ToTape7",
+        "ToTape7Mono",
+        "ToTape8",
+        "ToTape8Mono",
+        "ToTape9",
+        "ToTape9Mono",
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                check_tape_pulse(name, rate as f64, 31, single, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn tape_dust_keeps_each_draw_and_sign_without_delaying_the_original() {
+    for name in ["TapeDust", "TapeDustFix"] {
+        let d = find(name);
+        for single in [false, true] {
+            let mut design = Vec::new();
+            for rate in RATES {
+                let serial = d.latency_at(rate as f64) as usize;
+                let lag = if name == "TapeDust" {
+                    assert_eq!(serial, 0);
+                    if rate == 44100 {
+                        0
+                    } else {
+                        (24 * rate).div_ceil(44100)
+                    }
+                } else {
+                    serial
+                };
+                let step = rate / 300;
+                let mut left = vec![0.125; step * 16 + lag];
+                let mut right = vec![-0.25; left.len()];
+                render_in_blocks(
+                    d,
+                    &[1., 1.],
+                    single,
+                    rate as f64,
+                    137,
+                    &mut left,
+                    &mut right,
+                );
+                if name == "TapeDust" && rate != 44100 {
+                    assert!((left[0] - 0.125).abs() < 1e-7);
+                }
+                let draws: Vec<_> = (1..16)
+                    .map(|i| [left[lag + i * step], right[lag + i * step]])
+                    .collect();
+                if rate == 44100 {
+                    assert!((draws[0][0] - draws[1][0]).abs() > 1e-4);
+                    design = draws;
+                } else {
+                    for (frame, (now, expected)) in draws.iter().zip(&design).enumerate() {
+                        for ch in 0..2 {
+                            assert!(
+                                (now[ch] - expected[ch]).abs() < 2e-7,
+                                "{name} {rate} {frame} {ch} got {} expected {}",
+                                now[ch],
+                                expected[ch]
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn tape_motion_and_driven_heads_keep_their_spectrum() {
+    // Checking only a quiet signal hides the nonlinearity of the
+    // moving heads. Retuning the detector alone missed up to 11.8 dB.
+    for (name, controls, hz, amplitude, limit) in [
+        ("Discontinuity", &[0.95][..], 18000., 0.5, 0.09),
+        ("Discontapeity", &[1.], 18000., 0.5, 0.03),
+        ("Tape", &[0.57, 0.87], 170., 0.025, 0.01),
+        ("TapeBias", &[0.32], 1390., 0.025, 0.01),
+        ("ChromeOxide", &[0.68; 2], 15070., 0.025, 0.08),
+        ("Dubly", &[0.68, 1.], 15070., 0.025, 0.01),
+        (
+            "Dubly2",
+            &[0.68, 0.68, 0.68, 0.68, 0.68, 0.68, 1.],
+            15070.,
+            0.025,
+            0.01,
+        ),
+        ("Dubly3", &[0.57, 0.87, 0.75, 0.24], 15070., 0.025, 0.02),
+        ("ToTape7", &[0.32; 10], 1390., 0.025, 0.05),
+        ("ToTape7Mono", &[0.32; 10], 1390., 0.025, 0.05),
+        ("ToTape8", &[0.32; 9], 1390., 0.025, 0.05),
+        ("ToTape8Mono", &[0.32; 9], 1390., 0.025, 0.05),
+        ("ToTape9", &[0.32; 9], 1390., 0.025, 0.05),
+        ("ToTape9Mono", &[0.32; 9], 1390., 0.025, 0.05),
+    ] {
+        let mut reference = 0.;
+        for rate in RATES {
+            let n = rate / 10;
+            let mut left: Vec<_> = (0..3 * n)
+                .map(|i| amplitude * (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin())
+                .collect();
+            let mut right = left.clone();
+            render_in_blocks(
+                find(name),
+                controls,
+                false,
+                rate as f64,
+                239,
+                &mut left,
+                &mut right,
+            );
+            let level = 10. * (left[2 * n..].iter().map(|x| x * x).sum::<f64>() / n as f64).log10();
+            if rate == 44100 {
+                reference = level;
+            }
+            assert!(
+                (level - reference).abs() < limit,
+                "{name} at {rate} Hz gave {level} vs {reference}"
+            );
+        }
+    }
+}
+
+#[test]
+fn tape_head_bump_and_speed_edits_start_on_the_active_waveform() {
+    // At the bottom of its range, 1/1000 of the physical speed span
+    // already changes the pole by ten percent. Move the speed control
+    // before evaluating its taper. A live resonance also needs a fade.
+    for (name, slot, start, stop) in [
+        ("IronOxideClassic", 1, 0., 1.),
+        ("IronOxideClassic2", 1, 0.25, 0.85),
+        ("IronOxide5", 1, 0., 1.),
+        ("IronOxide5", 2, 0., 1.),
+        ("ToTape7", 6, 1., 0.),
+        ("ToTape7Mono", 6, 1., 0.),
+        ("ToTape8", 6, 1., 0.),
+        ("ToTape8Mono", 6, 1., 0.),
+        ("ToTape9", 6, 1., 0.),
+        ("ToTape9Mono", 6, 1., 0.),
+    ] {
+        let d = find(name);
+        let render = |target| {
+            let mut fx = super::load_small(d);
+            let mut p: Vec<_> = d
+                .params
+                .iter()
+                .map(|x| if x.name == "Flutter" { 0. } else { x.default })
+                .collect();
+            p[slot] = start;
+            let mut left: Vec<_> = (0..4461)
+                .map(|i| {
+                    let phase = f64::from(i) * std::f64::consts::TAU / 44100.;
+                    0.18 * (phase * 92.).sin() + 0.025 * (phase * 440.).cos()
+                })
+                .collect();
+            let mut right = left.clone();
+            for (a, b) in left[..4458]
+                .chunks_mut(257)
+                .zip(right[..4458].chunks_mut(257))
+            {
+                fx.process(44100., &p, a, b);
+            }
+            p[slot] = target;
+            fx.process(44100., &p, &mut left[4458..], &mut right[4458..]);
+            left
+        };
+        let steady = render(start);
+        let moved = render(stop);
+        for (x, y) in steady[4458..].iter().zip(&moved[4458..]) {
+            assert!((x - y).abs() < 0.005, "{name} {slot} moved {x} to {y}");
         }
     }
 }

@@ -118,30 +118,73 @@ fn brass_rider_releases_after_dry_playback_without_reversing_polarity() {
 #[test]
 fn lr_convolve3_follows_the_decaying_trigger_in_either_direction() {
     for render in [Vst3::process, Vst3::process_f32] {
-        for rate in [44_100., 96_000., 192_000.] {
-            for channel in [0., 0.5, 1.] {
-                let mut p = load_small(find("LRConvolve3"));
-                let mut carrier = [0.5, -0.5, 0.5];
-                let mut trigger = [1., -0.125, 0.125];
-                let (left, right) = if channel > 0.5 {
-                    (&mut trigger, &mut carrier)
-                } else {
-                    (&mut carrier, &mut trigger)
-                };
-                let controls = [1., channel];
-                // Cross the host buffer boundary just after the peak.
-                render(&mut p, rate, &controls, &mut left[..1], &mut right[..1]);
-                render(&mut p, rate, &controls, &mut left[1..], &mut right[1..]);
-                let release = 0.5 * 44100. / rate;
-                let next = 0.125 + (1. - 0.125) * release;
-                let last = 0.125 + (next - 0.125) * release;
-                for channel in [carrier, trigger] {
-                    for (actual, power) in channel.into_iter().zip([1., -next, last]) {
-                        let expected = (0.5 * power.abs()).sqrt().copysign(power);
-                        assert!(
-                            (actual - expected).abs() < 1e-6,
-                            "{rate} {actual} vs {expected}"
-                        );
+        // Keep the original three-frame recurrence exact at unity.
+        let rate = 44100.;
+        for channel in [0., 0.5, 1.] {
+            let mut p = load_small(find("LRConvolve3"));
+            let mut carrier = [0.5, -0.5, 0.5];
+            let mut trigger = [1., -0.125, 0.125];
+            let (left, right) = if channel > 0.5 {
+                (&mut trigger, &mut carrier)
+            } else {
+                (&mut carrier, &mut trigger)
+            };
+            let controls = [1., channel];
+            // Cross the host buffer boundary just after the peak.
+            render(&mut p, rate, &controls, &mut left[..1], &mut right[..1]);
+            render(&mut p, rate, &controls, &mut left[1..], &mut right[1..]);
+            let release = 0.5;
+            let next: f64 = 0.125 + (1. - 0.125) * release;
+            let last = 0.125 + (next - 0.125) * release;
+            for channel in [carrier, trigger] {
+                for (actual, power) in channel.into_iter().zip([1., -next, last]) {
+                    let expected = (0.5 * power.abs()).sqrt().copysign(power);
+                    assert!(
+                        (actual - expected).abs() < 1e-6,
+                        "{rate} {actual} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn trigger_decay_tracks_the_same_physical_instants_with_either_carrier() {
+    let d = find("LRConvolve3");
+    // At every 1/300 s both clocks land on a sample, including at 48
+    // and 192 kHz. Use a band-limited trigger so that reconstruction
+    // does not change the level supplied to the envelope detector.
+    let trigger = |i: usize, rate: usize| {
+        0.55 + 0.375 * (std::f64::consts::TAU * 1670. * i as f64 / rate as f64).sin()
+    };
+    let mut envelope: f64 = 0.;
+    let expected: Vec<_> = (0..4410)
+        .map(|i| {
+            let level = trigger(i, 44100);
+            envelope = 0.5 * (envelope.max(level) + level);
+            (0.5 * envelope).sqrt()
+        })
+        .collect();
+    for rate in [44100, 48000, 88200, 96000, 176400, 192000] {
+        for render in [Vst3::process, Vst3::process_f32] {
+            for side in [0., 0.5, 1.] {
+                let mut fx = load_small(d);
+                let lag = d.latency_at(rate as f64) as usize;
+                let len = rate / 10 + lag;
+                let mut a = vec![0.5; len];
+                let mut b: Vec<_> = (0..len).map(|i| trigger(i, rate)).collect();
+                if side > 0.5 {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                for (l, r) in a.chunks_mut(137).zip(b.chunks_mut(137)) {
+                    render(&mut fx, rate as f64, &[1., side], l, r);
+                }
+                for k in 4..29 {
+                    for observed in [&a, &b] {
+                        let x = observed[lag + k * rate / 300];
+                        let y = expected[k * 147];
+                        assert!((x - y).abs() < 0.00008, "{rate} Hz at {k}: {x} vs {y}");
                     }
                 }
             }

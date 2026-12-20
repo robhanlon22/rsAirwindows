@@ -1,7 +1,6 @@
 //! A long sample hold is different from switching a section out of the signal path.
+use super::window;
 use super::{Vst3, find, load_small};
-#[path = "../support/window.rs"]
-mod window;
 
 #[test]
 fn reactivating_one_section_does_not_restore_stale_audio() {

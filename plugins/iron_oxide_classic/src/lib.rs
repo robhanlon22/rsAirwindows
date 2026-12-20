@@ -5,13 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, tape};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Effect,3,0b10>, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 3, 44100>;
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
     oxide: tape::Oxide,
-    controls: airwindows_dsp::ramp::Gains<3>,
+    controls: airwindows_dsp::ramp::Gains<2>,
 }
 
 impl Kernel<3> for State {
@@ -28,10 +29,9 @@ impl Kernel<3> for State {
         let output_gain = 10_f64.powf((f64::from(trim) * 36.0 - 18.0) / 20.0);
         let scale = math::scale(rate);
         let ips = tape::inches_per_second(speed);
+        let response = tape::OxideResponse::new(ips, ips, scale);
         for (l, r) in left.iter_mut().zip(right) {
-            let [input_gain, output_gain, ips] =
-                self.controls.follow([input_gain, output_gain, ips], rate);
-            let response = tape::OxideResponse::new(ips, ips, scale);
+            let [input_gain, output_gain] = self.controls.follow([input_gain, output_gain], rate);
             let input = self.noise.input(*l, *r);
             let output = self
                 .oxide

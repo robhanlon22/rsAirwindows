@@ -1,43 +1,13 @@
 //! Use full recorded histories as an independent check of the bounded
 //! fractional taps. The C++ fixtures retain each original tap expression.
-use super::{blocks, check_occurrences, replace, unique_offset};
+use super::{blocks, check_occurrences, unique_offset};
 use std::io;
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
-    let drive = match name {
-        "Cabs" => return cabinet(source),
-        "BussColors4" => {
-            replace(
-                name,
-                source,
-                "c[count] = (int)(count * overallscale);",
-                1,
-                "c[count]=count;",
-            )?;
-            ""
-        }
-        "Apicolypse" | "Calibre" | "Cider" | "Crystal" | "Elation" | "Luxor" | "Neverland"
-        | "Precious" => " * sqdrive",
-        _ => return Ok(()),
-    };
-    if !drive.is_empty() {
-        preamp(name, source)?;
-    }
-    for ch in ['L', 'R'] {
-        let write = format!("b{ch}[0] = inputSample{ch}{drive};");
-        replace(
-            name,
-            source,
-            &write,
-            1,
-            &format!(
-                "{write}
-            static TimedHistory taps{ch};
-            taps{ch}.data.push_back(b{ch}[0]);
-            for(size_t i=1;i<sizeof(b{ch})/sizeof(b{ch}[0]);++i)
-                b{ch}[i]=taps{ch}.read(i*((1./44100.)*getSampleRate()));"
-            ),
-        )?;
+    // The Character series now retains the original C++ taps, with
+    // both sides of the delayed contribution at the design rate.
+    if name == "Cabs" {
+        cabinet(source)?;
     }
     Ok(())
 }
@@ -99,85 +69,4 @@ fn cabinet(source: &mut String) -> io::Result<()> {
         tempSampleR=first[1]*(1.-model.mix)+second[1]*model.mix;"
         ))
     })
-}
-
-fn preamp(name: &str, source: &mut String) -> io::Result<()> {
-    let input = "double inputSampleL = *in1;";
-    replace(
-        name,
-        source,
-        input,
-        1,
-        &format!(
-            "{input}
-        double designScale=(1./44100.)*getSampleRate();
-        auto prior=[&](const std::vector<double>& line){{
-            auto get=[&](int age){{return age>int(line.size()) ? 0. : line[line.size()-age];}};
-            int i=int(designScale);
-            return get(i)+(get(i+1)-get(i))*(designScale-i);
-        }};"
-        ),
-    )?;
-    for ch in ['L', 'R'] {
-        let blend = format!("lastSample{ch}*randy");
-        let saved = format!("lastSample{ch} = inputSample{ch};");
-        replace(
-            name,
-            source,
-            input,
-            1,
-            &format!("{input} static std::vector<double> smear{ch};"),
-        )?;
-        replace(name, source, &blend, 1, &format!("prior(smear{ch})*randy"))?;
-        replace(
-            name,
-            source,
-            &saved,
-            1,
-            &format!("smear{ch}.push_back(inputSample{ch});"),
-        )?;
-        if name != "Elation" {
-            continue;
-        }
-        for bank in ["", "B"] {
-            let previous = format!("previous{bank}{ch}");
-            let compare = format!("if (abSample > {previous})");
-            replace(
-                name,
-                source,
-                &compare,
-                1,
-                &format!(
-                    "static TimedHistory detector{bank}{ch};
-                 {previous}=fabs(detector{bank}{ch}.push(inputSample{ch},designScale));
-                 {compare}"
-                ),
-            )?;
-        }
-        for stage in 'A'..='D' {
-            let g = format!("comp{stage}{ch}");
-            let attack = format!("{g} = ({g} + {g} + (compthreshold / threshSample)) / 3.0;");
-            replace(
-                name,
-                source,
-                &attack,
-                1,
-                &format!(
-                    "if(designScale==1.) {{ {attack} }} else {{
-                 double k=pow(2./3.,1./designScale);
-                 {g}={g}*k+(compthreshold/threshSample)*(1.-k);}}"
-                ),
-            )?;
-            replace(
-                name,
-                source,
-                &format!("{g} = ({g} + (1.0 / threshSample)) / 2.0;"),
-                1,
-                &format!(
-                    "{{double k=pow(0.5,1./designScale); {g}={g}*k+(1./threshSample)*(1.-k);}}"
-                ),
-            )?;
-        }
-    }
-    Ok(())
 }

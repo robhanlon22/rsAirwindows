@@ -12,6 +12,30 @@ pub use deck::{MonoDeck, Recording, StereoDeck};
 pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
 pub use transport::{Flutter, LinkedFlutter, LinkedMotion, LinkedSettings, Motion, Transport};
 
+/// Keep a tape master's clip ceiling after reconstructing the host signal.
+/// The limiter, including its original one-tick lookahead when present,
+/// still runs inside the transport with its own curve and dither seed.
+pub type Master<T, const N: usize, const VERSION: u8> =
+    crate::resample::Lookahead<T, N, Ceiling<VERSION>>;
+
+#[derive(Debug, Default)]
+pub struct Ceiling<const VERSION: u8>;
+
+impl<const N: usize, const VERSION: u8> crate::resample::Direct<N> for Ceiling<VERSION> {
+    fn direct(_: [f64; 2], _: &[f32; N]) -> [f64; 2] {
+        [0.; 2]
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        let limit = match VERSION {
+            0 => 0.99,
+            7 | 8 => 0.9549925859,
+            9 => clip::SlewLimits::clip_only3(1).ceiling,
+            _ => unreachable!(),
+        };
+        output.map(|x| x.clamp(-limit, limit))
+    }
+}
+
 /// Nine progressively tighter slew limits, with low-level sticking below
 /// neutral bias. A short move through neutral preserves the slew history.
 #[derive(Debug)]

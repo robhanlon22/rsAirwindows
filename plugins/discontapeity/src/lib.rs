@@ -5,13 +5,13 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, math, noise, propagation::Discontinuity};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 1, 44100>;
 
 #[derive(Debug, Default)]
 struct State {
-    band: airwindows_dsp::propagation::Band,
     controls: airwindows_dsp::ramp::Controls<2>,
-    heads: [Discontinuity<256>; 2],
+    heads: [Discontinuity<256, 1>; 2],
     noise: noise::Stereo,
 }
 
@@ -21,7 +21,6 @@ impl Kernel<1> for State {
             head.reset();
         }
         self.controls = Default::default();
-        self.band = Default::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -43,7 +42,7 @@ impl Kernel<1> for State {
             let [amount, gain] = self.controls.follow([drive.gain, gain], sample_rate);
             let mut drive = drive;
             drive.gain = amount;
-            let dry = self.band.process(self.noise.input(*l, *r), drive);
+            let dry = self.noise.input(*l, *r);
             let output = std::array::from_fn(|i| {
                 let delayed = self.heads[i].process_scaled(dry[i] * drive.gain, drive);
                 clip::soft_saturate(delayed / drive.gain * gain) * 0.9239

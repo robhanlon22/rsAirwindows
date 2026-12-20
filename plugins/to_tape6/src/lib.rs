@@ -8,11 +8,11 @@ use airwindows_dsp::{
     biquad::TransposedState,
     clip,
     filters::{Bandpass, Coefficients},
-    math, noise,
+    noise,
     tape::{self, tone},
 };
 
-type Clocked = airwindows_dsp::resample::Wet<State, 6, 5>;
+type Clocked = airwindows_dsp::resample::Return<State, 6, 5>;
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,6>, metadata::METADATA);
 
 #[derive(Debug, Default)]
@@ -122,7 +122,7 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[input, soften, head, flutter, output, wet] = params;
+        let &[input, soften, head, flutter, output, _] = params;
         debug_assert_eq!(sample_rate, 44_100.);
         let gain = 10.0_f64.powf((f64::from(input) - 0.5) * 24.0 / 20.0);
         // Attenuate before flutter. Apply positive drive only to the filtered signal.
@@ -145,9 +145,7 @@ impl Kernel<6> for State {
             let frame =
                 std::array::from_fn(|i| self.channels[i].process(input[i], self.bank, &settings));
             self.bank ^= 1;
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, frame, f64::from(wet)), precision);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

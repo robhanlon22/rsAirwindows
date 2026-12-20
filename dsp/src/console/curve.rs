@@ -120,16 +120,28 @@ pub struct Density {
 }
 
 impl Density {
-    pub fn new(control: f64) -> Self {
-        let amount = control * 5.0 - 1.0;
-        let mut blend = amount.abs();
-        while blend > 1.0 {
-            blend -= 1.0;
+    /// The original squares drive to count full sine stages, but uses
+    /// the unsquared value for the partial stage. Interpolating the knob
+    /// alone jumps at each new stage. Ramp their combined count instead.
+    pub fn stages(control: f64) -> f64 {
+        let amount = control * 5. - 1.;
+        if amount <= 1. {
+            return amount;
         }
+        let full = (amount * amount).ceil() - 1.;
+        full + (amount - (amount.ceil() - 1.))
+    }
+
+    pub fn from_stages(stages: f64) -> Self {
+        let blend = stages.abs() - (stages.abs().ceil() - 1.).max(0.);
         Self {
-            drive: amount * amount.abs(),
+            drive: stages,
             blend,
         }
+    }
+
+    pub fn new(control: f64) -> Self {
+        Self::from_stages(Self::stages(control))
     }
 
     pub fn process(&self, mut x: f64) -> f64 {

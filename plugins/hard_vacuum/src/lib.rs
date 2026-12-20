@@ -3,13 +3,17 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, distortion, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision, clip,
+    delay::{FractionalTap, Interval},
+    distortion, math, noise,
+};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    previous: [f64; 2],
+    previous: [Interval; 2],
     noise: noise::Stereo,
 }
 
@@ -18,12 +22,13 @@ struct Cascade {
     final_drive: f64,
     warmth: f64,
     aura: f64,
+    window: FractionalTap,
 }
 
 impl Cascade {
-    fn process(&self, previous: &mut f64, mut x: f64) -> f64 {
+    fn process(&self, previous: &mut Interval, mut x: f64) -> f64 {
         // Aura is measured once from the dry signal, even at zero drive.
-        let skew = distortion::skew(previous, x, self.aura);
+        let skew = distortion::skew(previous, x, self.aura, self.window);
         let mut remaining = self.stages;
         while remaining > 0.0 {
             let drive = if remaining > 1.0 {
@@ -51,7 +56,7 @@ impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
@@ -67,6 +72,7 @@ impl Kernel<5> for State {
             final_drive: 1.0 + 0.557079633 * (1.0 - warmth),
             warmth: warmth / clip::SINE_LIMIT,
             aura: aura * distortion::SLEW_LIMIT,
+            window: FractionalTap::new(math::scale(rate)),
         };
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);

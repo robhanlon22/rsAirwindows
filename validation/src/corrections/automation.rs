@@ -98,6 +98,50 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         ),
         "IronOxideClassic" | "IronOxideClassic2" | "IronOxide5" => oxide(name, source),
         "BussColors4" => colors(name, source),
+        "EveryConsole" => {
+            let start = unique_offset(name, source, "switch (console)")?;
+            let end = unique_offset(name, source, "if (outTrim != 1.0)")?;
+            let shape = &source[start..end];
+            source.replace_range(
+                start..end,
+                &format!(
+                    "static SettingFade mode; mode.follow(console,getSampleRate());
+                 auto transfer=[&](int console,double &inputSampleL,double &inputSampleR) {{
+                    {shape}
+                 }};
+                 double secondL=inputSampleL,secondR=inputSampleR;
+                 transfer(mode.a,inputSampleL,inputSampleR);
+                 if(mode.a!=mode.b) {{
+                    transfer(mode.b,secondL,secondR);
+                    inputSampleL=inputSampleL*(1.-mode.mix)+secondL*mode.mix;
+                    inputSampleR=inputSampleR*(1.-mode.mix)+secondR*mode.mix;
+                 }}
+                "
+                ),
+            );
+            Ok(())
+        }
+        "LRConvolve3" => {
+            let start = unique_offset(name, source, "double carrier = inputSampleL;")?;
+            let assign = "inputSampleL = inputSampleR = carrier;";
+            let end = unique_offset(name, source, assign)?;
+            let path = &source[start..end];
+            source.replace_range(
+                start..end + assign.len(),
+                &format!(
+                    "static SettingFade choice; choice.follow(int(channel>0.5),getSampleRate());
+                 static double other=0.;
+                 auto gate=[&](double channel,double &iirSample){{
+                    {path}
+                    return carrier;
+                 }};
+                 double y[2]={{gate(0.,iirSample),gate(1.,other)}};
+                 inputSampleL=inputSampleR=y[choice.a]*(1.-choice.mix)+y[choice.b]*choice.mix;
+                "
+                ),
+            );
+            Ok(())
+        }
         "SampleDelay" | "SampleUndelay" => sample_delay(name, source),
         "Apicolypse" | "Calibre" | "Elation" | "Cider" | "Crystal" | "Luxor" | "Neverland"
         | "Precious" => {
@@ -155,9 +199,11 @@ fn oxide(name: &str, source: &mut String) -> io::Result<()> {
     } else {
         "inputSampleL = *in1;"
     };
-    let mut controls = vec!["inputgain", "outputgain", "ips"];
+    // Ramp the normalized speed upstream of the fourth-power tape
+    // taper. A linear change in ips can double the first few samples.
+    let mut controls = vec!["inputgain", "outputgain"];
     if flutter {
-        controls.extend(["lps", "depth", "noise", "invdrywet"]);
+        controls.extend(["depth", "noise", "invdrywet"]);
     }
     smooth(name, source, marker, &controls)?;
     let mut setup = String::from("double fastTaper=1.+ips/15.;\n");
@@ -613,6 +659,14 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
                 "inputSampleL *= outputGain;",
                 "stages",
                 "int stages = order;
+              auto prior = [&](int c) {
+                TimedHistory recent;
+                for (int i=5; i>=0; --i) recent.data.push_back(state[2*i+c]);
+                return recent.read((1./44100.)*getSampleRate()-1.);
+              };
+              double oldL=prior(0), oldR=prior(1);
+              for (int i=11; i>=2; --i) state[i]=state[i-2];
+              state[0]=oldL; state[1]=oldR;
               double& lastSampleL = state[0];
               double& lastSampleR = state[1];",
             )
@@ -639,14 +693,15 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
     let original = source
         .get(begin..end)
         .ok_or_else(|| source_changed(name, "reordered transfer function"))?;
+    let history_size = if name == "Hypersoft" { 12 } else { 4 };
     let mixed = format!(
         "static SettingFade orderFade;
-         static std::array<double,4> histories[2] = {{}};
+         static std::array<double,{history_size}> histories[2] = {{}};
          orderFade.follow({request},getSampleRate());
          if (orderFade.start) histories[1] = histories[0];
          if (orderFade.promote) histories[0] = histories[1];
          const double left = inputSampleL, right = inputSampleR;
-         auto shape = [&](int order,std::array<double,4>& state) {{
+         auto shape = [&](int order,std::array<double,{history_size}>& state) {{
              double inputSampleL = left, inputSampleR = right;
              {setup}
              {original}

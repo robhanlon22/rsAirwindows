@@ -589,7 +589,16 @@ fn write_au(
     let corrected = needs_correction(name, profile);
     // These AU sources declare Float32 only for sample pointers.
     // Round at the host boundary, not between two conversion filters.
-    let wide = corrected && matches!(name, "ConsoleRMono" | "ConsoleX3Mono" | "OrbitKickMono");
+    let wide = corrected
+        && matches!(
+            name,
+            "ConsoleRMono"
+                | "ConsoleX3Mono"
+                | "OrbitKickMono"
+                | "ToTape7Mono"
+                | "ToTape8Mono"
+                | "ToTape9Mono"
+        );
     if wide {
         writeln!(code, "using Float32 = double;")?;
     }

@@ -85,6 +85,16 @@ impl Bass {
         output
     }
 
+    /// Retain the original cutoff and the two-design-tick separation
+    /// of the alternating filter banks while accepting native audio.
+    #[inline]
+    pub fn lowpass_at(&mut self, tap: FractionalTap, input: f64, amount: f64) -> f64 {
+        self.process_at(tap, |state| {
+            *state = crate::math::one_pole(*state, input, amount);
+            *state
+        })
+    }
+
     pub fn silent(&self) -> bool {
         self.0.previous.iter().all(|&v| v == 0.)
     }

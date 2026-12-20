@@ -3,12 +3,22 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, antialias, console, math, noise};
+use airwindows_dsp::{Kernel, Precision, antialias, console, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The midpoint predictor, full-step highpass and residual taps form
+// one two-phase correction. Keep untouched and linear gain at host rate.
+impl airwindows_dsp::resample::Direct<4> for State {
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        let [_, _, trim, wet] = p.map(f64::from);
+        input.map(|x| x * (1. - wet + trim * wet))
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 4>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,4,0b1110>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    drive: airwindows_dsp::ramp::Gains<1>,
     noise: noise::Stereo,
     channels: [Channel; 2],
 }
@@ -54,10 +64,12 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let [drive, cutoff, trim, wet] = params.map(f64::from);
-        let amount = cutoff.powf(3.0) / math::scale(rate);
-        let curve = console::curve::Density::new(drive);
+        let amount = cutoff.powf(3.0);
+        let stages = console::curve::Density::stages(drive);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.high_gain_input(*l, *r);
+            let [count] = self.drive.follow([stages], rate);
+            let curve = console::curve::Density::from_stages(count);
             let processed: [f64; 2] =
                 std::array::from_fn(|i| self.channels[i].process(input[i], amount, &curve) * trim);
             let output = std::array::from_fn(|i| input[i] * (1.0 - wet) + processed[i] * wet);

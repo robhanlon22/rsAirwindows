@@ -5,7 +5,10 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5>, metadata::METADATA);
+// The four fitted crossovers alternate two banks and have nonlinear
+// drive on either side. Their sections were designed together at 44.1 kHz.
+type Clocked = airwindows_dsp::resample::Serial<State, 5, 44100>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 5>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

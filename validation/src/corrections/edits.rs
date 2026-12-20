@@ -823,6 +823,20 @@ fn signal_history(name: &str) -> &'static [Edit] {
         "Texturize" => &[
             TEXTURE_RELEASE,
             (
+                "if (inputSampleL < 0) {",
+                "static double inputSampleLFloor = 0.;
+                 const bool inputSampleLNegative = inputSampleL < -inputSampleLFloor;
+                 inputSampleLFloor=fabs(inputSampleL)/32768.;
+                 if (inputSampleLNegative) {",
+            ),
+            (
+                "if (inputSampleR < 0) {",
+                "static double inputSampleRFloor = 0.;
+                 const bool inputSampleRNegative = inputSampleR < -inputSampleRFloor;
+                 inputSampleRFloor=fabs(inputSampleR)/32768.;
+                 if (inputSampleRNegative) {",
+            ),
+            (
                 "iirSampleL = (iirSampleL",
                 "if (!release(0, *in1, iirSampleL, noiseCL)) { iirSampleL = (iirSampleL",
             ),
@@ -835,6 +849,20 @@ fn signal_history(name: &str) -> &'static [Edit] {
         ],
         "TexturizeMS" => &[
             TEXTURE_RELEASE,
+            (
+                "if (mid < 0) {",
+                "static double midFloor = 0.;
+                 const bool midNegative = mid < -midFloor;
+                 midFloor=fabs(mid)/32768.;
+                 if (midNegative) {",
+            ),
+            (
+                "if (side < 0) {",
+                "static double sideFloor = 0.;
+                 const bool sideNegative = side < -sideFloor;
+                 sideFloor=fabs(side)/32768.;
+                 if (sideNegative) {",
+            ),
             (
                 "iirSampleM = (iirSampleM",
                 "if (!release(0, double(*in1)+*in2, iirSampleM, noiseCM)) { iirSampleM = (iirSampleM",

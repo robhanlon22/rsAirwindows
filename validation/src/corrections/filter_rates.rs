@@ -218,7 +218,7 @@ fn master(name: &str, source: &mut String) -> io::Result<()> {
             analog.wet.push_back({{double(inputSampleL),{right}}});
         }}
         double dl,dr;
-        analog.output(left,right,dl,dr);
+        analog.output(left,right,dl,dr,1);
         auto bound=[&](double v){{return analog.half ? std::clamp(v,-0.9549925859,0.9549925859) : v;}};
         inputSampleL=bound(left); double drySampleL;
         {out}"

@@ -132,31 +132,13 @@ fn capacitor_banks_keep_their_230_hz_response() {
 
 #[test]
 fn oxide_records_both_phases_at_the_old_clock_boundaries() {
-    let d = find("IronOxideClassic2");
-    let mut fx = load(d);
-    let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
-    for process in [Vst3::process, Vst3::process_f32] {
+    for name in ["IronOxideClassic", "IronOxideClassic2", "IronOxide5"] {
         for boundary in [88200., 132300., 176400.] {
-            let mut reference = None;
             for rate in [boundary - 1., boundary] {
                 for offset in 0..4 {
-                    fx.reset();
-                    let mut l = [0.; 512];
-                    l[offset] = 0.125;
-                    let mut r = l.map(|x| -x);
-                    process(&mut fx, rate, &params, &mut l, &mut r);
-                    let response = &l[offset..offset + 480];
-                    let peak = response.iter().copied().map(f64::abs).fold(0., f64::max);
-                    let base = reference.get_or_insert_with(|| response.to_vec());
-                    let delta = response
-                        .iter()
-                        .zip(base.iter())
-                        .map(|(x, y)| (x - y).abs())
-                        .fold(0., f64::max);
-                    assert!(
-                        peak > 0.01 && delta < 0.00001,
-                        "{rate} Hz at {offset}, peak {peak}, difference {delta}"
-                    );
+                    for single in [false, true] {
+                        super::delay_rates::check_tape_pulse(name, rate, offset, single, false);
+                    }
                 }
             }
         }
@@ -817,7 +799,7 @@ fn parallel_resonators_preserve_treble_and_dry_phase() {
 }
 
 // A broadband average can hide cancellation between parallel bands.
-fn sine_gain(name: &str, params: &[f32], rate: usize, hz: f64, single: bool) -> f64 {
+pub(super) fn sine_gain(name: &str, params: &[f32], rate: usize, hz: f64, single: bool) -> f64 {
     let mut fx = load(find(name));
     let mut left: Vec<_> = (0..rate * 3 / 10)
         .map(|i| 0.025 * (TAU * hz * i as f64 / rate as f64).sin())
@@ -923,8 +905,8 @@ fn resonant_eq_and_bass_keep_their_design_gain() {
 
 #[test]
 fn moving_heads_keep_the_design_drive_and_lag() {
-    check_response("Discontinuity", &[0.68], -1.0088, 0.35);
-    check_response("Discontapeity", &[0.68], 5.3159, 0.16);
+    check_response("Discontinuity", &[0.68], -1.0088, 0.012);
+    check_response("Discontapeity", &[0.68], 5.3159, 0.009);
 }
 
 pub(super) fn rate_controls(name: &str) -> Vec<f32> {
@@ -953,16 +935,20 @@ fn amplifier_and_modulation_clocks_keep_the_design_response() {
         ("BigAmp", 7.688518, 0.005),
         ("BussColors4", 16.7114, 0.01),
         ("Cabs", -10.115, 0.02),
-        ("Calibre", 8.0072, 0.01),
+        // Calibre and Luxor saturate the direct signal at the
+        // session rate. The folded harmonics differ from 44.1 kHz
+        // by up to 0.016 dB RMS. filter_rates checks the individual
+        // tone levels, including the top octave, independently.
+        ("Calibre", 8.0072, 0.02),
         ("Cider", 8.6795, 0.02),
         ("CrickBass", 10.637096, 0.005),
         ("Crystal", 9.2865, 0.01),
-        ("Elation", 5.9991, 0.24),
+        ("Elation", 5.9991, 0.01),
         ("FireAmp", 2.500684, 0.005),
         ("GrindAmp", 6.880409, 0.005),
         ("LeadAmp", 0.420072, 0.005),
         ("LilAmp", 2.915562, 0.005),
-        ("Luxor", 8.3787, 0.01),
+        ("Luxor", 8.3787, 0.02),
         ("MidAmp", -0.06473, 0.005),
         ("Neverland", 8.9842, 0.01),
         ("Precious", 8.8361, 0.02),

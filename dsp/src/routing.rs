@@ -141,3 +141,25 @@ mod tests {
         assert_eq!(timer.tick, 0);
     }
 }
+
+pub type Carrier<T> = crate::resample::Calibrated<T, 2, (), 44100, Instant>;
+
+/// The signed geometric mean passes without conversion. Isolate the
+/// smoothed envelope contribution on its design grid and fade the two
+/// choices of carrier independently on each clock.
+#[derive(Debug, Default)]
+pub struct Instant([crate::ramp::Crossfade<usize>; 2]);
+impl crate::resample::Routing<2> for Instant {
+    fn direct<R: crate::resample::Direct<2>>(
+        &mut self,
+        input: [f64; 2],
+        p: &[f32; 2],
+        rate: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        let level = (input[0].abs() * input[1].abs()).sqrt();
+        self.0[usize::from(design)].render(usize::from(p[1] > 0.5), rate, |ch| {
+            [level.copysign(input[ch]); 2]
+        })
+    }
+}

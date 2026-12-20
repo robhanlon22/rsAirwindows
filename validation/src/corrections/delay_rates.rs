@@ -7,6 +7,7 @@ pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
         "Noise"
+            | "Dubly3"
             | "TremoSquare"
             | "Hombre"
             | "Flutter"
@@ -26,6 +27,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             "{ double x=fmin(1.,D*100.);
                decay += (.1-decay)*(1.-x)*(1.-x)*(1.+2.*x); }",
         ),
+        "Dubly3" => emphasis(name, source),
         "Average" | "AverMatrix" | "GrooveWear" | "CrunchyGrooveWear" => averages(name, source),
         "Galactic" | "Galactic3" => replace(
             name,
@@ -83,6 +85,51 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => Ok(()),
     }
+}
+
+// Preserve both pole memories and reconstruct the one-design-sample
+// offset in each dynamic pre-emphasis/de-emphasis tap pair.
+fn emphasis(name: &str, source: &mut String) -> io::Result<()> {
+    replace(name, source, "/overallscale;", 2, ";")?;
+    for (stage, weight) in [("Enc", "1.152"), ("Dec", "1.372")] {
+        for channel in ['L', 'R'] {
+            let suffix = format!("{stage}{channel}");
+            let input = format!("inputSample{channel}");
+            let freq = format!("iir{stage}Freq");
+            let low = format!("iir{suffix}");
+            let gain = format!("comp{suffix}");
+            let start = format!("{low} = (");
+            replace(
+                name,
+                source,
+                &start,
+                1,
+                &format!("PoleDelay low{suffix}({low},{input},{freq},getSampleRate()); {start}"),
+            )?;
+            replace(
+                name,
+                source,
+                &format!("highPart += avg{suffix}; avg{suffix} = ({input}-{low})*{weight};"),
+                1,
+                &format!(
+                    "static TimedHistory prior{suffix};
+                prior{suffix}.data.push_back(({input}-{low})*{weight});
+                highPart += prior{suffix}.head(overallscale,overallscale);"
+                ),
+            )?;
+            let start = format!("{gain} = (");
+            replace(
+                name,
+                source,
+                &start,
+                1,
+                &format!(
+                    "PoleDelay gain{suffix}({gain},dubly,{freq}==0.?1.:{freq},{freq}==0.?44100.:getSampleRate()); {start}"
+                ),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn clock(name: &str, source: &mut String) -> io::Result<()> {

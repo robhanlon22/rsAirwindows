@@ -732,14 +732,27 @@ fn golem(source: &mut String) -> io::Result<()> {
     Ok(())
 }
 fn wider(source: &mut String) -> io::Result<()> {
+    let name = "Wider";
+    replace(name, source, "* 20 * overallscale", 1, "* 20")?;
     replace(
-        "Wider",
+        name,
         source,
-        "count -= 1;",
+        "if (count < 1 || count > 2048)",
         1,
-        "if (offset == 0) p[count+2048] = p[count] = side;
-        count -= 1;",
-    )
+        "static TimedHistory line;
+         line.data.push_back(side);
+         if (count < 1 || count > 2048)",
+    )?;
+    for (tap, op) in [("near", "="), ("far", "+=")] {
+        replace(
+            name,
+            source,
+            &format!("side {op} p[count+{tap}]*{tap}Level"),
+            1,
+            &format!("side {op} line.audio({tap},getSampleRate())*{tap}Level"),
+        )?;
+    }
+    Ok(())
 }
 fn chorus_ensemble(source: &mut String) -> io::Result<()> {
     // C++ decrements the cursor after writing. The current write is

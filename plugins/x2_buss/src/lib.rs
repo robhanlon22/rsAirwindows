@@ -9,7 +9,11 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State,10,{(1<<10)-1}>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Lookahead<State, 10, (), 96000>, 10>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {

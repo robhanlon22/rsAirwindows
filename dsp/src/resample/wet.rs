@@ -407,9 +407,7 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
     mut run_kernel: impl FnMut(&[f32; N], &mut [f64], &mut [f64]),
 ) {
     let (delay, offset) = if P::LOOKAHEAD {
-        let rate = converter.rate();
-        let host_frames = (rate / HZ as f64).ceil();
-        (host_frames as usize, host_frames * HZ as f64 - rate)
+        super::alignment::<HZ, 1>(converter.rate())
     } else {
         (0, 0.)
     };

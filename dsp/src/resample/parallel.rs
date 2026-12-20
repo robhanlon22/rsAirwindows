@@ -445,6 +445,15 @@ impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
         (self.wet.frame(&self.source), self.direct())
     }
 
+    /// Reconstruct a processor with its own delay in design ticks. Supply
+    /// the dry input to capture with its whole-frame delay already applied.
+    /// The wet return needs only the fractional part of that wait.
+    #[inline]
+    pub fn frame_with_lookahead<const FRAMES: usize>(&self) -> (Frame, Frame) {
+        let (_, offset) = super::alignment::<HZ, FRAMES>(self.rate());
+        (self.reconstruct(self.phase(), offset), self.direct())
+    }
+
     pub(super) fn indices(&self) -> (usize, usize) {
         let write = self.source.host;
         (

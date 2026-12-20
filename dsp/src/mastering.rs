@@ -67,7 +67,7 @@ impl Analog {
             self.clock
                 .push(render(frame.map(|x| x * tone.drive_in), tone));
         }
-        let frame = self.clock.frame().0;
+        let frame = self.clock.frame_with_lookahead::<1>().0;
         if settings.rate == 44_100. {
             frame
         } else {

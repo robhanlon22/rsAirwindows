@@ -128,3 +128,48 @@ fn gain_pan_and_frequency_edits_are_independent_of_callback_size() {
         }
     }
 }
+
+#[test]
+fn nonlinear_loss_is_measured_one_design_period_apart() {
+    for (name, frequency, setting, tolerance) in [
+        ("PurestWarm3", 15070., 0.68, 0.01),
+        ("PurestConsole4", 9870., 0.32, 0.01),
+        ("PurestConsole4Mono", 9870., 0.32, 0.01),
+        ("Spiral3", 15070., 0.68, 0.22),
+        ("TapeHack3", 18000., 0.68, 0.18),
+        ("Weave", 15070., 0.68, 0.25),
+    ] {
+        let d = find(name);
+        let p = vec![setting; d.params.len()];
+        let mut effect = load_small(d);
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut reference = 0.;
+            for rate in RATES {
+                effect.reset();
+                let n = rate as usize / 10;
+                let phase = |i: usize| {
+                    (std::f64::consts::TAU * frequency * (i % n) as f64 / rate).sin_cos()
+                };
+                let mut a: Vec<_> = (0..2 * n).map(|i| 0.5 * phase(i).0).collect();
+                let mut b: Vec<_> = (0..2 * n).map(|i| 0.41 * phase(i).1).collect();
+                for (l, r) in a.chunks_mut(127).zip(b.chunks_mut(127)) {
+                    process(&mut effect, rate, &p, l, r);
+                }
+                let (mut re, mut im) = (0., 0.);
+                for (i, x) in a[n..].iter().enumerate() {
+                    let (sin, cos) = phase(i);
+                    re += x * cos;
+                    im += x * sin;
+                }
+                let level = 20. * (re.hypot(im) / n as f64).log10();
+                if rate == 44100. {
+                    reference = level;
+                }
+                assert!(
+                    (level - reference).abs() < tolerance,
+                    "{name} {rate} {level} vs {reference}"
+                );
+            }
+        }
+    }
+}

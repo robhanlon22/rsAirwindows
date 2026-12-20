@@ -12,7 +12,7 @@ struct State {
     noise: noise::Stereo,
     depth: airwindows_dsp::ramp::Crossfade<i32>,
     levels: airwindows_dsp::ramp::Controls<3>,
-    previous: [[f64; 2]; 2],
+    previous: [[[f64; 2]; 6]; 2],
 }
 
 fn taper(value: f64) -> f64 {
@@ -47,6 +47,9 @@ impl Kernel<4> for State {
         let [drive, depth, bright, pad] = params.map(f64::from);
         let gain = taper(drive);
         let trim = taper(pad) * 0.68;
+        // Each order owns its delayed feedback while a transition is in progress.
+        // The latest completed output is already one host sample old.
+        let tap = airwindows_dsp::delay::FractionalTap::new(airwindows_dsp::math::scale(rate) - 1.);
         let stages = (depth * 12.0) as i32 + 2;
         let brightness = (1.0 - bright) * 0.15;
         for (l, r) in left.iter_mut().zip(right) {
@@ -55,10 +58,17 @@ impl Kernel<4> for State {
             let shaped =
                 self.depth
                     .render_with(stages, rate, &mut self.previous, |count, previous| {
-                        *previous = std::array::from_fn(|i| {
-                            harmonics(input[i] * gain, previous[i], count, brightness)
+                        let frame = std::array::from_fn(|i| {
+                            harmonics(
+                                input[i] * gain,
+                                tap.read(|age| previous[age][i]),
+                                count,
+                                brightness,
+                            )
                         });
-                        *previous
+                        previous.copy_within(..5, 1);
+                        previous[0] = frame;
+                        frame
                     });
             let output = shaped.map(|x| x * trim);
             [*l, *r] = self.noise.output(output, precision);

@@ -68,8 +68,13 @@ impl<const N: usize> StereoHistory<N> {
     /// The amps include the direct signal and use each tap's own magnitude.
     #[inline]
     pub fn color(&mut self, input: [f64; 2], response: &[Tap]) -> [f64; 2] {
+        self.color_scaled(input, 1., response)
+    }
+    /// The personality control scales only the recorded signal.
+    #[inline]
+    pub fn color_scaled(&mut self, input: [f64; 2], drive: f64, response: &[Tap]) -> [f64; 2] {
         let out = self.accumulate(response, input, |frame| frame.map(f64::abs));
-        self.record(input);
+        self.record(input.map(|x| x * drive));
         out
     }
     /// Cabs sums only the delayed taps, all driven by the same envelope.
@@ -82,7 +87,12 @@ impl<const N: usize> StereoHistory<N> {
     /// Evaluate both sides of a switch before advancing the recording.
     #[inline]
     pub fn response(&self, level: [f64; 2], response: &[Tap]) -> [f64; 2] {
-        self.accumulate(response, [0.; 2], |_| level)
+        self.colored([0.; 2], level, response)
+    }
+
+    /// Include the direct contribution in the original summation order.
+    pub fn colored(&self, input: [f64; 2], level: [f64; 2], response: &[Tap]) -> [f64; 2] {
+        self.accumulate(response, input, |_| level)
     }
     #[inline]
     fn accumulate(

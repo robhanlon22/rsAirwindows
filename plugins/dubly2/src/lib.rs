@@ -9,7 +9,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, tape};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 7, 6>, 7, 0b1111111>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -27,7 +29,7 @@ impl Kernel<7> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [enc_amount, enc_freq, drive, dec_amount, dec_freq, pad, wet] = params.map(f64::from);
+        let [enc_amount, enc_freq, drive, dec_amount, dec_freq, pad, _] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let encode = enc_amount.powf(3.0) * 0.25;
         let decode = dec_amount.powf(3.0) * 0.25;
@@ -52,8 +54,7 @@ impl Kernel<7> for State {
                 }
                 x - tape::log_highs(x, &mut self.decoders[ch], dec_freq) * decode
             });
-            let mixed = math::mix(dry, processed, wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+            [*left_sample, *right_sample] = self.noise.output(processed, precision);
         }
     }
 }

@@ -6,11 +6,12 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, console::curve, noise};
 use metadata::{CONSOLE_TYPES, IN_TRIM, OUT_TRIM};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,3,0b110>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
+    model: airwindows_dsp::ramp::Crossfade<usize>,
 }
 
 fn power_curve(x: f64, power: f64) -> f64 {
@@ -49,18 +50,21 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[model, pre, post] = params;
-        let transfer = CURVES[CONSOLE_TYPES.index(model)];
+        let mode = CONSOLE_TYPES.index(model);
         let pre = IN_TRIM.plain(f64::from(pre));
         let post = OUT_TRIM.plain(f64::from(post));
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let output = input.map(|x| transfer(x * pre) * post);
+            let output = self
+                .model
+                .render(mode, rate, |which| input.map(|x| CURVES[which](x * pre)))
+                .map(|x| x * post);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

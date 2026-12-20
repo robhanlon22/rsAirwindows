@@ -21,7 +21,13 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Shape"
         | "SlewSonic"
         | "Hull"
+        | "LRConvolve2"
+        | "SweetWide"
+        | "Wider"
         | "Fracture"
+        | "C5RawChannel"
+        | "C5RawBuss"
+        | "ShortBuss"
         | "BassDrive"
         | "ZOutputStage"
         | "HardVacuum"
@@ -34,6 +40,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "SquareRoot"
         | "Facet"
         | "Mojo"
+        | "PurestDrive"
+        | "PurestAir"
         | "PurestSaturation"
         | "OneCornerClip"
         | "Coils"
@@ -87,6 +95,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "Dubly"
         | "Dubly3"
         | "MidSide"
+        | "TapeDust"
         | "TapeBias"
         | "Tape"
         | "BassKit"
@@ -122,8 +131,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "FathomFive" => u64::MAX,
         "Fracture2" => 0b11101,
         "ResEQ" | "ChimeyGuitar" => 0b0100000000,
-        "ToTape7" | "ToTape7Mono" => 0b1100111111,
-        "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b100111111,
+        "ToTape7" | "ToTape7Mono" => 0b1101111111,
+        "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b101111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
         | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" => 0b1111,
         "Density3" | "Distortion" | "BitGlitter" => 0b1101,
@@ -133,18 +142,20 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "BezEQ" => 0b10101,
         "EQ" => 0b10110111,
         "CStrip" => 0b100000110111,
-        "BiquadOneHalf" | "BiquadPlus" => 0b1110,
+        "BiquadOneHalf" | "Density" | "Density2" | "BiquadPlus" => 0b1110,
         "Logical4" | "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "kRockstar"
         | "Chamber2" | "Verbity" | "Verbity2" | "CrunchCoat" | "BrightAmbience2"
         | "BrightAmbience3" | "Melt" | "Ensemble" | "PocketVerbs" | "DeRez2" => 0b1000,
         "BeziComp" | "BeziCompMono" | "BrightAmbience" => 0b101,
         "X2Buss" => (1 << 10) - 1,
         "StoneFireComp" => 0b10001000,
-        "DubPlate2" | "Point" | "FastDistance2" | "TapeFat" | "Silhouette"
-        | "VoiceOfTheStarship" => 0b1,
-        "Pockey2" => 0b110,
+        "DubPlate2" | "Point" | "LRConvolve3" | "Apicolypse" | "Calibre" | "Cider" | "Crystal"
+        | "Luxor" | "Neverland" | "Precious" | "FastDistance2" | "TapeFat" | "Silhouette"
+        | "VoiceOfTheStarship" | "PurestConsole4" | "PurestConsole4Mono" | "PurestWarm3"
+        | "TapeDustFix" => 0b1,
+        "Pockey2" | "HighImpact" | "EveryConsole" | "IronOxide5" => 0b110,
         "Hermepass" | "Elliptical" | "Distance" | "ADClip7" | "ADClip8" | "TapeDelay"
-        | "Average" | "GrooveWear" | "CrunchyGrooveWear" => 0b11,
+        | "Average" | "ChromeOxide" | "GrooveWear" | "CrunchyGrooveWear" => 0b11,
         "Capacitor2" | "Texturize" | "Creature" | "kCyberCity" | "StarChild" | "StarChild2"
         | "Chorus" | "ChorusEnsemble" => 0b100,
         "Focus" | "FromTape" => 0b11011,
@@ -159,10 +170,11 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "Vibrato" | "ElectroHat" => 0b11100,
         "ADT" => 0b110101,
         "Ultralight3" => 0b11110000,
-        "PhaseNudge" | "GalacticVibe" | "Hombre" => 0b10,
+        "PhaseNudge" | "PDBuss" | "PDChannel" | "GalacticVibe" | "Hombre" | "IronOxideClassic"
+        | "IronOxideClassic2" => 0b10,
         "Noise" => 0b111001,
         "Compresaturator" | "Disintegrate" => 0b11001,
-        "Donut" => 0b1111111,
+        "Donut" | "Dubly2" => 0b1111111,
         _ => 0,
     }
 }
@@ -179,5 +191,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 933);
+    assert_eq!(selected, 992);
 }

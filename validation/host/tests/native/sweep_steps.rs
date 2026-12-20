@@ -294,9 +294,11 @@ fn gain_edits_have_a_bounded_contribution_at_the_block_edge() {
         ("IronOxideClassic2", 2),
         ("IronOxide5", 5),
     ] {
-        compare(name, id, 32, 1056, [1., 31. / 32.], 0, 0.01);
+        let lag = find(name).latency_at(48000.) as usize;
+        compare(name, id, 32, 1056, [1., 31. / 32.], lag, 0.01);
     }
-    compare("BussColors4", 0, 32, 160, [0., 1. / 7.], 0, 0.006);
+    let lag = find("BussColors4").latency_at(48000.) as usize;
+    compare("BussColors4", 0, 32, 160, [0., 1. / 7.], lag, 0.006);
 }
 
 #[test]
@@ -1029,5 +1031,22 @@ fn coarse_tone_edits_do_not_step_at_the_output() {
     ] {
         let delay = find(name).latency_at(48000.) as usize;
         compare(name, id, 32, frame, [a / 32., b / 32.], delay, 0.005);
+    }
+}
+
+#[test]
+fn menu_and_trim_changes_preserve_the_current_stereo_waveform() {
+    for (name, id, frame, a, b) in [
+        ("LRConvolve3", 1, 1536, 17., 16.),
+        ("LRConvolve2", 0, 1024, 31., 32.),
+        ("EveryConsole", 0, 2496, 13., 14.),
+        ("EveryConsole", 1, 2016, 2., 1.),
+        ("EveryConsole", 2, 3008, 29., 30.),
+        ("Wider", 0, 2496, 13., 14.),
+        ("Wider", 1, 96, 2., 3.),
+        ("SweetWide", 1, 1152, 29., 28.),
+    ] {
+        let lag = find(name).latency_at(48000.) as usize;
+        compare(name, id, 32, frame, [a / 32., b / 32.], lag, 0.005);
     }
 }

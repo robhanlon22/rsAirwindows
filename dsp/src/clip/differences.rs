@@ -3,20 +3,47 @@
 /// Take first through fourth differences at fixed physical intervals.
 /// Interpolate the removed signal once for each lag. Re-interpolating
 /// each successive derivative would accumulate error at high frequencies.
-#[derive(Debug, Default)]
-pub struct TimedCompensation(crate::delay::TapHistory<4, 1, 64>);
+#[derive(Debug)]
+pub struct TimedCompensation {
+    // Four taps each up to 192000 / 22050 frames back plus
+    // three neighbours. Use an inline power-of-two ring.
+    values: [f64; 64],
+    head: usize,
+    ages: [crate::delay::AudioTap; 4],
+    tuning: (f64, f64),
+}
+impl Default for TimedCompensation {
+    fn default() -> Self {
+        Self {
+            values: [0.; 64],
+            head: 0,
+            ages: Default::default(),
+            tuning: (0., 0.),
+        }
+    }
+}
 
 impl TimedCompensation {
     /// Match the original processor's update frequency. For alternating
     /// stages, pass half the design rate and call once per host frame.
     pub fn prepare(&mut self, rate: f64, design_rate: f64) {
-        self.0.prepare(rate / design_rate);
+        if self.tuning != (rate, design_rate) {
+            let grid = crate::delay::AudioGrid::with_scale(rate, rate / design_rate);
+            self.ages = [1, 2, 3, 4].map(|i| grid.tap(i));
+            self.tuning = (rate, design_rate);
+        }
+    }
+
+    #[inline]
+    fn push(&mut self, x: f64) {
+        self.head = (self.head + 63) % 64;
+        self.values[self.head] = x;
     }
 
     /// No change was removed in this frame.
     #[inline]
     pub fn skip(&mut self) {
-        self.0.push([0.]);
+        self.push(0.);
     }
 
     #[inline]
@@ -26,11 +53,11 @@ impl TimedCompensation {
 
     #[inline]
     pub fn correct(&mut self, change: f64, shaped: f64) -> f64 {
-        self.0.push([change]);
+        self.push(change);
         let mut lane = [0.; 5];
         lane[0] = change;
-        for (slot, [value]) in lane[1..].iter_mut().zip(self.0.frames()) {
-            *slot = value;
+        for (slot, tap) in lane[1..].iter_mut().zip(&self.ages) {
+            *slot = tap.read(|k| self.values[(self.head + k) % 64]);
         }
         let mut dx = [0.; 4];
         for (order, out) in dx.iter_mut().enumerate() {

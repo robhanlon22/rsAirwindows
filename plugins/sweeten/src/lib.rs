@@ -3,21 +3,21 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, console::Average, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision, clip,
+    delay::{FractionalTap, Interval},
+    math, noise,
+    ramp::Gains,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    pre: [Average; 4],
-    post: [Average; 4],
-}
-
-fn smooth(stages: &mut [Average], frame: [f64; 2]) -> [f64; 2] {
-    stages
-        .iter_mut()
-        .fold(frame, |frame, stage| stage.push(frame))
+    pre: [Interval; 2],
+    post: [Interval; 2],
+    level: Gains<1>,
 }
 
 impl Kernel<1> for State {
@@ -29,21 +29,19 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let stages = (math::scale(rate) as usize).clamp(1, 4);
-        // Discard the filters that this block skips before a later
-        // increase in rate can reintroduce their previous samples.
-        if !left.is_empty() {
-            self.pre[stages..].fill_with(Average::default);
-            self.post[stages..].fill_with(Average::default);
-        }
+        // Both two-point averages span the original physical interval.
+        let tap = FractionalTap::new(math::scale(rate));
         let attenuation = 10.0 - (f64::from(params[0]) * 10.0).floor();
-        let amount = 2_f64.powf(-attenuation);
+        let target = 2_f64.powf(-attenuation);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let filtered = smooth(&mut self.pre[..stages], input);
+            // Interpolate the actual harmonic amount after the stepped selector.
+            let [amount] = self.level.follow([target], rate);
+            let filtered: [f64; 2] = std::array::from_fn(|i| self.pre[i].process(input[i], tap));
             // A large square can otherwise be replayed by every postfilter.
             let harmonic = filtered.map(|x| clip::soft_limit(x * x * amount, 8.0));
-            let correction = smooth(&mut self.post[..stages], harmonic);
+            let correction: [f64; 2] =
+                std::array::from_fn(|i| self.post[i].process(harmonic[i], tap));
             let output = std::array::from_fn(|i| input[i] - correction[i]);
             [*l, *r] = self.noise.output(output, precision);
         }

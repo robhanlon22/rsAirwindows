@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2>, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Return<State, 2, 1>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,2>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -25,13 +26,12 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_dubly, control_dry_wet] = params;
+        let &[control_dubly, _] = params;
         let overallscale = math::scale(sample_rate);
         let dubly_amount = f64::powf(f64::from(control_dubly), 3.0) * 0.16;
         let outly_amount = f64::powf(f64::from(control_dubly), 3.0) * 0.160618;
         let gain: f64 = outly_amount + 1.0;
         let iir_amount: f64 = 0.4275 / overallscale;
-        let wet = f64::from(control_dry_wet);
         for (left_sample, right_sample) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*left_sample, *right_sample);
             let [mut input_sample_l, mut input_sample_r] = dry;
@@ -85,8 +85,9 @@ impl Kernel<2> for State {
                 doubly = -f64::ln(1.0 + 255.0 * f64::abs(doubly)) / 2.40823996531;
             }
             input_sample_r -= doubly * outly_amount;
-            let mixed = math::mix(dry, [input_sample_l, input_sample_r], wet);
-            [*left_sample, *right_sample] = self.noise.output(mixed, precision);
+            [*left_sample, *right_sample] = self
+                .noise
+                .output([input_sample_l, input_sample_r], precision);
         }
     }
 }

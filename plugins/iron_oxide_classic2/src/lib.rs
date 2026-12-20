@@ -10,7 +10,8 @@ use airwindows_dsp::{
     tape::{self, Oxide},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Effect,3,0b10>, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 3, 44100>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -18,7 +19,7 @@ struct State {
     active: usize,
     before: Direct,
     after: Direct,
-    controls: ramp::Gains<3>,
+    controls: ramp::Gains<2>,
     noise: noise::Stereo,
 }
 
@@ -77,9 +78,9 @@ impl Kernel<3> for State {
             self.before = Direct::default();
             self.after = Direct::default();
         }
+        let response = tape::OxideResponse::new(ips, ips, scale);
         for (l, r) in left.iter_mut().zip(right) {
-            let [input, output, ips] = self.controls.follow([input, output, ips], sample_rate);
-            let response = tape::OxideResponse::new(ips, ips, scale);
+            let [input, output] = self.controls.follow([input, output], sample_rate);
             let dry = self.noise.input(*l, *r);
             let bank = &mut self.banks[self.active];
             let mut frame = bank.highpass(dry, &response);

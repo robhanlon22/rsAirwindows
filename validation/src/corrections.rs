@@ -14,6 +14,7 @@ mod cuts;
 mod delay_rates;
 mod delays;
 mod desk;
+mod drive_rates;
 mod dub;
 mod durations;
 mod dynamics;
@@ -27,6 +28,7 @@ mod host_mix;
 mod levels;
 mod listening;
 mod modulation;
+mod nonlinear_rates;
 mod nonlinear_space;
 mod poles;
 mod precision;
@@ -367,6 +369,8 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     rooms::apply(name, source)?;
     gain_rates::apply(name, source)?;
+    drive_rates::apply(name, source)?;
+    nonlinear_rates::apply(name, source)?;
     dynamics_rates::apply(name, source)?;
     channel_rates::apply(name, source)?;
     bass_rates::apply(name, source)?;
@@ -416,8 +420,8 @@ fn limit_servo(name: &str, source: &mut String) -> io::Result<()> {
             1,
             &format!(
                 r"{{
-                const double limit = bassTrim / 5e-7;
-                const double step = {state} + ({error});
+                const double limit = 0.005 / 5e-7;
+                const double step = {state} + ({error})*(44100./getSampleRate());
                 if (fabs(step) <= limit) {state} = step;
                 else {state} = std::clamp({state}, -limit, limit);
             }}"
@@ -432,10 +436,12 @@ fn limit_servo(name: &str, source: &mut String) -> io::Result<()> {
             &format!(
                 r"{update}
             if (fabs(lastSample{role}{ch}) >= 0x1p-23) quiet{ch} = 0;
-            else if (quiet{ch} < 2048) ++quiet{ch};
+            else if (quiet{ch} < unsigned(2048.*getSampleRate()/44100.)) ++quiet{ch};
             else {{
-                {state} = fabs({state}) < 1e-30 ? 0. : {state} * (127./128.);
-                {stored} = fabs({stored}) < 1e-30 ? 0. : {stored} * (127./128.);
+                const double retain=pow(127./128.,44100./getSampleRate());
+                {state}*=retain;{stored}*=retain;
+                if(fabs({state})<1.18e-23){state}=0.;
+                if(fabs({stored})<1.18e-23){stored}=0.;
             }}"
             ),
         )?;
@@ -553,6 +559,8 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || cut_fades::applies(name)
             || poles::applies(name)
             || dynamics::applies(name)
+            || drive_rates::applies(name)
+            || nonlinear_rates::applies(name)
             || dynamics_rates::applies(name)
             || channel_rates::applies(name)
             || bass_rates::applies(name)
@@ -731,6 +739,20 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         _ if startup::block_ramp(name) => Some((
             "uint32_t fpdL;",
             "uint32_t fpdL; bool controlsReady = false;",
+        )),
+        // Keep history on the kernel. In particular the mono AU creates
+        // two instances that cannot share one local static variable.
+        "PurestConsole4Mono" => Some((
+            "double bezier[bezier_total];",
+            "double bezier[bezier_total]; bool controlsReady = false; TimedCompensation lossL;",
+        )),
+        "PurestConsole4" | "Spiral3" | "TapeHack3" | "Weave" => Some((
+            "double bezier[bezier_total];",
+            "double bezier[bezier_total]; bool controlsReady = false; TimedCompensation lossL, lossR;",
+        )),
+        "PurestWarm3" => Some((
+            "double bip[bip_total];",
+            "double bip[bip_total]; TimedCompensation lossL, lossR;",
         )),
         _ if startup::controls(name).is_some() => Some((
             "double bezier[bezier_total];",

@@ -48,6 +48,8 @@ mod subsonic;
 mod sweep_steps;
 mod tape_decay;
 mod third_rates;
+#[path = "../support/window.rs"]
+mod window;
 
 fn find(name: &str) -> &'static Metadata {
     CATALOG

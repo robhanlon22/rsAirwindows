@@ -37,7 +37,7 @@ impl AudioGrid {
         Self::with_scale(rate, crate::math::scale(rate))
     }
 
-    fn with_scale(rate: f64, scale: f64) -> Self {
+    pub(crate) fn with_scale(rate: f64, scale: f64) -> Self {
         let omega = std::f64::consts::PI * 5120. / rate;
         let mut grid = Self {
             scale,

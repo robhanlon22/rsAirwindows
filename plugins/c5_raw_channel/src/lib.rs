@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, console, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<State,1>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -17,16 +17,17 @@ impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let centering = 1.0 - (f64::from(params[0]) * 0.5).powf(5.0);
+        let scale = airwindows_dsp::math::scale(rate);
+        let centering = (1.0 - (f64::from(params[0]) * 0.5).powf(5.0)).powf(1. / scale);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let output = std::array::from_fn(|i| {
-                clip::sine(self.delta[i].raw(input[i], centering, console::curve::arcsine))
+                clip::sine(self.delta[i].raw(input[i], centering, console::curve::arcsine, scale))
             });
             [*l, *r] = self.noise.output(output, precision);
         }

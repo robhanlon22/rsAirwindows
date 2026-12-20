@@ -180,12 +180,8 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
         "Pressure5",
         "PunchyDeluxe2",
         "StudioTan",
-        "ToTape7",
-        "ToTape7Mono",
-        "ToTape8",
-        "ToTape8Mono",
-        "ToTape9",
-        "ToTape9Mono",
+        // ToTape7–9 include fractional lookahead and converter latency.
+        // See delay_rates::tape_clip_lookahead_and_bypass_span_host_blocks.
         "X2Buss",
     ] {
         let d = find(name);

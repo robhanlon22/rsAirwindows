@@ -5,13 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, tape};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Effect,7,0b110>, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 7, State>;
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
     oxide: tape::Oxide,
-    controls: airwindows_dsp::ramp::Gains<7>,
+    controls: airwindows_dsp::ramp::Gains<4>,
     flutter: Flutter,
     previous: [f64; 2],
 }
@@ -58,6 +59,15 @@ impl Flutter {
     }
 }
 
+// At the midpoint the tape return vanishes. Below it the return
+// reverses polarity and the original stays at unity gain.
+impl airwindows_dsp::resample::Balance<7> for State {
+    fn gains(p: &[f32; 7]) -> [f64; 2] {
+        let wet = 2. * f64::from(p[6]) - 1.;
+        [wet, 1. - wet.max(0.)]
+    }
+}
+
 impl Kernel<7> for State {
     fn render(
         &mut self,
@@ -67,7 +77,7 @@ impl Kernel<7> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[drive, high, low, depth, noise, trim, mix] = params;
+        let &[drive, high, low, depth, noise, trim, _] = params;
         let input_gain = 10_f64.powf((f64::from(drive) * 36.0 - 18.0) / 20.0);
         let output_gain = 10_f64.powf((f64::from(trim) * 36.0 - 18.0) / 20.0);
         let scale = math::scale(rate);
@@ -75,14 +85,11 @@ impl Kernel<7> for State {
         let low = tape::inches_per_second(low);
         let depth = f64::from(depth).powf(2.0) * scale;
         let noise = f64::from(noise) * 0.5;
-        let wet = f64::from(mix) * 2.0 - 1.0;
-        let targets = [input_gain, output_gain, ips, low, depth, noise, wet];
+        let targets = [input_gain, output_gain, depth, noise];
+        let response = tape::OxideResponse::new(low, ips, scale);
+        let random = 0.04 + 0.11 / ips.sqrt();
         for (l, r) in left.iter_mut().zip(right) {
-            let [input_gain, output_gain, ips, low, depth, noise, wet] =
-                self.controls.follow(targets, rate);
-            let dry = 1. - wet.max(0.);
-            let response = tape::OxideResponse::new(low, ips, scale);
-            let random = 0.04 + 0.11 / ips.sqrt();
+            let [input_gain, output_gain, depth, noise] = self.controls.follow(targets, rate);
             let input = self.noise.input(*l, *r);
             let delayed = self.flutter.read(input, depth, scale, self.noise.left);
             let driven = self.oxide.process(delayed, input_gain, &response);
@@ -90,13 +97,7 @@ impl Kernel<7> for State {
                 (0.55 + random + f64::from(self.noise.right) / noise::UINT_MAX * random) * noise;
             let output = std::array::from_fn(|i| {
                 let blurred = driven[i] * (1.0 - blur) + self.previous[i] * blur;
-                let processed = blurred * output_gain * wet;
-                let direct = input[i] * dry;
-                if direct != 0.0 {
-                    processed + direct
-                } else {
-                    processed
-                }
+                blurred * output_gain
             });
             self.previous = input;
             [*l, *r] = self.noise.output(output, precision);

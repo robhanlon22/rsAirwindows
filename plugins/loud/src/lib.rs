@@ -3,9 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3>, metadata::METADATA);
+// Above the input threshold the allowed step can be zero, so
+// changing how often the signal crosses it changes the entire trajectory.
+// Preserve the original nonlinear feedback on the wet signal only.
+type Clocked = airwindows_dsp::resample::Wet<State, 3, 2>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::distortion::Smoothed<Clocked, 3>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -18,13 +22,12 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[control_boost, control_output_level, control_dry_wet] = params;
-        let overallscale = math::scale(sample_rate);
         let boost = f64::powf(f64::from(control_boost) + 1.0, 5.0);
         let output = f64::from(control_output_level);
         let wet = f64::from(control_dry_wet);
@@ -32,7 +35,7 @@ impl Kernel<3> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             let process = |x: f64, previous: &mut f64| {
-                let shaped = limit_slew(x * boost, previous, overallscale) * output;
+                let shaped = limit_slew(x * boost, previous) * output;
                 if wet < 1.0 {
                     x * (1.0 - wet) + shaped * wet
                 } else {
@@ -50,8 +53,8 @@ impl Kernel<3> for State {
     }
 }
 
-fn limit_slew(x: f64, previous: &mut f64, scale: f64) -> f64 {
-    let limit = |headroom: f64| (headroom * 1.2566108).clamp(0.0, 3.141527).sin() * scale;
+fn limit_slew(x: f64, previous: &mut f64) -> f64 {
+    let limit = |headroom: f64| (headroom * 1.2566108).clamp(0.0, 3.141527).sin();
     let change = x - *previous;
     let change = if change > 0.0 {
         change.min(limit(1.0 - x))

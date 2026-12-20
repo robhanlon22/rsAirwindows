@@ -33,6 +33,7 @@ impl Settings {
 pub struct Channel {
     silent: bool,
     positive: bool,
+    crossing_floor: f64,
     add: bool,
     walk: f64,
     last: f64,
@@ -45,6 +46,7 @@ impl Default for Channel {
         Self {
             silent: false,
             positive: false,
+            crossing_floor: 0.,
             add: true,
             walk: 0.0,
             last: 0.0,
@@ -57,10 +59,15 @@ impl Default for Channel {
 impl Channel {
     fn advance(&mut self, x: f64, seed: u32) {
         // At a falling zero crossing start the next pair toward zero.
-        if x < 0.0 && self.positive {
+        // True zeros can reconstruct on either side of zero. A one-tick
+        // difference changes the subsequent random walk. Classify values
+        // within one 16-bit step of the preceding magnitude as zero.
+        let negative = x < -self.crossing_floor;
+        self.crossing_floor = x.abs() / 32768.;
+        if negative && self.positive {
             self.add = self.walk < 0.0;
         }
-        self.positive = x >= 0.0;
+        self.positive = !negative;
         let random = f64::from(seed) / crate::noise::UINT_MAX;
         if self.add {
             self.walk += random;

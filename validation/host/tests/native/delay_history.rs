@@ -322,8 +322,9 @@ fn golem_uses_the_correct_microphone_after_crossing_or_leaving_zero() {
 
 #[test]
 fn equal_width_and_center_still_record_the_side_signal() {
-    // Width stays fixed so changing only Center does not alter the
-    // recorded side signal. The first delayed side must be identical.
+    // Changing Center glides from zero to the final side delay.
+    // With constant anti-phase input no point of that glide should
+    // encounter a missing sample in the recording, even on frame one.
     let start = |center| {
         let mut fx = load(find("Wider"));
         fx.process(
@@ -332,14 +333,22 @@ fn equal_width_and_center_still_record_the_side_signal() {
             &mut [0.125; 64],
             &mut [-0.125; 64],
         );
-        let mut l = [0.; 64];
-        let mut r = l;
+        let mut l = [0.125; 192];
+        let mut r = [-0.125; 192];
+        l[128..].fill(0.);
+        r[128..].fill(0.);
         fx.process(44_100., &[1., 0., 1.], &mut l, &mut r);
-        (l, r)
+        [l, r]
     };
     let steady = start(0.);
-    assert!(steady.0[0] > 0.1);
-    assert_eq!(start(1.), steady);
+    assert!(steady[0][128] > 0.1);
+    for (a, b) in start(1.)
+        .into_iter()
+        .flatten()
+        .zip(steady.into_iter().flatten())
+    {
+        assert!((a - b).abs() < 1e-15, "{a} vs {b}");
+    }
 }
 
 #[test]

@@ -5,10 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, propagation};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 1, 44100>;
 
 #[derive(Default)]
-struct Channel([propagation::Discontinuity; 3]);
+struct Channel([propagation::Discontinuity<90, 1>; 3]);
 
 impl Channel {
     fn process(&mut self, input: f64, gain: propagation::Drive) -> f64 {
@@ -22,7 +23,6 @@ impl Channel {
 
 #[derive(Default)]
 struct State {
-    band: airwindows_dsp::propagation::Band,
     level: airwindows_dsp::ramp::Control,
     channels: [Channel; 2],
     noise: noise::Stereo,
@@ -40,7 +40,7 @@ impl Kernel<1> for State {
         let gain = propagation::Drive::top(params[0], sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let gain = gain.follow(&mut self.level);
-            let dry = self.band.process(self.noise.input(*l, *r), gain);
+            let dry = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|ch| self.channels[ch].process(dry[ch], gain));
             [*l, *r] = self.noise.output(frame, precision);
         }

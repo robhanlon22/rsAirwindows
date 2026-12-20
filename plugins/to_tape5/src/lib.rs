@@ -3,11 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, bass::Subsonic, clip, math, noise, ramp::Crossfade, tape::tone,
-};
+use airwindows_dsp::{Kernel, Precision, bass::Subsonic, clip, noise, ramp::Crossfade, tape::tone};
 
-type Clocked = airwindows_dsp::resample::Wet<State, 6, 5>;
+type Clocked = airwindows_dsp::resample::Return<State, 6, 5>;
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,6>, metadata::METADATA);
 
 const HEAD_GAIN: f64 = 0.6180339887498949;
@@ -140,7 +138,7 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [louder, softer, fatter, flutter, output, wet] = params.map(f64::from);
+        let [louder, softer, fatter, flutter, output, _] = params.map(f64::from);
         debug_assert_eq!(sample_rate, 44_100.);
         let soften = softer.powf(2.0);
         let spread = 0.06 + soften / 10.0;
@@ -166,7 +164,7 @@ impl Kernel<6> for State {
                 self.channels[i].process(input[i], &roll, &tone, delay) * output
             });
             self.bank = (self.bank + 1) % 3;
-            [*l, *r] = self.noise.output(math::mix(dry, frame, wet), precision);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

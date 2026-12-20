@@ -284,18 +284,108 @@ fn stacked_bandpasses_limit_the_parallel_return() {
 }
 
 #[test]
+fn chrome_oxide_preserves_the_knee_on_a_moderate_polarity_reversal() {
+    use super::window::sample;
+    // Recreate the same stress signal as stressed_peak. The 192 kHz peak
+    // used to depend on the speed of the bass loop. Independently integrate
+    // the design-rate result on the host timeline, including the pre-ring.
+    let params = [1., 0.];
+    let host: Vec<_> = (0..257 * 8)
+        .map(|i| match i / 257 {
+            0 => 0.25,
+            1..=3 => -0.25,
+            _ => 0.,
+        })
+        .collect();
+    for rate in [48_000., 96_000., 192_000.] {
+        let scale = rate / 44100.;
+        let latency = 2. * (24.0_f64 * scale).ceil();
+        let mut a: Vec<_> = (0..host.len())
+            .map(|i| sample(&host, i as f64 * scale, scale))
+            .collect();
+        let mut b: Vec<_> = a.iter().map(|x| -*x).collect();
+        let mut design = load(find("ChromeOxide"));
+        for (l, r) in a.chunks_mut(257).zip(b.chunks_mut(257)) {
+            run(&mut design, false, 44100., &params, l, r);
+        }
+        let mut expected = 0.0_f64;
+        for channel in [&a, &b] {
+            for i in 0..host.len() {
+                expected = expected.max(sample(channel, (i as f64 - latency) / scale, 1.).abs());
+            }
+        }
+        assert!((0.24..0.4).contains(&expected));
+        for single in [false, true] {
+            let peak = stressed_peak("ChromeOxide", &params, single, rate, 0.25, false);
+            assert!(
+                (peak - expected).abs() < 1e-6,
+                "ChromeOxide {rate} {single} {peak} vs {expected}"
+            );
+        }
+    }
+}
+
+#[test]
 fn overload_protection_keeps_moderate_nonlinear_response() {
     let level = 0.25;
-    for (name, params, expected) in [
-        // A polarity reversal at maximum Intense drives the bass correction
-        // close to its knee. This is the pre-change peak at 192 kHz.
-        ("ChromeOxide", &[1., 0.][..], 0.2964667),
-        ("Density3", &[0., 0., 1., 1.], 1. - f64::cos(level)),
-        ("Sweeten", &[1.], level + level * level),
-    ] {
-        for single in [false, true] {
-            let peak = stressed_peak(name, params, single, 192_000., level, false);
-            assert!((peak - expected).abs() < 1e-6, "{name} {single} {peak}");
+    for single in [false, true] {
+        let peak = stressed_peak(
+            "Density3",
+            &[0., 0., 1., 1.],
+            single,
+            192_000.,
+            level,
+            false,
+        );
+        assert!(
+            (peak - (1. - f64::cos(level))).abs() < 1e-6,
+            "Density3 {single} {peak}"
+        );
+        for rate in [44_100., 48_000., 88_200., 96_000., 176_400., 192_000.] {
+            // Sweeten averages twice, once on each side of the squarer.
+            // On a polarity reversal a fractional tap can briefly exceed
+            // the DC level. Derive that peak from independent Lagrange
+            // products, including the release and both polarities.
+            let scale = rate / 44_100_f64;
+            let ages = (scale as usize - 1)..=(scale as usize + 2);
+            let average = |samples: &[f64]| -> Vec<f64> {
+                (0..samples.len())
+                    .map(|i| {
+                        let mut delayed = 0.;
+                        for k in ages.clone() {
+                            if i >= k {
+                                let w = ages
+                                    .clone()
+                                    .filter(|&j| j != k)
+                                    .map(|j| (scale - j as f64) / (k as f64 - j as f64))
+                                    .product::<f64>();
+                                delayed += w * samples[i - k];
+                            }
+                        }
+                        (delayed + samples[i]) * 0.5
+                    })
+                    .collect()
+            };
+            let signal: Vec<_> = (0..8 * 257)
+                .map(|i| match i / 257 {
+                    0 => level,
+                    1..=3 => -level,
+                    _ => 0.,
+                })
+                .collect();
+            let squared: Vec<_> = average(&signal).iter().map(|x| x * x).collect();
+            let harmonic = average(&squared);
+            assert_eq!(harmonic[400], level * level);
+            let expected = signal
+                .iter()
+                .zip(harmonic)
+                .map(|(x, h)| x.abs() + h.abs())
+                .fold(0.0_f64, f64::max);
+            let peak = stressed_peak("Sweeten", &[1.], single, rate, level, false);
+            assert!(
+                (peak - expected).abs() < 1e-6,
+                "Sweeten {rate} {single} {peak} vs {expected}"
+            );
         }
     }
 }

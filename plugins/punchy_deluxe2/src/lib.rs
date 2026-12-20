@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, clip, console::purest, guitar, math, noi
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<guitar::Voiced<State>, 10>,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Lookahead<State, 10, ()>, 10>,
     metadata::METADATA
 );
 

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<State,2>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -14,6 +14,7 @@ struct State {
 }
 
 struct Curve {
+    step: f64,
     drive: f64,
     bend: f64,
     release: f64,
@@ -22,15 +23,29 @@ struct Curve {
 impl Curve {
     fn new(control: f32, rate: f64) -> Self {
         let amount = f64::from(control) * 2.0 - 1.0;
-        let drive = amount.powf(3.0) * 0.001 / math::scale(rate).sqrt();
+        let step = 44100. / rate;
+        let drive = amount.powf(3.0) * 0.001;
         // Ease into positive feedback across the same small interval
         // where the centered control releases its prior asymmetry.
         let bend = 0.5 * (amount.max(0.0).powi(2) / math::NEAR_DC).min(1.0);
-        let release = math::release_near_dc(1.0, amount * amount);
+        let release = math::release_near_dc(1.0, amount * amount).powf(step);
         Self {
+            step,
             drive,
             bend,
             release,
+        }
+    }
+
+    // Advance the whole recurrence in physical time. Scaling excitation
+    // alone changes the balance with the sine's level-dependent damping.
+    #[inline]
+    fn update(&self, before: f64, next: f64) -> f64 {
+        let target = (next / 64.).sin() * 64.;
+        if self.step == 1. {
+            target
+        } else {
+            before + (target - before) * self.step
         }
     }
 
@@ -44,7 +59,7 @@ impl Curve {
         let correction = 2.0 * input * input * *memory;
         let output = input + correction;
         let next = *memory + (output - output.sin()) * self.drive;
-        *memory = (next / 64.0).sin() * 64.0;
+        *memory = self.update(*memory, next);
         output
     }
 
@@ -73,7 +88,7 @@ impl Curve {
         } else {
             next
         };
-        *memory = (next / 64.0).sin() * 64.0;
+        *memory = self.update(*memory, next);
         if self.release < 1.0 {
             *memory = noise::flush_tiny(*memory * self.release);
         }

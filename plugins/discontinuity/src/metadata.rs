@@ -6,4 +6,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         .short("Level")
         .linear(70.0, 140.0)
         .unit("dB")],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::latency::<44100>, 0);

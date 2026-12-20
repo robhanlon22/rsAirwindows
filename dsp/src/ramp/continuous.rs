@@ -30,6 +30,7 @@ pub(crate) trait Retarget<const N: usize>: Default + Send {
     /// These are observed at an edit but never interpolated.
     const WATCH: u64 = 0;
 
+    const DURATION_SCALE: f64 = 1.;
     fn retarget(_gains: &mut Gains<N>, _old: &[f32; N], _new: &[f32; N]) {}
 }
 impl<const N: usize> Retarget<N> for () {}
@@ -51,6 +52,7 @@ impl<const N: usize> Motion<N> {
                     && (MASK == u64::MAX || MASK.leading_zeros() as usize >= 64 - N)
             );
         }
+        let rate = rate * R::DURATION_SCALE;
         let tail = std::mem::take(&mut self.tail);
         if let Some(old) = self.target {
             if (0..N).any(|i| (MASK | R::WATCH) & (1 << i) != 0 && params[i] != old[i]) {

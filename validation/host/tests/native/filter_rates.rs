@@ -242,8 +242,8 @@ fn master_limiters_report_the_combined_delay_and_dither_last() {
                 params[0] = 0.;
             }
             let mode = params.len() - 1;
-            let expected =
-                f64::from(airwindows_dsp::resample::parallel_latency(rate)) + rate / 44_100.;
+            let expected = f64::from(airwindows_dsp::resample::parallel_latency(rate))
+                + (rate / 44_100.).ceil();
             for process in [Vst3::process, Vst3::process_f32] {
                 for dither in [1., 0.6] {
                     fx.reset();
@@ -256,7 +256,7 @@ fn master_limiters_report_the_combined_delay_and_dither_last() {
                     for (a, b) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
                         process(&mut fx, rate, &params, a, b);
                     }
-                    assert_eq!(fx.latency(), expected.round() as u32);
+                    assert_eq!(fx.latency(), expected as u32);
                     for output in [left, right] {
                         if dither == 1. {
                             let energy = output.iter().map(|x| x * x).sum::<f64>();
@@ -368,4 +368,98 @@ fn driven_slew_limiters_and_crossovers_keep_their_design_response() {
         ],
         [2., 1.7],
     );
+}
+
+#[test]
+fn character_tones_keep_the_upper_band_with_non_integer_tap_spacing() {
+    check(&[
+        ("Apicolypse", Split, 15070., 3.0448),
+        ("BussColors4", Uniform(0.32), 15070., -20.3691),
+        ("Calibre", Split, 15070., 7.2218),
+        ("Cider", Split, 15070., 0.3029),
+        ("Crystal", Split, 15070., 0.4382),
+        ("Elation", Split, 15070., 7.5884),
+        ("Luxor", Split, 15070., 6.9406),
+        ("Neverland", Split, 15070., -0.9157),
+        ("Precious", Split, 15070., -0.1375),
+        ("Cabs", Split, 9870., -17.0801),
+        ("Coils", Split, 15070., -1.1079),
+        ("EveryConsole", Split, 15070., 8.3313),
+        ("LRConvolve3", Uniform(0.68), 9870., -5.1701),
+        ("SweetWide", Split, 15070., 2.7344),
+        ("Wider", Split, 15070., 4.0288),
+        ("Cider", Split, 19670., -1.6730),
+        ("Precious", Split, 19670., 1.9401),
+        ("Calibre", Split, 19670., 12.2484),
+    ]);
+    check_at(
+        &[
+            ("Elation", Split, 9870., -13.2394),
+            ("Coils", Uniform(0.68), 15070., -2.5198),
+            ("LRConvolve3", Uniform(0.68), 9870., -3.0360),
+            ("BussColors4", Uniform(0.32), 15070., -21.7762),
+            ("Wider", Split, 15070., 0.9477),
+        ],
+        [2., 1.7],
+    );
+}
+
+#[test]
+fn geometric_mean_and_static_curves_keep_their_instantaneous_output() {
+    for (name, controls) in [
+        ("LRConvolve", &[][..]),
+        ("LRConvolve2", &[0.91]),
+        ("SweetWide", &[0.93, 0.87]),
+        ("EveryConsole", &[0.72, 0.47, 0.64]),
+    ] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut render = |rate| {
+                fx.reset();
+                assert_eq!(d.latency_at(rate), 0);
+                let mut left = [0.625, -0.25, -0.375, 0.75];
+                let mut right = [-0.5, -0.375, 0.625, 0.5];
+                process(&mut fx, rate, controls, &mut left, &mut right);
+                [left, right]
+            };
+            let at_reference = render(44100.);
+            assert!(at_reference[0][0].abs() > 0.1, "{name}");
+            for rate in RATES {
+                assert_eq!(render(rate as f64), at_reference, "{name} at {rate}");
+            }
+        }
+    }
+}
+
+#[test]
+fn character_direct_paths_keep_the_host_bandwidth_and_declared_latency() {
+    for (name, controls, gain) in [
+        ("BussColors4", &[0.5, 0.5, 0.5, 0.][..], 1.),
+        ("Elation", &[0., 0.5, 0.5, 0.75], 0.75),
+        ("Cider", &[1., 0., 0.5, 1.], 2.25),
+        ("Coils", &[0.5, 0.5, 1.], 1.),
+        ("LRConvolve3", &[0., 0.], 1.),
+    ] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        for process in [Vst3::process, Vst3::process_f32] {
+            for rate in [88200., 96000., 176400., 192000.] {
+                fx.reset();
+                let lag = d.latency_at(rate) as usize;
+                let input: [f64; 1024] =
+                    std::array::from_fn(|i| if i % 2 == 0 { 0.25 } else { -0.25 });
+                let mut left = input;
+                let mut right = input;
+                process(&mut fx, rate, controls, &mut left, &mut right);
+                for (i, y) in left[768..].iter().enumerate() {
+                    let expected = gain * input[768 + i - lag];
+                    assert!(
+                        (y - expected).abs() < 2e-5,
+                        "{name} at {rate} after {lag}: {y} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
 }

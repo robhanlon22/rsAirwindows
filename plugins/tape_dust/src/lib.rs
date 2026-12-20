@@ -5,20 +5,21 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,2>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
     random: noise::Random,
     positive: bool,
+    draws: [airwindows_dsp::resample::Generator; 2],
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -29,16 +30,22 @@ impl Kernel<2> for State {
         let fuzz = range * 0.002;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            // The original shift loop never runs, so only the current
-            // sample contributes. TapeDustFix adds the missing history.
-            let processed = dry.map(|sample| {
-                let random = f64::from(self.random.next_int()) / 2_147_483_647.0;
-                let depth = random * range + offset;
-                let grain = random * ((1.0 - sample.abs()) * fuzz);
-                let signed = if self.positive { grain } else { -grain };
-                signed + sample * (1.0 / depth)
+            // The original shift loop never runs. Its random level and
+            // signed grain need a clock, but the input has no delay at all.
+            // Generate both coefficients together and interpolate the
+            // change from unity to avoid muting a cold transport.
+            let processed = std::array::from_fn(|i| {
+                let [change, grain] = self.draws[i].render(sample_rate, || {
+                    let random = f64::from(self.random.next_int()) / 2_147_483_647.0;
+                    let depth = random * range + offset;
+                    let signed = if self.positive { random } else { -random };
+                    if i == 1 {
+                        self.positive = !self.positive;
+                    }
+                    [1. / depth - 1., signed * fuzz]
+                });
+                dry[i] * (1. + change) + grain * (1. - dry[i].abs())
             });
-            self.positive = !self.positive;
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
     }

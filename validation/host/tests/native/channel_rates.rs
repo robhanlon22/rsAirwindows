@@ -48,7 +48,15 @@ fn channel_processors_keep_their_design_tone_balance() {
 
 #[test]
 fn gain_chase_follows_elapsed_time() {
-    for name in ["AtmosphereBuss", "AtmosphereChannel"] {
+    for name in [
+        "AtmosphereBuss",
+        "AtmosphereChannel",
+        "PDBuss",
+        "PDChannel",
+        "Console5Channel",
+        "Console5Buss",
+        "Console5DarkCh",
+    ] {
         let mut fx = load_small(find(name));
         for render in [Vst3::process, Vst3::process_f32] {
             let mut reference = [0.; 3];
@@ -58,7 +66,14 @@ fn gain_chase_follows_elapsed_time() {
                     let mut l = vec![0.125; rate / 100];
                     let mut r = vec![-0.125; l.len()];
                     for (a, b) in l.chunks_mut(127).zip(r.chunks_mut(127)) {
-                        render(&mut fx, rate as f64, &[gain], a, b);
+                        let params = [gain, 0.65];
+                        render(
+                            &mut fx,
+                            rate as f64,
+                            &params[..find(name).params.len()],
+                            a,
+                            b,
+                        );
                     }
                     if j > 0 {
                         let current = l[l.len() - 1];
@@ -145,6 +160,13 @@ fn coarse_edits_stay_smooth_through_reported_latency() {
     // rendering to separate its contribution from the incoming waveform.
     const WARM: usize = 2048;
     for (name, id, edit) in [
+        ("DustBunny", 0, 1184),
+        ("DustBunny", 0, 1312),
+        ("Sweeten", 0, 1056),
+        ("BassDrive", 1, 1056),
+        ("Density2", 0, 1056),
+        ("MultiBandDistortion", 2, 1056),
+        ("Loud", 0, 1056),
         ("Compresaturator", 0, 1056),
         ("Distance", 0, 1696),
         ("FromTape", 3, 928),
@@ -187,6 +209,214 @@ fn coarse_edits_stay_smooth_through_reported_latency() {
                         "{name} control {id} at {fs}, edit step {difference}"
                     );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn calibrated_drives_keep_their_tone_balance() {
+    for (name, gain) in [
+        ("BassDrive", 17.1045),
+        ("Density", 10.6328),
+        ("Density2", 9.4350),
+        ("Drive", 4.1807),
+        ("DrumSlam", 7.8667),
+        ("HardVacuum", 5.9169),
+        ("Loud", 7.2853),
+        ("Spiral2", -2.8371),
+    ] {
+        check_response(name, &rate_controls(name), gain, 0.052);
+    }
+    // Projecting a single band avoids counting the harmonics close
+    // to the wet signal's reconstruction cutoff as crossover gain.
+    let name = "MultiBandDistortion";
+    for rate in RATES {
+        for single in [false, true] {
+            let db = super::rates::sine_gain(name, &rate_controls(name), rate, 6010., single);
+            assert!((db - 19.4014).abs() < 0.015, "{name} at {rate} Hz, {db} dB");
+        }
+    }
+}
+
+#[test]
+fn density_crosses_integer_stage_boundaries_without_a_step() {
+    for name in ["Density", "Density2"] {
+        let mut fx = load(find(name));
+        let boundary = (1. + 2_f32.sqrt()) / 5.;
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut previous = 0.;
+                for (i, drive) in [boundary - 0.0001, boundary + 0.0001]
+                    .into_iter()
+                    .enumerate()
+                {
+                    let mut left = [0.125; 1024];
+                    let mut right = [-0.125; 1024];
+                    process(
+                        &mut fx,
+                        rate as f64,
+                        &[drive, 0., 1., 1.],
+                        &mut left,
+                        &mut right,
+                    );
+                    if i == 0 {
+                        previous = left[1023];
+                        continue;
+                    }
+                    let start = previous;
+                    for x in left {
+                        assert!(
+                            (x - previous).abs() < 0.006,
+                            "{name} at {rate} Hz, {previous} to {x}"
+                        );
+                        previous = x;
+                    }
+                    assert!(
+                        (previous - start).abs() > 0.04,
+                        "{name} did not reach the new stage"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn console_feedback_and_centering_hold_their_design_response() {
+    for (name, gain) in [
+        ("C5RawBuss", -0.2334),
+        ("C5RawChannel", -0.2789),
+        ("Console5Buss", -3.5174),
+        ("Console5Channel", -3.5385),
+        ("Console5DarkCh", -3.5610),
+        ("PDBuss", -3.3294),
+        ("PDChannel", -3.3738),
+    ] {
+        check_response(name, &rate_controls(name), gain, 0.03);
+    }
+}
+#[test]
+fn short_buss_accumulates_feedback_over_physical_time() {
+    let mut fx = load(find("ShortBuss"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        for control in [0., 1.] {
+            let mut reference = [0.; 3];
+            for rate in RATES {
+                fx.reset();
+                // Constant drive exposes the nonlinear memory even when
+                // an ordinary bipolar sine has very little net charge.
+                for (step, milliseconds) in [10, 20, 30].into_iter().enumerate() {
+                    let mut left = vec![0.75; rate * milliseconds / 1000];
+                    let mut right = vec![-0.75; left.len()];
+                    for (a, b) in left.chunks_mut(173).zip(right.chunks_mut(173)) {
+                        render(&mut fx, rate as f64, &[control, 1.], a, b);
+                    }
+                    let level = left[left.len() - 1];
+                    if rate == 44100 {
+                        reference[step] = level;
+                    }
+                    assert!(
+                        (level - reference[step]).abs() < 0.001,
+                        "ShortBuss {rate} Hz at control {control} step {step}, {level} vs {}",
+                        reference[step]
+                    );
+                }
+            }
+        }
+    }
+}
+
+fn driven_level(name: &str, controls: &[f32], hz: f64, rate: usize, single: bool) -> f64 {
+    let fs = rate as f64;
+    let n = rate / 10;
+    let (mut l, mut r): (Vec<_>, Vec<_>) = (0..3 * n)
+        .map(|i| {
+            let (s, c) = (TAU * hz * (i % n) as f64 / fs).sin_cos();
+            (0.5 * s, 0.41 * c)
+        })
+        .unzip();
+    render_in_blocks(find(name), controls, single, fs, 257, &mut l, &mut r);
+    let sum = l[2 * n..].iter().map(|x| x * x).sum::<f64>();
+    10. * (8. * sum / n as f64).log10()
+}
+
+#[test]
+fn nonlinear_tone_balance_includes_driven_slew_and_zero_crossings() {
+    // The quiet chord never reaches the midpoint or attack limiters.
+    // A periodic 170 Hz sine also puts several exact zeros on the
+    // design grid, where roundoff used to flip the entire random walk.
+    for (name, controls, hz, target, tolerance) in [
+        ("HighImpact", &[0.68, 0.68, 1.][..], 15_070., 0.381, 0.01),
+        ("PurestAir", &[0.68, 0.68, 1.], 19_650., -1.882, 0.025),
+        ("PurestDrive", &[0.68], 15_070., -0.020, 0.006),
+        ("Hypersoft", &[0.68; 4], 15_070., 11.503, 0.045),
+        ("Texturize", &[0.32, 0.32, 1.], 170., 6., 0.16),
+        ("DustBunny", &[0.68], 6_010., -0.083, 0.09),
+        ("Gringer", &[], 9_870., -6.989, 0.04),
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                let gain = driven_level(name, controls, hz, rate, single);
+                assert!(
+                    (gain - target).abs() < tolerance,
+                    "{name} {rate} Hz, single {single}, {gain} dB"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn sweeten_preserves_the_second_harmonic_not_just_the_carrier() {
+    let hz = 6010.;
+    let angle = std::f64::consts::PI * hz / 44100.;
+    let target = 0.125 * angle.cos().powi(2) * (2. * angle).cos();
+    for rate in RATES {
+        let n = rate / 10;
+        let fs = rate as f64;
+        for single in [false, true] {
+            let mut l: Vec<_> = (0..2 * n)
+                .map(|i| 0.5 * (TAU * hz * i as f64 / fs).sin())
+                .collect();
+            let mut r = l.clone();
+            render_in_blocks(find("Sweeten"), &[1.], single, fs, 257, &mut l, &mut r);
+            let level = magnitude(&l[n..], fs, 2. * hz);
+            assert!(
+                (level - target).abs() < 0.004,
+                "{rate} Hz, {level} expected {target}"
+            );
+        }
+    }
+}
+
+#[test]
+fn impact_crosses_a_whole_stage_without_a_step() {
+    let mut fx = load(find("HighImpact"));
+    for rate in RATES {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut last = 0.;
+            for impact in [0.3999, 0.4001] {
+                let mut left = [0.125; 1024];
+                let mut right = [-0.125; 1024];
+                process(
+                    &mut fx,
+                    rate as f64,
+                    &[impact, 1., 1.],
+                    &mut left,
+                    &mut right,
+                );
+                if impact > 0.4 {
+                    let start = last;
+                    for x in left {
+                        assert!((x - last).abs() < 0.004, "{rate} Hz, {last} to {x}");
+                        last = x;
+                    }
+                    assert!((last - start).abs() > 0.03, "{rate} Hz, missing stage");
+                }
+                last = left[1023];
             }
         }
     }

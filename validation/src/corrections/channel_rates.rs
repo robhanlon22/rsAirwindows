@@ -299,7 +299,7 @@ fn desk(name: &str, source: &mut String) -> io::Result<()> {
                             .find(&last)
                             .ok_or_else(|| super::source_changed(name, &last))?
                         + last.len();
-                    source.replace_range(a..b,&format!("inputSample{ch}={lane}{ch}.apply(bip_delta,inputSample{ch},{period}*overallscale);"));
+                    source.replace_range(a..b,&format!("inputSample{ch}={lane}{ch}.apply(bip_delta,inputSample{ch},overallscale,{period});"));
                 }
             }
         }

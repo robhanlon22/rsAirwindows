@@ -252,6 +252,8 @@ const CORRECTION_GAIN: f64 = 5e-7;
 
 #[derive(Debug)]
 pub struct Servo {
+    hold: crate::stages::Hold,
+    scale: f64,
     limit: f64,
     trim: f64,
     bass: f64,
@@ -264,7 +266,9 @@ impl Servo {
         Self {
             // One servo update can counter at most the full centering
             // step of the stored sample, even under sustained overload.
-            limit: bass / CORRECTION_GAIN,
+            hold: crate::stages::Hold::new(rate, 44100.),
+            scale,
+            limit: 0.005 / CORRECTION_GAIN,
             trim: 1e-7 / scale,
             bass,
         }
@@ -272,14 +276,17 @@ impl Servo {
 }
 
 impl Difference {
-    fn integrate(&mut self, input: f64, transfer: fn(f64) -> f64) -> f64 {
+    fn integrate(&mut self, input: f64, transfer: fn(f64) -> f64, scale: f64) -> f64 {
         let delta = self.previous - input;
         self.previous = input;
-        self.feedback + transfer(delta)
+        // Express the slope in design-rate units before clipping it.
+        // Integrating over the host interval restores the native difference
+        // in the linear region and keeps the same slew limit per second.
+        self.feedback + transfer(delta * scale) / scale
     }
 
-    pub fn raw(&mut self, input: f64, centering: f64, transfer: fn(f64) -> f64) -> f64 {
-        let output = self.integrate(input, transfer);
+    pub fn raw(&mut self, input: f64, centering: f64, transfer: fn(f64) -> f64, scale: f64) -> f64 {
+        let output = self.integrate(input, transfer, scale);
         self.feedback = (output * centering).clamp(-1.0, 1.0);
         output
     }
@@ -293,7 +300,11 @@ impl Servo {
         input: [f64; 2],
         transfer: fn(f64) -> f64,
     ) -> [f64; 2] {
-        let output = std::array::from_fn(|ch| channels[ch].delta.integrate(input[ch], transfer));
+        let output = std::array::from_fn(|ch| {
+            channels[ch]
+                .delta
+                .integrate(input[ch], transfer, self.scale)
+        });
         for ch in 0..2 {
             channels[ch].correct(input[ch], output[ch], self);
         }
@@ -306,7 +317,7 @@ impl Servo {
             }
         } else {
             for ch in 0..2 {
-                channels[ch].release(quiet[ch]);
+                channels[ch].release(quiet[ch], self.hold);
             }
         }
         output
@@ -316,7 +327,7 @@ impl Servo {
 impl ServoChannel {
     #[inline]
     fn correct(&mut self, input: f64, output: f64, servo: &Servo) {
-        let next = self.correction + (input - output);
+        let next = self.correction + (input - output) * servo.hold.step();
         // Ignore a step the servo cannot follow. In particular a single
         // extreme sample must not pin the correction when normal levels return.
         if next.abs() <= servo.limit {
@@ -334,30 +345,33 @@ impl ServoChannel {
         if self.correction < 0.0 {
             self.correction += servo.trim;
         }
-        self.delta.feedback += self.correction * CORRECTION_GAIN;
+        self.delta.feedback += self.correction * CORRECTION_GAIN * servo.hold.step();
         self.delta.feedback *= 1.0 - near_zero * servo.bass;
     }
 
     #[inline]
-    fn release(&mut self, quiet: bool) {
+    fn release(&mut self, quiet: bool, hold: crate::stages::Hold) {
         // Decay both memories after the ordinary tail, keeping the audio.
-        if self.silence.advance_while(quiet) > 0 {
-            self.correction = crate::math::release(self.correction);
-            self.delta.feedback = crate::math::release(self.delta.feedback);
+        if self.silence.advance_at(quiet, hold) > 0 {
+            self.correction = crate::noise::flush_tiny(self.correction * hold.retention());
+            self.delta.feedback = crate::noise::flush_tiny(self.delta.feedback * hold.retention());
         }
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Drive {
-    previous: f64,
+    previous: crate::delay::Interval,
 }
 
 impl Drive {
     pub fn blend(&mut self, dry: f64, intensity: f64) -> f64 {
+        self.blend_at(dry, intensity, crate::delay::FractionalTap::default())
+    }
+    pub fn blend_at(&mut self, dry: f64, intensity: f64, tap: crate::delay::FractionalTap) -> f64 {
         let shaped = dry.sin();
-        let weight = (self.previous + shaped).abs() / 2.0 * intensity;
-        self.previous = shaped;
+        let prior = self.previous.delay(shaped, tap);
+        let weight = (prior + shaped).abs() / 2. * intensity;
         dry * (1.0 - weight) + shaped * weight
     }
 }

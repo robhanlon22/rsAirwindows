@@ -37,7 +37,7 @@ fn both_directions_of_the_stereo_link_are_required_in_each_path() {
 #[test]
 fn only_corrected_profiles_patch_both_precision_paths() {
     let name = "EveryConsole";
-    let selector = "int console = (int) A*11.999;";
+    let selector = "int console = (int) A*11.999; switch (console) {} if (outTrim != 1.0) {}";
     let mut source = paths(name, selector, selector);
     let upstream = Profile {
         upstream: true,
@@ -520,16 +520,31 @@ fn control_startup_requires_every_history_in_each_method() {
     let end = "//end expensive control calculations";
     let left = "bezier[bezierGainL_C] = bezier[bezierGainL_B];";
     let right = "bezier[bezierGainR_C] = bezier[bezierGainR_B];";
-    let method = format!("{cycle}{left}{right}{end}\n}}");
+    let setup = "/overallscale,0.00001) bezierRez = 0.99999999/stepped;";
+    let loss = |lane: &str, ch: &str| {
+        format!(
+        "bip[bip_dv{lane}A] = dry{ch} - inputSample{ch};
+        inputSample{ch} *= (1.0+(fabs(bip[bip_dv{lane}C])*0.0618)+(fabs(bip[bip_dv{lane}D])*-0.05982)+(fabs(bip_dvE)*0.0206));"
+    )
+    };
+    let stereo = [loss("L", "L"), loss("R", "R")].concat();
+    let method = format!(
+        "{setup} while (--sampleFrames >= 0){{{stereo}{cycle}{left}{right}{end}\n}}{stereo}"
+    );
     let mut source = paths(name, &method, &method);
     apply_corrections(name, &mut source).expect("both channels");
     assert_eq!(source.matches("controlsReady = true;").count(), 2);
     assert_eq!(source.matches("bezier_cycle == 2 * 4").count(), 2);
-    let missing = method.replace(right, "");
-    let mut broken = paths(name, &method, &missing);
-    assert!(apply_corrections(name, &mut broken).is_err());
+    assert_eq!(source.matches("lossR.apply").count(), 4);
+    for missing in [method.replace(right, ""), method.replacen(&stereo, "", 1)] {
+        let mut broken = paths(name, &method, &missing);
+        assert!(apply_corrections(name, &mut broken).is_err());
+    }
 
-    let mut mono = missing;
+    let mut mono = method
+        .replace("--sampleFrames >= 0", "nSampleFrames-- > 0")
+        .replace(right, "")
+        .replace(&stereo, &loss("", "L"));
     correct_au("PurestConsole4Mono", &mut mono).expect("one channel");
     assert!(mono.contains("bezier_cycle == 1 * 4"));
 }

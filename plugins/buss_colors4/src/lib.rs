@@ -5,13 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, clip,
-    convolution::{Tap, consoles},
-    delay::TapHistory,
+    convolution::{
+        StereoHistory, Tap, consoles,
+        preamp::{Colored, Transfer},
+    },
     math, noise, ramp, sag,
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Colored<State,Trim>, metadata::METADATA);
 
 struct Console {
     response: &'static [Tap],
@@ -42,6 +44,7 @@ const CONSOLES: [Console; 8] = [
     Console::new(consoles::TUBE, 6, -2.9, 0.9),
 ];
 
+#[derive(Clone, Copy)]
 struct Settings {
     model: usize,
     input_gain: f64,
@@ -50,16 +53,15 @@ struct Settings {
 }
 
 impl Settings {
-    fn new(rate: f64, color: f32, input: f32, output: f32) -> Self {
+    fn new(color: f32, input: f32, output: f32) -> Self {
         let model = MODES.index(color);
         let console = &CONSOLES[model];
-        let scale = math::scale(rate).clamp(1.0, 4.5);
         let gain = |db: f64| 10.0_f64.powf(db / 14.0);
         Self {
             model,
             input_gain: gain(console.input_db) * gain(f64::from(input) * 36.0 - 18.0),
             output_gain: gain(console.output_db) * gain(f64::from(output) * 36.0 - 18.0 + 3.3),
-            window: (console.window as f64 * scale) as usize,
+            window: console.window,
         }
     }
 }
@@ -74,18 +76,23 @@ impl Channel {
     fn drive(&mut self, sample: f64) -> f64 {
         let magnitude = sample.abs();
         self.slow_level = (self.slow_level * 0.999 + magnitude).min(1.5);
-        let shaped = if magnitude > clip::SINE_LIMIT {
-            1.0
-        } else {
-            magnitude.sin()
-        };
-        if sample > 0.0 { shaped } else { -shaped }
+        saturate(sample)
     }
 
     fn response_level(&mut self, sample: f64, window: usize) -> f64 {
         let level = self.envelope.response(sample, window, 1e-6, 100.);
         level / window as f64 * (2.5 + self.slow_level)
     }
+}
+
+fn saturate(sample: f64) -> f64 {
+    let magnitude = sample.abs();
+    let shaped = if magnitude > clip::SINE_LIMIT {
+        1.
+    } else {
+        magnitude.sin()
+    };
+    if sample > 0. { shaped } else { -shaped }
 }
 
 fn shape(colored: f64) -> f64 {
@@ -98,53 +105,63 @@ fn shape(colored: f64) -> f64 {
 }
 
 #[derive(Default)]
-struct State {
+struct Trim {
     gains: ramp::Gains<3>,
-    colors: ramp::Crossfade<usize>,
     quiet: usize,
-    last_model: usize,
+    target: Option<([f32; 3], Settings)>,
+}
+
+impl Trim {
+    fn follow(&mut self, raw: [f64; 2], params: &[f32; 4], rate: f64) -> (Settings, f64, bool) {
+        let &[color, input, output, wet] = params;
+        let key = [color, input, output];
+        let mut fresh = false;
+        let mut s = match self.target {
+            Some((old, s)) if old == key => s,
+            _ => {
+                let s = Settings::new(color, input, output);
+                // On a new attack after a full impulse of silence a
+                // different model starts at its calibration gains.
+                if self.quiet >= (rate * 0.001).ceil() as usize
+                    && self.target.is_some_and(|(_, old)| old.model != s.model)
+                {
+                    self.gains = Default::default();
+                    fresh = true;
+                }
+                self.target = Some((key, s));
+                s
+            }
+        };
+        self.quiet = if raw[0].abs().max(raw[1].abs()) < 1e-8 {
+            self.quiet.saturating_add(1)
+        } else {
+            0
+        };
+        let targets = [s.input_gain, s.output_gain, f64::from(wet)];
+        let [input, output, wet] = self.gains.follow(targets, rate);
+        s.input_gain = input;
+        s.output_gain = output;
+        (s, wet, fresh)
+    }
+}
+impl Transfer for Trim {
+    fn sample(&mut self, input: [f64; 2], params: &[f32; 4], rate: f64) -> [f64; 2] {
+        let (s, wet, _) = self.follow(input, params, rate);
+        let driven = input.map(|x| shape(saturate(x * s.input_gain)) * s.output_gain);
+        math::mix(input, driven, wet)
+    }
+}
+
+#[derive(Default)]
+struct State {
+    trim: Trim,
+    colors: ramp::Crossfade<usize>,
     window: usize,
     channels: [Channel; 2],
-    // Tap 33 reaches frame 148 at the maximum scale of 4.5. Write every frame
-    // even at low rates so changing the tap spacing cannot revive old audio.
-    history: TapHistory<33>,
+    history: StereoHistory<33>,
     noise: noise::Stereo,
 }
-
-impl State {
-    fn convolve(&mut self, input: [f64; 2], settings: &Settings, rate: f64) -> [f64; 2] {
-        let driven =
-            std::array::from_fn(|ch| self.channels[ch].drive(input[ch] * settings.input_gain));
-        let level: [f64; 2] =
-            std::array::from_fn(|ch| self.channels[ch].response_level(driven[ch], settings.window));
-        self.history.push(driven);
-        // Both responses read the same ordered history. Keep recording
-        // and advancing the sag envelope only once during a model change.
-        let output = self.colors.render(settings.model, rate, |model| {
-            let mut output = driven;
-            for (delayed, &tap) in self.history.frames().zip(CONSOLES[model].response) {
-                for ch in 0..2 {
-                    output[ch] += delayed[ch] * tap.gain(level[ch]);
-                }
-            }
-            output
-        });
-        output.map(|x| shape(x) * settings.output_gain)
-    }
-}
-
 impl Kernel<4> for State {
-    fn reset(&mut self) {
-        self.gains = Default::default();
-        self.colors = Default::default();
-        self.quiet = 0;
-        self.last_model = 0;
-        self.window = 0;
-        self.history.reset();
-        self.channels = Default::default();
-        self.noise = Default::default();
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -153,42 +170,37 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[color, input, output, wet] = params;
-        self.history.prepare(math::scale(rate));
-        let mut settings = Settings::new(rate, color, input, output);
-        let targets = [settings.input_gain, settings.output_gain, f64::from(wet)];
-        if self.window != settings.window {
-            for channel in &mut self.channels {
-                channel.envelope.resize(self.window, settings.window);
-            }
-            self.window = settings.window;
-        }
         for (l, r) in left.iter_mut().zip(right) {
-            // The longest tap is under one millisecond. Once both sides
-            // have been quiet for that long a new attack belongs entirely
-            // to the requested console, including its calibration gains.
-            if self.quiet >= (rate * 0.001).ceil() as usize && self.last_model != settings.model {
+            let (s, wet, fresh) = self.trim.follow([*l, *r], params, rate);
+            if fresh {
                 self.colors = Default::default();
-                self.gains = Default::default();
             }
-            self.last_model = settings.model;
-            self.quiet = if l.abs().max(r.abs()) < 1e-8 {
-                self.quiet.saturating_add(1)
-            } else {
-                0
-            };
+            if self.window != s.window {
+                for channel in &mut self.channels {
+                    channel.envelope.resize(self.window, s.window);
+                }
+                self.window = s.window;
+            }
             let dry = self.noise.input(*l, *r);
-            let [input_gain, output_gain, wet] = self.gains.follow(targets, rate);
-            settings.input_gain = input_gain;
-            settings.output_gain = output_gain;
-            let processed = self.convolve(dry, &settings, rate);
-            let mixed = math::mix(dry, processed, wet);
-            [*l, *r] = self.noise.output(mixed, precision);
+            let driven = std::array::from_fn(|ch| self.channels[ch].drive(dry[ch] * s.input_gain));
+            let level =
+                std::array::from_fn(|ch| self.channels[ch].response_level(driven[ch], s.window));
+            // Both responses read the same ordered history. Record the
+            // driven frame and advance each sag envelope only once.
+            let colored = self.colors.render(s.model, rate, |model| {
+                self.history
+                    .colored(driven, level, CONSOLES[model].response)
+            });
+            self.history.record(driven);
+            let output = colored.map(|x| shape(x) * s.output_gain);
+            [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }
     }
 }
 
 #[test]
 fn changing_the_sample_rate_cannot_restore_old_audio() {
-    airwindows_validation::checks::assert_rate_return::<State, _>([0., 0.5, 0.5, 1.]);
+    airwindows_validation::checks::assert_rate_return::<Colored<State, Trim>, _>([
+        0., 0.5, 0.5, 1.,
+    ]);
 }

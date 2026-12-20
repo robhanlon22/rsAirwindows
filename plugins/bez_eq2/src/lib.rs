@@ -91,7 +91,7 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         self.clock.start_at_zero(rate);
-        let delay = (LATENCY as f64 * rate / 44_100.).round() as usize;
+        let delay = (LATENCY as f64 * rate / 44_100.).ceil() as usize;
         let treble = f64::from(params[0]) * 2.;
         for (l, r) in left.iter_mut().zip(right) {
             let raw = [*l, *r];
@@ -119,7 +119,7 @@ impl Kernel<5> for State {
                 }
                 self.clock.push(self.noise.output(frame, Precision::Double));
             }
-            let ([a, b], [dl, dr]) = self.clock.frame();
+            let ([a, b], [dl, dr]) = self.clock.frame_with_lookahead::<LATENCY>();
             [*l, *r] = [a + dl, b + dr];
         }
     }

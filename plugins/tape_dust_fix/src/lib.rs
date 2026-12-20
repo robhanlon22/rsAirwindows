@@ -3,9 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Ramped<State, 2, State>, 2, 0b1>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -40,6 +42,14 @@ impl Channel {
     }
 }
 
+// At zero depth even a fully wet signal is a direct copy.
+impl airwindows_dsp::resample::Balance<2> for State {
+    fn gains(p: &[f32; 2]) -> [f64; 2] {
+        let amount = if p[0] == 0. { 0. } else { f64::from(p[1]) };
+        [amount, 1. - amount]
+    }
+}
+
 impl Kernel<2> for State {
     fn render(
         &mut self,
@@ -49,7 +59,7 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [dust, wet] = params.map(f64::from);
+        let [dust, _] = params.map(f64::from);
         let range = dust.powf(2.0) * 5.0;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
@@ -59,9 +69,7 @@ impl Kernel<2> for State {
                 right.process(dry[1], self.noise.right, range, self.negative),
             ];
             self.negative = !self.negative;
-            [*l, *r] = self
-                .noise
-                .output_decorrelated(math::mix(dry, processed, wet), precision);
+            [*l, *r] = self.noise.output_decorrelated(processed, precision);
         }
     }
 }

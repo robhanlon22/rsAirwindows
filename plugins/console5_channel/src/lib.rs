@@ -24,7 +24,7 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let servo = console::Servo::new(rate);
-        self.gain.set(f64::from(params[0]));
+        self.gain.set_at(f64::from(params[0]), rate, 44100.);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.advance();

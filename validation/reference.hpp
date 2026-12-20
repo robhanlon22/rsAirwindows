@@ -495,14 +495,14 @@ struct TimedHistory {
 // Keep the four C++ derivative intervals fixed as host spacing changes.
 struct TimedCompensation {
     TimedHistory history;
-    double apply(double dry,double shaped,double scale) {
-        return correct(dry-shaped,shaped,scale);
+    double apply(double dry,double shaped,double scale, int stride=1) {
+        return correct(dry-shaped,shaped,scale,stride);
     }
     void skip() { history.data.push_back(0.); }
-    double correct(double change,double shaped,double scale) {
+    double correct(double change,double shaped,double scale,int stride=1) {
         history.data.push_back(change);
         double lane[5],derivative[4];
-        for(int j=0;j<5;++j) lane[j]=history.read(j*scale);
+        for(int j=0;j<5;++j) lane[j]=history.audio(j*stride,44100.*scale);
         for(int i=0;i<4;++i){
             for(int j=0;j<4-i;++j) lane[j]=lane[j+1]-lane[j];
             derivative[i]=lane[0];
@@ -792,10 +792,12 @@ struct ParallelCorrection {
         }
         return true;
     }
-    void output(double &l,double &r,double &dl,double &dr,int align=0) {
+    void output(double &l,double &r,double &dl,double &dr,int ticks=0, bool preDelayed=false) {
         const int n=int(dry.size())-1;
         phase=(n-origin)*hz-(int(wet.size())-1)*rate;
-        if (align) phase-=align*hz-rate;
+        int align=int(ceil(ticks*rate/hz));
+        phase-=align*hz-ticks*rate;
+        if(preDelayed)align=0;
         Frame direct=n>=2*half+align ? dry[n-2*half-align] : Frame{};
         double step=std::min(rate,hz)/hz;
         auto result=half ? at(wet,int(ceil(48./step))+2,step,(half*hz-phase)/rate*step) : wet.back();
@@ -1233,6 +1235,8 @@ struct DesignClock : ParallelCorrection<37> {
     }
 
     static int roomSlot(std::string_view name){
+        if(name=="TapeDustFix")return 1;
+        if(name=="IronOxide5")return 6;
         if(name=="GlitchShifter") return 4;
         if(name=="TripleSpread") return 2;
         if(name=="kCosmos") return 5;
@@ -1252,6 +1256,7 @@ struct DesignClock : ParallelCorrection<37> {
         return -1;
     }
 
+    std::vector<Frame> grain;
     bool tankStarted{};
     ControlRamp liveHost, liveDesign;
     Frame openReduction(double l,double r,const Settings &p,ControlRamp &gain,double hz){
@@ -1263,6 +1268,7 @@ struct DesignClock : ParallelCorrection<37> {
     std::vector<double> roomLevels;
     Frame roomGains(std::string_view name,double p){
         double wet=p,dry=1.-p;
+        if(name=="IronOxide5") { wet=2.*p-1.; dry=1.-fmax(0.,wet); }
         const bool squared=name=="kCathedral3" || name=="kGuitarHall" || name=="kPlate140" || name=="kPlate240" || name=="CreamCoat";
         if(name=="PitchDelay" || squared || name=="kPlateA" || name=="kPlateB" || name=="kPlateC" || name=="kPlateD" || name=="kCathedral" || name=="kCathedral2" || name=="ClearCoat" || name=="CloudCoat"){
             wet=fmin(1.,2.*p);
@@ -1288,7 +1294,9 @@ struct DesignClock : ParallelCorrection<37> {
         if(name=="DeRez2") return 3;
         if(name=="DeRez3" || name=="Pockey" || name=="Pockey2") return 2;
         if(name=="TapeDelay2") return 5;
-        if(name=="PhaseNudge") return 1;
+        if(name=="Dubly"||name=="PhaseNudge") return 1;
+        if(name=="Dubly2")return 6;
+        if(name=="ToTape5"||name=="ToTape6")return 5;
         if(name=="Chorus" || name=="ChorusEnsemble") return 2;
         if(name=="Ensemble" || name=="Melt") return 3;
         if(name=="Chamber" || name=="kChamberAR") return 4;
@@ -1374,6 +1382,7 @@ struct DesignClock : ParallelCorrection<37> {
         }
     } charge[2][3];
 
+    SettingFade selectCarrier[2];
     ControlRamp directLevels[2][2];
     Frame smoothed(double l,double r,double wet,double dry,double clockRate) {
         auto &ramps=directLevels[clockRate==hz];
@@ -1382,6 +1391,74 @@ struct DesignClock : ParallelCorrection<37> {
         return {l*level,r*level};
     }
 
+    static bool character(std::string_view name) {
+        return name=="Apicolypse" || name=="Calibre" || name=="Cider" ||
+            name=="Crystal" || name=="Luxor" || name=="Neverland" || name=="Precious";
+    }
+
+    // Evaluate the instantaneous transfer without advancing the
+    // stored convolution or previous-sample feedback a second time.
+    Frame characterDirect(double l,double r,const Settings &p,double clockRate) {
+        const int length=int(clockRate*.002);
+        auto &ramps=directLevels[clockRate==hz];
+        double color=p[1]*(effect=="Crystal" ? 1.:3.);
+        if(effect=="Neverland") color*=.788;
+        if(color>1.) color*=color;
+        color=sqrt(color);
+        double gain=p[2]*3.;
+        if(gain>1.) gain*=gain;
+        if(effect=="Neverland") gain/=1.+color*.2;
+        else {
+            const double correction=effect=="Apicolypse" ? -.008 :
+                effect=="Cider" ? -.216 : effect=="Crystal" ? -.1695 :
+                effect=="Precious" ? -.2095 : .1935;
+            gain*=1.+color*correction;
+        }
+        gain=ramps[0].follow(gain,length);
+        const double trim=ramps[1].follow(p[3],length);
+        const double threshold=p[0],hardness=threshold<1. ? 1./(1.-threshold):1e21;
+        const double breakup=(1.-threshold/2.)*3.14159265358979;
+        auto shape=[&](double x) {
+            x*=gain;
+            if(fabs(x)>threshold) {
+                double angle=fmin((fabs(x)-threshold)*hardness,breakup);
+                x=copysign(sin(angle)/hardness+threshold,x);
+            }
+            return x*trim;
+        };
+        return {shape(l),shape(r)};
+    }
+
+    struct ConsoleTrim {
+        GainRamp gain,output,wet;
+        int model=-1,quiet=0;
+        Frame direct(double l,double r,const Settings &p,double rate) {
+            constexpr double inDb[]={-5.2,-6.2,-2.9,-1.1,-5.1,-3.6,-2.3,-2.9};
+            constexpr double outDb[]={-.3,.5,-.7,-.6,-.2,.3,.1,.9};
+            const int n=int(p[0]*7.999);
+            if(n!=model && quiet>=ceil(rate*.001)) {
+                gain=output=wet=GainRamp{};
+            }
+            model=n;
+            quiet=fmax(fabs(l),fabs(r))<1.e-8 ? std::min(192,quiet+1):0;
+            const int length=int(rate*.002);
+            double g=gain.follow(pow(10.,inDb[n]/14.)*pow(10.,(p[1]*36.-18.)/14.),length);
+            double trim=output.follow(pow(10.,outDb[n]/14.)*pow(10.,(p[2]*36.-18.+3.3)/14.),length);
+            double mix=wet.follow(p[3],length);
+            auto shape=[&](double x) {
+                double angle=fabs(x*g);
+                double limited=copysign(angle>1.57079633 ? 1.:sin(angle),x);
+                double y=limited-copysign(1.-cos(fabs(limited)),limited);
+                return x*(1.-mix)+y*trim*mix;
+            };
+            return {shape(l),shape(r)};
+        }
+    };
+    ConsoleTrim consoleTrim[2];
+
+    static bool tape(std::string_view name) {
+        return name=="Discontinuity" || name=="Discontapeity" || name=="Tape" || name=="ChromeOxide" || name=="TapeBias" || name=="IronOxideClassic" || name=="IronOxideClassic2" || name=="ToTape7" || name=="ToTape7Mono" || name=="ToTape8" || name=="ToTape8Mono" || name=="ToTape9" || name=="ToTape9Mono";
+    }
     static double frequency(std::string_view name,double rate) {
         if (name=="Cabs2") return 44100.;
         if (name=="UltrasonX" || name=="Ultrasonic" || name=="UltrasonicLite" ||
@@ -1395,12 +1472,15 @@ struct DesignClock : ParallelCorrection<37> {
             name=="Console8ChannelOut" || name=="Console8LiteChannel" || name=="Console8SubOut" ||
             name=="PurestConsole2Buss" || name=="PurestConsole2Channel" || name=="PurestWarm2" ||
             name=="Tube" || name=="Tube2") return 96000.;
+        if(name=="TapeDust" || tape(name)) return 44100.;
         if(name=="VerbSixes" || name=="Dattorro" || name=="Suzan" || name=="Donut")return 44100.;
         if(name=="BrightAmbience")return 96000.;
         if(name=="Noise" || name=="Cojones" || name=="TapeFat" || name=="Silhouette" || name=="VoiceOfTheStarship") return 44100.;
         if(name=="DeRez4" || name=="DeRez5" || name=="BitGlitter" || name=="Creature" || name=="DeRez" || name=="DeBez")return 44100.;
         if(name=="Galactic" || name=="Galactic3")return 44100.;
         if(returnSlot(name)>=0 || name=="TapeDelay" || name=="PocketVerbs") return 44100.;
+        if (character(name) || name=="BussColors4") return 44100.;
+        if (name=="Elation" || name=="Coils" || name=="LRConvolve3") return 44100.;
         if (name=="FatEQ") return 44100.;
         if (name=="Interstage" || name=="ConsoleLABuss") return 44100.;
         if (name=="AngleEQ" || name=="DeNoise" || name=="PearEQ" || name=="PearLiteEQ") return 44100.;
@@ -1425,6 +1505,8 @@ struct DesignClock : ParallelCorrection<37> {
         if (speakerStack(name)) return 44100.;
         if (yFilter(name) || zFilter(name) || region(name) || name=="XNotch" ||
             name=="ZAcidLowpass" || name=="ZOutputStage") return 44100.;
+        if(name=="DustBunny" || name=="HighImpact" || name=="PurestAir")return 44100.;
+        if (name=="Loud" || name=="Density2" || name=="MultiBandDistortion" || name=="BassDrive")return 44100.;
         if (name=="Pop" || name=="OrbitKick" || name=="OrbitKickMono") return 44100.;
         if (name=="Deckwrecka" || name=="DubSub2") return 44100.;
         if (name=="DubPlate2" || name=="FromTape") return 44100.;
@@ -1451,6 +1533,26 @@ struct DesignClock : ParallelCorrection<37> {
     GainRamp shelves[2][2]{}, directShelf[2]{};
     int shelfPhase=0;
     Frame direct(double l,double r,const Settings &p, BypassFade &fade, double clockRate) {
+        if (effect=="Coils") {
+            double gain=1.+p[2]*(cos(2.*p[1]-1.)-1.);
+            return {l*gain,r*gain};
+        }
+        if (character(effect)) return characterDirect(l,r,p,clockRate);
+        if (effect=="BussColors4") return consoleTrim[clockRate==hz].direct(l,r,p,clockRate);
+        if (effect=="Elation") {
+            auto &gains=directLevels[clockRate==hz];
+            double dry=1.-gains[0].follow(p[0],int(clockRate*.002));
+            double trim=gains[1].follow(p[3],int(clockRate*.002));
+            return {l*dry*trim,r*dry*trim};
+        }
+        if (effect=="LRConvolve3") {
+            auto& choice=selectCarrier[clockRate==hz];
+            choice.follow(int(p[1]>.5),clockRate);
+            double level=sqrt(fabs(l)*fabs(r));
+            auto mean=[&](int ch){return copysign(level,ch==0 ? l:r);};
+            double mono=mean(choice.a)*(1.-choice.mix)+mean(choice.b)*choice.mix;
+            return {mono,mono};
+        }
         if (effect=="FatEQ") {
             const double gain=p[4]*fmin(1.,2.*p[0]);
             return {l*gain,r*gain};
@@ -1528,7 +1630,14 @@ struct DesignClock : ParallelCorrection<37> {
             };
             return {dry*drive(l),dry*drive(r)};
         }
-        if(effect=="Pop")return {l*(1.-p[2]),r*(1.-p[2])};
+        if(effect=="DustBunny" || effect=="PurestAir")return {l,r};
+        if(effect=="BassDrive")return {};
+        if(effect=="Density2"){double gain=1.-p[3]+p[2]*p[3];return {l*gain,r*gain};}
+        if(effect=="MultiBandDistortion"){
+            double dry=0.597*p[7],gain=dry*(p[5]+p[6]+dry)*pow(10.,(p[8]-1.)*48./20.);
+            return {l*gain,r*gain};
+        }
+        if(effect=="Pop" || effect=="Loud" || effect=="HighImpact")return {l*(1.-p[2]),r*(1.-p[2])};
         if(effect=="OrbitKick" || effect=="OrbitKickMono"){double dry=fmin(1.,2.-2.*p[5]);return {l*dry,r*dry};}
         if(effect=="Deckwrecka") {const double gain=1.-double(p[0])*p[0];return {l*gain,r*gain};}
         if(effect=="DubSub2") {const double gain=1.-p[2];return {l*gain,r*gain};}
@@ -1549,6 +1658,7 @@ struct DesignClock : ParallelCorrection<37> {
         if(effect=="EverySlew") {const double gain=fmin(1.,2.-2.*p[3]);return {l*gain,r*gain};}
         if(effect=="PlatinumSlew") return {};
         if(effect=="Slew3") return {};
+        if(tape(effect))return {};
         if(effect=="BrightAmbience")return {l*(1.-p[0]),r*(1.-p[0])};
         if(effect=="Cojones") {
             double dry=1.-p[4]+2.*p[1]*p[3]*p[4];
@@ -1633,7 +1743,7 @@ struct DesignClock : ParallelCorrection<37> {
             return {l*gain,r*gain};
         }
         if (effect=="BezEQ") return {l*pow(2.*p[0],2.),r*pow(2.*p[0],2.)};
-        if (effect=="BezEQ2") return delayedTreble(input,size_t(round(4094.*rate/hz)),2.*p[0]);
+        if (effect=="BezEQ2") return delayedTreble(input,size_t(ceil(4094.*rate/hz)),2.*p[0]);
         if (effect=="BezEQ3" || effect=="BezEQ4") {
             double level=pow(p[0]+.5,3.);
             double gain=pow(effect=="BezEQ3" ? (level+3.)*.25 : (level+2.)*.3333333,3.);
@@ -1685,7 +1795,7 @@ struct DesignClock : ParallelCorrection<37> {
             effect=="ConsoleX3" || effect=="ConsoleX3Mono") return {};
         double dry = 1.-p[3];
         if (effect=="DubSub" || effect=="DubCenter") dry=1.-p[9];
-        if (effect=="ToTape5" || effect=="ToTape6") dry=1.-p[5];
+
         if (effect=="BiquadNonLin") dry=1.-fmax(0.,2.*p[4]-1.);
         else if(effect.starts_with("Biquad")) {
             const double wet=2.*p[3]-1.;
@@ -1711,6 +1821,30 @@ struct DesignClock : ParallelCorrection<37> {
         double l = *src[0], r = *src[1];
         Settings p{};
         std::copy(current.begin(), current.end(),p.begin());
+        if constexpr (N==2) if(effect=="TapeDust") {
+            // Feeding unity to the unmodified processor cancels the
+            // grain and isolates 1/depth. Recover the random term
+            // independently from that gain and its alternating sign.
+            const int n=int(input.size());
+            input.push_back({l,r});
+            if(n*44100.>=wet.size()*rate) {
+                fx.setParameter(0,current[0]);
+                fx.setParameter(1,1.f);
+                double x=1.,y=1.,a,b;
+                double *src[2]={&x,&y},*dst[2]={&a,&b};
+                fx.processDoubleReplacing(src,dst,1);
+                double offset=1.+2.*p[0]*p[0];
+                double sign=(wet.size()&1)?0.002:-0.002;
+                grain.push_back({(1./a-offset)*sign,(1./b-offset)*sign});
+                wet.push_back({a-1.,b-1.});
+            }
+            phase=n*44100.-(int(wet.size())-1)*rate;
+            auto level=at(wet,50,1.,(half*44100.-phase)/rate);
+            auto noise=at(grain,50,1.,(half*44100.-phase)/rate);
+            auto out=[&](double v,int i){return S(v+p[1]*(v*level[i]+(1.-fabs(v))*noise[i]));};
+            *dst[0]=out(l,0); *dst[1]=out(r,1);
+            return;
+        }
         if constexpr (N==4 || N==2) if (effect=="DarkNoise" || effect=="VoiceOfTheStarship") {
             // Independent synthesis. The host signal does not pass
             // through a downsampler or a compensation delay.
@@ -1766,7 +1900,8 @@ struct DesignClock : ParallelCorrection<37> {
         }
         if(effect=="DeRez5") passthrough=openReduction(l,r,p,liveHost,rate);
         if(room>=0){
-            auto levels=roomGains(effect,p[room]);
+            bool bypass=effect=="TapeDustFix" && p[0]==0.;
+            auto levels=roomGains(effect,bypass ? 0. : p[room]);
             passthrough={l*levels[1],r*levels[1]};
             roomLevels.push_back(levels[0]);
         }
@@ -1818,8 +1953,13 @@ struct DesignClock : ParallelCorrection<37> {
             wet.push_back({a-clean[0],b-clean[1]});
         }
         double dl,dr;
-        const bool ahead=effect=="FatEQ";
-        output(l,r,dl,dr,ahead ? int(ceil(rate/hz)) : 0);
+        const bool ahead=effect=="FatEQ" || effect=="ToTape7" || effect=="ToTape7Mono" ||
+            effect=="ToTape8" || effect=="ToTape8Mono" || effect=="ToTape9" || effect=="ToTape9Mono";
+        const bool clipped=ahead || effect=="Isolator3" || effect=="Console8BussOut" ||
+            effect=="Console8LiteBuss" || effect=="X2Buss" || effect=="PointyDeluxe" ||
+            effect=="PunchyDeluxe2";
+        if(effect=="BezEQ2")output(l,r,dl,dr,4094,true);
+        else output(l,r,dl,dr,clipped?1:0);
         if(mix>=0){
             int i=int(settings.size())-1-2*half;
             double gain=i>=0 ? settings[i][mix] : 0.;
@@ -1867,8 +2007,11 @@ struct DesignClock : ParallelCorrection<37> {
                 if (voiceClip(effect)) return std::clamp(x,-.98,.98);
                 if (effect=="Console8BussOut" || effect=="Console8LiteBuss")
                     return std::clamp(x,-0.9549925859,0.9549925859);
-                if (effect=="SlewSonic" || effect=="Exciter" || ahead) return std::clamp(x,-1.,1.);
+                if (effect=="SlewSonic" || effect=="Exciter" || effect=="FatEQ") return std::clamp(x,-1.,1.);
                 if (effect=="ConsoleX2Pre" || effect=="ConsoleHPre") return std::clamp(x,-16.,16.);
+                if(effect=="Tape")return fmin(0.99,fmax(-0.99,x));
+                if(effect=="ToTape7"||effect=="ToTape7Mono"||effect=="ToTape8"||effect=="ToTape8Mono")return fmin(0.9549925859,fmax(-0.9549925859,x));
+                if(effect=="ToTape9"||effect=="ToTape9Mono")return fmin(0.94,fmax(-0.94,x));
                 if(effect=="Cans"||effect=="CansAW")return fmin(1.,fmax(-1.,x));
                 if(effect=="Galactic2")return fmin(2.,fmax(-2.,x));
                 if(effect=="GlitchShifter" || effect=="TripleSpread")return fmin(4.,fmax(-4.,x));
@@ -1915,6 +2058,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     plugin->sampleRate = initialRate;
     if (upstream) mask = 0;
     if (design && DesignClock::region(effect)) mask=1u<<4;
+    const double duration=(effect=="Loud"||effect=="MultiBandDistortion")?0.002:0.001;
     const bool driven = mask && (effect=="XLowpass" || effect=="XBandpass" ||
         effect=="XHighpass" || effect=="XNotch" || effect=="ZLowpass" ||
         effect=="ZBandpass" || effect=="ZHighpass" || effect=="ZNotch");
@@ -1980,7 +2124,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                         for (uint32_t j = 0; j < count; ++j) {
                             if (mask & (uint64_t(1) << j)) {
-                                current[j]=float(ramps[j].follow(current[j], 2 * int(rate * 0.001)));
+                                current[j]=float(ramps[j].follow(current[j], 2 * int(rate * duration)));
                                 if constexpr (count>0) if (!design) plugin->setParameter(j,current[j]);
                             }
                         }

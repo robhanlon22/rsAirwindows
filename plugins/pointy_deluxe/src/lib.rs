@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, guitar, math, noise};
 
-airwindows_dsp::plugin!(stereo, guitar::Voiced<State>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Lookahead<State, 10, ()>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

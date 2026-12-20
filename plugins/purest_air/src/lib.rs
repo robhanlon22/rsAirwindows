@@ -5,7 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, slew};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The gain detector runs on the same two physical intervals as the
+// midpoint limiter. Only their correction needs rate conversion.
+type Clocked = airwindows_dsp::resample::Calibrated<State, 3>;
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,3>,metadata::METADATA);
+
+impl airwindows_dsp::resample::Direct<3> for State {
+    fn direct(input: [f64; 2], _controls: &[f32; 3]) -> [f64; 2] {
+        input
+    }
+}
 
 struct Settings {
     target: f64,
