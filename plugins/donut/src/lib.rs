@@ -6,10 +6,18 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, bezi,
     filters::svf::{Filter, Tuning},
-    math, noise, ramp,
+    noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+// At maximum base frequency, a one-frame edit can retune the
+// alternating tail near Nyquist. Retrace it before the next cycle.
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Serial<State, 7, 44100>,
+    7,
+    127,
+    airwindows_dsp::ramp::Reversible<127, 4000>,
+>;
 
 const MAX_FREQUENCY: f64 = 1.225;
 
@@ -18,24 +26,28 @@ struct Modulation {
     release: f64,
     frequency: f64,
     damping: f64,
-    range: [f64; 2],
 }
 
 #[derive(Debug, Default)]
 struct Channel {
     peak: f64,
-    envelope: bezi::Envelope,
+    level: f64,
+    envelope: bezi::FractionalEnvelope,
     filter: Filter,
 }
 
 impl Channel {
-    fn process(&mut self, input: f64, tuning: Tuning, motion: &Modulation) -> f64 {
+    fn detect(&mut self, input: f64, motion: &Modulation) {
         self.peak = (self.peak - motion.release).max(input.abs());
-        let level = self.envelope.track(self.peak, motion.attack);
+        self.level = self.envelope.track(self.peak, motion.attack);
+    }
+
+    fn process(&mut self, input: f64, tuning: Tuning, motion: &Modulation) -> f64 {
+        let level = self.level;
         let modulated = tuning.modulate(
             level * motion.frequency,
             level * motion.damping,
-            motion.range,
+            [0.004, MAX_FREQUENCY],
         );
         self.filter.process(input, modulated)
     }
@@ -44,7 +56,6 @@ impl Channel {
 #[derive(Debug, Default)]
 struct State {
     channels: [Channel; 2],
-    previous: Option<Tuning>,
     noise: noise::Stereo,
 }
 
@@ -52,7 +63,7 @@ impl Kernel<7> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _: f64,
         params: &[f32; 7],
         left: &mut [f64],
         right: &mut [f64],
@@ -66,22 +77,20 @@ impl Kernel<7> for State {
             move_res,
             output,
         ] = params.map(f64::from);
-        let scale = math::scale(rate);
-        let speed = |control: f64| ((1.0 - control).powf(6.0) / scale).clamp(1e-5, 1.0);
+        let speed = |control: f64| (1.0 - control).powf(6.0).clamp(1e-5, 1.0);
         let motion = Modulation {
             attack: speed(attack),
             release: speed(release),
             frequency: move_freq * 2.0 - 1.0,
             damping: move_res * (-2.0) + 1.0,
-            range: [0.004 / scale, MAX_FREQUENCY],
         };
-        let target = Tuning::new([frequency, resonance, output], scale, MAX_FREQUENCY);
-        let previous = self.previous.replace(target).unwrap_or(target);
-        for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self.noise.input(*l, *r);
-            let tuning = previous.interpolate(target, ramp);
-            let output =
-                std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning, &motion));
+        let tuning = Tuning::design([frequency, resonance, output], MAX_FREQUENCY);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.high_gain_input(*l, *r);
+            let output = std::array::from_fn(|ch| {
+                self.channels[ch].detect(input[ch], &motion);
+                self.channels[ch].process(input[ch], tuning, &motion)
+            });
             [*l, *r] = self.noise.output(output, precision);
         }
     }
@@ -93,7 +102,7 @@ mod tests {
     #[test]
     fn alternating_resonance_at_full_frequency_keeps_the_filter_bounded() {
         for rate in [44100.0, 192000.0] {
-            let mut state = State::default();
+            let mut state = Effect::default();
             for block in 0..5200 {
                 let (resonance, x) = if block % 2 == 0 {
                     (1.0, 0.125)

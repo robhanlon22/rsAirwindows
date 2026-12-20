@@ -1,5 +1,253 @@
 //! Track idle time for cascades with a variable number of active stages.
 
+// One 10-bit increment on a 32-stage control. Join the two responses
+// only in that small neighborhood of each integer. At the integer
+// itself the original pole count is exact, including both endpoints.
+fn stage_fraction(distance: f64) -> f64 {
+    crate::math::smoothstep(distance * 32.)
+}
+
+/// A loop whose limit is a fractional depth runs one extra pole as
+/// soon as that limit exceeds an integer.
+pub fn ceiling_depth(depth: f64) -> f64 {
+    let whole = depth.floor();
+    whole + stage_fraction(depth - whole)
+}
+
+/// Stages selected by truncation join just below the integer, so
+/// exact depths and the original maximum both stay unchanged.
+pub fn floor_depth(depth: f64) -> f64 {
+    let whole = depth.ceil();
+    whole - stage_fraction(whole - depth)
+}
+
+/// Crossfade complete cascade outputs, never the input of a downstream
+/// pole. Level i is the fraction routed through at least i + 1 stages.
+/// These fractions remain ordered even when the request reverses, so the
+/// differences between neighbors are nonnegative and sum to unity.
+#[derive(Debug)]
+pub struct Selection<const N: usize> {
+    through: [f64; N],
+    full: usize,
+    end: usize,
+    loaded: bool,
+}
+
+impl<const N: usize> Default for Selection<N> {
+    fn default() -> Self {
+        Self {
+            through: [0.; N],
+            full: 0,
+            end: 0,
+            loaded: false,
+        }
+    }
+}
+
+impl<const N: usize> Selection<N> {
+    /// Advance once per sample and render through the last audible stage.
+    #[inline]
+    pub fn advance(&mut self, requested: usize, rate: f64) -> usize {
+        let requested = requested.min(N);
+        if !self.loaded {
+            self.loaded = true;
+            self.through[..requested].fill(1.);
+            self.full = requested;
+            self.end = requested;
+        } else if requested != self.full || requested != self.end {
+            self.full = self.full.min(requested);
+            self.end = self.end.max(requested);
+            let step = 500. / rate;
+            for level in &mut self.through[self.full..requested] {
+                *level = (*level + step).min(1.);
+            }
+            for level in &mut self.through[requested..self.end] {
+                *level = (*level - step).max(0.);
+            }
+            while self.full < requested && self.through[self.full] == 1. {
+                self.full += 1;
+            }
+            while self.end > requested && self.through[self.end - 1] == 0. {
+                self.end -= 1;
+            }
+        }
+        self.end
+    }
+
+    /// A partly selected final pole follows the same two-millisecond
+    /// slope as its neighbors. Advance the integer span first so that
+    /// earlier stages never receive less weight than later stages.
+    #[inline]
+    pub fn fractional(&mut self, depth: f64, rate: f64) -> usize {
+        let whole = depth as usize;
+        let target = depth - whole as f64;
+        if target == 0. || whole >= N {
+            return self.advance(whole, rate);
+        }
+        if self.full == whole && self.end == whole + 1 && self.through[whole] == target {
+            return self.end;
+        }
+        let next = if self.loaded {
+            let step = 500. / rate;
+            let current = self.through[whole];
+            target.clamp(current - step, current + step)
+        } else {
+            target
+        };
+        let end = self.advance(whole + 1, rate);
+        self.through[whole] = next;
+        self.full = self.full.min(whole);
+        end
+    }
+
+    pub(crate) fn settled(&self) -> bool {
+        self.full == self.end
+    }
+
+    pub(crate) fn total(&self) -> f64 {
+        self.full as f64 + self.through[self.full..self.end].iter().sum::<f64>()
+    }
+
+    /// Fraction to subtract when forming a weighted high-pass residual.
+    #[inline]
+    pub fn through(&self, stage: usize) -> f64 {
+        self.through[stage]
+    }
+
+    /// Output weight after exactly `count` stages, including the dry tap.
+    #[inline]
+    pub fn weight(&self, count: usize) -> f64 {
+        let before = if count == 0 {
+            1.
+        } else {
+            self.through[count - 1]
+        };
+        let next = if count == self.end {
+            0.
+        } else {
+            self.through[count]
+        };
+        before - next
+    }
+
+    /// A nonlinear cascade must run all the way through each audible tap
+    /// before mixing. The first call loads the requested depth directly.
+    #[inline]
+    pub fn process(
+        &mut self,
+        requested: usize,
+        rate: f64,
+        input: [f64; 2],
+        stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.process_mapped(requested, rate, input, stage, |_, frame| frame)
+    }
+
+    /// Apply polarity compensation or shaping only to the outgoing
+    /// taps. Subsequent stages always receive the original signal.
+    #[inline]
+    pub fn process_mapped(
+        &mut self,
+        requested: usize,
+        rate: f64,
+        input: [f64; 2],
+        mut stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+        map: impl Fn(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.advance(requested, rate);
+        self.taps(
+            input,
+            |i, frame, _| stage(i, frame),
+            map,
+            std::convert::identity,
+        )
+    }
+
+    /// Taper cumulative contributions before differencing. The weights
+    /// still telescope to unity during reversals and overlapping fades.
+    #[inline]
+    pub fn process_tapered(
+        &mut self,
+        requested: usize,
+        rate: f64,
+        input: [f64; 2],
+        mut stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.advance(requested, rate);
+        self.taps(
+            input,
+            |i, frame, _| stage(i, frame),
+            |_, frame| frame,
+            crate::math::smoothstep,
+        )
+    }
+
+    /// Process a fractional final stage. A detector shared across
+    /// stages can use the third argument to advance only in proportion
+    /// to the fraction of audio passing through that stage.
+    #[inline]
+    pub fn process_fractional(
+        &mut self,
+        depth: f64,
+        rate: f64,
+        input: [f64; 2],
+        stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.process_fractional_mapped(depth, rate, input, stage, |_, frame| frame)
+    }
+
+    /// A high-gain cascade may overload before the final waveshaper.
+    /// Apply that bounded output law to each selected tap before mixing.
+    #[inline]
+    pub fn process_fractional_mapped(
+        &mut self,
+        depth: f64,
+        rate: f64,
+        input: [f64; 2],
+        stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
+        map: impl Fn(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.fractional(depth, rate);
+        self.taps(input, stage, map, std::convert::identity)
+    }
+
+    #[inline]
+    fn taps(
+        &self,
+        mut input: [f64; 2],
+        mut stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
+        map: impl Fn(usize, [f64; 2]) -> [f64; 2],
+        curve: impl Fn(f64) -> f64,
+    ) -> [f64; 2] {
+        let end = self.end;
+        for i in 0..self.full {
+            input = stage(i, input, 1.);
+        }
+        if self.full == end {
+            return map(end, input);
+        }
+        let mut previous = curve(self.through[self.full]);
+        let mut output = map(self.full, input).map(|x| x * (1. - previous));
+        for i in self.full..end {
+            input = stage(i, input, self.through[i]);
+            let next = if i + 1 == end {
+                0.
+            } else {
+                curve(self.through[i + 1])
+            };
+            let weight = previous - next;
+            previous = next;
+            if weight > 0. {
+                let tap = map(i + 1, input);
+                for ch in 0..2 {
+                    output[ch] += tap[ch] * weight;
+                }
+            }
+        }
+        output
+    }
+}
+
 /// Retire a bypassed stage after this many consecutive idle frames.
 pub const HISTORY_FRAMES: usize = 2048;
 
@@ -11,9 +259,59 @@ pub(crate) fn release_gain(frames: usize) -> f64 {
     crate::math::release(1.0).powi(frames as i32)
 }
 
+/// Preserve an audible hold and its exponential return in seconds. Use
+/// the original design sample rate as the second argument. Pure storage
+/// guards can keep using the frame-counted methods.
+#[derive(Clone, Copy, Debug)]
+pub struct Hold {
+    frames: usize,
+    step: f64,
+    retain: f64,
+}
+
+impl Hold {
+    pub const ORIGINAL: Self = Self {
+        frames: HISTORY_FRAMES,
+        step: 1.,
+        retain: 127. / 128.,
+    };
+
+    pub fn new(host_rate: f64, design_rate: f64) -> Self {
+        if host_rate == design_rate {
+            return Self::ORIGINAL;
+        }
+        let step = design_rate / host_rate;
+        Self {
+            frames: (HISTORY_FRAMES as f64 * host_rate / design_rate) as usize,
+            step,
+            retain: (127_f64 / 128.).powf(step),
+        }
+    }
+
+    /// Elapsed design frames in one host interval.
+    pub fn step(self) -> f64 {
+        self.step
+    }
+
+    /// Retained fraction of a gain difference over one host interval.
+    pub fn retention(self) -> f64 {
+        self.retain
+    }
+
+    #[inline]
+    pub fn release_to_unity(self, gain: f64) -> f64 {
+        let difference = gain - 1.;
+        if difference.abs() < 1e-12 {
+            1.
+        } else {
+            1. + difference * self.retain
+        }
+    }
+}
+
 /// Count frames of sustained silence separately for each channel.
 /// Preserve the ordinary tail for the first [`HISTORY_FRAMES`].
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SilentFrames(usize);
 
 impl SilentFrames {
@@ -26,27 +324,40 @@ impl SilentFrames {
     /// A processor can define quiet at the input to its own detector.
     #[inline]
     pub fn advance_while(&mut self, quiet: bool) -> usize {
+        self.advance_at(quiet, Hold::ORIGINAL)
+    }
+
+    /// Consecutive host frames beyond a physically calibrated hold.
+    #[inline]
+    pub fn advance_at(&mut self, quiet: bool, hold: Hold) -> usize {
         if !quiet {
             self.0 = 0;
             return 0;
         }
         self.0 = self.0.saturating_add(1);
-        self.0.saturating_sub(HISTORY_FRAMES)
+        self.0.saturating_sub(hold.frames)
     }
 
     pub(crate) fn past_hold(&self) -> bool {
-        self.0 > HISTORY_FRAMES
+        self.past_hold_at(Hold::ORIGINAL)
+    }
+
+    pub(crate) fn past_hold_at(&self, timing: Hold) -> bool {
+        self.0 > timing.frames
     }
 
     /// Count a whole block muted before the stage, without scanning the source.
     pub(crate) fn count_silence(&mut self, frames: usize) -> usize {
-        let hold = HISTORY_FRAMES.saturating_sub(self.0);
+        self.count_silence_at(frames, Hold::ORIGINAL)
+    }
+    fn count_silence_at(&mut self, frames: usize, timing: Hold) -> usize {
+        let hold = timing.frames.saturating_sub(self.0);
         self.0 = self.0.saturating_add(frames);
         frames.saturating_sub(hold)
     }
 
-    fn ends_live_before_timeout(&self, input: &[f64]) -> bool {
-        self.0.saturating_add(input.len()) <= HISTORY_FRAMES
+    fn ends_live_before(&self, input: &[f64], hold: Hold) -> bool {
+        self.0.saturating_add(input.len()) <= hold.frames
             && input
                 .last()
                 .is_some_and(|x| x.abs() >= crate::noise::DENORMAL_THRESHOLD)
@@ -55,21 +366,25 @@ impl SilentFrames {
     /// Count just the samples beyond the unmodified tail. This can span
     /// several separate quiet passages in a long buffer.
     pub fn count_block(&mut self, input: &[f64]) -> usize {
+        self.count_block_at(input, Hold::ORIGINAL)
+    }
+
+    pub fn count_block_at(&mut self, input: &[f64], timing: Hold) -> usize {
         // A live final sample resets the timer. If even an all-zero
         // block couldn't have crossed the tail, no scan is needed.
-        if self.ends_live_before_timeout(input) {
+        if self.ends_live_before(input, timing) {
             self.0 = 0;
             return 0;
         }
         let mut elapsed = 0;
-        for chunk in input.chunks(HISTORY_FRAMES) {
+        for chunk in input.chunks(timing.frames.max(1)) {
             let tail = quiet_tail(chunk);
             // A run starting inside this chunk cannot exceed the hold.
             // Only the leading run can count, and only the last carries.
             if tail == chunk.len() {
-                elapsed += self.count_silence(tail);
+                elapsed += self.count_silence_at(tail, timing);
             } else {
-                let hold = HISTORY_FRAMES.saturating_sub(self.0);
+                let hold = timing.frames.saturating_sub(self.0);
                 if chunk.len() > hold {
                     let leading = chunk
                         .iter()
@@ -106,7 +421,7 @@ fn quiet_tail(mut input: &[f64]) -> usize {
 
 /// Observe both channels before denormal protection adds noise.
 /// Share one count across banks controlled by the same input.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct StereoSilence([SilentFrames; 2]);
 
 impl StereoSilence {
@@ -136,7 +451,11 @@ impl StereoSilence {
     /// Skip per-frame observation when neither side can reach the end
     /// of the hold and the last live frame will reset both counters.
     pub(crate) fn needs_scan(&mut self, [left, right]: [&[f64]; 2]) -> bool {
-        if self.0[0].ends_live_before_timeout(left) && self.0[1].ends_live_before_timeout(right) {
+        self.needs_scan_at([left, right], Hold::ORIGINAL)
+    }
+
+    fn needs_scan_at(&mut self, [left, right]: [&[f64]; 2], hold: Hold) -> bool {
+        if self.0[0].ends_live_before(left, hold) && self.0[1].ends_live_before(right, hold) {
             *self = Self::default();
             false
         } else {
@@ -152,12 +471,28 @@ impl StereoSilence {
         &mut self,
         left: &mut [f64],
         right: &mut [f64],
+        process: impl FnMut(&mut f64, &mut f64, [bool; 2]),
+    ) {
+        self.visit_at(left, right, Hold::ORIGINAL, process);
+    }
+
+    /// As in [Self::visit], using a hold calibrated in seconds.
+    #[inline]
+    pub fn visit_at(
+        &mut self,
+        left: &mut [f64],
+        right: &mut [f64],
+        hold: Hold,
         mut process: impl FnMut(&mut f64, &mut f64, [bool; 2]),
     ) {
         debug_assert_eq!(left.len(), right.len());
-        if self.needs_scan([left, right]) {
+        if self.needs_scan_at([left, right], hold) {
             for (l, r) in left.iter_mut().zip(right) {
-                let past_hold = self.count_frame([*l, *r]).map(|n| n != 0);
+                let past_hold = std::array::from_fn(|ch| {
+                    self.0[ch]
+                        .advance_at([*l, *r][ch].abs() < crate::noise::DENORMAL_THRESHOLD, hold)
+                        > 0
+                });
                 process(l, r, past_hold);
             }
         } else {
@@ -201,21 +536,30 @@ impl StereoSilence {
     }
 
     #[inline]
-    pub fn count_block(&mut self, [left, right]: [&[f64]; 2]) -> [usize; 2] {
+    pub fn count_block(&mut self, input: [&[f64]; 2]) -> [usize; 2] {
+        self.count_block_at(input, Hold::ORIGINAL)
+    }
+    pub fn count_block_at(&mut self, [left, right]: [&[f64]; 2], timing: Hold) -> [usize; 2] {
         debug_assert_eq!(left.len(), right.len());
-        [self.0[0].count_block(left), self.0[1].count_block(right)]
+        [
+            self.0[0].count_block_at(left, timing),
+            self.0[1].count_block_at(right, timing),
+        ]
     }
 }
 
 /// A single bypassable section, with no other stages in its bank.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Idle(usize);
 
 impl Idle {
     /// Count inactive frames. Return true only on reactivation after at least 2,048 frames.
     pub fn expired_on_resume(&mut self, enabled: bool, frames: usize) -> bool {
+        self.expired_at(enabled, frames, Hold::ORIGINAL)
+    }
+    pub fn expired_at(&mut self, enabled: bool, frames: usize, timing: Hold) -> bool {
         if enabled {
-            self.visit(0, 0)
+            std::mem::take(&mut self.0) >= timing.frames
         } else {
             self.0 = self.0.saturating_add(frames);
             false
@@ -258,7 +602,7 @@ impl TapIdle {
 
 /// A short gap keeps live signal history. Only the portion beyond the
 /// ordinary tail counts toward the quiet channel's release.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct DampedIdle {
     idle: Idle,
     quiet: [usize; 2],
@@ -298,7 +642,21 @@ impl DampedIdle {
 
     #[inline]
     pub fn advance(&mut self, enabled: bool, frames: usize, quiet: [usize; 2]) -> Resume {
-        let reset = self.idle.expired_on_resume(enabled, frames);
+        self.advance_at(enabled, frames, quiet, Hold::ORIGINAL)
+    }
+
+    /// Pass quiet frames from StereoSilence::count_block_at with the same
+    /// timing. Returned decay lengths remain in host frames so a filter
+    /// can raise its current pole radius directly to that power.
+    #[inline]
+    pub fn advance_at(
+        &mut self,
+        enabled: bool,
+        frames: usize,
+        quiet: [usize; 2],
+        timing: Hold,
+    ) -> Resume {
+        let reset = self.idle.expired_at(enabled, frames, timing);
         self.transition(enabled, quiet, reset)
     }
 
@@ -349,7 +707,7 @@ pub fn count(levels: &[f64]) -> usize {
 /// History survives short depth changes. After 2,048 idle frames, reopening
 /// a stage could replay stale audio. Track each falling edge
 /// separately so modulating one stage does not keep deeper stages alive.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Depth<const N: usize> {
     active: usize,
     frame: usize,
@@ -398,7 +756,7 @@ impl<const N: usize> Depth<N> {
         stages[..end].split_at_mut(count)
     }
 
-    fn recent_end(&self) -> usize {
+    pub(crate) fn recent_end(&self) -> usize {
         (self.active..N)
             .find(|&i| self.frame.wrapping_sub(self.idle_since[i]) >= HISTORY_FRAMES)
             .unwrap_or(N)
@@ -560,7 +918,94 @@ impl<const N: usize> StereoDepth<N> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Depth, HISTORY_FRAMES, Idle, SilentFrames};
+    use super::{
+        DampedIdle, Depth, HISTORY_FRAMES, Hold, Idle, Resume, SilentFrames, StereoSilence,
+    };
+
+    #[test]
+    fn physical_hold_and_release_cross_the_same_boundaries_in_seconds() {
+        for design in [44100., 48000., 96000.] {
+            for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+                let hold = super::Hold::new(rate, design);
+                let n = (HISTORY_FRAMES as f64 * rate / design) as usize;
+                let mut timer = SilentFrames::default();
+                for _ in 0..n {
+                    assert_eq!(timer.advance_at(true, hold), 0);
+                }
+                assert_eq!(timer.advance_at(true, hold), 1);
+                assert_eq!(timer.advance_at(false, hold), 0);
+                let mut value = 0.;
+                for _ in 0..(rate / 100.) as usize {
+                    value = hold.release_to_unity(value);
+                }
+                let expected = 1. - (127_f64 / 128.).powf(design / 100.);
+                assert!((value - expected).abs() < 1e-13);
+            }
+        }
+    }
+
+    #[test]
+    fn depth_changes_mix_complete_taps_and_keep_unit_weight_on_reversal() {
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
+            let mut taps = super::Selection::<5>::default();
+            let process = |_: usize, [l, r]: [f64; 2]| [l * l, -r];
+            assert_eq!(taps.process(1, rate, [0.5; 2], process), [0.25, -0.5]);
+            let step = 500. / rate;
+            let [l, r] = taps.process(4, rate, [0.5; 2], process);
+            assert_eq!(l, 0.25 * (1. - step) + (1. / 65536.) * step);
+            assert_eq!(r, -0.5 * (1. - step) + 0.5 * step);
+            for request in [5, 0, 3, 2, 4, 1, 0, 5] {
+                for _ in 0..37 {
+                    let end = taps.advance(request, rate);
+                    let weights = (0..=end).map(|i| taps.weight(i));
+                    assert!(weights.clone().all(|w| (0. ..=1.).contains(&w)));
+                    assert!((weights.sum::<f64>() - 1.).abs() < 1e-15);
+                }
+            }
+            for _ in 0..=(rate * 0.002) as usize {
+                taps.advance(0, rate);
+            }
+            assert_eq!(taps.process(0, rate, [0.5; 2], process), [0.5; 2]);
+            assert!(taps.settled());
+        }
+    }
+
+    #[test]
+    fn tapered_layers_keep_unit_weight_through_reversals() {
+        let mut layers = super::Selection::<20>::default();
+        for count in [20, 0, 12, 1, 18, 5] {
+            for _ in 0..31 {
+                let frame = layers.process_tapered(count, 44100., [1., -1.], |_, frame| frame);
+                assert!((frame[0] - 1.).abs() < 1e-15);
+                assert!((frame[1] + 1.).abs() < 1e-15);
+            }
+        }
+    }
+
+    #[test]
+    fn fractional_depth_preserves_ordered_weights_during_reversals() {
+        for rate in [44100., 96000., 192000.] {
+            let mut taps = super::Selection::<5>::default();
+            taps.fractional(0.5, rate);
+            for request in [0.5, 5., 3.75, 0.1, 4.99, 1., 2.5] {
+                for _ in 0..47 {
+                    let before = taps.through;
+                    let end = taps.fractional(request, rate);
+                    let weights = (0..=end).map(|i| taps.weight(i));
+                    assert!(weights.clone().all(|w| (0. ..=1.).contains(&w)));
+                    assert!((weights.sum::<f64>() - 1.).abs() < 1e-15);
+                    for (a, b) in before.into_iter().zip(taps.through) {
+                        assert!((a - b).abs() <= 500. / rate + 1e-15);
+                    }
+                }
+            }
+            for _ in 0..=(rate * 0.002) as usize {
+                taps.fractional(2.5, rate);
+            }
+            assert_eq!(taps.total(), 2.5);
+            assert_eq!([taps.weight(2), taps.weight(3)], [0.5; 2]);
+        }
+    }
 
     #[test]
     fn a_linked_detector_requires_overlapping_quiet_frames() {
@@ -729,6 +1174,35 @@ mod tests {
     }
 
     #[test]
+    fn an_idle_filter_counts_real_time_but_releases_in_host_samples() {
+        for rate in [44100, 48000, 96000, 192000] {
+            let timing = Hold::new(rate as f64, 44_100.);
+            let frames = HISTORY_FRAMES * rate / 44100;
+            for split in [1, 197, 4096] {
+                let mut silence = StereoSilence::default();
+                let mut idle = DampedIdle::default();
+                for n in [frames - 1, frames, 19] {
+                    for block in vec![0.; n].chunks(split) {
+                        let quiet = silence.count_block_at([block, block], timing);
+                        assert_eq!(
+                            idle.advance_at(false, block.len(), quiet, timing),
+                            Resume::Hold
+                        );
+                    }
+                    let expected = if n == frames {
+                        Resume::Reset
+                    } else if n == 19 {
+                        Resume::Release([19; 2])
+                    } else {
+                        Resume::Hold
+                    };
+                    assert_eq!(idle.advance_at(true, 32, [0; 2], timing), expected);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bypass_ages_only_while_the_stage_is_disabled() {
         let mut history = Idle::default();
         assert!(!history.expired_on_resume(false, 2047));
@@ -840,7 +1314,9 @@ mod tests {
         }
         assert_eq!(
             step(1, true, [1, 0]),
-            [Some(super::release_gain(128)), None]
+            // Match the runtime exponent used above. On arm64 a
+            // constant-folded powi can differ from it by several ulps.
+            [Some(super::release_gain(std::hint::black_box(128))), None]
         );
         // Ordinary gaps between scheduled ticks do not incur decay.
         for _ in 0..8 {

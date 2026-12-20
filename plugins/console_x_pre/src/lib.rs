@@ -5,12 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::x, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 37, { (1 << 37) - 1 }>, metadata::METADATA);
 
 #[derive(Debug, Default)]
-struct State(x::Strip);
+struct State(x::Strip, usize);
 
 impl Kernel<37> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.1 = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -19,8 +23,9 @@ impl Kernel<37> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.1, left.len());
         let block = self.0.prepare(sample_rate, params);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let frame = self.0.process([*l, *r], ramp, &block);
             [*l, *r] = self.0.output(frame, precision);
         }

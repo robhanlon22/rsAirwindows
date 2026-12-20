@@ -13,11 +13,11 @@ impl Kernel<0> for State {
     fn render(
         &mut self,
         _precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.0.render(left, right, dither::double_paul);
+        self.0.render(left, right, sample_rate, dither::double_paul);
     }
 }

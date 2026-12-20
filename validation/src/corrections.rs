@@ -1,23 +1,47 @@
 //! Validate and apply the fork's corrections to generated comparison hosts.
 //! The original checkout is always read-only.
 mod amps;
+mod angle;
+mod automation;
+mod bass_rates;
+mod cabinets;
+mod capture;
+mod channel_rates;
 mod chase;
+mod clip_rates;
 mod crush;
+mod cut_fades;
 mod cuts;
+mod delay_menus;
+mod delay_rates;
 mod delays;
 mod desk;
+mod drive_rates;
 mod dub;
+mod durations;
 mod dynamics;
+mod dynamics_rates;
 mod edits;
+mod extra_rates;
+mod filter_rates;
+mod gain_rates;
+mod grid;
 mod host_mix;
 mod levels;
 mod listening;
 mod modulation;
+mod nonlinear_rates;
 mod nonlinear_space;
+mod poles;
 mod precision;
 mod quantization;
+mod recovery;
+mod reducer;
+mod resonators;
 mod retuning;
+mod rooms;
 mod shift;
+mod stages;
 mod startup;
 #[cfg(test)]
 mod tests;
@@ -76,6 +100,49 @@ fn unique_offset(name: &str, source: &str, marker: &str) -> io::Result<usize> {
         (Some((offset, _)), None) => Ok(offset),
         _ => Err(source_changed(name, &format!("expected one {marker:?}"))),
     }
+}
+
+// These pinned blocks contain nested braces and line comments. Reject a
+// changed block count or missing closing brace before writing the fixture.
+fn blocks(
+    name: &str,
+    source: &mut String,
+    header: &str,
+    count: usize,
+    mut edit: impl FnMut(usize, &str) -> io::Result<String>,
+) -> io::Result<()> {
+    check_occurrences(name, source, header, count)?;
+    let mut cursor = 0;
+    for index in 0..count {
+        let start = cursor
+            + source[cursor..]
+                .find(header)
+                .ok_or_else(|| source_changed(name, header))?;
+        let begin = start + header.len();
+        let mut nesting = 1;
+        let mut offset = begin;
+        let mut end = None;
+        'lines: for line in source[begin..].split_inclusive('\n') {
+            let code = line.split_once("//").map_or(line, |(code, _)| code);
+            for (i, ch) in code.char_indices() {
+                match ch {
+                    '{' => nesting += 1,
+                    '}' => nesting -= 1,
+                    _ => continue,
+                }
+                if nesting == 0 {
+                    end = Some(offset + i);
+                    break 'lines;
+                }
+            }
+            offset += line.len();
+        }
+        let end = end.ok_or_else(|| source_changed(name, "unclosed block"))?;
+        let replacement = edit(index, &source[begin..end])?;
+        source.replace_range(start..=end, &replacement);
+        cursor = start + replacement.len();
+    }
+    Ok(())
 }
 
 fn correct_cabinet_bass(name: &str, source: &mut String) -> io::Result<()> {
@@ -137,8 +204,8 @@ fn resize_envelope(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn correct_filters(name: &str, source: &mut String) -> io::Result<()> {
-    // Retain the small positive cutoff floor, but discharge stored energy
-    // when the control is exactly zero. The cascades use alternating banks.
+    // The drive models taper the release into their closed cutoff.
+    // The cascades retain a small floor and use alternating banks.
     let poles: &[&str] = match name {
         "Dirt" | "Edge" => &[""],
         "Highpass2" | "Lowpass2" => &["A", "B", "C", "D", "E", "F", "G", "H"],
@@ -149,14 +216,19 @@ fn correct_filters(name: &str, source: &mut String) -> io::Result<()> {
             let state = format!("iirSample{pole}{channel}");
             let marker = format!("{state} = ({state} *");
             check_occurrences(name, source, &marker, 1)?;
-            let closed = if pole.is_empty() {
-                "iirAmount == 0.0".to_owned()
+            let correction = if pole.is_empty() {
+                format!(
+                    "if(iirAmount<2.e-5) {{
+                    const double d=1.-iirAmount/2.e-5;
+                    {state}=fabs({state})<1.e-30 ? 0. : {state}*(1.-d*d/128.);
+                }}
+                {marker}"
+                )
             } else {
-                format!("iirAmount == 0.0 || offset{channel} <= 0.0000001")
+                format!(
+                    "{state} = iirAmount == 0.0 || offset{channel} <= 0.0000001 ? (fabs({state}) < 1e-30 ? 0.0 : {state} * (127.0 / 128.0)) : ({state} *"
+                )
             };
-            let correction = format!(
-                "{state} = {closed} ? (fabs({state}) < 1e-30 ? 0.0 : {state} * (127.0 / 128.0)) : ({state} *"
-            );
             *source = source.replace(&marker, &correction);
         }
     }
@@ -269,12 +341,6 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     amps::apply(name, source)?;
     startup::apply(name, source)?;
-    if matches!(
-        name,
-        "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono"
-    ) {
-        release_compressor(name, source)?;
-    }
     if name == "Cabs" {
         correct_cabinet_bass(name, source)?;
     }
@@ -286,25 +352,38 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     for &(old, new) in edits::for_processor(name) {
         replace(name, source, old, 1, new)?;
     }
+    automation::apply(name, source)?;
+    capture::apply(name, source)?;
+    stages::apply(name, source)?;
+    angle::apply(name, source)?;
+    grid::apply(name, source)?;
+    filter_rates::apply(name, source)?;
+    clip_rates::apply(name, source)?;
+    delay_menus::apply(name, source)?;
+    durations::apply(name, source)?;
+    cabinets::apply(name, source)?;
+    delay_rates::apply(name, source)?;
+    poles::apply(name, source)?;
+    extra_rates::apply(name, source)?;
+    cut_fades::apply(name, source)?;
+    recovery::apply(name, source)?;
+    if matches!(name, "Chorus" | "ChorusEnsemble" | "Ensemble") {
+        modulation::chorus(name, source)?;
+    }
+    if name == "PitchNasty" {
+        shift::grain(source)?;
+    }
+    if matches!(name, "Air2" | "Energy2") {
+        resonators::apply(name, source)?;
+    }
+    rooms::apply(name, source)?;
+    gain_rates::apply(name, source)?;
+    drive_rates::apply(name, source)?;
+    nonlinear_rates::apply(name, source)?;
+    dynamics_rates::apply(name, source)?;
+    channel_rates::apply(name, source)?;
+    bass_rates::apply(name, source)?;
     quantization::apply(name, source)
-}
-
-// Reuse the unmodified C++ release and interpolation loop with zero
-// detector input. A quiet, empty detector waits at the start of its cycle.
-fn release_compressor(name: &str, source: &mut String) -> io::Result<()> {
-    let start = unique_offset(name, source, "bezComp[bez_min] = fmax(")?;
-    let last = "bezComp[bez_comp] = ((1.0-(fmin(bezComp[bez_comp],0.9999))));";
-    let end = unique_offset(name, source, last)? + last.len();
-    let update = source
-        .get(start..end)
-        .ok_or_else(|| source_changed(name, "detector stages out of order"))?;
-    check_occurrences(name, update, ",ctrl);", 1)?;
-    let bypass = "if (!compBypass) {";
-    let quiet = update.replace(",ctrl);", ",0.0);");
-    let body = format!(
-        "if (compBypass && (bezComp[bez_cycle] != 0.0 || bezComp[bez_A] != 0.0 || bezComp[bez_B] != 0.0 || bezComp[bez_C] != 0.0)) {{ {quiet} }}\n{bypass}"
-    );
-    replace(name, source, bypass, 1, &body)
 }
 
 // The AU and single-precision VST accept a normal mix. The double
@@ -350,8 +429,8 @@ fn limit_servo(name: &str, source: &mut String) -> io::Result<()> {
             1,
             &format!(
                 r"{{
-                const double limit = bassTrim / 5e-7;
-                const double step = {state} + ({error});
+                const double limit = 0.005 / 5e-7;
+                const double step = {state} + ({error})*(44100./getSampleRate());
                 if (fabs(step) <= limit) {state} = step;
                 else {state} = std::clamp({state}, -limit, limit);
             }}"
@@ -366,10 +445,12 @@ fn limit_servo(name: &str, source: &mut String) -> io::Result<()> {
             &format!(
                 r"{update}
             if (fabs(lastSample{role}{ch}) >= 0x1p-23) quiet{ch} = 0;
-            else if (quiet{ch} < 2048) ++quiet{ch};
+            else if (quiet{ch} < unsigned(2048.*getSampleRate()/44100.)) ++quiet{ch};
             else {{
-                {state} = fabs({state}) < 1e-30 ? 0. : {state} * (127./128.);
-                {stored} = fabs({stored}) < 1e-30 ? 0. : {stored} * (127./128.);
+                const double retain=pow(127./128.,44100./getSampleRate());
+                {state}*=retain;{stored}*=retain;
+                if(fabs({state})<1.18e-23){state}=0.;
+                if(fabs({stored})<1.18e-23){stored}=0.;
             }}"
             ),
         )?;
@@ -380,7 +461,27 @@ fn limit_servo(name: &str, source: &mut String) -> io::Result<()> {
 // A full-level first block can reach the existing post-EQ headroom guard.
 // Both bus decoding and channel encoding write the same derivative history.
 fn limit_console_correction(name: &str, source: &mut String) -> io::Result<()> {
-    let channels = if name == "ConsoleRMono" { "L" } else { "LR" };
+    // A host block is not a physical detector window. Measure the input
+    // before decoding on every tick, including the reference-rate path.
+    let mono = name == "ConsoleRMono";
+    let channels = if mono { "L" } else { "LR" };
+    let peak = if mono {
+        "fabs(inputSampleL)"
+    } else {
+        "fmax(fabs(inputSampleL),fabs(inputSampleR))"
+    };
+    let marker = if mono {
+        "inputSampleL = fpdL * 1.18e-17;"
+    } else {
+        "inputSampleR = fpdR * 1.18e-17;"
+    };
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        &format!("{marker} highestSample={peak};"),
+    )?;
     for channel in channels.chars() {
         let history = format!("bip[bip_dv{channel}A]");
         let delta = format!("dry{channel} - inputSample{channel}");
@@ -444,16 +545,44 @@ pub(super) fn correct_au(name: &str, source: &mut String) -> io::Result<()> {
 
 pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
     !profile.upstream
-        && (matches!(name, "DubSub" | "DubCenter" | "BassKit")
-            || console5_servo(name)
+        && (matches!(
+            name,
+            "DubSub"
+                | "DubCenter"
+                | "BassKit"
+                | "VerbThic"
+                | "VerbTiny"
+                | "Cans"
+                | "CansAW"
+                | "WoodenBox"
+                | "WoodenChest"
+        ) || console5_servo(name)
+            || gain_rates::applies(name)
+            || extra_rates::applies(name)
+            || grid::applies(name)
+            || delay_rates::applies(name)
+            || durations::applies(name)
             || desk::applies(name)
+            || automation::applies(name)
+            || capture::applies(name)
+            || stages::applies(name)
+            || cut_fades::applies(name)
+            || poles::applies(name)
             || dynamics::applies(name)
+            || drive_rates::applies(name)
+            || nonlinear_rates::applies(name)
+            || dynamics_rates::applies(name)
+            || channel_rates::applies(name)
+            || bass_rates::applies(name)
+            || recovery::applies(name)
             || listening::applies(name)
             || modulation::applies(name)
             || host_mix::for_processor(name).is_some()
             || precision::applies(name)
             || quantization::applies(name)
             || chase::applies(name)
+            || clip_rates::applies(name)
+            || delay_menus::applies(name)
             || crush::applies(name)
             || x2::applies(name)
             || cuts::filter(name).is_some()
@@ -501,6 +630,30 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "MasteringMono" => Some(("long double lastSinewL;", "double lastSinewL;")),
         _ if profile.upstream => None,
+        "LRFlipTimer" | "MSFlipTimer" => Some((
+            "uint32_t tick;",
+            "double tick = 0.0, interval = 0.0, age = 0.0; bool reversed = false;",
+        )),
+        "Surge" | "SurgeTide" | "SurgeMono" | "SurgeTideMono" => {
+            Some(("double chaseA;", "double chaseA; AnalysisClock detector;"))
+        }
+        "BrassRider" => Some(("double clamp;", "double clamp; AnalysisClock detector;")),
+        "Donut" => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; bool controlsReady = false;",
+        )),
+        "Chorus" | "ChorusEnsemble" => Some((
+            "const static int totalsamples = 16386;",
+            "const static int totalsamples = 72004;",
+        )),
+        "kRockstar" | "kRockstar2" | "kCyberCity" => Some((
+            "double roomNoiseL;",
+            "double roomNoiseL; double roomLevel = 0.;",
+        )),
+        "CrunchCoat" => Some((
+            "double cycle;",
+            "double cycle; double roomFade = -1.; int idleFrames = 0;",
+        )),
         "Compresaturator" => Some((
             "int dCount;",
             "int dCount; int idleL=0,idleR=0,filledL=0,filledR=0,softL=0,softR=0;",
@@ -527,6 +680,14 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double feedbackA;",
             "double feedbackA; double previousScale = 0.;",
         )),
+        "Channel8" | "Channel9" | "ChannelX" => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; double slewPeakL = 0., slewPeakR = 0.;",
+        )),
+        "C5RawChannel" | "C5RawBuss" => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; unsigned quietL = 0, quietR = 0;",
+        )),
         "Console5Channel" | "Console5Buss" | "Console5DarkCh" => Some((
             "double iirCorrectL;",
             "double iirCorrectL; unsigned quietL = 0, quietR = 0;",
@@ -535,7 +696,6 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "float lastSampleL[100];",
             "float lastSampleL[100]; unsigned idleL = 0, idleR = 0; float previousScale = 0.f;",
         )),
-        "Overheads" => Some(("double ovhGain;", "double ovhGain; unsigned quiet = 0;")),
         "PitchNasty" => Some((
             "int inCount;",
             "int inCount; uint64_t written[10002] = {}, clock = 0, valid = 0;",
@@ -551,21 +711,30 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double bezComp[bez_total];",
             "double bezComp[bez_total]; bool detectorReady = false;",
         )),
-        "SampleUndelay" => Some(("double p[16386];", "double p[19302];")),
+        "SampleDelay" => Some((
+            "double pL[16386];\n\tdouble pR[16386];",
+            "double pL[19643] = {}, pR[19643] = {};",
+        )),
+        "SampleUndelay" => Some((
+            "double p[16386];",
+            "double p[19646]; SettingFade taps; GainRamp fractionChange,phaseChange;",
+        )),
         "ADClip8" => Some((
             "double lastSampleL[8];",
             r"double lastSampleL[8];
-            struct Controls { int mode, stages; double gain, ceiling, overL, overR; };
-            Controls history[7] = {};
-            double delayL[6] = {}, delayR[6] = {};",
+            struct Controls { int mode, stages; double gain, ceiling, overL, overR; };",
         )),
         "Pop2" => Some((
             "double lastSampleL;",
-            "double lastSampleL; double pendingL = 0, pendingR = 0;",
+            "double lastSampleL; double pendingL[5]={},pendingR[5]={};unsigned dryIndex=0;",
+        )),
+        "RawGlitters" | "RawTimbers" | "DitherMeDiskers" | "DitherMeTimbers" => Some((
+            "double lastSampleL;",
+            "double lastSampleL; CodeNeighbors tapL, tapR;",
         )),
         "StudioTan" => Some((
             "double lastSampleL;",
-            "double lastSampleL; double lastUnits = 8388608.0; int lastMode = -1; bool haveSample = false;",
+            "double lastSampleL; CodeNeighbors tapL, tapR; int lastMode = -1;",
         )),
         "Ditherbox" => Some((
             "double lastSampleL;",
@@ -598,15 +767,25 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "uint32_t fpdL;",
             "uint32_t fpdL; bool controlsReady = false;",
         )),
+        // Keep history on the kernel. In particular the mono AU creates
+        // two instances that cannot share one local static variable.
+        "PurestConsole4Mono" => Some((
+            "double bezier[bezier_total];",
+            "double bezier[bezier_total]; bool controlsReady = false; TimedCompensation lossL;",
+        )),
+        "PurestConsole4" | "Spiral3" | "TapeHack3" | "Weave" => Some((
+            "double bezier[bezier_total];",
+            "double bezier[bezier_total]; bool controlsReady = false; TimedCompensation lossL, lossR;",
+        )),
+        "PurestWarm3" => Some((
+            "double bip[bip_total];",
+            "double bip[bip_total]; TimedCompensation lossL, lossR;",
+        )),
         _ if startup::controls(name).is_some() => Some((
             "double bezier[bezier_total];",
             "double bezier[bezier_total]; bool controlsReady = false;",
         )),
         "PocketVerbs" => Some(("int countdown;", "int countdown; int pendingStages = 0;")),
-        "OneCornerClip" => Some((
-            "double lastSampleL;",
-            "double lastSampleL; double previousPos = 0.0, previousNeg = 0.0;",
-        )),
         "NonlinearSpace" => Some((
             "double nonlin;",
             "double nonlin; double lastEnergy = 0.0; int energyFrames = 0;",

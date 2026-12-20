@@ -3,14 +3,18 @@
 
 mod metadata;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::filters::drive::Smoothed<State>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::filters::{
     classic::Mode,
     drive::{Shape, XFilter, XTuning},
 };
 
-type State = XFilter<Profile>;
+type State = airwindows_dsp::resample::Wet<XFilter<Profile>, 4, 3>;
 
 #[derive(Default)]
 struct Profile;

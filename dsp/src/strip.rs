@@ -160,6 +160,16 @@ impl Alternation {
             phases.skip(frames);
             phases.age[bank] = 0;
         } else {
+            // A short compressor pulse can revisit one parked bank
+            // forever without reaching HISTORY_FRAMES between visits.
+            // If the other bank alone kept running, resume from that
+            // bank. Preserve the usual one-frame difference between
+            // neighbors when compression was already alternating.
+            if frames > 0 && tone.active() && phases.age[bank] == 0 && phases.age[bank ^ 1] > 1 {
+                for channel in eq.iter_mut() {
+                    channel.resume_alternation(bank);
+                }
+            }
             phases.advance(tone.active(), bank ^ 1, frames, |_, live| {
                 for channel in eq.iter_mut() {
                     channel.resume_alternation(live);
@@ -255,8 +265,11 @@ impl Equalizer {
 
 #[derive(Debug)]
 pub struct Cuts {
-    high: Option<f64>,
-    low: Option<f64>,
+    rate: f64,
+    high: f64,
+    low: f64,
+    high_mix: f64,
+    low_mix: f64,
     pub output: f64,
 }
 
@@ -265,8 +278,13 @@ impl Cuts {
         let high = bass_hz(highpass);
         let low = treble_khz(lowpass);
         Self {
-            high: (high > 30.01).then_some(high / rate),
-            low: (low < 15.99).then_some((low * 0.0188 + 0.7).min(1.0)),
+            rate,
+            high: high / 44100.,
+            low: (low * 0.0188 + 0.7).min(1.0),
+            // A hard decision at 30.01 Hz or 15.99 kHz can leave the
+            // previous cutoff audible on just one side of a tiny edit.
+            high_mix: crate::ramp::engagement(f64::from(highpass)),
+            low_mix: crate::ramp::engagement(1. - f64::from(lowpass)),
             output: 10.0_f64.powf((f64::from(output) * 36.0 - 18.0) / 20.0),
         }
     }
@@ -287,10 +305,10 @@ pub struct Filters {
 impl Filters {
     /// Account for a closed gate after it has processed the block.
     pub fn record_quiet(&mut self, cuts: &Cuts, tone: &Tone, quiet: [usize; 2]) {
-        if cuts.high.is_none() {
+        if cuts.high_mix == 0. {
             self.high_idle.record_quiet(quiet);
         }
-        if cuts.low.is_none() {
+        if cuts.low_mix == 0. {
             self.low_idle.record_quiet(quiet);
         }
         if !tone.active() {
@@ -308,8 +326,8 @@ impl Filters {
         frames: usize,
         quiet: [usize; 2],
     ) -> &mut [Channel; 2] {
-        let high = self.high_idle.advance(cuts.high.is_some(), frames, quiet);
-        let low = self.low_idle.advance(cuts.low.is_some(), frames, quiet);
+        let high = self.high_idle.advance(cuts.high_mix > 0., frames, quiet);
+        let low = self.low_idle.advance(cuts.low_mix > 0., frames, quiet);
         let eq = self.eq_idle.advance(tone.active(), frames, quiet);
         for (ch, state) in self.channels.iter_mut().enumerate() {
             if let Some(gain) = high.gain(ch) {
@@ -335,13 +353,13 @@ impl Filters {
         }
         let first = bank ^ 1;
         self.high_banks
-            .advance(cuts.high.is_some(), first, frames, |i, live| {
+            .advance(cuts.high_mix > 0., first, frames, |i, live| {
                 for ch in &mut self.channels {
                     ch.highpass[i] = ch.highpass[live];
                 }
             });
         self.low_banks
-            .advance(cuts.low.is_some(), first, frames, |i, live| {
+            .advance(cuts.low_mix > 0., first, frames, |i, live| {
                 for ch in &mut self.channels {
                     ch.lowpass[i] = ch.lowpass[live];
                 }
@@ -370,6 +388,8 @@ impl Filters {
 #[derive(Debug, Default)]
 pub struct Channel {
     pub eq: Equalizer,
+    high_control: crate::ramp::Switched<1>,
+    low_control: crate::ramp::Switched<1>,
     highpass: [[f64; 4]; 2],
     high_tail: [f64; 2],
     lowpass: [[f64; 5]; 2],
@@ -378,22 +398,32 @@ pub struct Channel {
 
 impl Channel {
     pub fn highpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
-        if let Some(amount) = cuts.high {
+        let dry = sample;
+        if let Some(([amount], wet)) =
+            self.high_control
+                .engage([cuts.high], cuts.high_mix, cuts.rate)
+        {
+            let filter = math::Lowpass::new(amount, cuts.rate);
             for stage in self.highpass[bank].iter_mut().chain(&mut self.high_tail) {
-                sample -= integrate(stage, sample, amount);
+                sample -= filter.process(stage, sample);
             }
+            sample = sample * wet + dry * (1. - wet);
         }
         sample
     }
 
     pub fn lowpass(&mut self, mut sample: f64, bank: usize, cuts: &Cuts) -> f64 {
-        if let Some(amount) = cuts.low {
+        let dry = sample;
+        if let Some(([amount], wet)) = self.low_control.engage([cuts.low], cuts.low_mix, cuts.rate)
+        {
+            let filter = math::Lowpass::new(amount, cuts.rate);
             for stage in &mut self.lowpass[bank] {
-                sample = integrate(stage, sample, amount);
+                sample = filter.process(stage, sample);
             }
             // Only the first of the two final blends is retained as history.
-            integrate(&mut self.low_tail, sample, amount);
-            sample = self.low_tail * (1.0 - amount) + sample * amount;
+            let tail = filter.process(&mut self.low_tail, sample);
+            sample = tail * (1.0 - amount) + sample * amount;
+            sample = sample * wet + dry * (1. - wet);
         }
         sample * cuts.output
     }
@@ -524,7 +554,7 @@ impl Compressor {
         // strip's filters can still be ringing after the source stops.
         // Start the hold only when both the source and detector are quiet.
         // Allow both the guard sample and its high-pass reference.
-        let guard = crate::noise::denormal(0., u32::MAX);
+        let guard = crate::noise::high_gain_denormal(0., u32::MAX);
         let observed = if input.abs() > 2.0 * guard {
             input
         } else {

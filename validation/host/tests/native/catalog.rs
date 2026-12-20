@@ -149,28 +149,74 @@ fn console_x3_compression_stays_quiet_on_startup() {
 
 #[test]
 fn sample_delay_range_and_subsample_interpolation_at_high_rates() {
-    for rate in [176400., 192000.] {
-        for (name, fine) in [("SampleDelay", 10), ("SampleUndelay", 100)] {
+    // At the reference rate the original two weights are 0.75 and
+    // 0.25. At every other rate the two *times* stay unchanged.
+    for rate in [
+        44100., 47952.048, 48000., 48001., 70000.5, 88200., 96000., 176400., 191999., 191999.999,
+        192000.,
+    ] {
+        for (name, fine) in [("SampleDelay", 10.), ("SampleUndelay", 100.)] {
             let d = find(name);
             let mut fx = load(d);
-            let index = rate as usize / 10 + fine;
-            let mut left = vec![0.0; index + 2];
-            let mut right = left.clone();
-            left[0] = 1.0;
-            right[0] = -1.0;
-            fx.process_f32(rate, &[1.0, 1.0, 0.25, 1.0], &mut left, &mut right);
-            for (i, (l, r)) in left.iter().zip(&right).enumerate() {
-                let expected = if i == index {
-                    0.75
-                } else if i == index + 1 {
-                    0.25
+            let base = 4410. + fine;
+            let mut want = vec![0.; 20_000];
+            for (offset, weight) in [(base, 0.75), (base + 1., 0.25)] {
+                let age = f64::from(d.latency_at(rate))
+                    + (offset - if name == "SampleUndelay" { 2205. } else { 0. }) * rate / 44100.;
+                if age.fract() == 0. {
+                    want[age as usize] += weight;
+                    continue;
+                }
+                // Independent cardinal sine product, without the processor's
+                // recurrence or cached basis. Match both DC gain and time.
+                let (radius, hz) = if rate < 70000. {
+                    (12, 1625.)
                 } else {
-                    0.0
+                    (3, 6400.)
                 };
-                assert!(
-                    (l - expected).abs() < 1e-6 && (r + expected).abs() < 1e-6,
-                    "{name} {rate} sample {i}"
-                );
+                let omega = std::f64::consts::PI * hz / rate;
+                let start = age as usize - radius;
+                let indices = start..=start + 2 * radius;
+                let mut moment = 0.;
+                for j in indices.clone() {
+                    let mut v = weight;
+                    for k in indices.clone() {
+                        if j != k {
+                            v *= ((age - k as f64) * omega).sin()
+                                / ((j as f64 - k as f64) * omega).sin();
+                        }
+                    }
+                    moment += v * (j - start) as f64;
+                    want[j] += v;
+                }
+                let correction = (weight * (age - start as f64) - moment) / 32.;
+                for (j, w) in [-1., -4., -5., 0., 5., 4., 1.].into_iter().enumerate() {
+                    want[start + radius - 3 + j] += correction * w;
+                }
+            }
+            let tail = d.tail_at(rate).unwrap() as usize;
+            assert!(
+                want[tail + 1..].iter().all(|&x| x == 0.),
+                "{name} tail at {rate}"
+            );
+            for render in [
+                airwindows_host::Vst3::process,
+                airwindows_host::Vst3::process_f32,
+            ] {
+                fx.reset();
+                let mut l = vec![0.; want.len()];
+                let mut r = l.clone();
+                l[0] = 1.;
+                r[0] = -1.;
+                for (a, b) in l.chunks_mut(257).zip(r.chunks_mut(257)) {
+                    render(&mut fx, rate, &[1., 1., 0.25, 1.], a, b);
+                }
+                for (i, ((&x, &y), &expected)) in l.iter().zip(&r).zip(&want).enumerate() {
+                    assert!(
+                        (x - expected).abs() < 1e-6 && (y + expected).abs() < 1e-6,
+                        "{name} {rate} sample {i}"
+                    );
+                }
             }
         }
     }
@@ -242,4 +288,37 @@ fn subnormal_inputs_match_silence_before_quantization() {
             }
         }
     }
+}
+
+// On Darwin the late-loaded image can have no thread-local key left.
+// Two instances entering a blocking Rust queue at that point aborted in
+// _tlv_bootstrap_error. Retain the other modules while racing activation.
+#[cfg(target_os = "macos")]
+#[test]
+fn concurrent_activation_after_loading_the_catalog() {
+    let d = find("ToTape8");
+    let _others: Vec<_> = CATALOG
+        .iter()
+        .filter(|other| other.name != d.name)
+        .map(load_small)
+        .collect();
+    let parameters: Vec<_> = d.params.iter().map(|p| p.default).collect();
+    let ready = std::sync::Barrier::new(8);
+    std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..8)
+            .map(|_| {
+                scope.spawn(|| {
+                    let opened = super::Vst3::with_capacity(d, 1024);
+                    ready.wait();
+                    let mut effect = opened.unwrap();
+                    let mut left = [0.25; 128];
+                    let mut right = [-0.125; 128];
+                    effect.process(48000., &parameters, &mut left, &mut right);
+                    (left, right)
+                })
+            })
+            .collect();
+        let rendered: Vec<_> = workers.into_iter().map(|job| job.join().unwrap()).collect();
+        assert!(rendered.windows(2).all(|pair| pair[0] == pair[1]));
+    });
 }

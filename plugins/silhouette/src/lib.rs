@@ -5,13 +5,21 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, listening::Silhouette, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Calibrated<State, 1>, 1, 0b1>;
 
 #[derive(Debug, Default)]
 struct State {
     left: Silhouette,
     right: Silhouette,
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<1> for State {
+    fn direct(input: [f64; 2], params: &[f32; 1]) -> [f64; 2] {
+        input.map(|x| x * (1. - f64::from(params[0]).powf(5.)))
+    }
 }
 
 impl Kernel<1> for State {

@@ -5,18 +5,21 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, clip,
-    console::{buss, strip::LinearControl, x2},
-    math, noise, ramp,
+    console::{buss, x2},
+    math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Lookahead<State, 10, (), 96000>, 10>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
     eq: x2::StandaloneEq,
     compressor: buss::IndependentCompressor,
     clippers: [clip::Lookahead; 2],
-    fader: LinearControl,
     noise: noise::Stereo,
 }
 
@@ -34,14 +37,13 @@ impl Kernel<10> for State {
         let limits = clip::SlewLimits::clip_only3(((scale * 2.0) as u32).clamp(2, 32));
         self.eq.prepare(eq, sample_rate);
         let windows = buss::Windows::new(threshold, scale);
-        self.fader.set(fader * 2.0);
-        for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self.noise.input(*l, *r);
+        let gain = fader * 2.;
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = self.noise.high_gain_input(*l, *r);
             // This standalone processor receives an ordinary stereo mix.
             // Only ConsoleX2Buss decodes ConsoleX2Channel's output.
             let filtered = self.eq.process(input);
             let [left, right] = self.compressor.process(filtered, &windows);
-            let gain = self.fader.at(ramp);
             let clipped = [
                 self.clippers[0].slew_clip(left * gain, self.noise.left, limits),
                 self.clippers[1].slew_clip(right * gain, self.noise.right, limits),

@@ -5,29 +5,41 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, bass,
-    console::{Average, m},
-    math, noise, ramp,
+    console::m,
+    delay::{Fir, Weights},
+    noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::MinimumRate<State, 6, 96000>,
+        6,
+        0b101001,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct Treble {
-    first: Average,
-    second: Average,
-    last: Average,
+    before: Fir<8>,
+    after: Fir<8>,
+    first: Weights<8>,
+    last: Weights<8>,
+    scale: f64,
 }
 
 impl Treble {
-    fn process(&mut self, input: [f64; 2], scale: f64, settings: &m::Settings) -> [f64; 2] {
-        if scale <= 1.1 {
-            return settings.treble(input);
+    fn prepare(&mut self, scale: f64) {
+        if scale != self.scale {
+            self.scale = scale;
+            self.first = Weights::new(scale, [0.25, 0.5, 0.25]);
+            self.last = Weights::new(scale, [0.5, 0.5]);
         }
-        let mut signal = self.first.push(input);
-        if scale > 2.1 {
-            signal = self.second.push(signal);
-        }
-        self.last.push(settings.treble(signal))
+    }
+    fn process(&mut self, input: [f64; 2], settings: &m::Settings) -> [f64; 2] {
+        let signal = self.before.process(input, &self.first);
+        self.after.process(settings.treble(signal), &self.last)
     }
 }
 
@@ -49,21 +61,16 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let settings = self.strip.prepare(sample_rate, params);
-        let scale = math::scale(sample_rate);
-        if !left.is_empty() {
-            if scale <= 1.1 {
-                self.treble = Treble::default();
-            } else if scale <= 2.1 {
-                self.treble.second = Average::default();
-            }
-        }
-        let trim = 0.0046999 / scale;
-        for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self.noise.input(*l, *r);
+        let scale = sample_rate / m::DESIGN_RATE;
+        self.treble.prepare(scale);
+        let warp = bass::warp(scale);
+        for (l, r) in left.iter_mut().zip(right) {
+            let ramp = ramp::Ramp::END;
+            let input = self.noise.high_gain_input(*l, *r);
             let [treble, mid, bass] = self.strip.split(input, ramp, &settings);
-            let treble = self.treble.process(treble, scale, &settings);
-            let bass = self.sub.subtract(bass, trim);
-            let output = settings.mix(treble, mid, bass);
+            let treble = self.treble.process(treble, &settings);
+            let bass = self.sub.subtract_at(bass, 0.0046999 * m::SUB_SCALE, warp);
+            let output = self.strip.mix(treble, mid, bass, &settings, sample_rate);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

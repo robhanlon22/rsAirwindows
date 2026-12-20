@@ -5,4 +5,13 @@ mod metadata;
 
 use airwindows_dsp::linked::{Stereo, dynamics::Dynamics3};
 
-airwindows_dsp::plugin!(stereo, Stereo<Dynamics3>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        Stereo<Dynamics3>,
+        4,
+        0b1001,
+        airwindows_dsp::ramp::Reversible<0b0001>,
+    >,
+    metadata::METADATA
+);

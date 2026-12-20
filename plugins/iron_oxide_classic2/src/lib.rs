@@ -6,11 +6,12 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     filters::{Coefficients, Lowpass, limits::Direct},
-    math, noise, resample,
+    math, noise, ramp,
     tape::{self, Oxide},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Effect,3,0b10>, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 3, 44100>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -18,7 +19,7 @@ struct State {
     active: usize,
     before: Direct,
     after: Direct,
-    clock: resample::Interpolator,
+    controls: ramp::Gains<2>,
     noise: noise::Stereo,
 }
 
@@ -33,20 +34,20 @@ fn flush(sample: f64) -> f64 {
 }
 
 impl Bank {
-    fn highpass(&mut self, frame: [f64; 2], cutoff: f64) -> [f64; 2] {
+    fn highpass(&mut self, frame: [f64; 2], response: &tape::OxideResponse) -> [f64; 2] {
         std::array::from_fn(|i| {
-            self.bass[i] = flush(self.bass[i]) * (1.0 - cutoff) + frame[i] * cutoff;
-            frame[i] - self.bass[i]
+            self.bass[i] = flush(self.bass[i]);
+            response.highpass(&mut self.bass[i], frame[i])
         })
     }
 
-    fn record(&mut self, frame: [f64; 2], taper: f64) -> [f64; 2] {
+    fn record(&mut self, frame: [f64; 2], response: &tape::OxideResponse) -> [f64; 2] {
         // Classic2, like the earlier Oxides, never advances the upstream
         // write head. Slots 0 and 131 are written while the slow taps
         // read 4..=130. Only the fast integrator contributes to the sound.
         std::array::from_fn(|i| {
-            self.fast[i] = flush(self.fast[i]) / taper + frame[i];
-            self.fast[i]
+            self.fast[i] = flush(self.fast[i]);
+            response.record(&mut self.fast[i], frame[i])
         })
     }
 }
@@ -66,33 +67,34 @@ impl Kernel<3> for State {
     ) {
         let &[input, speed, output] = params;
         let scale = math::scale(sample_rate);
-        let period = f64::from(self.clock.configure(scale));
         let input = trim(input);
         let output = trim(output);
         let ips = tape::inches_per_second(speed);
-        let cutoff = ips / 430.0 / scale;
-        let taper = ips / 15.0 / scale * period + 1.0;
         let frequency = 24000.0 / sample_rate;
         let filtered = frequency < 0.49999;
         let before = Coefficients::tune::<Lowpass>(frequency, 1.618033988749895);
         let after = Coefficients::tune::<Lowpass>(frequency, 0.6180339887498949);
+        if !filtered {
+            self.before = Direct::default();
+            self.after = Direct::default();
+        }
+        let response = tape::OxideResponse::new(ips, ips, scale);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let [input, output] = self.controls.follow([input, output], sample_rate);
+            let dry = self.noise.high_gain_input(*l, *r);
             let bank = &mut self.banks[self.active];
-            let mut frame = bank.highpass(dry, cutoff);
+            let mut frame = bank.highpass(dry, &response);
             if filtered {
                 frame = self.before.filter(frame, before);
             }
-            if self.clock.advance() {
-                let driven = frame.map(|x| Oxide::saturate(x * input));
-                self.clock.push(bank.record(driven, taper));
-            }
-            let mut playback = self.clock.frame().map(Oxide::saturate);
+            // Both interleaved banks now see every second sample.
+            // At an even tape period the other bank never recorded.
+            let driven = frame.map(|x| Oxide::saturate(x * input));
+            let mut playback = bank.record(driven, &response).map(Oxide::saturate);
             if filtered {
                 playback = self.after.filter(playback, after);
             }
             [*l, *r] = self.noise.output(playback.map(|x| x * output), precision);
-            // The host clock selects the bank even when the tape clock skips a frame.
             self.active ^= 1;
         }
     }
@@ -105,15 +107,16 @@ mod tests {
     #[test]
     fn impulse_has_no_delayed_prime_taps() {
         let mut bank = Bank::default();
-        assert_eq!(bank.record([1.0, -1.0], 2.0), [1.0, -1.0]);
+        let response = tape::OxideResponse::new(15., 15., 1.);
+        assert_eq!(bank.record([1.0, -1.0], &response), [1.0, -1.0]);
         for age in 1..=132 {
             let expected = flush(2.0_f64.powi(1 - age)) * 0.5;
-            assert_eq!(bank.record([0.0; 2], 2.0), [expected, -expected]);
+            assert_eq!(bank.record([0.0; 2], &response), [expected, -expected]);
         }
     }
 
     #[test]
-    fn even_cycles_feed_only_the_second_integrator() {
+    fn even_rates_advance_both_integrators() {
         let mut state = State::default();
         state.render(
             Precision::Double,
@@ -122,7 +125,7 @@ mod tests {
             &mut [0.5; 8],
             &mut [-0.5; 8],
         );
-        assert_eq!(state.banks[0].fast, [0.0; 2]);
+        assert_ne!(state.banks[0].fast, [0.0; 2]);
         assert_ne!(state.banks[1].fast, [0.0; 2]);
         assert_ne!(state.banks[0].bass, [0.0; 2]);
     }

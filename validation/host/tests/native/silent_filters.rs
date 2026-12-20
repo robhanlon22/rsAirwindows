@@ -53,7 +53,34 @@ fn alternating_resonance_does_not_drive_donut_on_silence() {
 
 #[test]
 fn suzan_keeps_its_coupled_stages_aligned_at_minimum_resonance() {
-    alternate("Suzan", 44100., (1, [1., 0., 1.]), (1, [0.75, 0., 1.]));
+    // This pattern is a Nyquist tone. The static fully open Suzan
+    // emphasizes it to 0.1053. Check the transition against that
+    // reference and require the tighter bound once 2 ms have elapsed.
+    let mut fx = load_small(find("Suzan"));
+    for render in [Vst3::process, Vst3::process_f32] {
+        fx.reset();
+        for frame in 0..3000 {
+            let (frequency, x) = if frame % 2 == 0 {
+                (1., 0.00125)
+            } else {
+                (0.75, -0.0025)
+            };
+            let mut left = [if frame < 1500 { x } else { 0. }];
+            let mut right = [0.];
+            render(&mut fx, 44100., &[frequency, 0., 1.], &mut left, &mut right);
+            let limit = if frame < 88 {
+                0.045
+            } else if frame < 2000 {
+                0.01
+            } else {
+                1e-6
+            };
+            assert!(
+                left[0].abs() < limit && right[0].abs() < 1e-6,
+                "frame {frame} {left:?} {right:?}"
+            );
+        }
+    }
 }
 
 #[test]
@@ -182,7 +209,7 @@ fn moving_driven_bands_cannot_feed_a_silent_channel() {
         high[0] = 0.875;
         // Unequal lengths catch moving to the block target before a ramp.
         for (a, b) in [(1, 1), (3, 3), (2, 7)] {
-            quiet_alternation(name, 44_100., (a, &low[..len]), (b, &high[..len]));
+            quiet_alternation(name, 96_000., (a, &low[..len]), (b, &high[..len]));
         }
     }
     for name in ["ConsoleXBuss", "ConsoleXChannel", "ConsoleXPre"] {
@@ -190,21 +217,22 @@ fn moving_driven_bands_cannot_feed_a_silent_channel() {
         low[31] = 0.;
         quiet_alternation(name, 48_000., (32, &low), (32, &[1.; 37]));
     }
-    quiet_alternation("Exciter", 44_100., (1, &[0., 1.]), (1, &[1., 1.]));
+    quiet_alternation("Exciter", 96_000., (1, &[0., 1.]), (1, &[1., 1.]));
 }
 
 #[test]
 fn moving_driven_bands_follow_each_effects_ramp() {
-    // Independent angle reconstruction from the two C++ feedback terms.
-    // BiquadStack ramps its poles and level but drive changes immediately.
+    // Both effects ramp the normalized controls before retuning their
+    // driven poles. Check the first three frames after a move against
+    // the independent C++ render at the Console X design rate.
     for (name, expected) in [
         (
             "BiquadStack",
-            [-0.062_217_924, -0.062_349_089, -0.061_586_428],
+            [-0.062_481_983, -0.062_474_921, -0.062_466_501],
         ),
         (
             "Parametric",
-            [-0.077_565_478, -0.040_020_487, -0.047_537_522],
+            [-0.033_467_073, -0.026_947_595, -0.021_499_288],
         ),
     ] {
         let d = find(name);
@@ -216,10 +244,10 @@ fn moving_driven_bands_follow_each_effects_ramp() {
             let settings = &mut c[..d.params.len()];
             settings[..3].copy_from_slice(&[0.25, 0.875, 1.]);
             let mut l = [0.25, -0.125, 0.25, -0.125, 0.25, -0.125, 0.25];
-            render(&mut p, 44_100., settings, &mut l, &mut [0.; 7]);
+            render(&mut p, 96_000., settings, &mut l, &mut [0.; 7]);
             settings[..3].copy_from_slice(&[0.875, 0.25, 0.375]);
             let mut l = [-0.0625; 3];
-            render(&mut p, 44_100., settings, &mut l, &mut [0.; 3]);
+            render(&mut p, 96_000., settings, &mut l, &mut [0.; 3]);
             for (actual, target) in l.into_iter().zip(expected) {
                 assert!(
                     (actual - target).abs() < 1e-7,
@@ -364,22 +392,33 @@ fn console_r_normalizes_gain_at_the_current_frequency_and_q() {
 
 #[test]
 fn changing_mute_with_bright_off_preserves_slew_sonic_filter_history() {
-    let mut p = load_small(find("SlewSonic"));
-    for render in [Vst3::process, Vst3::process_f32] {
-        for bright in [0.25, 0.5, 1.] {
-            let mut resume = |mute| {
-                p.reset();
-                let on = [0., bright];
-                render(&mut p, 44_100., &on, &mut [0.01], &mut [-0.02]);
-                render(&mut p, 44_100., &[mute, 0.], &mut [0.], &mut [0.]);
-                let mut left = [0.; 32];
-                let mut right = left;
-                render(&mut p, 44_100., &on, &mut left, &mut right);
-                [left, right]
-            };
-            let original = resume(0.);
-            assert!(original[0].iter().any(|v| v.abs() > 1e-4));
-            assert_eq!(original, resume(1.));
+    let d = find("SlewSonic");
+    let mut p = load_small(d);
+    for rate in [44100., 48000., 96000., 192000.] {
+        let delay = d.latency_at(rate) as usize;
+        for render in [Vst3::process, Vst3::process_f32] {
+            for bright in [0.25, 0.5, 1.] {
+                let mut resume = |mute| {
+                    p.reset();
+                    let on = [0., bright];
+                    // Drive at least one design frame even at double rate.
+                    let n = (rate / 96000.).ceil() as usize;
+                    render(&mut p, rate, &on, &mut [0.01; 2][..n], &mut [-0.02; 2][..n]);
+                    render(&mut p, rate, &[mute, 0.], &mut [0.], &mut [0.]);
+                    let mut left = vec![0.; delay + 128];
+                    let mut right = left.clone();
+                    render(&mut p, rate, &on, &mut left, &mut right);
+                    [left, right]
+                };
+                let original = resume(0.);
+                let peak = original[0][delay..]
+                    .iter()
+                    .copied()
+                    .map(f64::abs)
+                    .fold(0., f64::max);
+                assert!(peak > 1e-4, "rate={rate}, bright={bright}, peak={peak}");
+                assert_eq!(original, resume(1.));
+            }
         }
     }
 }

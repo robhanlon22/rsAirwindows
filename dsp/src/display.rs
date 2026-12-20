@@ -1,7 +1,7 @@
 //! Formatting and text edits for normalized plug-in controls.
 //! Each parameter declares its own unit, scale and menu at the effect site.
 
-use crate::descriptor::{Menu, Metadata, Scale};
+use crate::descriptor::{Menu, Metadata, Parameter, Scale};
 
 impl Metadata {
     /// Unit shown next to the value, or an empty string for a unitless or unknown control.
@@ -12,7 +12,7 @@ impl Metadata {
     /// Separator between a readout and its unit in a single text field.
     pub fn unit_separator(&self, index: usize) -> &'static str {
         match self.unit(index) {
-            "" | "°" | "%" | "% of Nyquist" | ":1" | "×" => "",
+            "" | "°" | "%" | ":1" | "×" => "",
             _ => " ",
         }
     }
@@ -65,14 +65,32 @@ impl Metadata {
         // Suppress Float32 roundoff such as 40.000001% at a 0.4 setting.
         let precision = match param.unit {
             "Hz" => 3,
-            "°" | "%" | "% of Nyquist" | "dB" | "kHz" | "ips" | "ms" | "min" | "samples"
-            | "semitones" | ":1" => 4,
+            "°" | "%" | "dB" | "kHz" | "ips" | "ms" | "min" | "samples" | "semitones" | ":1" => 4,
             _ => 6,
         };
-        let mut text = format!("{value:.precision$}");
-        text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
-        if text == "-0" {
-            return "0".into();
+        // Keep short readouts whenever the edit still selects this f32.
+        // A one-ulp rounding error can change a delay tap or an entire mode.
+        // Work in processor precision for any extra digits, so reformatting
+        // the parsed value also yields the same string.
+        let mut text = decimal(value, precision);
+        if matches!(
+            param.scale,
+            Scale::Normalized | Scale::Linear { .. } | Scale::Gain { .. }
+        ) && value.is_finite()
+        {
+            let original = x as f32;
+            let physical = param.plain(f64::from(original));
+            for digits in precision..=12 {
+                if digits != precision {
+                    text = decimal(physical, digits);
+                }
+                if let Ok(y) = text.parse::<f64>()
+                    && param.normalize_numeric(y) as f32 == original
+                {
+                    return text;
+                }
+            }
+            return physical.to_string();
         }
         text
     }
@@ -104,7 +122,7 @@ impl Metadata {
                     return None;
                 }
                 if value > param.plain(1.0) {
-                    return self.rounded_endpoint(index, value, 1.0);
+                    return self.rounded_readout(index, value, 1.0);
                 }
                 let x = (10.0_f64.powf(value / 20.0) / maximum).powf(1.0 / exponent);
                 (x > 0.0).then_some(x.min(1.0))
@@ -116,47 +134,109 @@ impl Metadata {
                 }
                 if value < param.plain(0.0) || value > param.plain(1.0) {
                     let end = f64::from(value > param.plain(1.0));
-                    return self.rounded_endpoint(index, value, end);
+                    return self.rounded_readout(index, value, end);
                 }
                 if let Scale::Linear { min, span } = param.scale {
                     return Some((value - min) / span);
                 }
-                inverse(|x| param.plain(x), value)
+                let x = inverse_position(|x| param.plain(x), value);
+                if (param.plain(x) - value).abs() < 1e-7 {
+                    Some(x)
+                } else {
+                    // A discrete time bin can be an exact number of
+                    // design frames but a repeating decimal in ms.
+                    self.rounded_readout(index, value, x)
+                }
             }
         }
     }
 
     // A rounded endpoint can lie just outside the exact range. Accept
     // that readout without silently clamping other out-of-range edits.
-    fn rounded_endpoint(&self, index: usize, value: f64, end: f64) -> Option<f64> {
+    fn rounded_readout(&self, index: usize, value: f64, end: f64) -> Option<f64> {
         (self.display(index, end).parse::<f64>().ok()? == value).then_some(end)
+    }
+}
+
+fn decimal(value: f64, precision: usize) -> String {
+    let mut text = format!("{value:.precision$}");
+    text.truncate(text.trim_end_matches('0').trim_end_matches('.').len());
+    if text == "-0" { "0".into() } else { text }
+}
+
+impl Parameter {
+    /// Physical numeric value for hosts with separate normalized automation.
+    /// Reserve a finite dB value below the smallest nonzero processor gain
+    /// for digital silence. Text still uses `-inf`.
+    pub fn numeric(&self, normalized: f64) -> f64 {
+        let value = self.plain(normalized.clamp(0., 1.));
+        if value == f64::NEG_INFINITY {
+            match self.scale {
+                Scale::Gain { .. } => self.plain(f64::from(f32::from_bits(1))).floor() - 1.,
+                _ => -1000.,
+            }
+        } else {
+            value
+        }
+    }
+
+    /// Invert a numeric edit, selecting a stable point inside each plateau.
+    /// The caller handles named menus according to the host's step rules.
+    pub fn normalize_numeric(&self, value: f64) -> f64 {
+        if !value.is_finite() || value <= self.numeric(0.) {
+            return 0.;
+        }
+        if value >= self.numeric(1.) {
+            return 1.;
+        }
+        match self.scale {
+            Scale::Normalized => value,
+            Scale::Linear { min, span } => (value - min) / span,
+            Scale::Gain { maximum, exponent } => {
+                (10.0_f64.powf(value / 20.0) / maximum).powf(1.0 / exponent)
+            }
+            Scale::Curve(_) | Scale::Custom(_, _) | Scale::Menu(_) => {
+                inverse_position(|x| self.numeric(x), value)
+            }
+        }
     }
 }
 
 // All numeric curves increase monotonically. Invert the same function used
 // for display rather than maintain duplicate formulas. For quantized values
 // choose the center of the matching interval to survive conversion to f32.
-fn inverse(curve: impl Fn(f64) -> f64, value: f64) -> Option<f64> {
-    let bound = |upper: bool| {
+fn inverse_position(curve: impl Fn(f64) -> f64, value: f64) -> f64 {
+    let bound = |target: f64, upper: bool| {
         let (mut lo, mut hi) = (0.0, 1.0);
         for _ in 0..52 {
             let mid = (lo + hi) * 0.5;
             let at = curve(mid);
-            if at < value || (upper && at == value) {
+            if at < target || (upper && at == target) {
                 lo = mid;
             } else {
                 hi = mid;
             }
         }
-        (lo + hi) * 0.5
+        (lo, hi)
     };
-    let x = (bound(false) + bound(true)) * 0.5;
-    let x = if x < 1.0e-14 {
+    // A numeric edit can fall in a gap (for example 140.8 BPM on an
+    // integer clock). Select the nearest reachable value before centering.
+    let (lo, hi) = bound(value, false);
+    let below = curve(lo);
+    let above = curve(hi);
+    let target = if above - below < 1e-7 {
+        value
+    } else if value - below < above - value {
+        below
+    } else {
+        above
+    };
+    let x = (bound(target, false).1 + bound(target, true).0) * 0.5;
+    if x < 1.0e-14 {
         0.0
     } else if x > 1.0 - 1.0e-14 {
         1.0
     } else {
         x
-    };
-    ((curve(x) - value).abs() < 1.0e-7).then_some(x)
+    }
 }

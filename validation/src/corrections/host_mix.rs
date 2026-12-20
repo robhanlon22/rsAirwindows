@@ -42,10 +42,6 @@ impl Mix {
                     blend
                 }
                 Self::Cabinet => {
-                    // The direct path keeps the unattenuated dry sample.
-                    let direct =
-                        format!("const double direct{channel} = drySample{channel}*outputlevel;");
-                    replace(name, source, &dry, 1, &format!("{dry}\n        {direct}"))?;
                     let send = format!(
                         r"{{
                 const double sample = drySample{channel};
@@ -58,12 +54,15 @@ impl Mix {
                     let cab = format!("lastCabSample{channel}*randy)");
                     let old = format!("{cab})*wet)+(drySample{channel}*(1.0-wet)))*outputlevel;");
                     replace(name, source, &old, 1, &format!("{cab})))*outputlevel;"))?;
-                    format!(
-                        "inputSample{channel} = inputSample{channel}*wet + direct{channel}*(1.0-wet);"
-                    )
+                    // The reference host mixes the unfiltered input
+                    // after reconstructing the cabinet signal.
+                    String::new()
                 }
             };
             replace(name, source, dither, 1, &format!("{mix}\n        {dither}"))?;
+        }
+        if matches!(self, Self::Doubler) {
+            super::automation::smooth(name, source, "double drySampleL = inputSampleL;", &["wet"])?;
         }
         Ok(())
     }

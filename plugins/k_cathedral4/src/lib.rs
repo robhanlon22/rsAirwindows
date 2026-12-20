@@ -11,7 +11,8 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 const LATE: [[usize; 6]; 6] = [
     [102, 444, 1196, 273, 655, 99],
@@ -46,19 +47,15 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let frequency = f64::from(params[2]).powf(3.0) + 0.025;
-        self.room.render(
-            precision,
-            sample_rate,
-            params,
-            -0.125,
-            [left, right],
-            |early| self.filters.process(early, frequency, [1.0; 2]),
-        );
+        self.room
+            .render(precision, params, -0.125, [left, right], |early| {
+                self.filters.process(early, frequency, [1.0; 2])
+            });
     }
 }

@@ -5,7 +5,7 @@
 /// All storage is reserved at construction and cleared in place on reset.
 #[derive(Debug)]
 pub struct History<T, const N: usize> {
-    frames: Box<[T]>,
+    frames: Box<[T; N]>,
     newest: usize,
 }
 
@@ -13,7 +13,11 @@ impl<T: Copy + Default, const N: usize> Default for History<T, N> {
     fn default() -> Self {
         const { assert!(N > 0) }
         Self {
-            frames: vec![T::default(); N].into_boxed_slice(),
+            // Build on the heap even for long delay lines. The fixed
+            // extent also proves that modulo-N reads are in bounds.
+            frames: vec![T::default(); N]
+                .try_into()
+                .unwrap_or_else(|_| unreachable!("constructed exactly N frames")),
             newest: 0,
         }
     }
@@ -57,6 +61,61 @@ impl<T: Copy + Default, const N: usize> History<T, N> {
     pub fn at(&self, delay: usize) -> T {
         assert!(delay < N, "tap exceeds history");
         self.frames[(self.newest + delay) % N]
+    }
+}
+
+/// A long recording whose taps may move anywhere after a reset.
+/// Invalidate it in constant time without returning a pre-reset sample.
+#[derive(Debug)]
+pub struct Recording<T, const N: usize> {
+    history: History<T, N>,
+    written: usize,
+}
+
+impl<T: Copy + Default, const N: usize> Default for Recording<T, N> {
+    fn default() -> Self {
+        Self {
+            history: History::default(),
+            written: 0,
+        }
+    }
+}
+
+impl<T: Copy + Default, const N: usize> Recording<T, N> {
+    #[cfg(test)]
+    pub(crate) fn allocation(&self) -> *const T {
+        self.history.frames.as_ptr()
+    }
+
+    pub fn reset(&mut self) {
+        self.written = 0;
+    }
+
+    pub fn push(&mut self, frame: T) {
+        self.history.push(frame);
+        self.written = (self.written + 1).min(N);
+    }
+
+    pub fn at(&self, delay: usize) -> T {
+        if delay < self.written {
+            self.history.at(delay)
+        } else {
+            T::default()
+        }
+    }
+}
+
+impl<const N: usize> Recording<[f64; 2], N> {
+    /// Read an integer tap from the 44.1 kHz design on the continuous
+    /// host timeline. A zero age always refers to the current input.
+    #[inline]
+    pub fn at_design(&self, age: usize, scale: f64) -> [f64; 2] {
+        let frames = age as f64 * scale;
+        if frames.fract() == 0. {
+            return self.at(frames as usize);
+        }
+        let tap = super::FractionalTap::new(frames);
+        std::array::from_fn(|ch| tap.read(|i| self.at(i)[ch]))
     }
 }
 

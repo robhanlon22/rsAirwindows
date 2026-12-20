@@ -3,13 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console::strip::LinearControl, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 1>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    trim: LinearControl,
     noise: noise::Stereo,
 }
 
@@ -22,10 +21,8 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[control_input] = params;
-        self.trim.set(f64::from(control_input));
-        for (l, r, ramp) in ramp::frames(left, right) {
-            let gain = self.trim.at(ramp);
+        let gain = f64::from(params[0]);
+        for (l, r) in left.iter_mut().zip(right) {
             let output = self.noise.input(*l, *r).map(|sample| encode(sample * gain));
             [*l, *r] = self.noise.output(output, precision);
         }

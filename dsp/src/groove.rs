@@ -4,8 +4,7 @@ use crate::routing::{decode, sum_difference};
 
 #[derive(Debug, Default)]
 pub struct Cutter {
-    side: [f64; 2],
-    bank: usize,
+    side: crate::console::channel::Bass,
     side_tail: f64,
     mid: f64,
     edges: [Edge; 2],
@@ -13,10 +12,25 @@ pub struct Cutter {
 
 #[derive(Debug)]
 pub struct Settings {
-    pub side: f64,
-    pub mid: f64,
-    pub slew: [f64; 2],
-    pub blend: [f64; 2],
+    tap: crate::delay::FractionalTap,
+    side: f64,
+    tail: crate::math::Lowpass,
+    mid: crate::math::Lowpass,
+    slew: [f64; 2],
+    blend: [f64; 2],
+}
+impl Settings {
+    pub fn new(rate: f64, side: f64, mid: f64, slew: [f64; 2], blend: [f64; 2]) -> Self {
+        let scale = crate::math::scale(rate);
+        Self {
+            tap: crate::delay::FractionalTap::new(2. * scale - 1.),
+            side,
+            tail: crate::math::Lowpass::new(side, rate),
+            mid: crate::math::Lowpass::new(mid, rate),
+            slew: slew.map(|a| a / scale),
+            blend,
+        }
+    }
 }
 
 #[derive(Debug, Default)]
@@ -40,13 +54,14 @@ impl Cutter {
     fn filter_bass(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {
         let [mid, side] = sum_difference(input);
         let cutoff = settings.side;
-        let low = &mut self.side[self.bank];
-        *low = *low * (1.0 - cutoff) + side * cutoff;
-        self.bank ^= 1;
-        self.side_tail = self.side_tail * (1.0 - cutoff) + (side - *low) * cutoff;
-        let side = side - (*low + self.side_tail * 0.162).sin();
-        self.mid = self.mid * (1.0 - settings.mid) + mid * settings.mid;
-        decode(mid - self.mid.sin(), side)
+        let low = self.side.process_at(settings.tap, |low| {
+            *low = *low * (1. - cutoff) + side * cutoff;
+            *low
+        });
+        let tail = settings.tail.process(&mut self.side_tail, side - low);
+        let side = side - (low + tail * 0.162).sin();
+        let bias = settings.mid.process(&mut self.mid, mid);
+        decode(mid - bias.sin(), side)
     }
 
     pub fn process(&mut self, input: [f64; 2], settings: &Settings) -> [f64; 2] {

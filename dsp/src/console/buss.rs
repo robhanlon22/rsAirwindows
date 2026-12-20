@@ -11,13 +11,15 @@ use crate::{
         limits::THREE,
     },
     ramp,
-    tape::{AverageWindow, Averages},
+    tape::Dark,
 };
 
 #[derive(Debug, Default)]
 struct Cut {
     bank: Bank<3>,
-    engaged: bool,
+    amount: f64,
+    rate: f64,
+    fade: [ramp::Switch; 3],
 }
 
 /// Position of a filter section in the buss signal path.
@@ -30,8 +32,9 @@ pub enum Stage {
 }
 
 impl Cut {
-    fn tune(&mut self, frequency: f64, engaged: bool, pass: Pass) {
-        self.engaged = engaged;
+    fn tune(&mut self, frequency: f64, distance: f64, pass: Pass, rate: f64) {
+        self.amount = super::engagement(distance);
+        self.rate = rate;
         self.bank.tune(frequency, THREE, pass);
     }
 
@@ -42,14 +45,16 @@ impl Cut {
         ramp: ramp::Ramp,
     ) -> [f64; 2] {
         let index = position as usize;
-        if !self.engaged {
-            // Keep following the frequency control while bypassed.
+        // The three cuts are distributed around the nonlinear stages.
+        // Each section mixes its own dry input exactly once per sample.
+        let mix = self.fade[index].toward(self.amount, self.rate);
+        if mix == 0. {
             self.bank.stages[index] = Default::default();
             return input;
         }
         let filtered = self.bank.filter(index, input, ramp);
         self.bank.stages[index].bound::<LIMIT>();
-        filtered
+        crate::math::mix(input, filtered, mix)
     }
 }
 
@@ -60,23 +65,23 @@ pub struct Cuts {
 }
 
 impl Cuts {
-    fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_enabled: bool, rate: f64) {
+    fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_distance: f64, rate: f64) {
         let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
         self.highpass
-            .tune(cutoff(highpass), highpass != 0.0, Pass::High);
+            .tune(cutoff(highpass), highpass, Pass::High, rate);
         self.lowpass
-            .tune(cutoff(lowpass), lowpass_enabled, Pass::Low);
+            .tune(cutoff(lowpass), lowpass_distance, Pass::Low, rate);
     }
 
     pub fn tune_h(&mut self, highpass: f64, lowpass: f64, rate: f64) {
-        self.tune(highpass, lowpass, lowpass != 1.0, rate);
+        self.tune(highpass, lowpass, 1. - lowpass, rate);
     }
 
     pub fn tune_x(&mut self, highpass: f32, lowpass: f32, rate: f64) {
         // The gates and fader can mute the later sections. A check at
         // the block boundary keeps them from retaining subnormal state.
         for cut in [&mut self.highpass, &mut self.lowpass] {
-            if cut.engaged {
+            if cut.amount > 0. {
                 for state in &mut cut.bank.stages {
                     state.settle();
                 }
@@ -85,7 +90,7 @@ impl Cuts {
         self.tune(
             f64::from(highpass),
             1.0 - f64::from(lowpass),
-            lowpass != 0.0,
+            f64::from(lowpass),
             rate,
         );
     }
@@ -242,12 +247,12 @@ impl IndependentCompressor {
 struct Slew {
     previous: f64,
     slew: f64,
-    averages: Averages,
+    averages: Dark,
 }
 
 impl Slew {
-    fn darken(&mut self, input: f64, window: AverageWindow, weight: f64) -> f64 {
-        let dark = self.averages.process(input, window);
+    fn darken(&mut self, input: f64, weight: f64) -> f64 {
+        let dark = self.averages.process(input);
         self.slew += (self.previous - input).abs();
         self.previous = input;
         let blend = (self.slew * self.slew * weight).min(1.0);
@@ -261,7 +266,6 @@ pub struct Output {
     pan: Pan,
     fader: LinearControl,
     channels: [Slew; 2],
-    window: AverageWindow,
     weight: f64,
 }
 
@@ -271,7 +275,6 @@ impl Default for Output {
             pan: Pan::default(),
             fader: LinearControl::default(),
             channels: Default::default(),
-            window: AverageWindow::default(),
             weight: 0.0,
         }
     }
@@ -281,17 +284,14 @@ impl Output {
     pub fn prepare(&mut self, pan: f64, fader: f64, scale: f64) {
         self.pan.set(pan);
         self.fader.set(fader * 2.0);
-        self.window
-            .prepare(scale, self.channels.iter_mut().map(|ch| &mut ch.averages));
         self.weight = 0.0635 - scale * 0.0018436;
     }
 
     #[inline]
     pub fn process(&mut self, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.pan.apply(frame, self.fader.gain(ramp) * 2.0, ramp);
-        let window = self.window.advance();
         std::array::from_fn(|ch| {
-            let darkened = self.channels[ch].darken(frame[ch], window, self.weight);
+            let darkened = self.channels[ch].darken(frame[ch], self.weight);
             purest::saturate(darkened)
         })
     }

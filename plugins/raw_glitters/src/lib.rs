@@ -5,4 +5,8 @@ mod metadata;
 
 use airwindows_dsp::raw_quantizer::{Glitters, Quantizer};
 
-airwindows_dsp::plugin!(stereo, Quantizer<Glitters>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Quantizer<Glitters>, 2, 0b10>,
+    metadata::METADATA
+);

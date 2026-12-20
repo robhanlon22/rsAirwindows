@@ -6,14 +6,15 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     de_rez::{self, Quantizer},
-    math, noise, ramp,
+    noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 3, 2, true>, 3, 0b111>;
 
 #[derive(Debug)]
 struct State {
-    controls: ramp::Targets<3>,
     phase: f64,
     points: [[f64; 3]; 2],
     noise: noise::Stereo,
@@ -22,7 +23,6 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            controls: Default::default(),
             phase: 1.0,
             points: [[0.; 3]; 2],
             noise: Default::default(),
@@ -44,34 +44,24 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [speed, resolution, mix] = params.map(f64::from);
-        let controls = self.controls.update([
-            speed.powf(3.0) / math::scale(rate),
-            resolution * 15.0 + 1.0,
-            mix * 2.0,
-        ]);
-        let [_, fixed_bits, _] = controls.stationary();
-        let fixed_quantizer = fixed_bits.map(Quantizer::biased);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let [speed, resolution, _] = params.map(f64::from);
+        let step = speed.powf(3.);
+        let quantizer = Quantizer::biased(resolution * 15. + 1.);
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let [step, bits, mix] = controls.at_or_hold(ramp);
             self.phase += step.max(0.0005);
             if self.phase > 1.0 {
                 self.phase -= 1.0;
-                let quantizer = fixed_quantizer.unwrap_or_else(|| Quantizer::biased(bits));
                 self.capture(input, quantizer);
             }
-            let dry = (2.0 - mix).clamp(0.0, 1.0);
-            let wet = mix.clamp(0.0, 1.0);
-            let output = std::array::from_fn(|i| {
-                let value = de_rez::quadratic_sum(self.points[i], self.phase) * 0.5;
-                wet * value + dry * input[i]
-            });
+            let output = self
+                .points
+                .map(|p| de_rez::quadratic_sum(p, self.phase) * 0.5);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

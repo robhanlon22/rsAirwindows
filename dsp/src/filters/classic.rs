@@ -3,6 +3,103 @@ use super::retune::{History, Tuning};
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
 
+/// The original width, peak and high-frequency image are all specified
+/// relative to Nyquist. Keep them together. In high-pass and notch modes
+/// only the correction is bandwidth limited. The through signal remains
+/// at the host rate. Interleaving reflects the response at 11.025 kHz.
+pub type Classic<T, const MIRROR: bool = false, R = ResponseChange> =
+    crate::ramp::Continuous<super::menu::Split<T, 4, Through<MIRROR>>, 4, 0b1110, R>;
+
+/// More time per step in a resonant cascade limits the combined change
+/// of gain across all sections near their shared center frequency.
+pub type Cascaded<const N: usize> = Classic<Cascade<N>, false, ResponseChange<4, Cascade<N>, true>>;
+
+pub type HalfRate = crate::ramp::Continuous<
+    super::menu::Split<Interleaved, 4, Through<true>>,
+    4,
+    0b1110,
+    ResponseChange<4>,
+>;
+
+impl<const N: usize> super::menu::Select for Cascade<N> {
+    const MODES: crate::Menu = biquad::FILTER_TYPES;
+}
+impl super::menu::Select for Interleaved {
+    const MODES: crate::Menu = biquad::FILTER_TYPES;
+}
+
+/// Only a switch to a different response needs the quiet tail transferred
+/// at its final tuning. A zero crossing on a cutoff or Q edit alone must
+/// not skip the glide. Use the same menu boundaries as the audio path.
+#[derive(Debug, Default)]
+pub struct ResponseChange<const LENGTH: u32 = 1, T = Cascade<1>, const CASCADED: bool = false> {
+    selector: std::marker::PhantomData<T>,
+    motion: crate::ramp::Reversible<{ u64::MAX }>,
+    live: f64,
+}
+impl<
+    const N: usize,
+    const LENGTH: u32,
+    T: super::menu::Select + Default + Send,
+    const CASCADED: bool,
+> crate::ramp::Retarget<N> for ResponseChange<LENGTH, T, CASCADED>
+{
+    const WATCH: u64 = 1;
+    // Close to Nyquist one normalized cutoff step can move the
+    // prewarped frequency by almost an octave. Allow more steps in
+    // the alternating and nonlinear high-frequency filters.
+    const DURATION_SCALE: f64 = LENGTH as f64;
+    fn observe(&mut self, left: &[f64], right: &[f64]) {
+        if let (Some(&l), Some(&r)) = (left.first(), right.first()) {
+            self.live = crate::math::smoothstep(crate::math::peak([l, r]) * 32768.);
+        }
+    }
+    fn retarget(&mut self, gains: &mut crate::ramp::Gains<N>, old: &[f32; N], new: &[f32; N]) {
+        self.motion.retarget(gains, old, new);
+        if N == 4 && self.live < 1. {
+            if T::MODES.index(old[0]) != T::MODES.index(new[0]) {
+                for index in [1, 2] {
+                    if old[index] != new[index] {
+                        let end = f64::from(new[index]);
+                        gains.remap(index, |v| end + (v - end) * self.live);
+                    }
+                }
+            } else if CASCADED && new[2] > old[2] && T::MODES.index(new[0]) == 1 {
+                // A high-pass tail starts with the direct path missing.
+                // Ease its stored charge into the Q increase, but never
+                // project into a resonant boost. Bound the advance to
+                // 1/32 of the current knob position, weighted by the
+                // old center gain Q. Strongly damped poles need less.
+                let q = f64::from(new[2]);
+                let unity = (0.99_f64 / 29.99).cbrt();
+                gains.remap(2, |v| {
+                    let response = 0.01 + 29.99 * v * v * v;
+                    v + (q.min(unity) - v).clamp(0., v * response / 32.) * (1. - self.live)
+                });
+            }
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Through<const MIRROR: bool>;
+impl<const MIRROR: bool> crate::resample::Direct<4> for Through<MIRROR> {
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        let pass = match Mode::from_control(p[0]) {
+            Mode::Highpass => !MIRROR,
+            Mode::Lowpass => MIRROR,
+            Mode::Bandpass => false,
+            Mode::Notch => true,
+        };
+        direct(input, f64::from(p[3]) * 2. - 1., pass)
+    }
+}
+
+pub fn direct(input: [f64; 2], wet: f64, pass: bool) -> [f64; 2] {
+    let amount = 1. - wet.abs() + if pass { wet } else { 0. };
+    input.map(|x| x * amount)
+}
+
 /// The four responses shared by the Biquad family.
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
@@ -83,9 +180,11 @@ impl Settings {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Cascade<const STAGES: usize> {
     stages: [Section; STAGES],
+    opening: u8,
+    excitation: [f64; 2],
     history: History,
     noise: noise::Stereo,
 }
@@ -94,6 +193,8 @@ impl<const N: usize> Default for Cascade<N> {
     fn default() -> Self {
         Self {
             stages: std::array::from_fn(|_| Section::default()),
+            opening: 44,
+            excitation: [0.; 2],
             history: History::default(),
             noise: noise::Stereo::default(),
         }
@@ -108,10 +209,37 @@ impl<const N: usize> Cascade<N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        if N > 1 && self.history.changes_mode(settings.tuning) {
+            self.opening = 0;
+            self.excitation = [0.; 2];
+        }
         self.history.retune(settings.tuning, &mut self.stages);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = if N > 1 {
+                self.noise.high_gain_input(*l, *r)
+            } else {
+                self.noise.input(*l, *r)
+            };
             let mut signal = dry.map(f64::sin);
+            if N > 1 && self.opening < 44 {
+                // The outgoing copy is still audible. An abrupt input
+                // to the new cascade can excite all resonances at once,
+                // even from a low note. Open its send over the first ms
+                // while retaining quiet tails independently on each side.
+                self.opening += 1;
+                let remaining = 1. - crate::math::smoothstep(f64::from(self.opening) / 44.);
+                for (ch, sample) in [*l, *r].into_iter().enumerate() {
+                    // Check a second frame to cover a zero crossing.
+                    if self.opening <= 2 {
+                        let quiet = 1. - crate::math::smoothstep(sample.abs() * 32768.);
+                        for stage in &mut self.stages {
+                            stage.history[ch].decay(quiet);
+                        }
+                        self.excitation[ch] = 1. - (1. - self.excitation[ch]) * quiet;
+                    }
+                    signal[ch] *= 1. - self.excitation[ch] * remaining;
+                }
+            }
             for stage in &mut self.stages {
                 signal = stage.filter(signal, settings.coefficients);
                 stage.bound::<4096>();
@@ -135,7 +263,7 @@ impl<const N: usize> Kernel<4> for Cascade<N> {
 }
 
 /// Two independent histories, each updated every other sample.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Interleaved {
     phases: [Section; 2],
     history: [History; 2],

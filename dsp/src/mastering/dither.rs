@@ -3,15 +3,15 @@
 
 use crate::{
     Precision, noise,
-    quantize::{Benford, Dark, TenNines},
+    quantize::{Benford, Dark, SlopeWindow, TenNines},
 };
 
 const SCALE: f64 = 8_388_608.0;
 
 #[derive(Debug, Clone, Copy)]
 pub(super) enum Mode {
-    Dark(usize),
-    TenNines(usize),
+    Dark(SlopeWindow),
+    TenNines(SlopeWindow),
     Triangular,
     Paul,
     Njad,
@@ -19,7 +19,7 @@ pub(super) enum Mode {
 }
 
 impl Mode {
-    pub(super) fn new(index: usize, depth: usize, precision: Precision) -> Self {
+    pub(super) fn new(index: usize, depth: SlopeWindow, precision: Precision) -> Self {
         [
             Self::Dark(depth),
             Self::TenNines(depth),
@@ -37,12 +37,14 @@ pub(super) struct Dither {
     slope_active: bool,
     quiet: crate::stages::SilentFrames,
     ten_nines: TenNines,
-    previous_draw: f64,
+    previous_draw: crate::dither::DrawHistory<f64, 8>,
     benford: Benford,
 }
 
 impl Dither {
-    pub(super) fn begin(&mut self, mode: Mode) {
+    pub(super) fn begin(&mut self, mode: Mode, rate: f64) {
+        self.previous_draw.prepare(rate);
+        self.benford.prepare(rate);
         let slope = matches!(mode, Mode::Dark(_) | Mode::TenNines(_));
         if self.slope_active && !slope {
             self.dark.clear();
@@ -52,7 +54,7 @@ impl Dither {
             self.quiet = Default::default();
         }
         if !matches!(mode, Mode::Njad) {
-            self.benford.shaping = 0.;
+            self.benford.clear_error();
         }
         // A return from another dither or bypass must not play a
         // correction from the last time Ten Nines was selected.
@@ -66,7 +68,7 @@ impl Dither {
             Mode::Dark(depth) => {
                 let idle = self
                     .quiet
-                    .advance_while(crate::quantize::below_half_step(sample, SCALE));
+                    .advance_at(crate::quantize::below_half_step(sample, SCALE), depth.hold);
                 if idle != 0 {
                     if idle == 1 {
                         self.dark.clear();
@@ -82,7 +84,7 @@ impl Dither {
             }
             Mode::Triangular => quantize_with_noise(sample, triangular(seed)),
             Mode::Paul => {
-                let offset = self.paul(*seed);
+                let offset = self.paul(*seed, false);
                 // The mono path has no stereo redraw to advance this generator.
                 noise::xorshift(seed);
                 quantize_with_noise(sample, offset)
@@ -121,7 +123,7 @@ impl Dither {
                 if retry {
                     noise::xorshift(seed);
                 }
-                states[i].paul(*seed)
+                states[i].paul(*seed, retry)
             }
         };
 
@@ -139,9 +141,14 @@ impl Dither {
         ]
     }
 
-    fn paul(&mut self, seed: u32) -> f64 {
+    fn paul(&mut self, seed: u32, retry: bool) -> f64 {
         let current = f64::from(seed) / noise::UINT_MAX;
-        current - std::mem::replace(&mut self.previous_draw, current)
+        if retry {
+            current - self.previous_draw.replace_current(current)
+        } else {
+            self.previous_draw.push(current);
+            current - self.previous_draw.at(1)
+        }
     }
 }
 
@@ -163,18 +170,22 @@ mod tests {
     fn returning_to_a_shaper_does_not_replay_an_old_correction() {
         let mut d = Dither::default();
         let mut seed = 123456789;
-        let ten = Mode::TenNines(17);
-        d.begin(ten);
+        let ten = Mode::TenNines(crate::quantize::depth(44100.));
+        d.begin(ten, 44100.);
         for i in 0..4096 {
             d.mono([1., 0.5, -0.5, -1., -0.5, 0.5][i % 6] / 32., ten, &mut seed);
         }
-        d.begin(Mode::Bypass(Precision::Double));
-        d.begin(ten);
+        d.begin(Mode::Bypass(Precision::Double), 44100.);
+        d.begin(ten, 44100.);
         assert_eq!(d.mono(0., ten, &mut seed), 0.);
-        d.begin(Mode::Dark(17));
-        d.mono(-0.125, Mode::Dark(17), &mut seed);
+        d.begin(Mode::Dark(crate::quantize::depth(44100.)), 44100.);
+        d.mono(
+            -0.125,
+            Mode::Dark(crate::quantize::depth(44100.)),
+            &mut seed,
+        );
         for i in 0..4096 {
-            let y = d.mono(0., Mode::Dark(17), &mut seed);
+            let y = d.mono(0., Mode::Dark(crate::quantize::depth(44100.)), &mut seed);
             if i >= 2048 {
                 assert_eq!(y, 0.);
             }

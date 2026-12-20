@@ -4,23 +4,24 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise, resample,
-    reverb::{
-        four::{CoatReflections, Lines},
-        render::Average,
-    },
+    Kernel, Precision, noise,
+    reverb::four::{CoatReflections, Lines},
 };
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Ramped<State, 3, airwindows_dsp::resample::Linear<2, true>>,
+    3,
+    0b10,
+    airwindows_dsp::ramp::Reversible<0b10>,
+>;
 
 type Frame = [f64; 2];
 
 #[derive(Default)]
 struct State {
     room: CoatReflections,
-    interpolation: resample::Interpolator,
-    tail: Average,
     noise: noise::Stereo,
     feedback: Lines,
     previous: Lines,
@@ -43,8 +44,6 @@ impl State {
 impl Kernel<3> for State {
     fn reset(&mut self) {
         self.room.reset();
-        self.interpolation = Default::default();
-        self.tail = Default::default();
         self.noise = Default::default();
         self.feedback = Lines::default();
         self.previous = Lines::default();
@@ -54,28 +53,23 @@ impl Kernel<3> for State {
         &mut self,
         precision: Precision,
         sample_rate: f64,
-        &[preset, sustain, mix]: &[f32; 3],
+        &[preset, sustain, _]: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let period = self.interpolation.configure(math::scale(sample_rate));
-        self.room.select(preset);
         let depth = 1.0 - (1.0 - f64::from(sustain)).powf(2.0);
         let sustain = depth * 0.086;
         let trim = 1.1 - depth;
-        let gain = trim.sqrt();
-        let mix = airwindows_dsp::math::WetDry::new(mix);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let output = self.reflect(dry.map(|sample| sample / trim), sustain);
-                self.interpolation.push(output);
+            let sample = self.noise.high_gain_input(*l, *r);
+            let (change, level) = self.room.select(preset, sample_rate);
+            if change {
+                self.feedback = Lines::default();
+                self.previous = Lines::default();
             }
-            let wet = self.interpolation.frame();
-            let wet = self.tail.smooth_interpolated(wet, period);
-            [*l, *r] = self
-                .noise
-                .output(mix.mix(wet.map(|sample| sample * gain), dry), precision);
+            let output = self.reflect(sample.map(|x| x / trim), sustain);
+            let mixed = output.map(|x| x * trim.sqrt() * level);
+            [*l, *r] = self.noise.output(mixed, precision);
         }
     }
 }

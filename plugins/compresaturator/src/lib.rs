@@ -6,11 +6,21 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, clip, delay::History, math, noise};
 use metadata::{MAX_EXPAND, expansion_samples};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    State,
+    5,
+    { u64::MAX },
+    airwindows_dsp::ramp::AfterQuiet<0b10>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     channels: [Window; 2],
+    // Expansion decisions consume one seed per detector tick.
+    // Output dither advances separately on every host frame.
+    clock: airwindows_dsp::resample::WetClock,
+    expansion: noise::Stereo,
     noise: noise::Stereo,
 }
 
@@ -126,8 +136,12 @@ impl Window {
         };
         let tap = self.push(spill, target, seed);
         // A clipped input at exactly ±1 can also leave a zero tap.
-        // Only count zero taps during the detector's quiet release.
-        self.release_residual(silent || s.strength == 0.0 || (quiet && tap == 0.0), quiet);
+        // During a drive ramp tiny negative spills can round well below
+        // the precision of unity gain. Retire those as silent too.
+        self.release_residual(
+            silent || s.strength == 0.0 || (quiet && tap.abs() < 1e-18),
+            quiet,
+        );
     }
 }
 
@@ -163,13 +177,15 @@ impl Kernel<5> for State {
         for channel in &mut self.channels {
             channel.reset();
         }
+        self.clock = Default::default();
+        self.expansion = Default::default();
         self.noise = Default::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
@@ -178,18 +194,27 @@ impl Kernel<5> for State {
         for (l, r) in left.iter_mut().zip(right) {
             // Compute both gains and the sine curves before advancing either detector.
             let gains = self.channels.each_ref().map(|w| w.gain(&settings));
-            let silent = [*l, *r].map(|x| x.abs() < noise::DENORMAL_THRESHOLD);
             let dry = self.noise.input(*l, *r);
-            let driven: [f64; 2] = std::array::from_fn(|i| dry[i] * gains[i]);
-            let shaped = driven.map(clip::sine);
-            let seeds = [self.noise.left, self.noise.right];
-            let frame = std::array::from_fn(|i| {
-                // Below unity the detector measures the loss from clipping alone.
-                let reference = if gains[i] < 1.0 { driven[i] } else { dry[i] };
-                let spill = (reference.abs() - shaped[i].abs()) * settings.strength;
-                self.channels[i].update(driven[i], spill, silent[i], seeds[i], &settings);
-                shaped[i] * settings.output
-            });
+            let shaped: [f64; 2] = std::array::from_fn(|i| clip::sine(dry[i] * gains[i]));
+            if let Some(magnitudes) = self.clock.input([l.abs(), r.abs()], sample_rate) {
+                let seeds = [self.expansion.left, self.expansion.right];
+                let detector = self.expansion.input(magnitudes[0], magnitudes[1]);
+                for i in 0..2 {
+                    let driven = detector[i] * gains[i];
+                    // Below unity the detector measures the loss from clipping alone.
+                    let reference = if gains[i] < 1. { driven } else { detector[i] };
+                    let spill = (reference - clip::sine(driven)) * settings.strength;
+                    self.channels[i].update(
+                        driven,
+                        spill,
+                        magnitudes[i] < noise::DENORMAL_THRESHOLD,
+                        seeds[i],
+                        &settings,
+                    );
+                }
+                self.expansion.advance();
+            }
+            let frame = shaped.map(|x| x * settings.output);
             let [left, right] = math::mix(dry, frame, settings.wet);
             self.noise.advance();
             [*l, *r] = if precision.is_single() {

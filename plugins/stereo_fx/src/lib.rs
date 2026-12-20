@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3>, metadata::METADATA);
 
 use airwindows_dsp::{clip::SINE_LIMIT, routing};
 
@@ -39,12 +39,11 @@ fn widen(mut side: f64, mut density: f64, sustain: f64) -> f64 {
 }
 
 impl State {
-    fn remove_side_bass(&mut self, side: f64, cutoff: f64) -> f64 {
+    fn remove_side_bass(&mut self, side: f64, cutoff: f64, rate: f64) -> f64 {
         let offset = 0.666666666666666 + (1.0 - side.abs()) * -0.33333333333333;
         let amount = offset.clamp(0.0, 1.0) * cutoff;
         // The original selector never alternates. One history runs at full rate.
-        self.side_bass = math::one_pole(self.side_bass, side, amount);
-        side - self.side_bass
+        side - math::Lowpass::new(amount, rate).process(&mut self.side_bass, side)
     }
 }
 
@@ -61,10 +60,10 @@ impl Kernel<3> for State {
         let [width, mono_bass, squish] = params.map(f64::from);
         let density = width * 2.4;
         let sustain = 1.0 - 1.0 / (1.0 + density / 7.0);
-        let cutoff = mono_bass.powf(3.0) / math::scale(rate);
+        let cutoff = mono_bass.powf(3.0);
         for (l, r) in left.iter_mut().zip(right) {
             let [mid, side] = routing::sum_difference(self.noise.input(*l, *r));
-            let side = self.remove_side_bass(widen(side, density, sustain), cutoff);
+            let side = self.remove_side_bass(widen(side, density, sustain), cutoff, rate);
             let mid = bend(
                 mid,
                 squish,

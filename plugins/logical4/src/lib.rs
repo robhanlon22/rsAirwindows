@@ -10,10 +10,27 @@ use airwindows_dsp::{
     stages::{Depth, StereoSilence},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The adaptive power draw, polarity detectors and gain lanes feed one another.
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], p: &[f32; 5]) -> [f64; 2] {
+        let depth = f64::from(p[1] * p[1]) * 15. + 1.;
+        let makeup = 10.0_f64.powf((f64::from(p[3]) * 40. - 20.) / 20.);
+        let wet = f64::from(p[4]);
+        let gain = (1. - wet) + wet * makeup * (2. - depth.sqrt()).max(0.);
+        input.map(|x| x * gain)
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 5>;
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    5,
+    { u64::MAX },
+    airwindows_dsp::ramp::Reversible<0b01000>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
-// The longest supply window is floor(2.42 * 192000 / 44100).
-const SPAN: usize = 10;
+// All three supplies truncate the original 2.42-frame window at unity scale.
+const SPAN: usize = 2;
 
 struct Response {
     retention: f64,
@@ -22,11 +39,11 @@ struct Response {
 }
 
 impl Response {
-    fn stages(speed: f32, scale: f64) -> [Self; 3] {
+    fn stages(speed: f32) -> [Self; 3] {
         let attack = 10.0 / (f64::from(speed * speed) * 99.0 + 1.0).sqrt();
-        let first = 0.000782 * attack / scale;
-        let second = 0.000819 * attack / scale;
-        let third = 0.000857 / scale;
+        let first = 0.000782 * attack;
+        let second = 0.000819 * attack;
+        let third = 0.000857;
         // The first two banks use the fourfold detector limit of
         // ButterComp. Stage three applies attack only to its new
         // contribution. Allow one unit above its maximum steady
@@ -158,7 +175,6 @@ struct State {
     stages: [[Channel; 2]; 3],
     lane: usize,
     depth: Depth<3>,
-    window: usize,
     silence: StereoSilence,
     noise: noise::Stereo,
 }
@@ -168,7 +184,6 @@ impl Kernel<5> for State {
             *channel = Channel::default();
         }
         self.lane = 0;
-        self.window = 0;
         self.depth = Depth::default();
         self.silence = StereoSilence::default();
         self.noise = noise::Stereo::default();
@@ -182,22 +197,14 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let &[threshold, ratio, speed, makeup, wet] = params;
-        let scale = math::scale(rate);
+        debug_assert_eq!(rate, 44_100.);
         let drive = 10.0_f64.powf(-(f64::from(threshold) * 40.0 - 20.0) / 20.0);
         let output = 10.0_f64.powf((f64::from(makeup) * 40.0 - 20.0) / 20.0);
-        let responses = Response::stages(speed, scale);
-        let delay = ((2.42 * scale) as usize).clamp(1, SPAN);
+        let responses = Response::stages(speed);
+        let delay = SPAN;
         let depth = ((f64::from(ratio * ratio) * 15.0 + 1.0).sqrt() - 1.0).clamp(0.0, 2.99999);
         let last = depth as usize;
         let blend = depth.fract();
-        if delay != self.window {
-            // Only a rate change alters the supply window. Rebalance
-            // the history before the next update, even during bypass.
-            for channel in self.stages.iter_mut().flatten() {
-                channel.supply.resize(self.window, delay);
-            }
-            self.window = delay;
-        }
         let active = self.depth.active_count();
         self.depth.advance(last + 1, left.len(), |i| {
             self.stages[i] = Default::default();
@@ -208,8 +215,10 @@ impl Kernel<5> for State {
             }
         }
         self.silence.visit(left, right, |l, r, past_hold| {
-            let mut frame = self.noise.input(*l, *r);
-            let dry = frame.map(|v| f64::from(v as f32));
+            let mut frame = self.noise.high_gain_input(*l, *r);
+            // Conversion can overshoot the Float32 rails on extreme inputs.
+            let dry =
+                frame.map(|v| f64::from(v.clamp(f64::from(f32::MIN), f64::from(f32::MAX)) as f32));
             let mut previous = dry;
             let mut current = dry;
             for (i, [left_channel, right_channel]) in self.stages[..=last].iter_mut().enumerate() {
@@ -300,30 +309,21 @@ mod recovery {
         }
     }
     #[test]
-    fn a_shorter_supply_window_retires_the_expired_demand() {
+    fn the_supply_window_retires_the_expired_demand() {
         let controls = [0.5, 0.4, 0.2, 0.5, 1.];
         for precision in [Precision::Single, Precision::Double] {
             for input in [0.75, 256.] {
                 let mut state = State::default();
-                // Only the oldest eight samples of the ten-sample
-                // window carry demand. The shorter window excludes all eight.
                 state.render(
                     precision,
-                    192000.,
+                    44_100.,
                     &controls,
                     &mut [input; 8],
                     &mut [-input; 8],
                 );
                 state.render(
                     precision,
-                    192000.,
-                    &controls,
-                    &mut [1e-20; 2],
-                    &mut [1e-20; 2],
-                );
-                state.render(
-                    precision,
-                    44100.,
+                    44_100.,
                     &controls,
                     &mut [1e-20; 2048],
                     &mut [1e-20; 2048],

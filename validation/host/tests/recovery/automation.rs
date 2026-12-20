@@ -19,8 +19,18 @@ fn auto_pan_starts_at_the_selected_rate() {
 
 #[test]
 fn slew4_keeps_cancelling_across_window_wraps() {
-    check_formats("Slew4", |host| {
-        let signal: [f64; 1024] = std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+    // Test exact comb cancellation on both integer grids. Alternating
+    // successive 192 kHz host frames would be a 96 kHz input, far above
+    // the physical notch at 22.05 kHz.
+    super::check_rates("Slew4", &[44100., 88200., 176400.], |host| {
+        let half_period = (host.rate / 44100.) as usize;
+        let signal: [f64; 1024] = std::array::from_fn(|i| {
+            if (i / half_period).is_multiple_of(2) {
+                0.125
+            } else {
+                -0.125
+            }
+        });
         for block in 0..16 {
             let mut l = signal;
             let mut r = l.map(|x| -x);

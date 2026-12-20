@@ -16,33 +16,35 @@ impl Tap {
     }
 }
 
-/// Newest first. Tap one uses the previous sample, never the input being recorded.
-#[derive(Debug)]
-pub struct History<const N: usize>([f64; N]);
-
-impl<const N: usize> Default for History<N> {
-    fn default() -> Self {
-        Self([0.0; N])
+impl<const N: usize, const C: usize> crate::delay::TapHistory<N, C> {
+    /// Amp and preamp models add taps in delay order. Apply the
+    /// nonlinear coefficient to each interpolated sample, not to
+    /// its interpolation points.
+    #[inline]
+    pub fn color(&mut self, input: [f64; C], drive: f64, response: &[Tap]) -> [f64; C] {
+        debug_assert!(response.len() <= N);
+        self.push(input.map(|x| x * drive));
+        let mut output = input;
+        for (frame, &tap) in self.frames().zip(response) {
+            for ch in 0..C {
+                output[ch] += frame[ch] * tap.gain(frame[ch].abs());
+            }
+        }
+        output
     }
 }
 
+#[derive(Debug, Default)]
+pub struct History<const N: usize>(crate::delay::TapHistory<N, 1>);
+
 impl<const N: usize> History<N> {
-    #[inline]
-    fn record(&mut self, input: f64) {
-        self.0.copy_within(..N - 1, 1);
-        self.0[0] = input;
+    pub fn configure(&mut self, rate: f64) {
+        self.0.prepare(crate::math::scale(rate));
     }
 
-    /// Amp and preamp models add the taps to the direct signal in delay order.
     #[inline]
     pub fn color(&mut self, input: f64, drive: f64, response: &[Tap]) -> f64 {
-        debug_assert!(response.len() <= N);
-        let mut output = input;
-        for (&delayed, &tap) in self.0.iter().zip(response) {
-            output += delayed * tap.gain(delayed.abs());
-        }
-        self.record(input * drive);
-        output
+        self.0.color([input], drive, response)[0]
     }
 }
 
@@ -66,17 +68,35 @@ impl<const N: usize> StereoHistory<N> {
     /// The amps include the direct signal and use each tap's own magnitude.
     #[inline]
     pub fn color(&mut self, input: [f64; 2], response: &[Tap]) -> [f64; 2] {
-        self.accumulate(input, response, input, |frame| frame.map(f64::abs))
+        self.color_scaled(input, 1., response)
+    }
+    /// The personality control scales only the recorded signal.
+    #[inline]
+    pub fn color_scaled(&mut self, input: [f64; 2], drive: f64, response: &[Tap]) -> [f64; 2] {
+        let out = self.accumulate(response, input, |frame| frame.map(f64::abs));
+        self.record(input.map(|x| x * drive));
+        out
     }
     /// Cabs sums only the delayed taps, all driven by the same envelope.
     #[inline]
     pub fn convolve(&mut self, input: [f64; 2], level: [f64; 2], response: &[Tap]) -> [f64; 2] {
-        self.accumulate(input, response, [0.; 2], |_| level)
+        let out = self.response(level, response);
+        self.record(input);
+        out
+    }
+    /// Evaluate both sides of a switch before advancing the recording.
+    #[inline]
+    pub fn response(&self, level: [f64; 2], response: &[Tap]) -> [f64; 2] {
+        self.colored([0.; 2], level, response)
+    }
+
+    /// Include the direct contribution in the original summation order.
+    pub fn colored(&self, input: [f64; 2], level: [f64; 2], response: &[Tap]) -> [f64; 2] {
+        self.accumulate(response, input, |_| level)
     }
     #[inline]
     fn accumulate(
-        &mut self,
-        input: [f64; 2],
+        &self,
         response: &[Tap],
         mut output: [f64; 2],
         levels: impl Fn([f64; 2]) -> [f64; 2],
@@ -88,11 +108,14 @@ impl<const N: usize> StereoHistory<N> {
             output[0] += frame[0] * tap.gain(level[0]);
             output[1] += frame[1] * tap.gain(level[1]);
         }
+        output
+    }
+    #[inline]
+    pub fn record(&mut self, input: [f64; 2]) {
         // Mirror the frame to keep the next dot product contiguous across wrap.
         self.newest = self.newest.checked_sub(1).unwrap_or(N - 1);
         self.frames[0][self.newest] = input;
         self.frames[1][self.newest] = input;
-        output
     }
 }
 

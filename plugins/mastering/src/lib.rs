@@ -15,6 +15,10 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State(Stereo);
 
 impl Kernel<6> for State {
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
     fn render(
         &mut self,
         precision: airwindows_dsp::Precision,
@@ -25,6 +29,6 @@ impl Kernel<6> for State {
     ) {
         let settings = Settings::new(sample_rate, *params, MODES, precision);
         self.0
-            .process_block(left, right, &settings, std::convert::identity);
+            .process_block(left, right, &settings, |input, _| input);
     }
 }

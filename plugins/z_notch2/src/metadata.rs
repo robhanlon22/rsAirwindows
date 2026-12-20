@@ -10,4 +10,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
             .curve(|x| 4.0 * x.powf(2.0))
             .unit("stages"),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);

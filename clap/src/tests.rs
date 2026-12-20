@@ -160,3 +160,23 @@ fn activation_rejects_invalid_rates_and_block_sizes() {
         );
     }
 }
+
+#[test]
+fn short_bypass_strings_are_unambiguous_and_reenterable() {
+    let mut instance = instance();
+    let handle = instance.plugin_handle();
+    let params = handle.get_extension::<PluginParams>().unwrap();
+    let id = ClapId::new(0x7fff_ffff);
+    for value in [0., 1.] {
+        for capacity in 1..=4 {
+            let mut storage = [0; 4];
+            let result = params.value_to_text(&handle, id, value, &mut storage[..capacity]);
+            if capacity == 1 {
+                assert!(result.is_err());
+            } else {
+                let text = std::ffi::CString::new(result.unwrap()).unwrap();
+                assert_eq!(params.text_to_value(&handle, id, &text), Some(value));
+            }
+        }
+    }
+}

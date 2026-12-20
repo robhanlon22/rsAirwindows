@@ -5,7 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Tapered<State, 8, 3, 44100, true, State>,
+        8,
+        0b10111111,
+        airwindows_dsp::ramp::Reversible<0b10001000>,
+    >,
+    metadata::METADATA
+);
 
 use airwindows_dsp::strip::{Cuts, Filters, Tone};
 
@@ -15,6 +24,13 @@ struct State {
     silence: airwindows_dsp::stages::StereoSilence,
     bank: usize,
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<8> for State {
+    fn direct(input: [f64; 2], params: &[f32; 8]) -> [f64; 2] {
+        let gain = 10f64.powf((f64::from(params[7]) * 36. - 18.) / 20.);
+        input.map(|x| x * gain)
+    }
 }
 
 impl Kernel<8> for State {
@@ -35,7 +51,7 @@ impl Kernel<8> for State {
             .prepare(&cuts, &tone, self.bank, left.len(), quiet);
         for (l, r) in left.iter_mut().zip(right) {
             self.bank ^= 1;
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 let channel = &mut channels[i];
                 let reference = channel.eq.advance(input[i]);

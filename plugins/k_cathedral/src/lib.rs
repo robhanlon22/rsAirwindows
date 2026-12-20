@@ -6,9 +6,8 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     linked::curve::Follower,
-    math, noise,
+    noise,
     pear::Pole,
-    resample,
     reverb::{
         Banks, Delay, Diffusion, Early, delay_banks, diffuse_five,
         hall::{CathedralInput, Row},
@@ -18,7 +17,8 @@ use airwindows_dsp::{
 };
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 1, airwindows_dsp::resample::Linear<0, true>>;
 
 type Frame = [f64; 2];
 
@@ -73,8 +73,6 @@ struct State {
     gain: [Follower<1>; 2],
     excitation: Average,
     return_path: Average,
-    interpolation: resample::Interpolator,
-    tail: Average,
     noise: noise::Stereo,
 }
 
@@ -88,8 +86,6 @@ impl Default for State {
             gain: Default::default(),
             excitation: Default::default(),
             return_path: Default::default(),
-            interpolation: Default::default(),
-            tail: Default::default(),
             noise: Default::default(),
         }
     }
@@ -133,30 +129,21 @@ impl Kernel<1> for State {
         self.gain = Default::default();
         self.excitation = Default::default();
         self.return_path = Default::default();
-        self.interpolation = Default::default();
-        self.tail = Default::default();
         self.noise = Default::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
-        &[wetness]: &[f32; 1],
+        _rate: f64,
+        _: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let period = self.interpolation.configure(math::scale(sample_rate));
-        let mix = airwindows_dsp::math::WetDry::new(wetness);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let output = self.reflect(dry);
-                self.interpolation.push(output);
-            }
-            let wet = self.interpolation.frame().map(expand);
-            let wet = self.tail.smooth_interpolated(wet, period);
-            [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
+            let sample = self.noise.input(*l, *r);
+            let output = self.reflect(sample);
+            [*l, *r] = self.noise.output(output.map(expand), precision);
         }
     }
 }

@@ -3,26 +3,14 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, math, noise,
-    sinc::{Filter, PRIME, Spacing},
-};
+use airwindows_dsp::{Kernel, Precision, noise, sinc::Moving};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State,3,44100>, metadata::METADATA);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    filter: Filter,
+    filter: Moving<false>,
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            filter: Filter::new(&PRIME),
-            noise: noise::Stereo::default(),
-        }
-    }
 }
 
 impl Kernel<3> for State {
@@ -40,19 +28,12 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[freq, width, spacing] = params;
-        let scale = math::scale(sample_rate);
-        let length = (f64::from(width) * 256.0 * scale) as usize;
-        let (mode, trim) = if spacing >= 0.5 {
-            (Spacing::Sparse, 0.5)
-        } else {
-            (Spacing::Uniform, 0.25)
-        };
-        let mut response = self.filter.tune(length, freq, scale, mode);
-        let gain = response.frequency().sqrt();
+        let length = f64::from(width) * 256.0;
+        self.filter
+            .tune_prime(length, freq, spacing >= 0.5, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let (sum, _) = response.process(dry);
-            let frame = sum.map(|x| x * trim * gain);
+            let (frame, _) = self.filter.process(dry);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

@@ -8,7 +8,11 @@ use airwindows_dsp::{
     math, noise, resample::Smoothed,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 2, 96000>, 2>,
+    metadata::METADATA
+);
 
 #[test]
 fn preamp_releases_a_single_overload() {

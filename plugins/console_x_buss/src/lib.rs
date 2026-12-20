@@ -9,16 +9,21 @@ use airwindows_dsp::{
     noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 37, { (1 << 37) - 1 }>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     cuts: buss::Cuts,
     mixer: x::Mixer,
     noise: noise::Stereo,
 }
 
 impl Kernel<37> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -27,9 +32,10 @@ impl Kernel<37> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         self.cuts.tune_x(params[0], params[1], sample_rate);
         let block = self.mixer.prepare(sample_rate, params);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let input =
                 self.cuts
                     .process_x(buss::Stage::Input, self.noise.high_gain_input(*l, *r), ramp);

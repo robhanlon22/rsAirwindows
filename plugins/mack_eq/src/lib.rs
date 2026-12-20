@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 5, 4, 44100>, 5>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::console::{Lowpass, mackity::Input, mackity_saturate};
 
@@ -83,7 +87,7 @@ impl Kernel<5> for State {
         self.pre.tune(19160.0 / rate, 0.657027382751269);
         self.post.tune(19160.0 / rate, 1.076210852946577);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let signal = self.input.process(dry, &drive);
             let equalized =
                 std::array::from_fn(|ch| self.eq[ch].equalize(signal[ch], &bass, &treble));

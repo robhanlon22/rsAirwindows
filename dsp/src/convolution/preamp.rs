@@ -1,6 +1,6 @@
 //! Shared personality, saturation and output stages of the four-control preamps.
-use super::{History, Tap};
-use crate::{Kernel, Precision, noise, stages};
+use super::{StereoHistory, Tap};
+use crate::{Kernel, Precision, noise, ramp};
 
 pub trait Model: Default + Send {
     const RESPONSE: &'static [Tap];
@@ -14,19 +14,72 @@ pub trait Model: Default + Send {
     fn compensate(gain: f64, personality: f64) -> f64;
 }
 
+/// Drive is recorded into the taps, so after a change to zero the
+/// impulse response must finish before the convolution may be skipped.
 #[derive(Debug, Default)]
-struct Channel {
-    history: History<33>,
-    previous: f64,
+pub struct Personality {
+    drive: ramp::Control,
+    tail: usize,
+}
+
+impl Personality {
+    #[inline]
+    pub fn follow(&mut self, target: f64, rate: f64, taps: usize) -> (f64, bool) {
+        let drive = self.drive.at_rate(target, rate);
+        let active = drive > 0. || self.tail > 0;
+        self.tail = if drive > 0. {
+            taps
+        } else {
+            self.tail.saturating_sub(1)
+        };
+        (drive, active)
+    }
+}
+
+/// Keep the memoryless saturation at the session rate. Only the
+/// coloration contributed by the original tap history, compression
+/// or one-tick feedback passes through the conversion filters.
+/// Each clock follows its own gain changes, including during a fade.
+pub type Colored<T, F> = crate::resample::Calibrated<T, 4, (), 44100, Branches<F>>;
+pub trait Transfer: Default + Send {
+    fn sample(&mut self, frame: [f64; 2], params: &[f32; 4], rate: f64) -> [f64; 2];
 }
 
 #[derive(Debug, Default)]
-pub struct Preamp<M> {
-    channels: [Channel; 2],
+pub struct Branches<F>([F; 2]);
+impl<F: Transfer> crate::resample::Routing<4> for Branches<F> {
+    fn direct<R: crate::resample::Direct<4>>(
+        &mut self,
+        input: [f64; 2],
+        p: &[f32; 4],
+        rate: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        self.0[usize::from(design)].sample(input, p, rate)
+    }
+}
+
+pub type Preamp<M> = ramp::Continuous<Colored<Core<M>, Saturator<M>>, 4, 1>;
+
+#[derive(Debug, Default)]
+pub struct Core<M> {
+    history: StereoHistory<33>,
+    previous: [f64; 2],
     noise: noise::Stereo,
-    idle: stages::TapIdle,
-    silence: stages::StereoSilence,
+    levels: ramp::Levels<2>,
+    color: Personality,
     model: std::marker::PhantomData<M>,
+}
+
+#[derive(Debug, Default)]
+pub struct Saturator<M>(ramp::Levels<2>, std::marker::PhantomData<M>);
+
+impl<M: Model> Transfer for Saturator<M> {
+    fn sample(&mut self, input: [f64; 2], params: &[f32; 4], rate: f64) -> [f64; 2] {
+        let s = Settings::new::<M>(params);
+        let [drive, output] = self.0.follow([s.drive, s.output], rate);
+        input.map(|x| s.saturate(x * drive) * output)
+    }
 }
 
 #[derive(Debug)]
@@ -74,58 +127,38 @@ impl Settings {
     }
 }
 
-impl Channel {
-    fn color<M: Model>(&mut self, input: f64, personality: f64) -> f64 {
-        if personality > 0.0 {
-            self.history.color(input, personality, M::RESPONSE)
-        } else {
-            input
-        }
-    }
-
-    fn process<M: Model>(&mut self, input: f64, settings: &Settings, random: u32) -> f64 {
-        let driven = input * settings.drive;
-        let shaped = if M::SATURATE_FIRST {
-            self.color::<M>(settings.saturate(driven), settings.personality)
-        } else {
-            settings.saturate(self.color::<M>(driven, settings.personality))
-        };
-        let smear = f64::from(random) / noise::UINT_MAX * M::SMEAR;
-        let output = (shaped * (1.0 - smear) + self.previous * smear) * settings.output;
-        // Crystal remembers the sample before the output blend.
-        self.previous = if M::FEEDBACK { output } else { shaped };
-        output
-    }
-}
-
-impl<M: Model> Kernel<4> for Preamp<M> {
+impl<M: Model> Kernel<4> for Core<M> {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new::<M>(params);
-        // Zero personality bypasses the response. Keep the output smoother
-        // running, and preserve the taps across brief changes.
-        let quiet = self.silence.count_block([left, right]);
-        let expired = self
-            .idle
-            .retire(settings.personality > 0.0, left.len(), quiet);
-        for (channel, clear) in self.channels.iter_mut().zip(expired) {
-            if clear {
-                channel.history = History::default();
-            }
-        }
+        let s = Settings::new::<M>(params);
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.input(*l, *r);
-            let processed = [
-                self.channels[0].process::<M>(a, &settings, self.noise.left),
-                self.channels[1].process::<M>(b, &settings, self.noise.right),
-            ];
-            [*l, *r] = self.noise.output(processed, precision);
+            let (personality, active) = self.color.follow(s.personality, rate, M::RESPONSE.len());
+            let [drive, output] = self.levels.follow([s.drive, s.output], rate);
+            let mut frame = self.noise.high_gain_input(*l, *r).map(|x| x * drive);
+            if M::SATURATE_FIRST {
+                frame = frame.map(|x| s.saturate(x));
+            }
+            if active {
+                frame = self.history.color_scaled(frame, personality, M::RESPONSE);
+            }
+            if !M::SATURATE_FIRST {
+                frame = frame.map(|x| s.saturate(x));
+            }
+            for (ch, seed) in [self.noise.left, self.noise.right].into_iter().enumerate() {
+                let smear = f64::from(seed) / noise::UINT_MAX * M::SMEAR;
+                let x = frame[ch];
+                let y = (x * (1. - smear) + self.previous[ch] * smear) * output;
+                // Crystal remembers the sample before the output blend.
+                self.previous[ch] = if M::FEEDBACK { y } else { x };
+                frame[ch] = y;
+            }
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

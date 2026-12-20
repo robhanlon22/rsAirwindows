@@ -5,16 +5,17 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    clip::{Lookahead, SlewLimits},
+    clip::{Lookahead, SlewLimits, Timed},
     noise,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+type Clipper = Timed<[Lookahead; 2], 2>;
+
 #[derive(Debug, Default)]
 struct State {
-    left: Lookahead,
-    right: Lookahead,
+    clips: Clipper,
     noise: noise::Stereo,
 }
 
@@ -27,11 +28,14 @@ impl Kernel<0> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let limits =
-            SlewLimits::clip_only3((airwindows_dsp::math::scale(sample_rate) as u32).clamp(1, 16));
+        self.clips.prepare(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            *l = self.left.slew_clip(*l, self.noise.left, limits);
-            *r = self.right.slew_clip(*r, self.noise.right, limits);
+            [*l, *r] = self.clips.process_frame(|[a, b]| {
+                [
+                    a.slew_clip(*l, self.noise.left, SlewLimits::clip_only3(1)),
+                    b.slew_clip(*r, self.noise.right, SlewLimits::clip_only3(1)),
+                ]
+            });
             self.noise.advance();
         }
     }

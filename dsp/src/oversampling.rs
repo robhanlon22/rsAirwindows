@@ -126,6 +126,93 @@ impl History {
     }
 }
 
+const MIDPOINT_DELAY: usize = SLEW[0].center / 2;
+
+/// Resolve a crossing on either side of a short treble peak. Above
+/// twice the 44.1 kHz design rate the host supplies that spacing.
+pub fn midpoint_latency(rate: f64) -> u32 {
+    if rate < 88200. {
+        MIDPOINT_DELAY as u32
+    } else {
+        0
+    }
+}
+
+/// Feed the prior midpoint and the actual sample to a slope follower.
+/// Take its endpoint directly. Another filter after the follower would
+/// both change the step bound and smear transients it passed unchanged.
+#[derive(Debug)]
+pub struct Midpoints<T, const N: usize> {
+    inner: T,
+    input: [History; 2],
+    controls: [[f32; N]; MIDPOINT_DELAY],
+    rate: f64,
+    index: usize,
+}
+
+impl<T: Default, const N: usize> Default for Midpoints<T, N> {
+    fn default() -> Self {
+        Self {
+            inner: T::default(),
+            input: Default::default(),
+            controls: [[0.; N]; MIDPOINT_DELAY],
+            rate: 0.,
+            index: 0,
+        }
+    }
+}
+
+impl<T: crate::Kernel<N>, const N: usize> crate::Kernel<N> for Midpoints<T, N> {
+    fn reset(&mut self) {
+        self.inner.reset();
+        self.input = Default::default();
+        self.rate = 0.;
+        self.index = 0;
+    }
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        if self.rate != rate {
+            self.input = Default::default();
+            self.controls.fill(*params);
+            self.index = 0;
+            self.rate = rate;
+        }
+        if midpoint_latency(rate) == 0 {
+            self.inner.render(precision, rate, params, left, right);
+            return;
+        }
+        for (l, r) in left.iter_mut().zip(right) {
+            let mut pair = |ch: usize, value: f64| {
+                let history = &mut self.input[ch];
+                history.push(value);
+                [
+                    history.interpolate(SLEW[0].weights),
+                    history.tap(MIDPOINT_DELAY),
+                ]
+            };
+            let mut a = pair(0, *l);
+            let mut b = pair(1, *r);
+            let settings = std::mem::replace(&mut self.controls[self.index], *params);
+            self.index = (self.index + 1) % MIDPOINT_DELAY;
+            self.inner.render(
+                crate::Precision::Double,
+                2. * rate,
+                &settings,
+                &mut a,
+                &mut b,
+            );
+            *l = a[1];
+            *r = b[1];
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Stage {
     input: History,
@@ -183,6 +270,13 @@ impl Oversampler {
         }
     }
 
+    /// Keep the chosen half-band filters and clear their sample histories.
+    pub fn reset(&mut self) {
+        for stage in &mut self.stages[..self.filters.len()] {
+            *stage = Stage::default();
+        }
+    }
+
     pub fn process(
         &mut self,
         stages: usize,
@@ -228,6 +322,12 @@ mod tests {
         ] {
             for (level, &delay) in delays.iter().enumerate() {
                 let mut resampler = make();
+                // Warm every history, then check that a reset preserves
+                // this filter's gain and delay with no residual signal.
+                for _ in 0..HISTORY {
+                    resampler.process(level, 0.5, |_, x| x);
+                }
+                resampler.reset();
                 let impulse: [f64; 200] = std::array::from_fn(|i| {
                     resampler.process(level, if i == 0 { 1.0 } else { 0.0 }, |_, x| x)
                 });

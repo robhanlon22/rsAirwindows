@@ -6,51 +6,16 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     de_rez::{self, Quantizer},
-    noise, ramp,
+    noise,
+    reverb::{CaptureFade, Clock},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
-
-struct Clock {
-    step: f64,
-    trim: f64,
-    stepped: bool,
-}
-
-impl Clock {
-    fn new(control: f64) -> Self {
-        let stepped = control <= 1.0;
-        let folded = if stepped {
-            control
-        } else {
-            1.0 - (control - 1.0)
-        };
-        let mut step = folded.powf(3.0).clamp(0.0005, 1.0);
-        let trim = if stepped {
-            let period = (1.0 / step).trunc();
-            step = 1.0 / period;
-            1.0 - step * (period / (period + 1.0))
-        } else {
-            let half = step * 0.5;
-            1.0 - half.powf(1.0 / half)
-        };
-        Self {
-            step,
-            trim,
-            stepped,
-        }
-    }
-
-    fn advance(&self, phase: &mut f64, step: f64) -> bool {
-        *phase += step;
-        if *phase <= 1.0 {
-            return false;
-        }
-        // Only the continuous half of DeBez carries fractional overshoot.
-        *phase = if self.stepped { 0.0 } else { *phase - 1.0 };
-        true
-    }
-}
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Calibrated<State, 3, airwindows_dsp::resample::Linear<2, true>>,
+    3,
+    0b111,
+>;
 
 fn quantizer(resolution: f64) -> Quantizer {
     let control = resolution - 1.0;
@@ -62,7 +27,7 @@ fn quantizer(resolution: f64) -> Quantizer {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Channel {
     sum: f64,
     previous_sum: f64,
@@ -84,59 +49,63 @@ impl Channel {
     }
 }
 
-#[derive(Debug)]
-struct State {
+#[derive(Debug, Clone)]
+struct Capture {
     channels: [Channel; 2],
     phase: f64,
-    controls: ramp::Targets<3>,
-    noise: noise::Stereo,
 }
 
-impl Default for State {
+impl Default for Capture {
     fn default() -> Self {
         Self {
             channels: Default::default(),
-            phase: 1.0,
-            controls: Default::default(),
-            noise: Default::default(),
+            phase: 1.,
         }
     }
+}
+
+impl Capture {
+    fn process(&mut self, clock: &Clock, input: [f64; 2], quantizer: Quantizer) -> [f64; 2] {
+        for (channel, x) in self.channels.iter_mut().zip(input) {
+            channel.sum += x * clock.step;
+        }
+        if clock.advance(&mut self.phase) {
+            for channel in &mut self.channels {
+                channel.capture(quantizer);
+            }
+        }
+        std::array::from_fn(|ch| self.channels[ch].reconstruct(self.phase * clock.trim()))
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    sampler: CaptureFade<Capture>,
+    noise: noise::Stereo,
 }
 
 impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [frequency, resolution, mix] = params.map(|v| f64::from(v) * 2.0);
-        let clock = Clock::new(frequency);
-        // The step ramps over the block. The clock mode and trim switch immediately.
-        let controls = self.controls.update([clock.step, resolution, mix]);
-        let [_, fixed_resolution, _] = controls.stationary();
-        let fixed_quantizer = fixed_resolution.map(quantizer);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let &[frequency, resolution, mix] = params;
+        let clock = Clock::capture(frequency);
+        let quantizer = quantizer(f64::from(resolution) * 2.);
+        let mix = f64::from(mix) * 2.;
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let [step, resolution, mix] = controls.at_or_hold(ramp);
-            for (channel, x) in self.channels.iter_mut().zip(input) {
-                channel.sum += x * step;
-            }
-            if clock.advance(&mut self.phase, step) {
-                let quantizer = fixed_quantizer.unwrap_or_else(|| quantizer(resolution));
-                for channel in &mut self.channels {
-                    channel.capture(quantizer);
-                }
-            }
+            let captured = self.sampler.render(clock, rate, |state, clock| {
+                state.process(clock, input, quantizer)
+            });
             let blend = mix - 1.0;
             let dry = (1.0 - blend).clamp(0.0, 1.0);
             let wet = blend.clamp(-1.0, 1.0);
-            let output = std::array::from_fn(|ch| {
-                let sample = self.channels[ch].reconstruct(self.phase * clock.trim);
-                wet * sample + dry * input[ch]
-            });
+            let output = std::array::from_fn(|ch| wet * captured[ch] + dry * input[ch]);
             [*l, *r] = self.noise.output(output, precision);
         }
     }
@@ -148,11 +117,11 @@ mod tests {
 
     #[test]
     fn stepped_and_continuous_clocks_differ_only_after_crossing_one() {
-        for (control, expected) in [(0.5, 0.0), (1.5, 0.25)] {
-            let clock = Clock::new(control);
-            let mut phase = 0.75;
-            assert!(!clock.advance(&mut phase, 0.25));
-            assert!(clock.advance(&mut phase, 0.25));
+        for (control, expected) in [(0.25, 0.0), (0.75, 0.125)] {
+            let clock = Clock::capture(control);
+            let mut phase = 0.875;
+            assert!(!clock.advance(&mut phase));
+            assert!(clock.advance(&mut phase));
             assert_eq!(phase, expected);
         }
     }

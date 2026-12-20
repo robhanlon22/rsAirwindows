@@ -5,13 +5,22 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, texture};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Calibrated<State, 6>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 6, 0b100100>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
     mid: texture::Channel,
     side: texture::Channel,
+}
+
+impl airwindows_dsp::resample::Direct<6> for State {
+    fn direct(input: [f64; 2], p: &[f32; 6]) -> [f64; 2] {
+        let m = (input[0] + input[1]) * (1. - f64::from(p[2]).powf(5.));
+        let s = (input[0] - input[1]) * (1. - f64::from(p[5]).powf(5.));
+        [(m + s) * 0.5, (m - s) * 0.5]
+    }
 }
 
 impl Kernel<6> for State {

@@ -5,13 +5,17 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::oversampling::Midpoints<State, 1>, 1>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::slew;
 
 #[derive(Default)]
 struct State {
-    last: [f64; 2],
+    limits: [slew::Follower; 2],
     noise: noise::Stereo,
 }
 
@@ -27,10 +31,7 @@ impl Kernel<1> for State {
         let threshold = slew::threshold(params[0], math::scale(rate));
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            self.last = std::array::from_fn(|i| {
-                slew::limit(input[i], self.last[i], input[i] - self.last[i], threshold)
-            });
-            let frame = self.last;
+            let frame = std::array::from_fn(|i| self.limits[i].advance(input[i], threshold));
             [*l, *r] = frame;
         }
     }

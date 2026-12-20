@@ -134,16 +134,21 @@ fn overloaded_nonlinear_stages_recover() {
 }
 
 #[test]
-fn res_eq_default_mix_and_bypass_share_the_current_frame() {
+fn res_eq_default_mix_and_bypass_share_the_declared_delay() {
     let d = find("ResEQ");
     let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
-    let input_l = [0.5, -0.25, 0.125, 0.375];
-    let input_r = [-0.125, 0.25, -0.375, 0.5];
     for rate in [44100.0, 48000.0, 96000.0, 192000.0] {
-        let (mut left, mut right) = (input_l, input_r);
+        let delay = d.latency_at(rate);
+        let len = delay as usize + 4;
+        let mut input_l = vec![0.; len];
+        let mut input_r = vec![0.; len];
+        input_l[..4].copy_from_slice(&[0.5, -0.25, 0.125, 0.375]);
+        input_r[..4].copy_from_slice(&[-0.125, 0.25, -0.375, 0.5]);
+        let (mut left, mut right) = (input_l.clone(), input_r.clone());
         load(d).process(rate, &params, &mut left, &mut right);
-        assert_eq!((left, right), (input_l, input_r));
-        let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
+        assert_eq!(&left[len - 4..], &input_l[..4]);
+        assert_eq!(&right[len - 4..], &input_r[..4]);
+        let mut bypass = airwindows_dsp::bypass::DryDelay::new(delay);
         bypass.capture(&input_l, &input_r, |i, frame| {
             assert_eq!(frame, [left[i], right[i]]);
         });
@@ -175,12 +180,8 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
         "Pressure5",
         "PunchyDeluxe2",
         "StudioTan",
-        "ToTape7",
-        "ToTape7Mono",
-        "ToTape8",
-        "ToTape8Mono",
-        "ToTape9",
-        "ToTape9Mono",
+        // ToTape7–9 include fractional lookahead and converter latency.
+        // See delay_rates::tape_clip_lookahead_and_bypass_span_host_blocks.
         "X2Buss",
     ] {
         let d = find(name);
@@ -193,12 +194,17 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
         for rate in [44100.0, 48000.0, 88200.0, 96000.0, 176400.0, 192000.0] {
             for single in [false, true] {
                 let mut processor = load(d);
-                let mut bypass = airwindows_dsp::bypass::DryDelay::new(d.latency_at(rate));
-                let mut left = [0.0; 33];
-                let mut right = left;
+                let delay = d.latency_at(rate);
+                let mut bypass = airwindows_dsp::bypass::DryDelay::new(delay);
+                // The limiter sees the final frame of the first callback.
+                // At other rates its design-frame lookahead and the
+                // converter share one host compensation delay.
+                let arrival = 31 + delay as usize;
+                let mut left = vec![0.; arrival + 1];
+                let mut right = left.clone();
                 left[31] = 0.125;
                 right[31] = -0.125;
-                bypass.advance(&left[..32], &right[..32]);
+                bypass.advance(&left[..arrival], &right[..arrival]);
                 for (l, r) in left.chunks_mut(32).zip(right.chunks_mut(32)) {
                     if single {
                         processor.process_f32(rate, &params, l, r);
@@ -209,7 +215,7 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
                 // Allow one 16-bit quantization step before the impulse arrives.
                 for channel in [&left, &right] {
                     assert!(channel[31].abs() <= 1.0 / 32768.0, "{name} at {rate} Hz");
-                    assert!(channel[32].abs() > 1e-4, "{name} at {rate} Hz");
+                    assert!(channel[arrival].abs() > 1e-4, "{name} at {rate} Hz");
                 }
                 bypass.capture(&[0.0], &[0.0], |_, frame| {
                     assert_eq!(frame, [0.125, -0.125], "{name} at {rate} Hz");
@@ -222,14 +228,22 @@ fn one_sample_lookahead_matches_bypass_across_blocks() {
 #[test]
 fn raw_quantizers_report_the_delayed_middle_sample() {
     for d in [find("RawGlitters"), find("RawTimbers")] {
-        for rate in [44100.0, 192000.0] {
-            assert_eq!(d.latency_at(rate), 1);
-            let mut left = [0.25, 0.0];
-            let mut right = [-0.25, 0.0];
-            load(d).process(rate, &[1.0, 0.0], &mut left, &mut right);
+        for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+            let delay = (rate / 44100_f64).ceil() as usize;
+            assert_eq!(d.latency_at(rate) as usize, delay);
+            let mut left = vec![0.; delay + 2];
+            let mut right = left.clone();
+            left[0] = 0.25;
+            right[0] = -0.25;
+            let mut fx = load(d);
+            for (l, r) in left.chunks_mut(1).zip(right.chunks_mut(1)) {
+                fx.process(rate, &[1.0, 0.0], l, r);
+            }
             let step = 1.0 / 8_388_608.0;
-            assert!(left[0].abs() <= step && right[0].abs() <= step);
-            assert!((left[1] - 0.25).abs() <= step && (right[1] + 0.25).abs() <= step);
+            for (i, (&l, &r)) in left.iter().zip(&right).enumerate() {
+                let want = if i == delay { 0.25 } else { 0. };
+                assert!((l - want).abs() <= step && (r + want).abs() <= step);
+            }
         }
     }
 }
@@ -303,7 +317,7 @@ fn sweep_entire_catalog() {
 fn plate_tails_survive_overload_and_maximum_predelay() {
     for single in [false, true] {
         for name in ["kPlateA", "kPlateB", "kPlateC", "kPlateD"] {
-            // At 64 kHz the half-second predelay needs 32,000 frames.
+            // Check a half-second predelay at a non-integral clock ratio.
             exercise(name, 64_000, Sweep::Maximum, 0.25, 140, single, 100.0);
         }
         for name in ["kPlate140", "kPlate240"] {
@@ -673,12 +687,12 @@ fn stationary_clocks_capture_the_same_frame_across_block_sizes() {
         ("DeBez", &[0.234375, 0.5, 1.][..], 44_100., 12, 12, 0),
         ("DeRez3", &[0.875, 1., 1.], 44_100., 540, 30, 511),
         ("Pockey", &[1., 0., 1.], 44_100., 78, 3, 74),
-        // Set the cutoff to a sixth of a cycle per sample.
+        // Cover the non-integral host-to-filter ratio and both return windows.
         (
             "ZAcidLowpass",
             &[0.703125, 0., 1., 1., 0.1, 1.],
             47_933.629_035_869_13,
-            24,
+            192,
             3,
             5,
         ),
@@ -713,12 +727,12 @@ fn take_care_preserves_the_tick_before_a_rate_change() {
         let mut run = |width| {
             p.reset();
             let mut settings = [0., 0., 0., 0., 0.0546875, 0., 1., 1.];
-            let mut l = vec![0.; 14_368];
+            let mut l = vec![0.; 14_400];
             let mut r = l.clone();
             l[0] = 0.5;
             r[0] = -0.25;
-            // Four ticks at 1/9. Both schedules then change the rate
-            // over one frame and run until the first return.
+            // Four ticks at 1/9. Both schedules then request full
+            // speed and ease into it over 88 design samples (34 ticks).
             for i in (0..28).step_by(width) {
                 render(
                     &mut p,
@@ -738,7 +752,8 @@ fn take_care_preserves_the_tick_before_a_rate_change() {
         let split = run(1);
         let grouped = run(28);
         for (a, b) in split.iter().zip(grouped) {
-            assert!(a[14_358].abs() > 1e-4);
+            assert!(a[..14_376].iter().all(|x| x.abs() < 1e-6));
+            assert!(a[14_376].abs() > 1e-4);
             assert!(a.iter().eq(&b), "TakeCare moved the first echo");
         }
     }
@@ -808,7 +823,14 @@ fn ring_silence_and_dry_mix_keep_the_carrier_and_dither_in_step() {
             let active = run(0.25, 1.);
             assert!(active[0].iter().any(|x| x.abs() > 0.5));
             assert_eq!(active, run(0., 1.));
-            assert_eq!(active, run(-0.25, 0.));
+            let opened = run(-0.25, 0.);
+            // Moving from dry engages the two 1 ms gain ramps. Audio
+            // differs through the fade, but the oscillator and both
+            // dither sequences must still line up on its final frame.
+            assert_ne!(opened[0][0], active[0][0]);
+            for (after, expected) in opened.iter().zip(active) {
+                assert_eq!(&after[87..], &expected[87..]);
+            }
         }
     }
 }

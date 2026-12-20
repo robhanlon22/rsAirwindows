@@ -9,7 +9,11 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::filters::regions::Clocked<State>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {

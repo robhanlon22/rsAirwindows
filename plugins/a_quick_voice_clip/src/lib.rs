@@ -5,7 +5,34 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Voice, 1>, metadata::METADATA);
+
+// The two half-step clipping calls, six-tap interpolator and cancellation
+// feedback share the same design frame. Guard reconstruction overshoot
+// after conversion because the output must stay within the voice ceiling.
+#[derive(Default)]
+struct Voice(airwindows_dsp::resample::Serial<State, 1, 44100>);
+
+impl Kernel<1> for Voice {
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 1],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.0.render(precision, rate, params, left, right);
+        if rate != 44100. {
+            for sample in left.iter_mut().chain(right) {
+                *sample = sample.clamp(-0.98, 0.98);
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 struct Channel {

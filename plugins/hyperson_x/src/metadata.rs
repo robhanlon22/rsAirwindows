@@ -5,4 +5,5 @@ pub(super) const MODES: Menu = Menu::new(&[
 ]);
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("HypersonX", &[Parameter::new("Q", 0.5).menu(MODES)]);
+    Metadata::stereo("HypersonX", &[Parameter::new("Q", 0.5).menu(MODES)])
+        .with_rate_dependent_latency(airwindows_dsp::resample::latency::<96000>, 48);

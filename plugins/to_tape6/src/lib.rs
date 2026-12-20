@@ -8,11 +8,18 @@ use airwindows_dsp::{
     biquad::TransposedState,
     clip,
     filters::{Bandpass, Coefficients},
-    math, noise,
+    noise,
     tape::{self, tone},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Return<State, 6, 5>;
+type Effect = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    6,
+    0b111111,
+    airwindows_dsp::ramp::Reversible<0b11100>,
+>;
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -121,32 +128,30 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[input, soften, head, flutter, output, wet] = params;
-        let scale = math::scale(sample_rate);
+        let &[input, soften, head, flutter, output, _] = params;
+        debug_assert_eq!(sample_rate, 44_100.);
         let gain = 10.0_f64.powf((f64::from(input) - 0.5) * 24.0 / 20.0);
         // Attenuate before flutter. Apply positive drive only to the filtered signal.
         let trim = gain.min(1.0);
         let settings = Settings {
             gain: gain.max(1.0),
-            roll: (1.0 - f64::from(soften).powf(2.0) * 0.45) / scale,
+            roll: 1.0 - f64::from(soften).powf(2.0) * 0.45,
             depth: f64::from(head) * 0.25 * gain,
-            damping: 0.12 / scale,
-            resonance: Coefficients::tune::<Bandpass>(0.007 / scale, 0.0009),
-            signal: Coefficients::tune::<Bandpass>(0.032 / scale, 0.0007),
+            damping: 0.12,
+            resonance: Coefficients::tune::<Bandpass>(0.007, 0.0009),
+            signal: Coefficients::tune::<Bandpass>(0.032, 0.0007),
             output: 10.0_f64.powf((f64::from(output) - 0.5) * 24.0 / 20.0),
         };
-        let motion = tape::LinkedSettings::new(flutter, scale);
+        let motion = tape::LinkedSettings::new(flutter, 1.);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let input = self
                 .transport
                 .process(dry.map(|x| x * trim), self.noise.left, &motion);
             let frame =
                 std::array::from_fn(|i| self.channels[i].process(input[i], self.bank, &settings));
             self.bank ^= 1;
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, frame, f64::from(wet)), precision);
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }

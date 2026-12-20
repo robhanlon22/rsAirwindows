@@ -1,35 +1,125 @@
 //! Multi-tap histories, sample compensation and backward-moving delay transports.
 
+pub mod emphasis;
+mod grid;
+pub(crate) mod phase;
+pub use phase::PhaseDelay;
+mod window;
+pub use window::{
+    AudioGrid, AudioTap, DelayGrid, DelayTap, Fir, MidPeak, TapBank, Weights, Window,
+};
+mod interval;
+pub use interval::Interval;
 mod history;
 pub mod modulation;
 pub mod transport;
 
-pub use history::History;
+pub use grid::{FractionalTap, Hull, HullTaps, TapHistory};
+pub use history::{History, Recording};
 
-use crate::noise;
+use crate::{noise, ramp};
 
-// Longest setting at 192 kHz is 100 ms plus 100 samples. Keep both interpolation
-// points even at the upper limit. The old 16,380-sample cap clipped the dial.
-const CAPACITY: usize = 19_200 + 100 + 2;
+// The fine and fractional controls retain the duration of one frame
+// on the original 44.1 kHz calibration, even at 192 kHz.
+pub const ALIGNMENT_HZ: f64 = 44_100.;
+// The longest compensated read at 192 kHz needs three frames of
+// support on either side. Hosts below 70 kHz use twelve but read
+// fewer than 7200 frames back, including both sides.
+const CAPACITY: usize = (4511usize * 192000).div_ceil(44100) + 6;
 
-#[derive(Debug)]
+/// Include the far support of a fractional tap in the reported tail.
+pub fn alignment_tail(rate: f64, fine: u32) -> u32 {
+    alignment_end(rate, fine, 0.)
+}
+
+fn alignment_end(rate: f64, fine: u32, shift: f64) -> u32 {
+    let end = f64::from(4410 + fine + 1) * rate / ALIGNMENT_HZ + shift;
+    end as u32 + DelayGrid::support(rate) as u32
+}
+
+/// SampleUndelay can advance by 50 ms. At integral host durations the
+/// most advanced tap is the current input. Otherwise center the fractional
+/// fit on recorded data and add the same offset to both wet read heads.
+struct Advance {
+    rate: f64,
+    latency: u32,
+    shift: f64,
+}
+
+impl Advance {
+    fn new(rate: f64) -> Self {
+        let exact = rate / 20.;
+        let nearest = exact.round();
+        // A host converting between clocks may represent an integral
+        // duration a few ulps off. Snap the projection as well as the PDC.
+        if (exact - nearest).abs() <= 4. * f64::EPSILON * exact {
+            return Self {
+                rate: nearest * 20.,
+                latency: nearest as u32,
+                shift: 0.,
+            };
+        }
+        let latency = exact.ceil() as u32 + DelayGrid::support(rate) as u32;
+        Self {
+            rate,
+            latency,
+            shift: f64::from(latency) - exact,
+        }
+    }
+}
+
+pub fn advance_latency(rate: f64) -> u32 {
+    Advance::new(rate).latency
+}
+
+pub fn advance_tail(rate: f64) -> u32 {
+    let advance = Advance::new(rate);
+    alignment_end(advance.rate, 100, advance.shift)
+}
+
+#[derive(Debug, Default)]
 pub struct Tap {
-    offset: usize,
+    position: usize,
+    grid: DelayGrid,
     fraction: f64,
     wet: f64,
-    dry: f64,
     dry_delay: usize,
 }
 
 impl Tap {
     pub fn new(samples: f64, fraction: f64, wet: f64) -> Self {
-        Self {
-            offset: (samples.floor() as usize).min(CAPACITY - 2),
-            fraction,
-            wet,
-            dry: 1.0 - wet.abs(),
-            dry_delay: 0,
-        }
+        Self::aligned(samples, fraction, wet, ALIGNMENT_HZ)
+    }
+
+    /// Keep whole-sample edits and fractional blends on the original
+    /// grid. Project both read heads onto the host timeline separately.
+    pub fn aligned(samples: f64, fraction: f64, wet: f64, rate: f64) -> Self {
+        let mut tap = Self::default();
+        tap.tune(samples, fraction, wet, rate, 0);
+        tap
+    }
+
+    /// An address edit changes the read position, not the host
+    /// frequency basis. Preserve that basis between short callbacks.
+    pub fn tune(&mut self, samples: f64, fraction: f64, wet: f64, rate: f64, dry_delay: u32) {
+        self.position = (samples as usize).min(4510);
+        self.grid.retune(rate);
+        self.grid.lag = 0.;
+        self.fraction = fraction;
+        self.wet = wet;
+        self.dry_delay = (dry_delay as usize).min(CAPACITY - 1);
+    }
+
+    /// Place the 2205-tick zero setting at the exact host compensation.
+    pub fn tune_advance(&mut self, samples: f64, fraction: f64, wet: f64, rate: f64) {
+        let advance = Advance::new(rate);
+        self.tune(samples, fraction, wet, advance.rate, advance.latency);
+        self.grid.lag = advance.shift;
+    }
+
+    /// Read the two neighboring design samples at their physical ages.
+    pub fn read(&self, at: impl Fn(usize) -> f64 + Copy) -> f64 {
+        TapBank::default().linear(&self.grid, self.position, self.fraction, at)
     }
 
     /// Delay the unprocessed signal by the latency reported to the
@@ -44,6 +134,9 @@ impl Tap {
 #[derive(Debug)]
 pub struct Line {
     history: History<f64, CAPACITY>,
+    taps: ramp::Crossfade<usize>,
+    banks: [TapBank<1, 2>; 2],
+    controls: ramp::Gains<2>,
     seed: u32,
 }
 
@@ -51,21 +144,43 @@ impl Line {
     pub fn new(seed: u32) -> Self {
         Self {
             history: History::default(),
+            taps: Default::default(),
+            banks: Default::default(),
+            controls: Default::default(),
             seed,
         }
     }
 
     pub fn reset(&mut self, seed: u32) {
         self.history.reset();
+        self.taps = Default::default();
+        self.controls = Default::default();
         self.seed = seed;
     }
 
     pub fn process(&mut self, sample: f64, tap: &Tap, precision: crate::Precision) -> f64 {
-        let input = noise::denormal(sample, self.seed);
-        self.history.push(input);
-        let delayed = self.history.at(tap.offset) * (1.0 - tap.fraction)
-            + self.history.at(tap.offset + 1) * tap.fraction;
-        let mut output = delayed * tap.wet + self.history.at(tap.dry_delay) * tap.dry;
+        self.process_at(sample, tap, 44100., precision)
+    }
+
+    /// A time edit blends two stationary reads of the same history.
+    /// Keep writing once per sample. Moving the write position or
+    /// slewing the address would pitch-shift the recorded signal.
+    pub fn process_at(
+        &mut self,
+        sample: f64,
+        tap: &Tap,
+        rate: f64,
+        precision: crate::Precision,
+    ) -> f64 {
+        self.history.push(noise::denormal(sample, self.seed));
+        let [fraction, wet] = self.controls.follow([tap.fraction, tap.wet], rate);
+        let (a, b, mix) = self.taps.advance(tap.position, rate);
+        let at = |i| self.history.at(i);
+        let mut delayed = self.banks[0].linear(&tap.grid, a, fraction, at);
+        if a != b {
+            delayed = delayed * (1. - mix) + self.banks[1].linear(&tap.grid, b, fraction, at) * mix;
+        }
+        let mut output = delayed * wet + self.history.at(tap.dry_delay) * (1. - wet.abs());
         noise::xorshift(&mut self.seed);
         if precision.is_single() {
             noise::dither(&mut output, self.seed, 5.5e-36);
@@ -96,7 +211,7 @@ pub fn retreat(
     position: &mut f64,
     speed: f64,
     length: usize,
-) -> impl Iterator<Item = usize> + use<> {
+) -> impl ExactSizeIterator<Item = usize> + use<> {
     debug_assert!(speed > 0.0 && speed <= length as f64);
     let wraps = *position < speed;
     let start = *position as usize;

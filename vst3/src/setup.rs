@@ -70,7 +70,7 @@ impl Connection {
         let processor = self.processor.borrow().clone();
         match (host, processor) {
             (Some(host), Some(processor)) => send(&host, &processor, value),
-            _ => true,
+            _ => false,
         }
     }
 

@@ -1,6 +1,12 @@
 //! Input amplifier common to Mackity and MackEQ.
 use super::{Lowpass, channel, mackity_gain, mackity_saturate};
 
+const HZ: f64 = 19_160.;
+const Q: [f64; 2] = [0.431684981684982, 1.1582298];
+
+mod bandwidth;
+pub use bandwidth::Bandwidth;
+
 /// The shared squared input gain reaches unity at 10% travel.
 pub const INPUT_TRIM: crate::Parameter =
     crate::Parameter::new("Input Trim", 0.1).gain_db(100.0, 2.0);
@@ -32,9 +38,9 @@ fn highpass(input: [f64; 2], bass: &mut [f64; 2], amount: f64) -> [f64; 2] {
 impl Input {
     pub fn tune(&mut self, drive: f32, rate: f64) -> Drive {
         let scale = crate::math::scale(rate);
-        let cutoff = 19160.0 / rate;
-        self.pre.tune(cutoff, 0.431684981684982);
-        self.post.tune(cutoff, 1.1582298);
+        let cutoff = HZ / rate;
+        self.pre.tune(cutoff, Q[0]);
+        self.post.tune(cutoff, Q[1]);
         Drive {
             gain: mackity_gain(f64::from(drive)),
             bass: 0.001860867 / scale,

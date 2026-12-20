@@ -19,7 +19,7 @@ pub(crate) struct Tuning {
     low: f64,
     drive: [f64; 2],
     mix: [f64; 2],
-    direct: f64,
+    pub(super) direct: f64,
 }
 
 impl Tuning {
@@ -180,8 +180,12 @@ impl<const N: usize> Bank<N> {
     #[inline]
     pub(crate) fn cascade(&mut self, mut frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
         if let Some(delta) = &self.delta {
-            for ((stage, &change), &to) in self.stages.iter_mut().zip(delta).zip(&self.end) {
-                frame = stage.filter(frame, to.interpolate(change, ramp));
+            for ((stage, &change), to) in self.stages.iter_mut().zip(delta).zip(&mut self.end) {
+                let tuning = to.interpolate(change, ramp);
+                if ramp.partial_end {
+                    *to = tuning;
+                }
+                frame = stage.filter(frame, tuning);
             }
         } else {
             for (stage, &tuning) in self.stages.iter_mut().zip(&self.end) {
@@ -196,6 +200,9 @@ impl<const N: usize> Bank<N> {
         let mut tuning = self.end[index];
         if let Some(delta) = &self.delta {
             tuning = tuning.interpolate(delta[index], ramp);
+            if ramp.partial_end {
+                self.end[index] = tuning;
+            }
         }
         self.stages[index].filter(frame, tuning)
     }

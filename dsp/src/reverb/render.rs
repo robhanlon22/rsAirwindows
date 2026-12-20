@@ -7,6 +7,7 @@ use crate::pear::Pole;
 #[derive(Debug, Default)]
 pub struct Interpolator {
     sampler: Resampler,
+    frames: usize,
     noise: crate::noise::Stereo,
 }
 
@@ -16,34 +17,31 @@ impl Interpolator {
         &mut self,
         rate: &Clock,
         gain: f64,
-        wet: f64,
         precision: crate::Precision,
         buffers: [&mut [f64]; 2],
         mut network: impl FnMut([f64; 2]) -> [f64; 2],
     ) {
-        self.render_at(rate, gain, wet, precision, buffers, |_, input| {
-            network(input)
-        });
+        self.render_at(rate, gain, precision, buffers, |_, input| network(input));
     }
 
     fn render_at(
         &mut self,
         rate: &Clock,
         gain: f64,
-        wet: f64,
         precision: crate::Precision,
         buffers: [&mut [f64]; 2],
         mut network: impl FnMut(usize, [f64; 2]) -> [f64; 2],
     ) {
         let [left, right] = buffers;
-        for (offset, (l, r)) in left.iter_mut().zip(right).enumerate() {
-            let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.sampler.accumulate(dry, rate) {
-                self.sampler.push(network(offset, input));
+        for (l, r) in left.iter_mut().zip(right) {
+            let frame = self.noise.high_gain_input(*l, *r);
+            // History ages on the grid where the delay lengths were measured.
+            self.frames = self.frames.wrapping_add(1);
+            if let Some(input) = self.sampler.accumulate(frame, rate) {
+                self.sampler.push(network(self.frames, input));
             }
             let output = self.sampler.interpolate(rate, gain);
-            let mixed = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output(mixed, precision);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }
@@ -183,27 +181,18 @@ impl PredelayedRoom {
     pub fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
         params: &[f32; 6],
         gain: f64,
         buffers: [&mut [f64]; 2],
         mut filter: impl FnMut([f64; 2]) -> [f64; 2],
     ) {
-        let &[regen, derez, _, early, predelay, mix] = params;
-        let rate = Clock::fixed(derez, sample_rate);
+        let &[regen, derez, _, early, predelay, _] = params;
+        let rate = Clock::fixed(derez);
         let regen = regeneration(regen);
         let length = Predelay::length(predelay, &rate);
-        let start = self.predelay.begin_block(buffers[0].len());
-        self.sampler.render_at(
-            &rate,
-            gain,
-            f64::from(mix),
-            precision,
-            buffers,
-            |offset, input| {
-                let input = self
-                    .predelay
-                    .process_at(input, length, start.wrapping_add(offset));
+        self.sampler
+            .render_at(&rate, gain, precision, buffers, |frame, input| {
+                let input = self.predelay.process_at(input, length, frame);
                 self.room.process(
                     input,
                     regen,
@@ -211,8 +200,7 @@ impl PredelayedRoom {
                     FirstTap::Signed,
                     &mut filter,
                 )
-            },
-        );
+            });
     }
 }
 
@@ -257,14 +245,14 @@ impl Predelay {
         first
     }
 
-    /// Process a tank tick at its host frame, measured from [Self::begin_block].
+    /// Process a tank tick at its one-based frame on the input grid.
     pub fn process_at(&mut self, input: [f64; 2], length: usize, frame: usize) -> [f64; 2] {
         self.delay.push(input, length, frame)
     }
 }
 
 /// Reverbs whose input is a plain block sum (without trapezoid averaging).
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Accumulator {
     phase: f64,
     sum: [f64; 2],
@@ -291,6 +279,32 @@ impl Accumulator {
             (b[ch] + c[ch] * (1.0 - x) * (1.0 - x) + b[ch] * 2.0 * (1.0 - x) * x + a[ch] * x * x)
                 * gain
         })
+    }
+
+    /// An original period of n ticks consumes n + 1 samples, weighted
+    /// by 1/n, with a first capture after one tick. Carry both the phase
+    /// and the unconsumed input into the next interval. Changing the
+    /// speed must not reinterpret a partially filled accumulator.
+    pub fn integrate(&mut self, input: [f64; 2], speed: f64, rate: f64) -> Option<[f64; 2]> {
+        let gain = 1. + speed;
+        let frequency = speed / gain;
+        if self.phase == 1. {
+            self.phase = 1. - frequency;
+        }
+        let step = frequency * (44100. / rate);
+        self.phase += step;
+        let carry = (self.phase - 1.).max(0.);
+        for (sum, x) in self.sum.iter_mut().zip(input) {
+            *sum += x * (gain * (step - carry));
+        }
+        if self.phase < 1. {
+            return None;
+        }
+        self.phase = carry;
+        Some(std::mem::replace(
+            &mut self.sum,
+            input.map(|x| x * (gain * carry)),
+        ))
     }
 
     pub fn accumulate(

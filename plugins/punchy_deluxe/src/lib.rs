@@ -5,10 +5,13 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::purest, guitar, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, guitar::Voiced<State>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    bands: airwindows_dsp::ramp::Levels<13>,
+    levels: airwindows_dsp::ramp::Levels<2>,
+    selection: airwindows_dsp::stages::Selection<16>,
     noise: noise::Stereo,
     eq: guitar::Stack<12, 16>,
     stages: [[purest::Compensation; 16]; 2],
@@ -17,6 +20,9 @@ struct State {
 
 impl Kernel<10> for State {
     fn reset(&mut self) {
+        self.bands = Default::default();
+        self.levels = Default::default();
+        self.selection = Default::default();
         self.eq.clear();
         self.noise = Default::default();
         self.stages = Default::default();
@@ -35,21 +41,31 @@ impl Kernel<10> for State {
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
         let guitar::Deluxe { gains, drive, pad } = guitar::Deluxe::from_bands(params);
-        let poles = (drive * 11.0) as usize;
+        // Retire idle stages on the original requested-depth schedule.
+        let poles = airwindows_dsp::stages::floor_depth(drive * 11.0).ceil() as usize;
         self.eq.prepare(poles, left, right, |stage| {
             for channel in &mut self.stages {
                 channel[stage] = Default::default();
             }
         });
+        // Each band and the strongest band's drive can compound
+        // through fifteen stages. Give these gains a four-ms turn.
+        let motion_rate = 2. * rate;
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.high_gain_input(*l, *r);
-            for stage in 0..poles {
-                frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                for (ch, x) in frame.iter_mut().enumerate() {
-                    let driven = *x * drive;
-                    *x = self.stages[ch][stage].apply(driven, purest::channel(driven));
-                }
-            }
+            let gains = self.bands.follow(gains, motion_rate);
+            let [drive, pad] = self.levels.follow([drive, pad], motion_rate);
+            let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
+            let frame = self.noise.high_gain_input(*l, *r);
+            let frame = self
+                .selection
+                .process_fractional(depth, rate, frame, |stage, frame, _| {
+                    let mut frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
+                    for (ch, x) in frame.iter_mut().enumerate() {
+                        let driven = *x * drive;
+                        *x = self.stages[ch][stage].apply(driven, purest::channel(driven));
+                    }
+                    frame
+                });
             let output = std::array::from_fn(|ch| {
                 let x = frame[ch] * pad;
                 self.finish[ch].apply(x, purest::channel(x))

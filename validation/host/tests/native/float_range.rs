@@ -53,6 +53,7 @@ fn rejected_spikes_leave_float_histories_identical_to_silence() {
         "ChorusEnsemble",
         "Ensemble",
         "DustBunny",
+        "FastDistance",
         "FastDistance2",
         "Ultralight",
         "Ultralight2",
@@ -127,10 +128,50 @@ fn maximum_finite_float_cannot_produce_invalid_host_samples() {
 
 #[test]
 fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
-    // At the coarsest DeRez setting, normal samples round away from zero.
-    let mut left = [f64::from(f32::from_bits(1)); 256];
-    let mut right = [-f64::from(f32::MIN_POSITIVE); 256];
-    load_small(find("DeRez")).process_f32(48_000.0, &[1.0, 0.0], &mut left, &mut right);
-    assert!(left.iter().all(|x| x.abs() < f64::from(f32::EPSILON)));
-    assert!(right[255] < -0.05, "a normal sample should still quantize");
+    // The float boundary must preserve the smallest normal. A linear
+    // gain distinguishes it from a subnormal before the crush gate.
+    let normal = f64::from(f32::MIN_POSITIVE);
+    let tiny = f64::from(f32::from_bits(1));
+    let mut left = [tiny; 256];
+    let mut right = [-normal; 256];
+    load_small(find("BitShiftGain")).process_f32(48_000., &[0.53125], &mut left, &mut right);
+    assert_eq!(left, [0.; 256]);
+    assert_eq!(right, [-2. * normal; 256]);
+
+    // Both are below the quantizer's new full-scale roundoff floor.
+    // Just above that floor the coarsest DeRez setting must still
+    // round away from zero on both channels, even after conversion.
+    for residue in [tiny, normal, 1e-21] {
+        for sign in [-1., 1.] {
+            left.fill(sign * residue);
+            right.fill(-sign * 2. * f64::EPSILON);
+            load_small(find("DeRez")).process_f32(48_000., &[1., 0.], &mut left, &mut right);
+            assert!(left.iter().all(|x| x.abs() < f64::from(f32::EPSILON)));
+            assert!(sign * right[255] < -0.05, "lost the first quantized step");
+        }
+    }
+}
+
+#[test]
+fn dither_float_blends_rounded_grids_without_sweeping_the_offset() {
+    let mut fx = load_small(find("DitherFloat"));
+    for single in [false, true] {
+        for rate in [44100., 48000., 96000., 192000.] {
+            fx.reset();
+            let mut mix = 0.0_f64;
+            for (bits, frames) in [(0., 64), (1., 27), (0., 11), (1., 400), (0., 400)] {
+                let mut l = vec![0.25; frames];
+                let mut r = vec![-0.125; frames];
+                render(&mut fx, single, rate, &[bits, 0.], &mut l, &mut r);
+                for (a, b) in l.iter().zip(r) {
+                    mix = (mix + if bits == 1. { 500. } else { -500. } / rate).clamp(0., 1.);
+                    // At exponent 32, both inputs round to 2^32, leaving 1 after subtraction.
+                    let ease = |x: f64| 3. * x * x - 2. * x * x * x;
+                    let weight = ease(ease(mix));
+                    assert!((a - (0.25 + 0.75 * weight)).abs() < 1e-7);
+                    assert!((b - (-0.125 + 1.125 * weight)).abs() < 1e-7);
+                }
+            }
+        }
+    }
 }

@@ -3,6 +3,6 @@
 
 mod metadata;
 
-use airwindows_dsp::filters::{Notch, y::Filter};
+use airwindows_dsp::filters::{Notch, y};
 
-airwindows_dsp::plugin!(stereo, Filter<Notch, false>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, y::Immediate<Notch>, metadata::METADATA);

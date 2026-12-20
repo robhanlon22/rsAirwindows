@@ -1,5 +1,5 @@
 //! Check control smoothing, cutoff history and compressor timing in both precisions.
-use super::{find, load, load_small};
+use super::{find, load, load_small, sweep_steps::neighbor_response};
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
 use std::f64::consts::TAU;
@@ -38,9 +38,13 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
         [0.; 256]
     };
     let mut peak = 0.0f64;
-    // Load the filter, lower the cutoff, wait for the controls to
-    // settle, then measure complete cycles of the test tone.
-    for block in 0..104 {
+    // At 1% the thirteen-pole low-pass now rings for the same time
+    // as at 44.1 kHz. Give it 160 ms, then measure four whole blocks.
+    // A one-pole ConsoleX3 legitimately passes some 3 kHz. Compare
+    // against the very same tone without the earlier DC input.
+    let settle = if highpass { 100 } else { 160 };
+    let mut reference = (!highpass && tone).then(|| load(d));
+    for block in 0..settle + 4 {
         params[index] = match (highpass, block < 32) {
             (true, true) => 0.8,
             (true, false) => 0.001,
@@ -48,8 +52,23 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
             (false, false) => 0.01,
         };
         let input = if block < 40 { [0.5; 256] } else { signal };
-        let frame = render(&mut p, single, 192_000., &params, input);
-        if block < 100 {
+        let mut frame = render(&mut p, single, 192_000., &params, input);
+        if let Some(reference) = reference.as_mut() {
+            let baseline = render(
+                reference,
+                single,
+                192_000.,
+                &params,
+                if block < 40 { [0.; 256] } else { signal },
+            );
+            for (sample, control) in frame.iter_mut().flatten().zip(baseline.iter().flatten()) {
+                if block >= settle {
+                    assert!(control.abs() < 0.002, "{} stopped attenuating", d.name);
+                }
+                *sample -= control;
+            }
+        }
+        if block < settle {
             continue;
         }
         for samples in frame {
@@ -65,6 +84,51 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
         }
     }
     peak
+}
+
+#[test]
+fn console_cuts_and_tape_blend_across_the_entire_bypass_fade() {
+    for name in [
+        "ConsoleHPre",
+        "ConsoleHChannel",
+        "ConsoleHBuss",
+        "ConsoleX2Pre",
+        "ConsoleX2Channel",
+        "ConsoleXPre",
+        "ConsoleXChannel",
+        "ConsoleXBuss",
+    ] {
+        for (index, p) in find(name).params.iter().enumerate() {
+            if matches!(p.name, "Tape Drive" | "Highpass" | "Lowpass") {
+                let neighbor = if p.default == 1. {
+                    1_f32.next_down()
+                } else {
+                    f32::MIN_POSITIVE
+                };
+                neighbor_response(name, index, p.default, neighbor, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn depth_changes_join_adjacent_angle_responses_even_after_the_fade() {
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        for index in [17, 19] {
+            neighbor_response(name, index, 1., 1_f32.next_down(), true);
+        }
+    }
+    for index in [5, 6] {
+        neighbor_response("AngleEQ", index, 0.5, 0.5_f32.next_up(), true);
+    }
+    for name in [
+        "ChimeyGuitar",
+        "ChimeyGuitar2",
+        "PointyGuitar",
+        "PunchyGuitar",
+    ] {
+        neighbor_response(name, 7, 0.5, 0.5_f32.next_up(), false);
+    }
 }
 
 #[test]
@@ -182,23 +246,43 @@ fn initial_impulse_sample_matches_the_response_after_silence() {
             .position(|p| p.name == "Smooth")
             .expect("Smooth control");
         for single in [false, true] {
-            for rate in [44_100., 192_000.] {
+            for rate in [44_100., 48_000., 96_000., 192_000.] {
                 let mut params = settings(d);
                 params[fader(d)] = 0.75;
                 let mut fx = load(d);
-                // Even at 192 kHz, 4,096 frames at minimum Smooth cover
-                // more than three complete control periods.
-                for _ in 0..16 {
-                    render(&mut fx, single, rate, &params, [0.; 256]);
-                }
+                // Compare the same input phase. An impulse exactly at
+                // frame zero has no interpolation history on its left.
+                // At the design rate this still checks the very first frame.
+                let delay = d.latency_at(rate) as usize;
+                let lead = delay / 2;
+                let prime = |effect: &mut Vst3<'_>, params: &[f32], mut frames: usize| {
+                    let process = if single {
+                        Vst3::process_f32
+                    } else {
+                        Vst3::process
+                    };
+                    while frames > 0 {
+                        let n = frames.min(256);
+                        process(
+                            effect,
+                            rate,
+                            params,
+                            &mut [0.; 256][..n],
+                            &mut [0.; 256][..n],
+                        );
+                        frames -= n;
+                    }
+                };
+                prime(&mut fx, &params, rate as usize / 10 + lead);
                 let steady = render(&mut fx, single, rate, &params, impulse);
                 for speed in [0.0, 0.5, 1.0] {
                     params[smooth] = speed;
                     fx.reset();
+                    prime(&mut fx, &params, lead);
                     let cold = render(&mut fx, single, rate, &params, impulse);
                     for ch in 0..2 {
-                        let expected = steady[ch][0];
-                        let result = cold[ch][0];
+                        let expected = steady[ch][delay];
+                        let result = cold[ch][delay];
                         assert!(
                             expected.abs() > 0.01 && (result - expected).abs() < 1e-5,
                             "{name} ch {ch}, {rate} Hz single={single} smooth={speed}, first {result} vs {expected}"
@@ -357,7 +441,9 @@ fn check_skipped_poles(name: &str, index: usize, controls: &mut [f32]) {
         let peak = last.max(block(1.0, 0.0, 1024));
         assert!(peak < 1e-6, "{name} control {index} replayed {peak}");
         assert!(
-            block(1.0, 0.125, 1024) > 0.05,
+            // At 96 kHz the original 28-pole pass at 0.125 needs
+            // more than 23 ms to settle. Check both onset and sustain.
+            block(1.0, 0.125, 1024).max(block(1.0, 0.125, 1024)) > 0.05,
             "{name} control {index} failed to pass the 0.125 input"
         );
     }

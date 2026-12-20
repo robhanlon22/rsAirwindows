@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3>, metadata::METADATA);
 
 use airwindows_dsp::filters::crossover::{MovingCrossovers, OnePole, Tuning, cubic_gain, pole};
 
@@ -26,9 +26,9 @@ impl Kernel<3> for State {
     ) {
         let [treble, mid, bass] = params.map(cubic_gain);
         let levels = [treble, mid];
-        let frequencies = [4000.0 / rate, 200.0 / rate];
-        let poles = frequencies.map(pole);
-        let tuning = [Tuning::new(frequencies, [1.0; 2])];
+        let frequencies = [4000., 200.];
+        let poles = frequencies.map(|f| pole(f, rate));
+        let tuning = [Tuning::new(frequencies.map(|f| f / rate), [1.0; 2])];
         let [crossover] = self.crossover.retune(&tuning);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

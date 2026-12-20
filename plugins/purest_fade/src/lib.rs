@@ -22,7 +22,8 @@ impl Kernel<2> for State {
     ) {
         let [gain, fade] = params.map(f64::from);
         let db = GAIN.plain(gain);
-        let speed = rate * 0.004 / fade.max(0.0027);
-        self.0.apply(precision, db, fade, speed, left, right);
+        let speed = 44_100. * 0.004 / fade.max(0.0027);
+        self.0
+            .apply_at(precision, [db, fade], rate, speed, left, right);
     }
 }

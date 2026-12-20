@@ -6,4 +6,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         bit_shift::volume("Volume"),
         Parameter::new("Pan", 0.5).bipolar_percent(),
     ],
-);
+)
+.with_tail(|_| 0);

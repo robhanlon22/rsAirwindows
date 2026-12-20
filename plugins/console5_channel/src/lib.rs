@@ -3,36 +3,23 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, console, noise};
+use airwindows_dsp::{
+    clip,
+    console::{self, channel},
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, channel::Fader<State>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
-    noise: noise::Stereo,
-    channels: [console::ServoChannel; 2],
-    gain: console::Chase,
+    servo: console::Servo,
 }
 
-impl Kernel<1> for State {
-    fn render(
-        &mut self,
-        precision: Precision,
-        rate: f64,
-        params: &[f32; 1],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        let servo = console::Servo::new(rate);
-        self.gain.set(f64::from(params[0]));
-        for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let gain = self.gain.advance();
-            let driven = input.map(|x| x * gain);
-            let output = servo
-                .process(&mut self.channels, driven, console::curve::arcsine)
-                .map(clip::sine);
-            [*l, *r] = self.noise.output(output, precision);
-        }
+impl channel::Strip for State {
+    const POLARITY: f64 = -1.;
+    fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
+        self.servo
+            .process(input, console::curve::arcsine)
+            .map(clip::sine)
     }
 }

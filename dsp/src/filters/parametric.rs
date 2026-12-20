@@ -1,7 +1,6 @@
 //! Three driven band-pass sections used by Parametric, BiquadStack and Console X.
 //! The caller owns the frequency mapping, automation and history limits.
 use super::{Bandpass, Coefficients, MovingSection, limits::THREE};
-use crate::ramp::Ramp;
 
 #[derive(Debug, Default, Clone, Copy)]
 #[must_use]
@@ -17,25 +16,12 @@ impl Tuning {
             + 0.5
             + drive * 0.5;
         let level = drive * 2.0 - 1.0;
+        let warped = (std::f64::consts::PI * frequency).tan();
         Self {
             level: if level > 0.0 { level * 2.0 } else { level },
             drive,
-            coefficients: THREE.map(|scale| Coefficients::tune::<Bandpass>(frequency, q * scale)),
-        }
-    }
-
-    pub fn is_initialized(&self) -> bool {
-        self.coefficients[0].feedforward[0] != 0.0
-    }
-
-    /// BiquadStack steps drive immediately while ramping level and coefficients.
-    pub fn interpolate(&self, target: &Self, ramp: Ramp) -> Self {
-        Self {
-            level: ramp.between(self.level, target.level),
-            drive: target.drive,
-            coefficients: std::array::from_fn(|i| {
-                self.coefficients[i].interpolate(target.coefficients[i], ramp)
-            }),
+            coefficients: THREE
+                .map(|scale| Coefficients::from_warped::<Bandpass>(warped, q * scale)),
         }
     }
 }

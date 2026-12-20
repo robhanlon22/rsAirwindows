@@ -10,7 +10,11 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 3, 2, 44100>, 3>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct Channel {

@@ -1,11 +1,21 @@
-//! Independent NonlinearSpace reference. Track every physical slot in
-//! the original backwards rings. The plug-in packs 64 flags per word.
+//! Preserve the source's backwards writes and its send-before-read
+//! ordering. Select the three neighboring taps from both lengths.
 use super::{cuts::discharge, replace};
 use std::io;
 
 const NAME: &str = "NonlinearSpace";
 
 pub(super) fn apply(source: &mut String) -> io::Result<()> {
+    replace(NAME, source, "flip = !flip;", 1, "")?;
+    replace(
+        NAME,
+        source,
+        "drySampleL *= dryness;",
+        1,
+        "flip = !flip; monitor.push(inputSampleL,inputSampleR); }
+        monitor.smooth(inputSampleL,inputSampleR);
+        drySampleL *= dryness;",
+    )?;
     replace(
         NAME,
         source,
@@ -15,26 +25,13 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
         drySampleR = inputSampleR;
         if (fabs(*in1)<1.18e-23) inputSampleL = 0.;
         if (fabs(*in2)<1.18e-23) inputSampleR = 0.;
-        // The longest predelay is 3659 frames plus a write slot.
-        // Once the size has held for a full span, use that span for
-        // all subsequent writes until the next room change.
-        constexpr size_t span = 3660;
-        static size_t stamps[29][span] = {};
-        static size_t position = 0, stop = 0;
-        static int previousRoom = -1;
-        if (delaypre != previousRoom) {
-            stop = (position / span + (previousRoom < 0 ? 1 : 2)) * span;
-            previousRoom = delaypre;
-        }
-        const size_t now = std::min(position,stop-1) / span;
-        if (position < stop) ++position;
-        auto store = [&](int line,int slot,double &x) {
-            stamps[line][slot] = now;
-            if (fabs(x)<1.18e-23) x = 0.;
-        };
-        auto expire = [&](int line,int slot,double &x) {
-            if (stamps[line][slot]+1 < now) x = 0.;
-        };",
+        static WetClock monitor;
+        static ControlRamp roomMix;
+        double w=roomMix.follow(wetness,int(getSampleRate()*0.002)),wetness=w,dryness=1.-w;
+        if (monitor.tick(inputSampleL,inputSampleR,getSampleRate())) {
+        static ControlRamp lows, highs;
+        double bass=lows.follow(iirAmount,88),treble=highs.follow(iirAmountC,88);
+        double iirAmount=bass,iirAmountC=treble;",
     )?;
     replace(
         NAME,
@@ -42,19 +39,20 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
         "dpreR[onepre] = inputSampleR;",
         1,
         "dpreR[onepre] = inputSampleR;
-        store(26,onepre,dpreL[onepre]);
-        store(26,onepre,dpreR[onepre]);",
+         static ReverseHeads preL,preR;
+         preL.follow(delaypre,44100.); preR.follow(delaypre,44100.);
+         double predL=preL.tap(),predR=preR.tap();
+         preL.write(dpreL[onepre]); preR.write(dpreR[onepre]);",
     )?;
     replace(
         NAME,
         source,
         "inputSampleL = (dpreL[onepre]);",
         1,
-        "expire(26,onepre,dpreL[onepre]);
-         expire(26,onepre,dpreR[onepre]);
+        "dpreL[onepre]=predL; dpreR[onepre]=predR;
          inputSampleL = (dpreL[onepre]);",
     )?;
-    for (index, line, signal) in [(27, "Mid", "mid"), (28, "Side", "side")] {
+    for (line, signal) in [("Mid", "mid"), ("Side", "side")] {
         let read = format!("{signal} -= d{line}[allpasstemp]*constallpass;");
         let write = format!("d{line}[one{line}] = {signal};");
         replace(
@@ -62,43 +60,43 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
             source,
             &read,
             1,
-            &format!("expire({index},allpasstemp,d{line}[allpasstemp]); {read}"),
+            &format!(
+                "static ReverseHeads head{line};
+             head{line}.follow(delay{line},44100.);
+             d{line}[allpasstemp]=head{line}.tap(); {read}"
+            ),
         )?;
         replace(
             NAME,
             source,
             &write,
             1,
-            &format!("{write} store({index},one{line},d{line}[one{line}]);"),
+            &format!("{write} head{line}.write({signal});"),
         )?;
     }
-    combs(source)?;
-    tone(source)
-}
-
-fn combs(source: &mut String) -> io::Result<()> {
-    for (index, c) in ('A'..='Z').enumerate() {
+    for c in 'A'..='Z' {
         let marker =
             format!("tre{c}--; if (tre{c} < 0 || tre{c} > delay{c}) {{tre{c} = delay{c};}}");
-        // Keep the last three values for the current send. Rebuild
-        // the read positions relative to the write head only afterwards.
         replace(
             NAME,
             source,
             &marker,
             1,
             &format!(
-                "
-            d{c}[tre{c}] = std::min(8.,std::max(-8.,d{c}[tre{c}]));
-            store({index},tre{c},d{c}[tre{c}]);
+                "static ReverseHeads head{c};
+            head{c}.follow(delay{c},44100.);
+            double send{c}=std::min(8.,std::max(-8.,d{c}[tre{c}]));
             {marker}
-            two{c} = tre{c} ? tre{c}-1 : delay{c};
-            one{c} = two{c} ? two{c}-1 : delay{c};
-            for (int tap : {{one{c},two{c},tre{c}}}) expire({index},tap,d{c}[tap]);"
+            two{c}=tre{c} ? tre{c}-1 : delay{c};
+            one{c}=two{c} ? two{c}-1 : delay{c};
+            d{c}[one{c}]=head{c}.tap(2);
+            d{c}[two{c}]=head{c}.tap(1);
+            d{c}[tre{c}]=head{c}.tap();
+            head{c}.write(send{c});"
             ),
         )?;
     }
-    Ok(())
+    tone(source)
 }
 
 fn tone(source: &mut String) -> io::Result<()> {

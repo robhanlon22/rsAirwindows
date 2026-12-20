@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, bass::Subsonic, clip, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Each phase and its random drive advance together. Preserve the full-band direct signal.
+impl airwindows_dsp::resample::Direct<1> for State {
+    fn direct(input: [f64; 2], p: &[f32; 1]) -> [f64; 2] {
+        input.map(|x| x * (1. - f64::from(p[0]).powi(2)))
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 1>;
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,1>,metadata::METADATA);
 
 struct State {
     phase: usize,

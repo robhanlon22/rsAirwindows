@@ -18,7 +18,7 @@ fn clear_subnormal(value: f64) -> f64 {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Compression {
     threshold: f64,
     trigger: f64,
@@ -64,7 +64,20 @@ impl Compressor {
     #[inline]
     pub fn process<const N: usize>(
         &mut self,
-        mut band: [f64; N],
+        band: [f64; N],
+        settings: &Compression,
+        trim: f64,
+    ) -> [f64; N] {
+        let gain = self.gains(band, settings, trim);
+        std::array::from_fn(|ch| band[ch] * gain[ch])
+    }
+
+    /// Use the detector without passing a full-band signal through
+    /// the same sample-rate converter as the sidechain.
+    #[inline]
+    pub fn gains<const N: usize>(
+        &mut self,
+        band: [f64; N],
         settings: &Compression,
         trim: f64,
     ) -> [f64; N] {
@@ -81,21 +94,29 @@ impl Compressor {
             self.link(settings.attack);
         }
         let dry = (1.0 - settings.ratio) * trim.min(1.0);
-        for (sample, gain) in band.iter_mut().zip(&mut self.0) {
+        std::array::from_fn(|ch| {
+            let gain = &mut self.0[ch];
             *gain = clear_subnormal(gain.min(1.0));
-            *sample *= dry + *gain * settings.ratio * trim;
-        }
-        band
+            dry + *gain * settings.ratio * trim
+        })
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Pop {
+    poles: [super::Pole; 3],
+    band: Band,
+}
+
+// ConsoleX already prepares both bands together. Its history only needs
+// the compressor and gate, without Pop3’s per-control timing cache.
+#[derive(Debug)]
+pub(crate) struct Band {
     compressor: Compressor,
     gate: f64,
 }
 
-impl Default for Pop {
+impl Default for Band {
     fn default() -> Self {
         Self {
             compressor: Default::default(),
@@ -104,7 +125,7 @@ impl Default for Pop {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Settings {
     compressor: Compression,
     gate_threshold: f64,
@@ -131,7 +152,7 @@ impl Settings {
     }
 }
 
-impl Pop {
+impl Band {
     // The gate listens before compression. ConsoleX also uses this
     // gain on the uncompressed EQ sends and Air band.
     #[inline]
@@ -173,15 +194,24 @@ impl Dynamics<8> for Pop {
             sustain,
             gate_release,
         ] = params.map(f64::from);
-        Settings::new(
+        let mut settings = Settings::new(
             [threshold, ratio, attack, release],
             [gate, gate_ratio, sustain, gate_release],
-            crate::math::scale(sample_rate),
-        )
+            1.,
+        );
+        let scale = crate::math::scale(sample_rate);
+        for (pole, weight) in self.poles.iter_mut().zip([
+            &mut settings.compressor.attack,
+            &mut settings.compressor.release,
+            &mut settings.gate_release,
+        ]) {
+            *weight = pole.at(*weight, scale);
+        }
+        settings
     }
 
     fn process<const N: usize>(&mut self, mut dry: [f64; N], settings: &Settings) -> [f64; N] {
-        let gate = self.process_band(&mut dry, 1., settings);
+        let gate = self.band.process_band(&mut dry, 1., settings);
         dry.map(|sample| sample * gate)
     }
 }
@@ -191,6 +221,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_rate_or_time_change_replaces_each_cached_pole_at_once() {
+        let mut pop = Pop::default();
+        let mut params = [0.25; 8];
+        for rate in [44100., 96000., 192000., 44100.] {
+            for index in [0, 2, 3, 7, 1] {
+                params[index] = 1. - params[index];
+                let actual = pop.prepare::<2>(rate, &params);
+                let expected = Pop::default().prepare::<2>(rate, &params);
+                assert_eq!(actual.compressor.attack, expected.compressor.attack);
+                assert_eq!(actual.compressor.release, expected.compressor.release);
+                assert_eq!(actual.gate_release, expected.gate_release);
+            }
+        }
+    }
+
+    #[test]
     fn the_input_guard_cannot_open_a_gate_or_start_compression() {
         let mut pop = Pop::default();
         let settings = Settings::new([0., 1., 0., 1.], [1e-8, 1., 0., 0.], 1.);
@@ -198,13 +244,13 @@ mod tests {
         for _ in 0..8192 {
             pop.process([guard; 2], &settings);
         }
-        assert_eq!(pop.compressor.0, [1.; 2]);
-        assert!(pop.gate < 1e-6);
+        assert_eq!(pop.band.compressor.0, [1.; 2]);
+        assert!(pop.band.gate < 1e-6);
         pop.process([noise::DENORMAL_THRESHOLD; 2], &settings);
-        assert!(pop.compressor.0[0] < 1.);
-        assert_eq!(pop.gate, settings.sustain);
+        assert!(pop.band.compressor.0[0] < 1.);
+        assert_eq!(pop.band.gate, settings.sustain);
         let disabled = Settings::new([1.; 4], [0., 1., 0., 0.], 1.);
-        assert_eq!(pop.process_band(&mut [guard; 2], 1., &disabled), 1.);
+        assert_eq!(pop.band.process_band(&mut [guard; 2], 1., &disabled), 1.);
     }
 
     #[test]
@@ -214,12 +260,12 @@ mod tests {
         for _ in 0..400_000 {
             pop.process([0.125, -0.25], &settings);
         }
-        assert_eq!(pop.compressor.0, [0.; 2]);
-        assert_eq!(pop.gate, 0.);
-        let gain = pop.process_band(&mut [2., 1.], 1., &settings);
+        assert_eq!(pop.band.compressor.0, [0.; 2]);
+        assert_eq!(pop.band.gate, 0.);
+        let gain = pop.band.process_band(&mut [2., 1.], 1., &settings);
         assert_eq!(gain, 1.);
         pop.process([0., 0.], &settings);
-        assert_eq!(pop.compressor.0, [settings.compressor.release; 2]);
+        assert_eq!(pop.band.compressor.0, [settings.compressor.release; 2]);
     }
 
     #[test]

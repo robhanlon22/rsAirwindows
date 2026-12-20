@@ -5,7 +5,13 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, delay::History, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 4, 3, false>,
+    4,
+    0b1111,
+    airwindows_dsp::ramp::Reversible<0b11>,
+>;
 
 // At the maximum Range the last active tap is floor(113 * 141.5) = 15989.
 // The power-of-two ring leaves room for that delay and the current sample.
@@ -164,20 +170,14 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[depth, range, output, wet] = params;
+        let &[depth, range, output, _] = params;
         let sweep = Sweep::new(depth, range);
         let gain = f64::from(output) * 0.05;
-        let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             self.motion.advance(&sweep);
             let frame = std::array::from_fn(|i| {
-                let signal = self.channels[i].process(input[i], &self.motion.taps) * gain;
-                if wet < 1.0 {
-                    input[i] * (1.0 - wet) + signal * wet
-                } else {
-                    signal
-                }
+                self.channels[i].process(input[i], &self.motion.taps) * gain
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

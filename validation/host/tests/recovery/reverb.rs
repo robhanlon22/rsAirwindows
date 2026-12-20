@@ -6,9 +6,11 @@ fn infinity_damping_edits_do_not_amplify_silence() {
         check_rates(name, &[44_100.], |host| {
             let second = name == "Infinity2";
             let blocks = if second { 16_384 } else { 87_382 };
-            for impulse_amplitude in [0., 1e-6] {
+            for impulse_amplitude in [0., 1e-6, -1e-6] {
                 host.reset();
                 let mut peak = 0_f64;
+                let mut position = 0;
+                let mut quiet = 0_f64;
                 for i in 0..blocks {
                     let mut left = [0.; 3];
                     if i == 0 {
@@ -22,16 +24,33 @@ fn infinity_damping_edits_do_not_amplify_silence() {
                         &[1., damping, 0., 1.]
                     };
                     host.render(params, &mut left, &mut right);
-                    for x in left.into_iter().chain(right) {
-                        peak = peak.max(x.abs());
+                    for (j, x) in left.into_iter().enumerate() {
+                        if x.abs() > peak {
+                            position = 3 * i + j;
+                            peak = x.abs();
+                        }
+                        quiet = quiet.max(right[j].abs());
                     }
                 }
                 assert!(
                     peak < 1e-6,
                     "{name} grew to {peak} after {impulse_amplitude}"
                 );
-                if impulse_amplitude != 0. {
-                    assert!(peak > 5e-8);
+                assert!(quiet < 1e-18, "{name} excited the silent lane: {quiet}");
+                if impulse_amplitude == 0. {
+                    assert!(peak < 1e-18, "{name} generated {peak} from silence");
+                } else {
+                    // The former positive denormal guard raised the
+                    // Infinity return above 5e-8. With a 1e-21 floor
+                    // (above the guard threshold) the impulse alone
+                    // gives these peaks on both host precision paths.
+                    let (at, expected) = if second {
+                        (164, 1.057933e-7)
+                    } else {
+                        (1103, 4.296022e-8)
+                    };
+                    assert_eq!(position, at, "{name}");
+                    assert!((peak - expected).abs() < 1e-12, "{name} returned {peak}");
                 }
             }
             if second {
@@ -86,16 +105,30 @@ fn check_room_history(host: &mut Offline<'_>) {
             );
         }
         let mut peak = 0_f64;
+        let mut returns = Vec::new();
         for _ in 0..16 {
             let mut l = [0.; 1024];
             let mut r = l;
             host.render(&open, &mut l, &mut r);
+            returns.extend(l);
             for x in l.into_iter().chain(r) {
                 peak = peak.max(x.abs());
             }
         }
         if pause == 40 {
-            assert!(peak > 0.3);
+            // The old wrap landed all eight lines on one slot. They
+            // now arrive at their actual lengths. A short tap at age d
+            // spent (80-d) fade steps, leaving this much for the long
+            // tap. Allow the arcsine decoder's small gain above unity.
+            for d in [47, 53, 59, 61, 67, 71, 73, 79] {
+                let start = d * 100 - pause - 1;
+                let area = returns[start..start + 90].iter().sum::<f64>();
+                let expected = (1. - (80 - d) as f64 * 500. / 44100.) / 8.;
+                assert!((area - expected).abs() < 0.0001, "line {d} returned {area}");
+            }
+            let area = returns.iter().sum::<f64>();
+            assert!((area - 1.).abs() < 0.001, "total {area}");
+            assert!((0.045..0.046).contains(&peak));
         } else {
             assert!(peak < 1e-6, "old room returned {peak}");
         }
@@ -566,9 +599,24 @@ fn pocket_verbs_updates_zarathu_feedback_in_every_two_tap_mode() {
     check_rates("PocketVerbs", &[44_100., 192_000.], |host| {
         for mode in [0.4, 0.6, 0.8] {
             host.reset();
-            host.render(&[0.6, 0., 0., 1.], &mut [0.5], &mut [-0.25]);
-            host.render(&[0., 0., 0., 1.], &mut [0.; 2], &mut [0.; 2]);
-            for _ in 0..64 {
+            // One initial design tick in Room, then two in Chamber.
+            let stride = host.rate / 44100.;
+            let first = stride as usize;
+            let second = (3. * stride) as usize - first;
+            host.render(
+                &[0.6, 0., 0., 1.],
+                &mut vec![0.5; first],
+                &mut vec![-0.25; first],
+            );
+            host.render(
+                &[0., 0., 0., 1.],
+                &mut vec![0.; second],
+                &mut vec![0.; second],
+            );
+            // Give each mode the same 65,536 tank updates before
+            // listening for Zarathu feedback at the new host rate.
+            let blocks = (64 * host.rate as usize).div_ceil(44100);
+            for _ in 0..blocks {
                 host.render(&[mode, 0., 0., 1.], &mut [0.; 1024], &mut [0.; 1024]);
             }
             for block in 0..16 {
@@ -585,16 +633,14 @@ fn pocket_verbs_updates_zarathu_feedback_in_every_two_tap_mode() {
 
 #[test]
 fn rockstar2_distance_cannot_recall_a_decayed_tail() {
-    check_rates("kRockstar2", &[44_100., 192_000.], |host| {
-        if host.rate == 44_100. {
-            check_first_distance_change(host);
-        }
+    check_rates("kRockstar2", &[44_100., 48_000., 192_000.], |host| {
+        check_first_distance_change(host);
         for downrez in [0.5, 1.] {
             let far = [0., 0.75, downrez, 1., 1.];
             let near = [0., 0.75, downrez, 0., 1.];
             for sparse in [false, true] {
                 host.reset();
-                let blocks = if downrez == 1. && host.rate == 44_100. {
+                let blocks = if downrez == 1. && host.rate <= 48_000. {
                     2
                 } else {
                     32
@@ -634,8 +680,9 @@ fn check_first_distance_change(host: &mut Offline<'_>) {
     let near = [0., 0.75, 0.5, 0., 1.];
     let far = [0., 0.75, 0.5, 1., 1.];
     host.reset();
-    // At this rate the inner filter updates once every three frames.
-    // First raise Distnce after 32,769 frames, exactly on an update.
+    // On the 48 kHz design clock the inner filter updates every
+    // third frame. Hit an update exactly there and exercise the same
+    // host edit on both sides of that clock.
     for block in 0..=32 {
         let mut left: [f64; 1024] =
             std::array::from_fn(|i| 0.25 + ((block * 1024 + i) % 5) as f64 * 0.125);
@@ -645,18 +692,26 @@ fn check_first_distance_change(host: &mut Offline<'_>) {
     host.render(&far, &mut [0.125], &mut [-0.125]);
     host.render(&near, &mut [0.; 1024], &mut [0.; 1024]);
     host.render(&near, &mut [0.; 1023], &mut [0.; 1023]);
-    let mut peak = 0_f64;
-    for _ in 0..4 {
+    // Both banks now run continuously. Pin each block of the corrected
+    // C++ replay, including the early response to the second move.
+    let peaks = match host.rate as u32 {
+        44100 => [0.066959118, 0.161225393, 0.193511456, 0.224375294],
+        48000 => [0.066492017, 0.142111718, 0.193505482, 0.215743379],
+        192000 => [0.120988870, 0.113969985, 0.037859498, 0.058600257],
+        _ => unreachable!(),
+    };
+    for expected in peaks {
         let mut left = [0.; 1024];
         let mut right = left;
         host.render(&far, &mut left, &mut right);
-        for x in left.into_iter().chain(right) {
-            peak = peak.max(x.abs());
-        }
+        let peak = left
+            .into_iter()
+            .chain(right)
+            .map(f64::abs)
+            .fold(0., f64::max);
+        assert!(
+            (peak - expected).abs() < 1e-7,
+            "first distance change, peak {peak}, expected {expected}"
+        );
     }
-    // A short gap should preserve the previous build's return.
-    assert!(
-        (peak - 0.10426721).abs() < 1e-6,
-        "first distance change, peak {peak}"
-    );
 }

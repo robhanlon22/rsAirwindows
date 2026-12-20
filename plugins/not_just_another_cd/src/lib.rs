@@ -19,11 +19,14 @@ impl Kernel<0> for State {
     fn render(
         &mut self,
         precision: airwindows_dsp::Precision,
-        _sample_rate: f64,
+        rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        for ch in &mut self.channels {
+            ch.prepare(rate);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
             let dry = |x| airwindows_dsp::clip::working_sample(x, precision);

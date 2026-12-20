@@ -12,4 +12,4 @@ pub(super) const MODES: Menu = Menu::new(&[
 ]);
 
 pub(super) const METADATA: Metadata =
-    Metadata::stereo("Flipity", &[Parameter::new("Routing", 0.0).menu(MODES)]);
+    Metadata::stereo("Flipity", &[Parameter::new("Routing", 0.0).menu(MODES)]).with_tail(|_| 0);

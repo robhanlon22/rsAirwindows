@@ -42,10 +42,20 @@ fn console_returns(host: &mut Offline<'_>, edits: &[(&str, f32)], prime: f64) {
     host.reset();
     console_block(host, &on, prime, 1024);
     for pulse in 1..=64 {
-        console_block(host, &off, 0., 1024);
+        let delay = host.desc.latency_at(host.rate) as usize;
+        let mut left = [0.; 1024];
+        let mut right = left;
+        host.render(&off, &mut left, &mut right);
         let (_, peak) = console_block(host, &on, 0., 1);
         if pulse == 1 && tone {
-            assert!(peak > 0.04, "{name} lost the short EQ tail");
+            // The EQ now fades out. Listen immediately after the
+            // compensated falling edge, while its tail is audible.
+            let early = left[delay..delay + 32]
+                .iter()
+                .chain(&right[delay..delay + 32])
+                .map(|x| x.abs())
+                .fold(0., f64::max);
+            assert!(early > 0.04, "{name} lost the short EQ tail: {early}");
         }
         if pulse == 64 {
             assert!(peak < 1e-5, "{name} {edits:?} returned {peak}");
@@ -70,7 +80,11 @@ fn console_tape(host: &mut Offline<'_>) {
     // state in the reference by repeating the test with a silent lead-in.
     let [positive, negative, fresh] = [0.125, -0.125, 0.].map(|prime| {
         console_returns(host, &edits, prime);
-        console_block(host, &on, 0.5, 1).0
+        let delay = host.desc.latency_at(host.rate) as usize;
+        let mut left = vec![0.5; delay + 1];
+        let mut right = vec![-0.5; delay + 1];
+        host.render(&on, &mut left, &mut right);
+        left[delay]
     });
     for probe in [positive, negative] {
         assert!(
@@ -86,7 +100,9 @@ fn console_tape(host: &mut Offline<'_>) {
 fn linked_console_detector(host: &mut Offline<'_>) {
     let name = host.desc.name;
     let channel = name == "ConsoleX2Channel";
-    let (level, blocks) = if channel { (0.25, 16) } else { (0.75, 4) };
+    let (level, blocks) = if channel { (0.25, 16.) } else { (0.75, 4.) };
+    // Fill the same number of attack windows as the 44.1 kHz case.
+    let blocks = (blocks * host.rate / 44100.).ceil() as usize;
     let mut edits = vec![("Threshold", 0.25)];
     if channel {
         edits.push(("Attack", 0.875));
@@ -94,6 +110,10 @@ fn linked_console_detector(host: &mut Offline<'_>) {
     let on = settings(host.desc, &edits);
     edits[0].1 = 1.;
     let off = settings(host.desc, &edits);
+    let design = host.rate == 96_000.;
+    let ticks = (2048. * host.rate / 96000.).ceil() as usize;
+    let before = (2047. * host.rate / 96000.).floor() as usize;
+    let rate = host.rate;
     let mut response = |input, frames, cycles| {
         host.reset();
         for _ in 0..blocks {
@@ -106,13 +126,30 @@ fn linked_console_detector(host: &mut Offline<'_>) {
         for start in (0..frames).step_by(1024) {
             console_block(host, &off, 0., (frames - start).min(1024));
         }
-        let mut right = [0.01];
-        host.render(&on, &mut [0.], &mut right);
-        right[0]
+        let delay = host.desc.latency_at(host.rate) as usize;
+        // At converted rates let the wet return window fill before
+        // inspecting the detector. Keep the single-tick edge at 96 kHz.
+        let probe = delay + delay / 2;
+        let mut right = vec![0.01; probe + 1];
+        host.render(&on, &mut vec![0.; probe + 1], &mut right);
+        right[probe]
     };
-    let short = response(level, 2047, 0);
-    assert!(short.abs() < 1e-6, "{name} lost short compression {short}");
-    for (frames, cycles) in [(2048, 0), (0, 64)] {
+    let short = response(level, before, 0);
+    let uncompressed = response(0., before, 0);
+    // A design-grid probe is a single tick. On other grids the
+    // reconstruction window also includes the preceding bypassed
+    // and following recovering frames. Require at least 20 dB of
+    // reduction there and complete suppression on the first tick.
+    let limit = if design {
+        1e-6
+    } else {
+        uncompressed.abs() * 0.1
+    };
+    assert!(
+        uncompressed > 0.01 && short.abs() < limit,
+        "{name} {rate} Hz lost short compression {short} vs {uncompressed}"
+    );
+    for (frames, cycles) in [(ticks, 0), (0, 64)] {
         let fresh = response(0., frames, cycles);
         let resumed = response(level, frames, cycles);
         assert!(
@@ -132,15 +169,9 @@ fn quiet_console_stages_retire_even_with_one_frame_returns() {
         "ConsoleX2Channel",
         "ConsoleX2Buss",
     ] {
-        let rates = if name.ends_with("Buss") {
-            &[44_100.][..]
-        } else {
-            &[44_100., 96_000.][..]
-        };
-        check_rates(name, rates, |host| {
-            if host.rate == 96_000. {
+        check_rates(name, &[44100., 96000., 192000.], |host| {
+            if !name.ends_with("Buss") {
                 console_tape(host);
-                return;
             }
             if matches!(name, "ConsoleHBuss" | "ConsoleX2Buss" | "ConsoleX2Channel") {
                 linked_console_detector(host);
@@ -223,10 +254,13 @@ fn one_frame_personality_pulses_allow_the_quiet_channel_to_decay() {
             off[1] = 0.;
             quiet_side(host, &mut live, &on, 0.25, 1);
             for pulse in 1..=16 {
-                quiet_side(host, &mut live, &off, 0., 1024);
+                let release = quiet_side(host, &mut live, &off, 0., 1024);
                 let peak = quiet_side(host, &mut live, &on, 0., if pulse == 16 { 1024 } else { 1 });
                 if pulse == 1 {
-                    assert!(peak > 1e-6, "{name} lost the short tail {peak}");
+                    // Finish the response during bypass and never
+                    // repeat the attack on return.
+                    assert!(release > 0.01, "{name} lost the short tail {release}");
+                    assert!(peak < 1e-5, "{name} replayed the short tail {peak}");
                 }
                 if pulse == 16 {
                     assert!(peak < 1e-5, "{name} returned {peak}");
@@ -241,7 +275,8 @@ fn short_band_visits_release_only_the_quiet_channel() {
     for (name, bands) in [("Air2", 3), ("Energy2", 8)] {
         check_rates(name, &[44_100., 96_000., 132_300., 192_000.], |host| {
             let rate = host.rate;
-            let period = airwindows_dsp::math::scale(rate).floor() as usize;
+            let latency = host.desc.latency_at(rate) as usize;
+            let at = |tick: usize| tick * rate as usize / 44100 - latency / 2;
             let off: Vec<_> = host.desc.params.iter().map(|p| p.default).collect();
             let mut reference = Vst3::with_capacity(host.desc, 1024).expect("reference VST3");
             for slot in 0..bands {
@@ -252,22 +287,35 @@ fn short_band_visits_release_only_the_quiet_channel() {
                 let mut block = |controls: &[f32], x: f64, n: usize| {
                     quiet_side(host, &mut reference, controls, x, n)
                 };
-                block(&on, 0.25, period);
+                // Drive the last active tick and leave exactly 1,024
+                // disabled network updates between single-tick visits.
+                let mut tick = 128;
+                let mut frame = at(tick + 1);
+                block(&on, 0., at(tick));
+                block(&on, 0.25, frame - at(tick));
                 for pulse in 1..=8 {
-                    block(&off, 0., 1024 / period * period);
-                    // Reach one DSP tick in single-frame calls. The
-                    // interpolation can finish after bypass.
-                    let mut peak = 0f64;
-                    for _ in 0..period {
+                    tick += 1025;
+                    let mut release = 0_f64;
+                    while frame < at(tick) {
+                        let n = (at(tick) - frame).min(1024);
+                        release = release.max(block(&off, 0., n));
+                        frame += n;
+                    }
+                    let mut peak = 0_f64;
+                    while frame < at(tick + 1) {
                         peak = peak.max(block(&on, 0., 1));
+                        frame += 1;
                     }
-                    peak = peak.max(block(&off, 0., period * 2));
+                    let flush = 2 * latency + 8;
+                    peak = peak.max(block(&off, 0., flush));
+                    frame += flush;
                     if slot == 0 && pulse == 1 {
-                        assert!(peak > 0.08, "{name} lost Hiss tail at {rate}");
+                        assert!(release > 0.08, "{name} lost Hiss tail at {rate}");
                     }
-                    if pulse == 8 {
-                        assert!(peak < 1e-5, "{name} band {slot} at {rate} returned {peak}");
-                    }
+                    assert!(
+                        peak < 1e-5,
+                        "{name} band {slot} at {rate} returned {peak} on visit {pulse}"
+                    );
                 }
                 let end = block(&on, 0., 1024);
                 assert!(end < 1e-5, "{name} band {slot} at {rate} left {end}");
@@ -278,31 +326,42 @@ fn short_band_visits_release_only_the_quiet_channel() {
 
 #[test]
 fn adt_never_replays_input_noise_and_both_voices_reach_their_taps() {
-    super::check_formats("ADT", |host| {
-        check_adt_headroom(host);
-        check_adt_delays(host);
-    });
+    super::check_rates(
+        "ADT",
+        &[44100., 48000., 88200., 96000., 176400., 192000.],
+        |host| {
+            check_adt_headroom(host);
+            check_adt_delays(host);
+        },
+    );
 }
 
 fn check_adt_headroom(host: &mut Offline<'_>) {
-    for headroom in [1e-4, 1e-8, 1e-30] {
+    let expected = (host.rate * 4790. / 16. / 44100.) as usize;
+    let length = expected + 20;
+    for headroom in [0., 1e-4, 1e-8, 1e-30] {
         for impulse_amplitude in [0., 1e-4] {
             host.reset();
-            let mut l = [0.; 512];
-            let mut r = l;
+            let mut l = vec![0.; length];
+            let mut r = l.clone();
             l[0] = impulse_amplitude;
-            for (gain, range) in [(headroom, 0..64), (1., 64..512)] {
-                host.render(
-                    &[gain, 0.5, 1., 0.5, 0.5, 0.5],
-                    &mut l[range.clone()],
-                    &mut r[range],
-                );
+            for (gain, range) in [(headroom, 0..64), (1., 64..length)] {
+                for (a, b) in l[range.clone()]
+                    .chunks_mut(1024)
+                    .zip(r[range].chunks_mut(1024))
+                {
+                    host.render(&[gain, 0.5, 1., 0.5, 0.5, 0.5], a, b);
+                }
             }
             assert!(r.iter().all(|x| x.abs() < 1e-7));
             if impulse_amplitude == 0. {
                 assert!(l.iter().all(|x| x.abs() < 1e-7));
             } else {
-                assert!(l[298..302].iter().any(|x| x.abs() > 0.1));
+                assert!(
+                    l[expected - 3..=expected + 10]
+                        .iter()
+                        .any(|x| x.abs() > 0.1)
+                );
             }
         }
     }
@@ -321,20 +380,55 @@ fn check_adt_delays(host: &mut Offline<'_>) {
             };
             host.render(&controls(start), &mut [0.], &mut [0.]);
             let end = controls(1.);
-            for _ in 0..32 {
+            for _ in 0..(32. * host.rate / 44100.).ceil() as usize {
                 host.render(&end, &mut [0.; 1024], &mut [0.; 1024]);
             }
-            let mut samples = vec![0.; 5120];
+            let mut samples = vec![0.; (host.rate * 4790. / 44100.) as usize + 32];
             samples[0] = 0.25;
             for block in samples.chunks_mut(1024) {
-                host.render(&end, block, &mut [0.; 1024]);
+                host.render(&end, block, &mut [0.; 1024][..block.len()]);
             }
             samples
         };
         let direct = run(1.);
         let glided = run(0.95);
-        assert!(direct[4790] > 0.12);
-        assert!(glided[4789].abs() < 1e-6);
+        let expected = (host.rate * 4790. / 44100.) as usize;
+        // Reverse the output arcsine before measuring the integrated
+        // impulse. The three design weights at integer delay are
+        // 0.98, 1.04 and -0.02. Their center is half a tick after the dial.
+        let input = 0.25_f64 / 1.272;
+        let drive = (input * input).sin() / input;
+        let mut total = 0.;
+        let mut moment = 0.;
+        for (i, &sample) in direct.iter().enumerate().skip(1) {
+            let x = (sample / 1.272).sin();
+            total += x;
+            moment += (i as f64 - expected as f64) * x;
+        }
+        assert!(
+            (total - drive).abs() < 1e-7,
+            "total {total} expected {drive}"
+        );
+        let center = expected as f64 + moment / total;
+        assert!(
+            (center - 4790.5 * host.rate / 44100.).abs() < 1e-5,
+            "center {center}"
+        );
+        if host.rate == 44100. {
+            assert!(direct[4790] > 0.12);
+        }
+        // Check the full interpolation support, including the wider
+        // fractional fit required near Nyquist at low session rates.
+        let margin = if host.rate % 44100. == 0. {
+            0
+        } else if host.rate < 70000. {
+            12
+        } else {
+            3
+        };
+        let after = (host.rate * 4792. / 44100.) as usize + margin + 1;
+        assert!(glided[1..expected - margin].iter().all(|x| x.abs() < 1e-6));
+        assert!(glided[after..].iter().all(|x| x.abs() < 1e-6));
         assert!(direct == glided);
     }
 }
@@ -346,11 +440,24 @@ fn creature_stays_quiet_after_full_depth_resumes() {
             host.reset();
             let full = [1.; 3];
             host.render(&full, &mut [0.125; 1024], &mut [-0.125; 1024]);
+            // Hold for 1024 design ticks per visit, allowing the
+            // incoming edge to leave the interpolation window.
+            let stride = host.rate / 44100.;
+            let lag = host.desc.latency_at(host.rate) as usize;
+            let hold = (1024. * stride).ceil() as usize + lag / 2;
             for _ in 0..cycles {
-                host.render(&[1., 0., 1.], &mut [0.; 1024], &mut [-0.125; 1024]);
-                host.render(&full, &mut [0.], &mut [-0.125]);
+                for step in (0..hold).step_by(1024) {
+                    let n = (hold - step).min(1024);
+                    host.render(
+                        &[1., 0., 1.],
+                        &mut [0.; 1024][..n],
+                        &mut [-0.125; 1024][..n],
+                    );
+                }
+                let tick = stride.ceil() as usize;
+                host.render(&full, &mut [0.; 5][..tick], &mut [-0.125; 5][..tick]);
             }
-            // A tiny first sample can still grow through up to 67 stages.
+            // A tiny first sample can still grow through all 33 stages.
             let mut left = [0.; 1024];
             let mut right = [-0.125; 1024];
             host.render(&full, &mut left, &mut right);
@@ -360,7 +467,12 @@ fn creature_stays_quiet_after_full_depth_resumes() {
                 "Creature at {} Hz after {cycles} cycles returned {peak}",
                 host.rate
             );
-            assert!(right.iter().all(|sample| sample.abs() > 0.9));
+            // A one-frame return has just started the transition from
+            // one pole to the fully driven stack. The live channel must
+            // remain audible throughout and reach full level on time.
+            let fade = lag + (host.rate * 0.002).ceil() as usize;
+            assert!(right[..fade].iter().all(|sample| sample.abs() > 0.1));
+            assert!(right[fade..].iter().all(|sample| sample.abs() > 0.9));
         }
     });
 }
@@ -418,15 +530,17 @@ fn purest_squish_releases_bass_estimates_when_bass_bloom_falls() {
     super::check_formats("PurestSquish", |host| {
         for bass in [0., 0.067, 0.1] {
             host.reset();
-            host.render(&[1.; 4], &mut [0.25; 6], &mut [0.; 6]);
-            for _ in 0..64 {
+            let scale = host.rate / 44_100.;
+            let frames = (6. * scale).round() as usize;
+            host.render(&[1.; 4], &mut [0.25; 32][..frames], &mut [0.; 32][..frames]);
+            // Preserve the same recovery interval as the detector banks.
+            for _ in 0..(64. * scale).ceil() as usize {
                 host.render(&[1., bass, 1., 1.], &mut [0.; 1024], &mut [0.; 1024]);
             }
             let mut left = [0.01];
             let mut right = left;
             host.render(&[1.; 4], &mut left, &mut right);
-            // At high rates there can still be a small amount of
-            // ordinary gain reduction from the original six samples.
+            // The brief pulse should not leave an asymmetry behind.
             assert!(
                 right[0] > 0.16 && (left[0] / right[0] - 1.).abs() < 0.03,
                 "{} Hz BassBlm {bass} left {} vs right {}",

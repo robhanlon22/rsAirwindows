@@ -14,7 +14,7 @@ const FILTER: &str = r"const auto ampLoss = [](double input, unsigned &quiet) {
         if (level >= 1.) quiet = 0;
         else if (quiet < 2049) ++quiet;
         if (quiet <= 2048) return 0.;
-        return (1. - level) * (1. - level) / 128.;
+        return (1. - level) * (1. - level) / 80.;
     };
     const auto ampLowpass = [](double state, double signal, double k, double loss, double eq) {
         const double slow = fmax(0., 1. - 512. * eq);
@@ -114,6 +114,18 @@ fn speaker(name: &str, source: &mut String) -> io::Result<()> {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     speaker(name, source)?;
+    if matches!(name, "BigAmp" | "MidAmp" | "LilAmp") {
+        for ch in ['L', 'R'] {
+            let skew = format!("skew{ch} *= inputSample{ch};");
+            replace(
+                name,
+                source,
+                &skew,
+                1,
+                &format!("{skew} skew{ch} *= consoleEngagement(A);"),
+            )?;
+        }
+    }
     // Capture the original dry samples first. CrickBass has no dry branch.
     if matches!(
         name,

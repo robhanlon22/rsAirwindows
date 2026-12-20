@@ -9,7 +9,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 1, 96000>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -28,7 +28,7 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.cascade.tune(rate, left.len(), params[0], RESONANCE);
+        self.cascade.tune(rate, params[0], RESONANCE);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let output = self.cascade.process(input);

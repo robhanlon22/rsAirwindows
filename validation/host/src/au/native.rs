@@ -76,7 +76,12 @@ impl Component {
         // Successful process-local registration has no unregister API, so
         // the image must stay mapped even if later validation fails.
         let component = unsafe {
-            au::AudioComponentRegister(NonNull::from(&mut description), &name, 256, Some(factory))
+            au::AudioComponentRegister(
+                NonNull::from(&mut description),
+                &name,
+                Metadata::AU_VERSION,
+                Some(factory),
+            )
         };
         if component.is_null() {
             return Err("could not register the component in this process".into());
@@ -434,6 +439,33 @@ impl<const N: usize> Unit<N> {
         // SAFETY: Latency writes one Float64 in seconds.
         unsafe { self.read(au::kAudioUnitProperty_Latency, 0, &mut seconds)? };
         Ok(seconds)
+    }
+
+    pub(super) fn tail(&self) -> Result<Option<f64>> {
+        // An unspecified tail omits the property. A zero tail advertises it.
+        let (mut bytes, mut writable) = (0, 1);
+        // SAFETY: The unit is live and both outputs are exclusive for this call.
+        let status = unsafe {
+            au::AudioUnitGetPropertyInfo(
+                self.handle,
+                au::kAudioUnitProperty_TailTime,
+                au::kAudioUnitScope_Global,
+                0,
+                &raw mut bytes,
+                &raw mut writable,
+            )
+        };
+        if status == au::kAudioUnitErr_InvalidProperty {
+            return Ok(None);
+        }
+        check(status, "AudioUnitGetPropertyInfo(TailTime)")?;
+        if bytes as usize != size_of::<f64>() || writable != 0 {
+            return Err(format!("TailTime has {bytes} bytes, writable={writable}"));
+        }
+        let mut seconds = f64::NAN;
+        // SAFETY: TailTime writes one Float64 in seconds.
+        unsafe { self.read(au::kAudioUnitProperty_TailTime, 0, &mut seconds)? };
+        Ok(Some(seconds))
     }
 }
 

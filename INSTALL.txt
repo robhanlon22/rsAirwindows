@@ -1,4 +1,4 @@
-rsAirwindows 0.1.0
+rsAirwindows 0.2.0
 ==================
 
 Choose the ZIP for your operating system, architecture and plug-in format.
@@ -40,5 +40,5 @@ Stop the transport before changing rsMadoggy's Oversampling. A CLAP host
 must reactivate the plug-in to apply this change and update delay
 compensation.
 
-VST3 reports an infinite tail. Choose an explicit end time for offline
+Most VST3s report an infinite tail. Choose an explicit end time for offline
 renders if your host waits for automatic tail detection.

@@ -1,5 +1,124 @@
 //! Interleaved treble and bass shelves.
 use super::integrator::{Stereo, Tuning};
+use crate::ramp::Retarget;
+
+/// The two alternating banks have independent memories. A one-frame
+/// shelf edit must only adjust the gain trajectory of the bank that
+/// processed it. At half the design rate, a 44-step ramp per stage
+/// spreads a full-scale reversal across about 4 ms. This limits the
+/// alternating-bank ripple at high shelf boost. The cutter retains
+/// 22 steps per stage because its shelves have less gain.
+pub type Smoothed<T> = crate::resample::Calibrated<T, 2, T, 44100, ShelfMotion>;
+
+/// The encoded models have a third control before or after the shelves.
+/// FIRST locates their adjacent treble and bass settings.
+pub type Encoded<T, const FIRST: usize> =
+    crate::resample::Calibrated<T, 3, (), 44100, ShelfBanks<FIRST, true>>;
+/// DubPlate2 already limits the two bands in its cutter.
+pub type Cutter<T> = crate::resample::Calibrated<T, 3, (), 44100, ShelfBanks<1, false>>;
+
+#[derive(Debug, Default)]
+pub struct ShelfMotion {
+    banks: ShelfBanks<0, true>,
+    full_band: ShelfRamp,
+}
+
+#[derive(Debug, Default)]
+pub struct ShelfBanks<const FIRST: usize, const LIMIT: bool> {
+    ramps: [ShelfRamp; 2],
+    phase: usize,
+    recent: [[f64; 2]; 3],
+}
+
+impl<const FIRST: usize, const LIMIT: bool> ShelfBanks<FIRST, LIMIT> {
+    fn follow(&mut self, p: [f32; 2], input: [f64; 2]) -> [f32; 2] {
+        let bank = &mut self.ramps[self.phase];
+        self.phase ^= 1;
+        let mut peak = crate::math::peak(input);
+        if LIMIT {
+            // The energy x[n]² − x[n-1] x[n+1] is constant for a
+            // steady sinusoid, even on a simultaneous zero crossing.
+            // Keep the slow trajectory at a predictable null. Otherwise
+            // a hard cut there would splice the old and new responses.
+            let [a, b, c] = self.recent;
+            if p != bank.previous && peak < 1. / 32768. {
+                let energy = |x: [f64; 2], y: [f64; 2], z: [f64; 2]| {
+                    (y[0] * y[0] - x[0] * z[0]) + (y[1] * y[1] - x[1] * z[1])
+                };
+                let now = energy(b, c, input);
+                if now > 1e-12 {
+                    peak = peak.max((1. - 8. * (energy(a, b, c) / now - 1.).abs()) / 32768.);
+                }
+            }
+            self.recent = [b, c, input];
+        }
+        bank.follow::<LIMIT>(p, peak, 22050.)
+    }
+}
+
+impl<const FIRST: usize, const LIMIT: bool> crate::resample::Routing<3>
+    for ShelfBanks<FIRST, LIMIT>
+{
+    const PER_TICK: bool = true;
+    fn controls(&mut self, mut p: [f32; 3], input: [f64; 2]) -> [f32; 3] {
+        const {
+            assert!(FIRST <= 1);
+        }
+        [p[FIRST], p[FIRST + 1]] = self.follow([p[FIRST], p[FIRST + 1]], input);
+        p
+    }
+}
+
+#[derive(Debug, Default)]
+struct ShelfRamp {
+    gains: crate::ramp::Gains<2>,
+    motion: crate::ramp::Reversible<3>,
+    previous: [f32; 2],
+}
+impl ShelfRamp {
+    fn follow<const LIMIT: bool>(&mut self, p: [f32; 2], peak: f64, rate: f64) -> [f32; 2] {
+        if LIMIT && peak < 1. / 32768. {
+            for (i, target) in p.iter().enumerate() {
+                // Release the previous boost promptly on a quiet
+                // tail. Do not project the ramp across live audio.
+                if self.previous[i] - target > 0.125 {
+                    let live = crate::math::smoothstep(peak * 32768.);
+                    let top = f64::from(*target) + 0.125;
+                    self.gains
+                        .remap(i, |v| v.min(top) + (v - top).max(0.) * live);
+                }
+            }
+        }
+        if LIMIT && p != self.previous {
+            self.motion.retarget(&mut self.gains, &self.previous, &p);
+        }
+        self.previous = p;
+        self.gains
+            .follow(p.map(f64::from), if LIMIT { 2. * rate } else { rate })
+            .map(|v| v as f32)
+    }
+}
+
+impl crate::resample::Routing<2> for ShelfMotion {
+    const PER_TICK: bool = true;
+    fn controls(&mut self, p: [f32; 2], input: [f64; 2]) -> [f32; 2] {
+        self.banks.follow(p, input)
+    }
+    fn direct<R: crate::resample::Direct<2>>(
+        &mut self,
+        input: [f64; 2],
+        p: &[f32; 2],
+        rate: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        if design {
+            R::direct(input, p)
+        } else {
+            let gain = self.full_band.follow::<true>(*p, 1., rate);
+            R::direct(input, &gain)
+        }
+    }
+}
 
 #[derive(Debug, Default)]
 pub struct Shelves {
@@ -10,6 +129,12 @@ pub struct Shelves {
 }
 
 impl Shelves {
+    /// Both low passes include an instantaneous feedthrough term.
+    /// Only the remaining, history-dependent part needs conversion.
+    pub fn direct(&self) -> f64 {
+        self.low * self.bass.direct + self.high * (1. - self.treble.direct)
+    }
+
     pub fn new(treble: [f64; 3], bass: [f64; 3]) -> Self {
         let [high, treble_freq, treble_q] = treble;
         let [low, bass_freq, bass_q] = bass;

@@ -198,3 +198,44 @@ fn the_static_encoder_and_decoder_track_silence_when_turned_down() {
         &[("Encode Amount", 1.0, 0.0), ("Decode Amount", 1.0, 0.0)],
     );
 }
+
+// Compare hosts that differ by just the final control step. A near-DC
+// fade, frozen detector or reordered random draw can diverge hundreds
+// of samples after the edit, even when the first frame is identical.
+fn tape_endpoint(name: &str, parameter: &str, edge: f32) {
+    let d = find(name);
+    let id = d
+        .params
+        .iter()
+        .position(|p| p.name == parameter)
+        .expect("tape parameter");
+    let neighbor = if edge == 0. {
+        f32::MIN_POSITIVE
+    } else {
+        1_f32.next_down()
+    };
+    for rate in [44100., 48000., 192000.] {
+        super::adjacent::neighbor_at(name, id, edge, neighbor, true, rate);
+    }
+}
+
+#[test]
+fn the_last_shape_step_preserves_the_logarithmic_gain() {
+    for name in ["Dubly3", "ToTape8", "ToTape8Mono", "ToTape9", "ToTape9Mono"] {
+        for edge in [0., 1.] {
+            tape_endpoint(name, "Shape", edge);
+        }
+    }
+}
+
+#[test]
+fn the_last_head_bump_step_keeps_releasing_the_sub_filter() {
+    for name in ["ToTape7", "ToTape7Mono", "ToTape8", "ToTape8Mono"] {
+        tape_endpoint(name, "Head Bump", 1.);
+    }
+}
+
+#[test]
+fn inaudible_flutter_does_not_change_the_clipping_thresholds() {
+    tape_endpoint("ToTape9", "Flutter", 0.);
+}

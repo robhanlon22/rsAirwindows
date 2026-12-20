@@ -6,12 +6,14 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, console::channel::spiral, de_rez, math, noise};
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Retraced<airwindows_dsp::resample::Wet<State, 4, 3>, 4, 0b1101>;
 
 type Frame = [f64; 2];
 
 // Both channels capture on the same frame. Keep the raw samples for
 // the next transition and round the held pair at most once.
+#[derive(Clone)]
 struct Hold {
     resolution: f64,
     position: f64,
@@ -57,30 +59,33 @@ fn quantize(x: f64, resolution: f64) -> f64 {
     }
 }
 
-struct State {
-    previous: Frame,
+#[derive(Clone)]
+struct Capture {
     full: Hold,
     half: Hold,
     output: Frame,
-    noise: noise::Stereo,
 }
 
-impl Default for State {
+impl Default for Capture {
     fn default() -> Self {
         Self {
-            previous: [0.; 2],
             full: Hold::new(0.0016666666666667),
             half: Hold::new(0.0026666666666667),
             output: [0.; 2],
-            noise: Default::default(),
         }
     }
 }
 
-impl State {
-    fn crush(&mut self, shaped: Frame, rates: [f64; 2], wet: f64) -> Frame {
-        let halfway = array::from_fn(|i| (shaped[i] + self.previous[i]) / 2.);
-        self.previous = shaped;
+#[derive(Default)]
+struct State {
+    previous: Frame,
+    noise: noise::Stereo,
+    change: airwindows_dsp::ramp::Crossfade<[f64; 2]>,
+    heads: [Capture; 2],
+}
+
+impl Capture {
+    fn crush(&mut self, shaped: Frame, halfway: Frame, rates: [f64; 2], wet: f64) -> Frame {
         let full = self.full.sample(shaped, rates[0]);
         let half = self.half.sample(halfway, rates[1]);
         let crushed = array::from_fn(|i| (full[i] + half[i]) / 2.);
@@ -112,7 +117,16 @@ impl Kernel<4> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let shaped = dry.map(|x| spiral(x * input_gain));
-            let processed = self.crush(shaped, rates, wet).map(|x| x * output_gain);
+            let halfway = array::from_fn(|i| (shaped[i] + self.previous[i]) / 2.);
+            self.previous = shaped;
+            // A new period must not commit a capture to the old head
+            // if a one-frame edit returns to its starting clock.
+            let crushed =
+                self.change
+                    .render_with(rates, sample_rate, &mut self.heads, |rates, head| {
+                        head.crush(shaped, halfway, rates, wet)
+                    });
+            let processed = crushed.map(|x| x * output_gain);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }
     }
@@ -124,7 +138,7 @@ mod tests {
 
     #[test]
     fn capture_blends_raw_values_and_replaces_the_previous_hold() {
-        let mut hold = State::default().full;
+        let mut hold = Capture::default().full;
         let resolution = hold.resolution;
         let rounded = |pair: Frame| pair.map(|x| quantize(x, resolution));
         let silent = [0.; 2];

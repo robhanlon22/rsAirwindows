@@ -3,9 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 2, 0b10>, metadata::METADATA);
 
 const SPAN: usize = 16_384;
 type Frame = [f64; 2];
@@ -88,6 +88,10 @@ impl Levels {
 #[derive(Default)]
 struct State {
     levels: Levels,
+    clock: airwindows_dsp::resample::WetClock,
+    range: ramp::Crossfade<usize>,
+    level: Option<Frame>,
+    alternate: Option<(Frame, f64)>,
     noise: noise::Stereo,
 }
 
@@ -102,28 +106,46 @@ fn sag(x: f64, level: f64, wet: f64) -> f64 {
 impl Kernel<2> for State {
     fn reset(&mut self) {
         self.levels.reset();
+        self.clock = Default::default();
+        self.range = Default::default();
+        self.level = None;
+        self.alternate = None;
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [range, mix] = params.map(f64::from);
         let delay = (range.powf(4.0) * (SPAN - 1) as f64) as usize + 1;
-        let scale = (delay as f64).sqrt();
         let wet = mix * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            self.levels.push(input);
-            let sum = self.levels.recent(delay);
-            // Apply the original ceiling without discarding any history.
-            let frame =
-                std::array::from_fn(|ch| sag(input[ch], sum[ch].min(delay as f64) / scale, wet));
+            if let Some(demand) = self.clock.input(input.map(f64::abs), rate) {
+                self.levels.push(demand);
+                // The original nonlinear transfer can step by 0.053
+                // even between the four- and five-tap settings. Share
+                // history, then fade complete responses at the supply rate.
+                let (a, b, mix) = self.range.advance(delay, 44100.);
+                let read = |width: usize| {
+                    let scale = (width as f64).sqrt();
+                    self.levels
+                        .recent(width)
+                        .map(|x| x.min(width as f64) / scale)
+                };
+                self.level = Some(read(a));
+                self.alternate = (a != b).then(|| (read(b), math::smoothstep(mix)));
+            }
+            let apply = |level: Frame| std::array::from_fn(|ch| sag(input[ch], level[ch], wet));
+            let mut frame = apply(self.level.unwrap_or([1.; 2]));
+            if let Some((other, mix)) = self.alternate {
+                frame = math::mix(frame, apply(other), mix);
+            }
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

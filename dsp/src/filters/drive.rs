@@ -10,6 +10,56 @@ use crate::{Kernel, Precision, clip, math, noise, stages};
 use history::{History, Levels};
 use std::marker::PhantomData;
 
+pub type Smoothed<T> = crate::ramp::Continuous<T, 4, 0b1111, Cutoff<1>>;
+
+#[derive(Debug, Default)]
+pub struct Cutoff<const INDEX: usize, const BIDIRECTIONAL: bool = false> {
+    recent: [f64; 3],
+    surrounding: f64,
+}
+
+impl<const N: usize, const INDEX: usize, const BIDIRECTIONAL: bool> crate::ramp::Retarget<N>
+    for Cutoff<INDEX, BIDIRECTIONAL>
+{
+    fn observe(&mut self, left: &[f64], right: &[f64]) {
+        if left.is_empty() {
+            return;
+        }
+        // Distinguish a single impulse just before the edit from a
+        // zero crossing in ongoing audio. Keep the two samples before
+        // that impulse across arbitrary one-frame callback boundaries.
+        self.surrounding = math::peak([self.recent[0], self.recent[1], left[0], right[0]]);
+        let count = left.len().min(3);
+        self.recent.copy_within(count.., 0);
+        for i in 0..count {
+            let j = left.len() - count + i;
+            self.recent[3 - count + i] = math::peak([left[j], right[j]]);
+        }
+    }
+
+    fn retarget(&mut self, gains: &mut crate::ramp::Gains<N>, old: &[f32; N], new: &[f32; N]) {
+        // On a quiet tail, move to within 1/16 of the requested cutoff.
+        // A short upward pulse on a high-Q Holt forecast must also be
+        // honored. Averaging it out can strand all poles at the same
+        // resonance for the entire release.
+        // A slow descent would drain a Holt forecast before the cut
+        // or sustain a high-drive X/Z stage after the cut.
+        // Projecting the cutoff on live input would splice two
+        // responses at the very first sample of a large downward edit.
+        if self.surrounding < 1. / 32768. {
+            let target = f64::from(new[INDEX]);
+            let live = math::smoothstep(self.surrounding * 32768.);
+            if old[INDEX] - new[INDEX] > 0.0625 {
+                let top = target + 0.0625;
+                gains.remap(INDEX, |v| v.min(top) + (v - top).max(0.) * live);
+            } else if BIDIRECTIONAL && new[INDEX] - old[INDEX] > 0.0625 {
+                let bottom = target - 0.0625;
+                gains.remap(INDEX, |v| v.max(bottom) + (v - bottom).min(0.) * live);
+            }
+        }
+    }
+}
+
 #[derive(Debug)]
 #[non_exhaustive]
 pub enum Shape {
@@ -21,16 +71,25 @@ pub enum Shape {
     Limit(f64),
     Notch(f64),
 }
+// XLowpass clips inside a regenerative loop. Keep the dry signal
+// and section input intact, but do not let sub-24-bit residue start an
+// oscillator. Full excitation engages immediately, even after silence.
+// Its existing 2,048-tick hold and 256-tick release run at 44.1 kHz.
+const FLOOR: f64 = 1. / 16_777_216.;
+
 impl Shape {
-    // In a resonant X filter the distortion sits inside the feedback
-    // loop. Fade just its excess gain over 256 frames of sustained silence.
-    fn feedback(&self, silent: [usize; 2]) -> [f64; 2] {
+    fn feedback(&self, active: &mut [f64; 2], input: [f64; 2], silent: [usize; 2]) -> [f64; 2] {
         let Self::Resonant { drive, .. } = *self else {
             return [1.; 2];
         };
-        silent.map(|frames| {
-            let fade = frames.min(256) as f64 / 256.0;
-            1.0 - fade * (1.0 - 1.0 / drive)
+        let excess = 1. - 1. / drive;
+        std::array::from_fn(|ch| {
+            let level = math::smoothstep(input[ch].abs() / FLOOR - 1.);
+            if silent[ch] > 0 {
+                active[ch] -= 1. / 256.;
+            }
+            active[ch] = active[ch].max(level);
+            1. - (1. - active[ch]) * excess
         })
     }
 
@@ -76,11 +135,25 @@ pub trait XTuning: Default + Send {
     fn tune(rate: f64, freq: f32, nuke: f32) -> (f64, Shape);
 }
 
+// At higher host rates a design tick can span two callbacks. Reuse
+// the trigonometry and state projection until tuning or depth changes.
+#[derive(Debug)]
+struct XSetup {
+    controls: (f64, f32, f32),
+    shape: Shape,
+    mixes: [f64; 4],
+    count: usize,
+    coeff: Coefficients,
+    radius: f64,
+}
+
 #[derive(Debug, Default)]
 pub struct XFilter<R> {
+    setup: Option<XSetup>,
     stages: [Direct; 5],
     depth: stages::Depth<5>,
     silence: Silence,
+    excitation: [f64; 2],
     noise: noise::Stereo,
     response: PhantomData<R>,
     history: History,
@@ -97,16 +170,39 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
     ) {
         let &[gain, freq, nuke, wet] = params;
         let gain = (f64::from(gain) + 0.5).powf(4.0);
-        let (frequency, shape) = R::tune(rate, freq, nuke);
-        let mixes = math::stage_mix::<4>(f64::from(nuke));
-        let coeff = self.history.prepare(
-            Tuning::new(R::MODE, frequency, super::REGION_Q),
-            Levels::x(&shape),
-            &mut self.stages,
-            &mixes,
-        );
-        let count = 1 + stages::count(&mixes);
-        let radius = coeff.pole_radius();
+        let controls = (rate, freq, nuke);
+        if self.setup.as_ref().is_some_and(|s| s.controls != controls) {
+            self.setup = None;
+        }
+        let setup = self.setup.get_or_insert_with(|| {
+            // Gain, drive and the minimum cutoff are calibrated in cycles
+            // per 44.1 kHz sample. Only the filter sees the host interval.
+            let (design, shape) = R::tune(44100., freq, nuke);
+            let frequency = design / math::scale(rate);
+            let mixes = math::stage_mix::<4>(f64::from(nuke));
+            let coeff = self.history.prepare(
+                Tuning::new(R::MODE, frequency, super::REGION_Q),
+                Levels::x(&shape),
+                &mut self.stages,
+                &mixes,
+            );
+            XSetup {
+                controls,
+                shape,
+                mixes,
+                count: 1 + stages::count(&mixes),
+                coeff,
+                radius: coeff.pole_radius(),
+            }
+        });
+        let XSetup {
+            ref shape,
+            mixes,
+            count,
+            coeff,
+            radius,
+            ..
+        } = *setup;
         let (stages, idle) = self.depth.split(&mut self.stages, count, left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let raw = [*l, *r];
@@ -119,8 +215,14 @@ impl<R: XTuning> Kernel<4> for XFilter<R> {
             } else {
                 self.noise.input(*l, *r)
             };
-            let silent = self.silence.advance(raw, idle, |_| radius);
-            let feedback = shape.feedback(silent);
+            let feedback = if R::MODE == Mode::Lowpass {
+                let detected = raw.map(|x| if x.abs() < 2. * FLOOR { 0. } else { x });
+                let silent = self.silence.advance(detected, idle, |_| radius);
+                shape.feedback(&mut self.excitation, raw, silent)
+            } else {
+                self.silence.advance(raw, idle, |_| radius);
+                [1.; 2]
+            };
             let mut frame =
                 shape.section(&mut stages[0], coeff, dry.map(|x| x * gain), true, feedback);
             for (stage, amount) in stages[1..].iter_mut().zip(mixes) {
@@ -239,8 +341,9 @@ impl<R: ZTuning> Kernel<4> for ZFilter<R> {
     ) {
         let [input, freq, output, poles] = params.map(f64::from);
         let gain = input_gain(input);
-        let (frequency, clip) = R::cutoff_and_clip(rate, freq);
-        let trim = 0.1 + 3.712 * frequency;
+        let (design, clip) = R::cutoff_and_clip(44100., freq);
+        let frequency = design / math::scale(rate);
+        let trim = 0.1 + 3.712 * design;
         let [wet, b, c, d] = math::stage_mix(poles.powf(2.0));
         let additional = [b, c, d];
         let coeff = self.history.prepare(

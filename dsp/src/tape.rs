@@ -2,16 +2,39 @@
 
 use crate::{biquad, clip, math, noise, stages::DampedIdle};
 
-mod averages;
 mod deck;
 mod eq;
 pub mod fatness;
 pub mod tone;
 mod transport;
-pub(crate) use averages::{AverageWindow, Averages};
+pub(crate) use crate::delay::{FractionalTap as AverageWindow, Interval as Averages};
 pub use deck::{MonoDeck, Recording, StereoDeck};
 pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
-pub use transport::{Flutter, LinkedFlutter, LinkedSettings, Transport};
+pub use transport::{Flutter, LinkedFlutter, LinkedMotion, LinkedSettings, Motion, Transport};
+
+/// Keep a tape master's clip ceiling after reconstructing the host signal.
+/// The limiter, including its original one-tick lookahead when present,
+/// still runs inside the transport with its own curve and dither seed.
+pub type Master<T, const N: usize, const VERSION: u8> =
+    crate::resample::Lookahead<T, N, Ceiling<VERSION>>;
+
+#[derive(Debug, Default)]
+pub struct Ceiling<const VERSION: u8>;
+
+impl<const N: usize, const VERSION: u8> crate::resample::Direct<N> for Ceiling<VERSION> {
+    fn direct(_: [f64; 2], _: &[f32; N]) -> [f64; 2] {
+        [0.; 2]
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        let limit = match VERSION {
+            0 => 0.99,
+            7 | 8 => 0.9549925859,
+            9 => clip::SlewLimits::clip_only3(1).ceiling,
+            _ => unreachable!(),
+        };
+        output.map(|x| x.clamp(-limit, limit))
+    }
+}
 
 /// Nine progressively tighter slew limits, with low-level sticking below
 /// neutral bias. A short move through neutral preserves the slew history.
@@ -220,14 +243,11 @@ impl SplitBand {
         self.mid = noise::flush_tiny(self.mid * (1.0 - crossover) + input * crossover);
         let mut highs = input - self.mid;
         let mut lows = self.mid;
-        if cutoff > 0.0 {
-            // At maximum HeadBmp, sin(π) leaves a tiny positive cutoff
-            // whose complement rounds to one. Release the old low band.
-            self.sub = low_pass(self.sub, lows, cutoff);
-            lows -= self.sub;
-        } else {
-            self.sub = math::release(self.sub);
-        }
+        // The sub estimate already releases as the cutoff approaches
+        // either endpoint. A second bypass fade would make the final
+        // floating-point step change the entire remaining tail.
+        self.sub = low_pass(self.sub, lows, cutoff);
+        lows -= self.sub;
         lows = clip::sine(lows);
         let angle = (highs.abs() * clip::SINE_LIMIT).min(clip::SINE_LIMIT);
         let loss = 1.0 - angle.cos();
@@ -236,13 +256,52 @@ impl SplitBand {
     }
 }
 
-/// TapeHack2 and ToTape9 darken fast transients both before and after the nonlinear curve.
+/// At the 96 kHz setting TapeHack2 and both console families cascade a
+/// four-frame average and a two-frame average. Advance both on each tick.
+#[derive(Debug, Default)]
+pub(crate) struct Dark {
+    history: [f64; 4],
+    index: usize,
+    last: f64,
+}
+
+impl Dark {
+    #[inline]
+    pub(crate) fn process(&mut self, x: f64) -> f64 {
+        self.history[self.index] = x;
+        self.index = (self.index + 1) & 3;
+        let dark = self.history.iter().sum::<f64>() * 0.25;
+        (dark + std::mem::replace(&mut self.last, dark)) * 0.5
+    }
+}
+
+/// Slew-weighted averages surrounding a memoryless or moving-head stage.
+#[derive(Debug, Default)]
+pub struct TapeHack {
+    before: Dark,
+    after: Dark,
+    previous: f64,
+}
+
+impl TapeHack {
+    #[inline]
+    pub fn process(&mut self, input: f64, scale: f64, head: impl FnOnce(f64) -> f64) -> f64 {
+        let dark = self.before.process(input);
+        let slew = ((self.previous - input).abs() * 0.12 * scale).min(1.);
+        self.previous = dark;
+        // The original extrapolates past the average on fast transients.
+        let mix = 1. - (1. - slew - slew);
+        let saturated = crate::clip::soft_saturate(head(input * (1. - mix) + dark * mix));
+        saturated * (1. - mix) + self.after.process(saturated) * mix
+    }
+}
+
+/// ToTape9 darkens fast transients before and after the nonlinear curve.
 #[derive(Debug, Default)]
 pub struct Saturation {
     hysteresis: f64,
-    previous: f64,
+    previous: Averages,
     window: AverageWindow,
-    scale: f64,
     before: Averages,
     after: Averages,
 }
@@ -258,18 +317,15 @@ impl Saturation {
 
     /// Choose the averaging windows before processing this block.
     pub fn prepare(&mut self, scale: f64) {
-        self.window
-            .prepare(scale, [&mut self.before, &mut self.after]);
-        self.scale = scale;
+        self.window = AverageWindow::new(scale);
     }
 
     pub fn saturate(&mut self, input: f64) -> f64 {
-        let window = self.window.advance();
+        let window = self.window;
         let dark = self.before.process(input, window);
-        let slew = ((self.previous - input).abs() * 0.12 * self.scale).min(1.0);
+        let slew = ((self.previous.delay(dark, window) - input).abs() * 0.12).min(1.0);
         // Preserve the original subtraction order and the extrapolation above unity.
         let mix = 1.0 - (1.0 - slew - slew);
-        self.previous = dark;
         let saturated = crate::clip::soft_saturate(input * (1.0 - mix) + dark * mix);
         let post = self.after.process(saturated, window);
         saturated * (1.0 - mix) + post * mix
@@ -293,18 +349,42 @@ pub fn inches_per_second(speed: f32) -> f64 {
 
 #[derive(Debug)]
 pub struct OxideResponse {
-    amount: f64,
+    bass: math::Lowpass,
     taper: f64,
     scale: f64,
+    warp: f64,
 }
 
 impl OxideResponse {
     pub fn new(low: f64, high: f64, scale: f64) -> Self {
         Self {
-            amount: low / 430.0 / scale,
-            taper: 1.0 + (high / 15.0) / scale,
-            scale: 5.0 / high * scale,
+            bass: math::Lowpass::new(low / 430., scale * 44100.),
+            taper: 1.0 + high / 15.,
+            scale: 5.0 / high,
+            warp: (1. - scale) / (1. + scale),
         }
+    }
+
+    #[inline]
+    pub fn highpass(&self, state: &mut f64, input: f64) -> f64 {
+        input - self.bass.process(state, input)
+    }
+
+    /// The recording integrator has unity input gain. Moving its pole
+    /// alone would also change the tape drive. Transform its delay before
+    /// adding this sample to keep the 44.1 kHz gain at every rate.
+    #[inline]
+    pub fn record(&self, state: &mut f64, input: f64) -> f64 {
+        let feedback = *state / self.taper;
+        let output = feedback + input;
+        if self.warp == 0. {
+            *state = output;
+            return output;
+        }
+        let delta = (output - *state) / (1. - self.warp / self.taper);
+        let value = *state + delta;
+        *state = value + self.warp * delta;
+        value
     }
 }
 
@@ -321,11 +401,9 @@ impl Oxide {
         self.bank ^= 1;
         std::array::from_fn(|i| {
             let bass = &mut self.bass[bank][i];
-            *bass = *bass * (1.0 - response.amount) + frame[i] * response.amount;
-            let driven = Self::saturate((frame[i] - *bass) * gain);
-            let fast = &mut self.fast[bank][i];
-            *fast = *fast / response.taper + driven;
-            Self::saturate(*fast / response.taper / response.scale)
+            let driven = Self::saturate(response.highpass(bass, frame[i]) * gain);
+            let recorded = response.record(&mut self.fast[bank][i], driven);
+            Self::saturate(recorded / response.taper / response.scale)
         })
     }
 }
@@ -384,14 +462,13 @@ mod tests {
     }
 
     #[test]
-    fn enabled_averages_cascade_from_largest_to_smallest() {
+    fn the_average_uses_the_design_lag_at_double_rate() {
         let mut averages = Averages::default();
-        let mut window = AverageWindow::default();
-        window.prepare(2., [&mut averages]);
-        assert_eq!(averages.process(1.0, window.advance()), 0.125);
-        assert_eq!(averages.process(0.0, window.advance()), 0.25);
-        window.prepare(1., [&mut averages]);
-        assert_eq!(averages.process(0.0, window.advance()), 0.125);
+        let window = AverageWindow::new(2.);
+        assert_eq!(averages.process(1., window), 0.5);
+        assert_eq!(averages.process(0., window), 0.);
+        assert_eq!(averages.process(0., window), 0.5);
+        assert_eq!(averages.process(0., AverageWindow::new(1.)), 0.);
     }
 
     #[test]

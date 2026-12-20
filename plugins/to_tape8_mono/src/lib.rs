@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{MonoKernel, Precision, clip, math, tape};
 
-airwindows_dsp::plugin!(mono, State, metadata::METADATA);
+type Clocked = airwindows_dsp::tape::Master<State, 9, 8>;
+airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<Clocked,9,0b101111111>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

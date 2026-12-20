@@ -3,11 +3,10 @@
 use super::strip::{LinearControl, Pan};
 use crate::{
     Parameter, Precision, air,
-    biquad::TransposedState,
-    filters::{Coefficients, Feedback, Highpass, Lowpass, kalman, limits::THREE, parametric},
+    filters::{Highpass, Lowpass, kalman, limits::THREE, parametric, sections::Cut},
     linked::pop,
     math, noise,
-    propagation::Discontinuity,
+    propagation::{Discontinuity, Drive},
     ramp::Ramp,
 };
 
@@ -66,70 +65,47 @@ pub const PARAMETERS: [Parameter; 37] = [
 ];
 
 #[derive(Debug, Default)]
-struct Cut {
-    coefficients: Option<Coefficients>,
-    channels: [TransposedState; 2],
-}
-
-impl Cut {
-    fn retune(&mut self, coefficients: Option<Coefficients>) {
-        if let (Some(old), Some(next)) = (self.coefficients, coefficients) {
-            // A closed gate or fader can feed exact silence for many blocks.
-            // Clear stalled integrators once per block before retuning.
-            for state in &mut self.channels {
-                state.settle();
-            }
-            Feedback::transfer(old.feedback, next.feedback, &mut self.channels);
-        }
-        self.coefficients = coefficients;
-    }
-
-    #[inline(always)]
-    fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        let Some(coefficients) = self.coefficients else {
-            // Bypass clears both histories on the first bypassed sample.
-            self.channels = [TransposedState::default(); 2];
-            return input;
-        };
-        std::array::from_fn(|i| {
-            let sample = self.channels[i].filter(input[i], coefficients);
-            self.channels[i].bound::<16>();
-            sample
-        })
-    }
-}
-
-#[derive(Debug, Default)]
 struct Cuts {
-    high: Cut,
-    low: Cut,
+    high: Cut<1>,
+    low: Cut<1>,
+    q: f64,
 }
 
 impl Cuts {
     fn tune(&mut self, high: f64, low: f64, q: f64, rate: f64) {
         let upper = (high * 330.0 + 20.0) / rate;
         let lower = ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / rate;
+        self.q = q;
         self.high
-            .retune((high != 0.0).then(|| Coefficients::tune::<Highpass>(upper, q)));
+            .target_weighted(upper, super::engagement(high), rate);
         self.low
-            .retune((low != 0.0).then(|| Coefficients::tune::<Lowpass>(lower, q)));
+            .target_weighted(lower, super::engagement(low), rate);
     }
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        self.low.process(self.high.process(input))
+        let high = self.high.process_swept::<Highpass>(input, [self.q]);
+        self.low.process_swept::<Lowpass>(high, [self.q])
     }
 }
 
 #[derive(Debug, Default)]
 struct EqBand {
     band: parametric::Band,
+    settings: Option<[f64; 3]>,
     driven: bool,
     tuning: parametric::Tuning,
 }
 
 impl EqBand {
     fn tune(&mut self, frequency: f64, drive: f64, resonance: f64) {
+        // Several internal ticks share a host frame. A pan or
+        // compressor sweep need not redesign all twelve sections.
+        let settings = [frequency, drive, resonance];
+        if self.settings == Some(settings) {
+            return;
+        }
+        self.settings = Some(settings);
         // A neutral band with empty history produces zero. Once driven,
         // keep ticking it even after the control returns to neutral.
         self.driven |= drive != 0.5;
@@ -176,7 +152,7 @@ struct Faders {
 }
 
 impl Faders {
-    fn apply(&self, frame: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
+    fn apply(&mut self, frame: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
         self.pan.apply(frame, self.output.gain(ramp) * trim, ramp)
     }
 }
@@ -187,7 +163,8 @@ pub struct Block {
     range: f64,
     fire: pop::Settings,
     stone: pop::Settings,
-    top_db: f64,
+    top_db: Drive,
+    rate: f64,
 }
 
 #[derive(Debug, Default)]
@@ -207,10 +184,12 @@ pub struct Mixer {
     low_mid: EqBand,
     bass: EqBand,
     bands: [Splitter; 2],
-    fire: pop::Pop,
-    stone: pop::Pop,
+    fire: pop::Band,
+    stone: pop::Band,
     faders: Faders,
     top_db: [Discontinuity; 2],
+    level: crate::ramp::Control,
+    dynamics: Option<([f32; 16], f64, [pop::Settings; 2])>,
 }
 
 impl Mixer {
@@ -222,22 +201,7 @@ impl Mixer {
             fire,
             stone,
             range,
-            fc_threshold,
-            sc_threshold,
-            fc_ratio,
-            sc_ratio,
-            fc_attack,
-            sc_attack,
-            fc_release,
-            sc_release,
-            fg_threshold,
-            sg_threshold,
-            fg_ratio,
-            sg_ratio,
-            fg_sustain,
-            sg_sustain,
-            fg_release,
-            sg_release,
+            ..,
             tr_freq,
             treble,
             tr_reso,
@@ -278,20 +242,33 @@ impl Mixer {
         self.faders.stone.set(stone * 2.0);
         self.faders.pan.set(pan);
         self.faders.output.set(fader * 2.0);
+        // The compressor and gate each interleave four pairs of
+        // Fire/Stone controls. Fader and EQ edits often leave both intact.
+        let keys = std::array::from_fn(|i| params[i + 6]);
+        let [fire, stone] = match self.dynamics {
+            Some((prior, hz, settings)) if hz == rate && prior == keys => settings,
+            _ => {
+                let values = keys.map(f64::from);
+                let settings = std::array::from_fn(|i| {
+                    pop::Settings::new(
+                        std::array::from_fn(|j| values[i + j * 2]),
+                        std::array::from_fn(|j| values[i + 8 + j * 2]),
+                        scale,
+                    )
+                });
+                self.dynamics = Some((keys, rate, settings));
+                settings
+            }
+        };
         Block {
             air: air::Tuning::new(scale),
             range: 1.0 - range.powf(2.0) / scale,
-            fire: pop::Settings::new(
-                [fc_threshold, fc_ratio, fc_attack, fc_release],
-                [fg_threshold, fg_ratio, fg_sustain, fg_release],
-                scale,
-            ),
-            stone: pop::Settings::new(
-                [sc_threshold, sc_ratio, sc_attack, sc_release],
-                [sg_threshold, sg_ratio, sg_sustain, sg_release],
-                scale,
-            ),
-            top_db: Discontinuity::gain(top_db, rate),
+            fire,
+            stone,
+            // Retain the high-rate gain, not a second expansion of the
+            // head delay, inside the 96 kHz console.
+            top_db: Drive::new(Drive::top(top_db, rate).gain * scale, 1.),
+            rate,
         }
     }
 
@@ -339,7 +316,9 @@ impl Mixer {
     #[inline(always)]
     fn finish(&mut self, mix: [f64; 2], ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
         let frame = self.faders.apply(mix, ramp, trim);
-        std::array::from_fn(|i| self.top_db[i].limited(frame[i], block.top_db))
+        let mut drive = block.top_db;
+        drive.gain = self.level.at_rate(drive.gain, block.rate);
+        std::array::from_fn(|i| self.top_db[i].limited(frame[i], drive))
     }
 
     #[inline(always)]
@@ -401,6 +380,34 @@ mod tests {
     }
 
     #[test]
+    fn retuning_one_control_matches_rebuilding_both_dynamics_bands_and_all_eq() {
+        let mut cached = super::Mixer::default();
+        let mut full = super::Mixer::default();
+        let mut params = [0.5; 37];
+        for rate in [44100., 96000., 48000.] {
+            for i in 0..37 {
+                params[i] = if rate == 96000. { 0.13 } else { 0.71 };
+                for _ in 0..3 {
+                    full.dynamics = None;
+                    for eq in [
+                        &mut full.treble,
+                        &mut full.high_mid,
+                        &mut full.low_mid,
+                        &mut full.bass,
+                    ] {
+                        eq.settings = None;
+                    }
+                    let run = |m: &mut super::Mixer| {
+                        let block = m.prepare(rate, &params);
+                        m.process_buss([0.32, -0.27], crate::ramp::Ramp::END, &block, |x| x)
+                    };
+                    assert_eq!(run(&mut cached), run(&mut full), "{i} at {rate}");
+                }
+            }
+        }
+    }
+
+    #[test]
     fn returning_to_neutral_keeps_clocking_the_eq_history() {
         let mut band = super::EqBand::default();
         let mut reference = super::parametric::Band::default();
@@ -414,13 +421,18 @@ mod tests {
     }
 
     #[test]
-    fn bypass_flushes_cut_histories_only_when_a_frame_arrives() {
+    fn bypass_flushes_cut_histories_only_after_the_fade() {
         let mut cuts = Cuts::default();
         cuts.tune(0.4, 0.6, THREE[0], 48000.0);
         cuts.process([1.0, -1.0]);
         cuts.tune(0.0, 0.0, THREE[0], 48000.0);
-        assert_ne!(cuts.high.channels[0].z1, 0.0);
-        assert_eq!(cuts.process([0.3, -0.2]), [0.3, -0.2]);
+        // An empty bypass block cannot discard this tail.
+        let dry = [0.3, -0.2];
+        assert_ne!(cuts.process(dry), dry);
+        for _ in 1..96 {
+            cuts.process(dry);
+        }
+        assert_eq!(cuts.process(dry), dry);
         cuts.tune(0.4, 0.6, THREE[0], 48000.0);
         assert_eq!(cuts.process([0.0, 0.0]), [0.0, 0.0]);
     }

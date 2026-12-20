@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<Color, 6, 0b111001>;
 
 use airwindows_dsp::noise::{UINT_MAX, Walk, WalkClock, smoothing_weights};
 const SHAPES: [i32; 39] = [
@@ -56,6 +57,17 @@ impl Channel {
         (x - (self.rumble[0] + self.rumble[1])) * (1.0 - rumble)
     }
 }
+// Upstream switches from 0.1 at zero to about 0.001 at the first
+// nonzero setting. Join those rates over the first 1% of travel.
+// Keep the original cubic unchanged above the join, including hold.
+fn decay_step(value: f32) -> f64 {
+    let v = f64::from(value);
+    let cubic = 0.001 - (1. - (1. - v).powf(3.)) * 0.001;
+    let t = (100. * v).min(1.);
+    let weight = (1. - t) * (1. - t) * (1. + 2. * t);
+    cubic + (0.1 - cubic) * weight
+}
+
 #[derive(Default)]
 struct State {
     clock: WalkClock,
@@ -73,7 +85,7 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[high, low, shape, decay, distance, wet] = params;
+        let &[high, low, shape, decay, _, wet] = params;
         let target = f64::from(high) * 3.5;
         if high < self.high_cut {
             for channel in &mut self.channels {
@@ -83,10 +95,8 @@ impl Kernel<6> for State {
         self.high_cut = high;
         let shape = SHAPES[(f64::from(shape) * 38.0) as usize];
         let low = (f64::from(low) * 22.0) as i32 + 1;
-        let decay = 0.001 - (1.0 - (1.0 - f64::from(decay)).powf(3.0)) * 0.001;
-        let decay = if decay == 0.001 { 0.1 } else { decay };
+        let decay = decay_step(decay);
         let wet = f64::from(wet) * 0.01;
-        let weights = smoothing_weights(f64::from(distance));
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let old = [self.noise.left, self.noise.right];
@@ -97,12 +107,73 @@ impl Kernel<6> for State {
                 let channel = &mut self.channels[i];
                 let cutoff = channel.cutoff(dry[i], old[i], target, decay);
                 let generated = channel.generate(self.lane, next[i], turn, cutoff, target * 0.005);
-                let x = generated * wet + dry[i] * (1.0 - wet);
-                let correction = x - channel.walk.smooth(x, &weights);
-                x - correction
+                generated * wet + dry[i] * (1.0 - wet)
             });
             self.lane ^= 1;
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
+}
+
+impl airwindows_dsp::resample::Direct<6> for State {
+    fn direct(input: [f64; 2], p: &[f32; 6]) -> [f64; 2] {
+        input.map(|x| x * (1. - 0.01 * f64::from(p[5])))
+    }
+}
+
+// Distance filters the sum, including the foreground. Apply the short
+// window at host bandwidth, with the control aligned to that same sum.
+#[derive(Default)]
+struct Color {
+    source: airwindows_dsp::resample::Calibrated<State, 6>,
+    distance: airwindows_dsp::delay::History<f32, 256>,
+    fir: airwindows_dsp::delay::Fir<64>,
+    weights: airwindows_dsp::delay::Weights<64>,
+    setting: (f64, f32),
+}
+impl Kernel<6> for Color {
+    fn reset(&mut self) {
+        self.source.reset();
+        self.distance.reset();
+        self.fir = Default::default();
+        self.setting = (0., 0.);
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 6],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.source.render(precision, rate, params, left, right);
+        let lag = airwindows_dsp::resample::parallel_latency(rate) as usize;
+        for (l, r) in left.iter_mut().zip(right) {
+            self.distance.push(params[4]);
+            let distance = self.distance.at(lag);
+            if self.setting != (rate, distance) {
+                self.weights = airwindows_dsp::delay::Weights::audio(
+                    rate,
+                    44100.,
+                    smoothing_weights(f64::from(distance)),
+                );
+                self.setting = (rate, distance);
+            }
+            [*l, *r] = self.fir.process([*l, *r], &self.weights);
+        }
+    }
+}
+
+#[test]
+fn decay_reaches_the_fast_release_without_an_endpoint_jump() {
+    assert_eq!(decay_step(0.), 0.1);
+    assert!((decay_step(f32::EPSILON) - 0.1).abs() < 1e-9);
+    let mut previous = 0.1;
+    for i in 1..=2000 {
+        let step = decay_step(i as f32 / 100000.);
+        assert!((0.0..0.00015).contains(&(previous - step)));
+        previous = step;
+    }
+    assert_eq!(decay_step(0.5), 0.000125);
+    assert_eq!(decay_step(1.), 0.);
 }

@@ -14,4 +14,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Gate", 0.0),
         Parameter::new("Output", 0.7).decibels(),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);

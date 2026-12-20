@@ -11,7 +11,12 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Calibrated<State, 6, airwindows_dsp::reverb::galactic::Dry>,
+    6,
+    0b100000,
+>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -32,19 +37,18 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[replace, brightness, detune, derez, size, mix] = params;
-        let scale = math::scale(sample_rate);
-        let settings = Settings::new([replace, brightness, detune, size, mix], scale);
-        let step = (f64::from(derez) / scale).clamp(0.0005, 1.0);
+        let settings = Settings::new([replace, brightness, detune, size, mix]);
+        let step = f64::from(derez).clamp(0.0005, 1.0);
         let clock = Clock::legacy(1.0 / f64::from((1.0 / step) as i32));
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let input = self.room.input(dry, &settings, self.noise.left);
+            let input = self.room.input(dry, &settings);
             if let Some(sum) = self.resampler.accumulate(input, &clock) {
                 // Galactic3 sums two consecutive tank inputs without averaging.
                 let send = std::array::from_fn(|ch| sum[ch] + self.previous_sum[ch]);
@@ -52,7 +56,8 @@ impl Kernel<6> for State {
                 self.resampler.push(self.room.tick(send, &settings));
             }
             let frame = self.resampler.interpolate(&clock, 0.125);
-            let mixed = self.room.output(dry, frame, &settings);
+            let wet = self.room.filter(frame, &settings);
+            let mixed = math::mix(dry, wet, settings.wet);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }

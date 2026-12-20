@@ -58,6 +58,9 @@ struct AUEffectBase : AUBase {
 
 struct AUKernelBase {
     AUEffectBase *host;
+    // One state per AU kernel even when the test host splits an edit
+    // into single-frame calls on the two independent mono channels.
+    BypassFade compressorSwitch, tapeSwitch;
     explicit AUKernelBase(AUEffectBase *host) : host(host) {}
     float GetParameter(unsigned i) const { return host->GetParameter(i); }
     double GetSampleRate() const { return host->GetSampleRate(); }
@@ -88,7 +91,7 @@ template<class T> struct Unit : T {
     }
 };
 
-template<class T, class K> struct DualMono : Unit<T> {
+template<class T, class K, class Sample=float> struct DualMono : Unit<T> {
     K left, right;
     DualMono(std::nullptr_t) : left(this), right(this) {
         for (auto kernel : {&left, &right}) {
@@ -99,7 +102,7 @@ template<class T, class K> struct DualMono : Unit<T> {
     }
     void processDoubleReplacing(double **in, double **out, unsigned frames) {
         for (unsigned ch = 0; ch < 2; ++ch) {
-            std::vector<float> input(in[ch], in[ch] + frames), output(frames);
+            std::vector<Sample> input(in[ch], in[ch] + frames), output(frames);
             bool silence = false;
             (ch ? right : left).Process(input.data(), output.data(), frames, 1, silence);
             std::copy(output.begin(), output.end(), out[ch]);

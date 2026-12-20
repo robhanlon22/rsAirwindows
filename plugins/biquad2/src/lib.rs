@@ -9,8 +9,73 @@ use airwindows_dsp::{
     math, noise, vinyl,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Output,5,2,airwindows_dsp::ramp::Reversible<2>>, metadata::METADATA);
 
+// The moving average spans up to ten *design* samples. Keep the
+// filter and its parameter chases on that grid. Unlike a linear Wet
+// blend, the bipolar mix has memory, starting at +1 even on dry presets.
+struct Output {
+    state: airwindows_dsp::filters::menu::Crossfade<State>,
+    clock: airwindows_dsp::resample::Parallel<[f32; 5]>,
+    wet: f64,
+}
+
+impl Default for Output {
+    fn default() -> Self {
+        Self {
+            state: Default::default(),
+            clock: Default::default(),
+            wet: 1.,
+        }
+    }
+}
+
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = airwindows_dsp::biquad::FILTER_TYPES;
+}
+
+impl Kernel<5> for Output {
+    fn reset(&mut self) {
+        self.state.reset();
+        self.clock.reset();
+        self.wet = 1.;
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        if rate == 44_100. {
+            self.state.render(precision, rate, params, left, right);
+            return;
+        }
+        self.clock.start_at_zero(rate);
+        let target = f64::from(params[4]) * 2. - 1.;
+        // Same 1000:1 one-pole chase, evaluated in continuous time for
+        // the host-bandwidth dry contribution.
+        let decay = (1000.0_f64 / 1001.).powf(44_100. / rate);
+        for (l, r) in left.iter_mut().zip(right) {
+            let raw = [*l, *r];
+            self.wet = noise::flush_tiny(target + (self.wet - target) * decay);
+            let dry = raw.map(|x| x * (1. - self.wet.abs()));
+            if let Some(([a, b], controls)) = self.clock.capture(raw, dry, *params) {
+                let (mut x, mut y) = ([a], [b]);
+                self.state
+                    .render(Precision::Double, 44_100., &controls, &mut x, &mut y);
+                let direct = 1. - self.state.primary().controls.wet.abs();
+                self.clock.push([x[0] - a * direct, y[0] - b * direct]);
+            }
+            let ([a, b], [dl, dr]) = self.clock.frame();
+            [*l, *r] = [a + dl, b + dr];
+        }
+    }
+}
+
+#[derive(Clone)]
 struct Controls {
     frequency: f64,
     resonance: f64,
@@ -55,7 +120,7 @@ impl Controls {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State {
     controls: Controls,
     filter: Direct,
@@ -134,7 +199,7 @@ impl Kernel<5> for State {
             self.initial_cutoff = Some(target.frequency);
         }
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let old_frequency = self.controls.frequency;
             let old_resonance = self.controls.resonance;
             self.controls.approach(&target, scale);

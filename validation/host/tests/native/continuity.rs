@@ -217,20 +217,41 @@ fn changing_one_threshold_rearms_only_that_corner() {
 }
 
 #[test]
-fn a_real_drive_change_still_ramps_across_the_block() {
+fn a_drive_change_follows_elapsed_time_across_blocks() {
     let mut effect = load(find("Fracture2"));
-    let open = [0.125, 0., 0.5, 1., 1.];
-    let mut first = [0.125; 4];
-    effect.process(44_100., &open, &mut first, &mut [-0.125; 4]);
-    let gain = 10. * f64::from(open[0]);
-    assert_eq!(first, [(gain * 0.125).sin(); 4]);
+    for (drive, order) in [(0.125f32, 0), (0.5, 6)] {
+        effect.reset();
+        let open = [drive, order as f32 / 8., 1., 1., 1.];
+        let mut first = [0.125; 4];
+        effect.process(44_100., &open, &mut first, &mut [-0.125; 4]);
+        let mut phase = 10. * f64::from(drive) * 0.125;
+        for _ in 0..order {
+            phase *= phase.abs() + 1.;
+        }
+        assert_eq!(first, [phase.sin(); 4]);
 
-    let mut l = [0.125; 4];
-    let mut r = [-0.125; 4];
-    effect.process(44_100., &[0., 0., 0.5, 1., 1.], &mut l, &mut r);
-    let expected = [0.75, 0.5, 0.25, 0.].map(|fraction: f64| (gain * fraction * 0.125).sin());
-    assert_eq!(l, expected);
-    assert_eq!(r, expected.map(|x| -x));
+        let mut l = [0.125; 92];
+        let mut r = [-0.125; 92];
+        let mut muted = open;
+        muted[0] = 0.;
+        for (a, b) in l.chunks_mut(4).zip(r.chunks_mut(4)) {
+            effect.process(44_100., &muted, a, b);
+        }
+        // The recursive phase can spin through many cycles in one
+        // parameter step. Check every frame of the two complete waves'
+        // 2 ms fade, through the last fractional step and the next call.
+        for (i, (&a, &b)) in l.iter().zip(&r).enumerate() {
+            let t = ((i + 1) as f64 / 88.2).min(1.);
+            let remaining = 1. - t * t * (3. - 2. * t);
+            let expected = phase.sin() * remaining;
+            assert!(
+                (a - expected).abs() < 1e-12,
+                "order {order}, frame {i}: {a} vs {expected}"
+            );
+            assert_eq!(b, -a);
+        }
+        assert_eq!(l[88], 0.);
+    }
 }
 
 #[test]

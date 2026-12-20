@@ -15,7 +15,7 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -23,7 +23,8 @@ impl Kernel<2> for State {
         let [gain, fade] = params.map(f64::from);
         let db = GAIN.plain(gain);
         let speed = 4000.0;
-        self.0.apply(precision, db, fade, speed, left, right);
+        self.0
+            .apply_at(precision, [db, fade], rate, speed, left, right);
     }
 }
 

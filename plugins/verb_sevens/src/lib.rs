@@ -8,7 +8,7 @@ use airwindows_dsp::{
     reverb::matrix::{LateMatrix, Topology},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 0, 48000>, metadata::METADATA);
 
 use airwindows_dsp::reverb::{
     Banks, PhaseReset, delay_banks,
@@ -86,22 +86,23 @@ impl Kernel<0> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let rate = Rate::rockstar(1.0, (1.0 / 48000.0) * sample_rate);
+        let rate = Rate::rockstar(1.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
+            let frame = dry;
             if let Some(input) =
                 self.sampler
-                    .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)
+                    .accumulate(frame, rate.step, rate.limit, PhaseReset::Restart)
             {
                 let response = self.reflect(input);
                 self.sampler.push(response);
             }
-            let frame = self.sampler.quadratic(1.0, -0.375);
+            let frame = self.sampler.quadratic(1., -0.375);
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
     }

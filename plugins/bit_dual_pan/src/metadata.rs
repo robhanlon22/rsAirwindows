@@ -8,4 +8,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         bit_shift::volume("Right Volume"),
         Parameter::new("Right Pan", 1.0).bipolar_percent(),
     ],
-);
+)
+.with_tail(|_| 0);

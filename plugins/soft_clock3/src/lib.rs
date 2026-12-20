@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clock, math};
+use airwindows_dsp::{Kernel, Precision, clock};
 use metadata::triplet;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -75,7 +75,7 @@ impl Kernel<5> for State {
                 swagger,
             },
         );
-        let chase = (self.step * 0.000125 + 1.25e-05) / math::scale(sample_rate);
+        let chase = self.step * 0.000125 + 1.25e-05;
         let pulse = clock::Pulse {
             accent,
             chase,

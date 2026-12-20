@@ -5,7 +5,13 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, sag};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    State,
+    2,
+    { u64::MAX },
+    airwindows_dsp::ramp::AfterQuiet<0b10, 0b01>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -22,7 +28,7 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -32,7 +38,7 @@ impl Kernel<2> for State {
         let delay = (speed.powf(2.0) * 3900.0) as usize + 1;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = self.supply.apply(dry, delay, intensity);
+            let frame = self.supply.apply_at(dry, delay, intensity, rate);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

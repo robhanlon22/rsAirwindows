@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise, ramp,
+    Kernel, Precision, noise, ramp,
     reverb::{
         Banks, Clock, PhaseReset, delay_banks, diffuse_five,
         render::{Accumulator, Predelay},
@@ -12,7 +12,8 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 type Frame = [f64; 2];
 type Row = [f64; 5];
@@ -182,7 +183,7 @@ struct State {
     room: Room,
     clock: Accumulator,
     previous: Frame,
-    step: Option<f64>,
+    step: ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -191,7 +192,7 @@ impl Kernel<6> for State {
         self.room.reset();
         self.clock = Accumulator::default();
         self.previous = [0.0; 2];
-        self.step = None;
+        self.step = Default::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -203,23 +204,18 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[regen, derez, tone, early, predelay, wet] = params;
-        let scale = math::scale(rate);
+        let &[regen, derez, tone, early, predelay, _] = params;
         let stepped = f64::from(derez) > 0.9999;
         let reset = if stepped {
             PhaseReset::Restart
         } else {
             PhaseReset::Carry
         };
-        let desired = f64::from(derez) / scale;
         let target = if stepped {
-            1.0 / f64::from((1.0 / desired) as i32)
+            1.
         } else {
-            let remainder = (scale - 1.0) * 0.0375;
-            desired / (2.0 / scale.powf(0.5 - remainder))
-        }
-        .clamp(0.0005, 1.0);
-        let previous = self.step.replace(target).unwrap_or(target);
+            (f64::from(derez) * 0.5).max(0.0005)
+        };
         let block = Block {
             predelay: Predelay::length(predelay, &Clock::legacy(target)),
             filter: Filter::new(tone),
@@ -227,19 +223,16 @@ impl Kernel<6> for State {
             early_mix: f64::from(early),
             regen_max: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.000321,
         };
-        let wet = f64::from(wet);
-        let start = self.room.predelay.begin_block(left.len());
-        for (i, (l, r, ramp)) in ramp::frames(left, right).enumerate() {
-            let dry = self.noise.input(*l, *r);
-            let step = ramp.between_or_hold(previous, target);
-            let pair = [dry[0] + self.previous[0], dry[1] + self.previous[1]];
-            self.previous = dry;
+        for (l, r) in left.iter_mut().zip(right) {
+            let sample = self.noise.high_gain_input(*l, *r);
+            let at = self.room.predelay.begin_block(1);
+            let step = self.step.at_rate(target, rate);
+            let pair = [sample[0] + self.previous[0], sample[1] + self.previous[1]];
+            self.previous = sample;
             if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {
-                self.clock
-                    .push(self.room.reflect(input, &block, start.wrapping_add(i)));
+                self.clock.push(self.room.reflect(input, &block, at));
             }
-            let frame = self.clock.interpolate(1.0, 0.125);
-            let output = std::array::from_fn(|ch| frame[ch] * wet + dry[ch] * (1.0 - wet));
+            let output = self.clock.interpolate(1., 0.125);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

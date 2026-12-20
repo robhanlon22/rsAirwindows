@@ -12,14 +12,11 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
 )
 .with_rate_dependent_latency(latency, 99);
 
-// The original span uses a 200-frame window at 44.1 kHz, minus two
-// endpoints. At the 192 kHz host limit this needs 868 frames of history.
-pub(super) const MAX_SPAN: u32 = 868;
-pub(super) fn span(rate: f64, window: f64) -> u32 {
-    let width = 200. * airwindows_dsp::math::scale(rate);
-    ((window * width) as u32).saturating_sub(2).min(MAX_SPAN)
-}
+// At unity ratio the original window has 200 frames less its two
+// endpoints. Only the reported latency needs a whole host frame.
+pub(super) const HALF: u32 = 99;
+pub(super) const MAX_SPAN: u32 = 2 * ((HALF * 192000 + 22050) / 44100);
 
 pub(super) fn latency(rate: f64) -> u32 {
-    span(rate, 1.0).div_ceil(2)
+    ((f64::from(HALF) * airwindows_dsp::math::scale(rate)).round() as u32).min(MAX_SPAN / 2)
 }

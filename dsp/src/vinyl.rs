@@ -1,5 +1,42 @@
 //! Fractional moving averages of audio or sample-to-sample velocity.
-use crate::{Precision, noise, stages};
+use crate::{
+    Precision,
+    delay::{Fir, Weights},
+    noise, stages,
+};
+
+/// Acceleration and ToVinyl4 compare two adjacent slopes, then hold
+/// the peak for exactly three detector ticks. Their coupled nonlinear
+/// histories run at the original 44.1 kHz on every host.
+#[derive(Debug, Default)]
+pub struct Limiter {
+    samples: [f64; 2],
+    history: [f64; 2],
+    previous: f64,
+}
+
+impl Limiter {
+    pub fn limit(&mut self, x: f64, intensity: f64) -> (f64, f64) {
+        let [previous, older] = self.samples;
+        self.samples = [x, previous];
+        let smooth = (older + previous + x) / 3.;
+        let delta = x - previous;
+        let slope = delta / 1.3;
+        let acceleration = (delta * slope - (previous - older) * slope).abs();
+        let sense = acceleration * (intensity * intensity);
+        let [first, second] = self.history;
+        self.history = [sense, first];
+        let peak = sense.max(first).max(second).min(1.);
+        (x * (1. - peak) + smooth * peak, peak)
+    }
+
+    pub fn smooth(&mut self, x: f64, sense: f64) -> f64 {
+        let amount = sense / 2.;
+        let previous = std::mem::replace(&mut self.previous, x);
+        previous * amount + x * (1. - amount)
+    }
+}
+
 pub fn weights<const N: usize>(width: f64) -> [f64; N] {
     window(width, width)
 }
@@ -58,11 +95,6 @@ impl<const N: usize> Groove<N>
 where
     [f64; N]: Default,
 {
-    fn attenuate(&mut self, gain: f64) {
-        self.previous = noise::flush_tiny(self.previous * gain);
-        self.velocity.attenuate(gain);
-    }
-
     pub fn correction(&mut self, sample: f64, weights: &[f64; N]) -> f64 {
         let delta = sample - self.previous;
         self.previous = sample;
@@ -73,7 +105,7 @@ where
 /// GrooveWear and CrunchyGrooveWear differ in the blend at each stage.
 #[derive(Debug, Default)]
 pub struct Wear {
-    stages: [[Groove<20>; 2]; 4],
+    stages: [[Fir<128, 1>; 2]; 4],
     depth: stages::StereoDepth<4>,
     noise: noise::Stereo,
 }
@@ -82,24 +114,37 @@ impl Wear {
     pub fn process(
         &mut self,
         precision: Precision,
+        rate: f64,
         wear: f64,
         mix: [f64; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let weights = weights(wear.powf(2.0) * 19.0 + 1.0);
+        // The sum of n successive velocities telescopes to x[0]-x[n].
+        // Preserve that interval, including the fractional last velocity,
+        // instead of differentiating at the host rate.
+        let width = wear.powf(2.0) * 19.0 + 1.0;
+        let n = width as usize;
+        let mut response = [0.; 21];
+        response[0] = 1. - 1. / width;
+        response[1] = -1.;
+        response[n] += (1. - width.fract()) / width;
+        if n < 20 {
+            response[n + 1] = width.fract() / width;
+        }
+        let weights = Weights::audio(rate, 44100., response);
         let stages = self.depth.active(
             &mut self.stages,
             stages::count(&mix),
             [left, right],
-            Groove::attenuate,
+            Fir::attenuate,
         );
         for (l, r) in left.iter_mut().zip(right) {
             let mut frame = self.noise.input(*l, *r);
             for (stage, wet) in stages.iter_mut().zip(mix) {
                 frame = std::array::from_fn(|i| {
                     let dry = frame[i];
-                    let worn = dry - stage[i].correction(dry, &weights);
+                    let worn = dry - stage[i].process([dry], &weights)[0];
                     worn * wet + dry * (1. - wet)
                 });
             }
@@ -111,6 +156,31 @@ impl Wear {
 #[cfg(test)]
 mod tests {
     use super::{Groove, weights};
+    #[test]
+    fn velocity_windows_preserve_the_passband_between_common_rates() {
+        use std::f64::consts::TAU;
+        for (control, hz) in [(0.32, 12_630.), (0.57, 2_780.), (0.68, 2_790.)] {
+            let level = |rate: usize| {
+                let n = rate / 10;
+                let mut l: Vec<_> = (0..2 * n)
+                    .map(|i| 0.1 * (TAU * hz * i as f64 / rate as f64).sin())
+                    .collect();
+                let mut r = l.clone();
+                super::Wear::default().process(
+                    crate::Precision::Double,
+                    rate as f64,
+                    control,
+                    [0.5; 4],
+                    &mut l,
+                    &mut r,
+                );
+                l[n..].iter().map(|x| x * x).sum::<f64>() / n as f64
+            };
+            let db = 10. * (level(50_000) / level(44_100)).log10();
+            assert!(db.abs() < 0.1, "{hz}, {db}");
+        }
+    }
+
     #[test]
     fn fractional_window_weights_the_oldest_velocity() {
         let taps = weights::<4>(2.5);

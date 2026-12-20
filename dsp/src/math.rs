@@ -3,6 +3,14 @@ pub fn scale(sample_rate: f64) -> f64 {
     (1.0 / 44100.0) * sample_rate
 }
 
+/// Join two responses with zero slope at both endpoints.
+/// Values outside the unit interval select one endpoint exactly.
+#[inline]
+pub fn smoothstep(x: f64) -> f64 {
+    let t = x.clamp(0., 1.);
+    t * t * (3. - 2. * t)
+}
+
 /// Largest magnitude across the channels of a single frame.
 #[inline]
 pub(crate) fn peak<const N: usize>(frame: [f64; N]) -> f64 {
@@ -73,6 +81,63 @@ pub fn one_pole(previous: f64, input: f64, amount: f64) -> f64 {
         release(previous)
     } else {
         release_near_dc(previous, amount) * feedback + input * amount
+    }
+}
+
+/// A one-pole section calibrated at 44.1 kHz. Replace its unit delay
+/// with the all-pass (q + z^-1)/(1 + q*z^-1) before solving the loop.
+/// The original feedthrough and both endpoints are preserved. The delay
+/// memory and the filtered output are different at higher rates.
+#[derive(Clone, Copy, Debug)]
+pub struct Lowpass {
+    amount: f64,
+    weight: f64,
+    warp: f64,
+}
+
+impl Lowpass {
+    #[inline]
+    pub fn new(amount: f64, rate: f64) -> Self {
+        let warp = (44100. - rate) / (44100. + rate);
+        Self::with_warp(amount, warp)
+    }
+
+    #[inline]
+    pub(crate) fn with_warp(amount: f64, warp: f64) -> Self {
+        let weight = amount / (1. - warp * (1. - amount));
+        Self {
+            amount,
+            weight,
+            warp,
+        }
+    }
+
+    #[inline]
+    pub fn process(self, state: &mut f64, input: f64) -> f64 {
+        if self.amount < NEAR_DC {
+            // Include the release in the feedback factor *before*
+            // substituting the all-pass. Releasing the delay memory
+            // per host frame would shorten the tail at high rates.
+            let depth = 1. - self.amount / NEAR_DC;
+            let retain = 1. - depth * depth * (3. - 2. * depth) / 128.;
+            let b = (1. - self.amount) * retain;
+            let previous = if state.abs() < 1e-30 { 0. } else { *state };
+            let output =
+                (previous * b * (1. - self.warp) + input * self.amount) / (1. - self.warp * b);
+            *state = output + self.warp * (output - previous);
+            return output;
+        }
+        self.follow(state, input)
+    }
+
+    /// A detector gain keeps its value in silence. It holds
+    /// at zero bandwidth and must approach that hold continuously.
+    #[inline]
+    pub(crate) fn follow(self, state: &mut f64, input: f64) -> f64 {
+        let previous = *state;
+        let output = previous * (1. - self.weight) + input * self.weight;
+        *state = output + self.warp * (output - previous);
+        output
     }
 }
 
@@ -173,6 +238,13 @@ impl WetDry {
     }
 
     #[inline]
+    #[must_use]
+    pub fn ramped(&self, controls: &mut crate::ramp::Controls<2>, rate: f64) -> Self {
+        let [wet, dry] = controls.follow([self.wet, self.dry], rate);
+        Self { wet, dry }
+    }
+
+    #[inline]
     pub fn mix(&self, wet: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|ch| wet[ch] * self.wet + dry[ch] * self.dry)
     }
@@ -180,7 +252,25 @@ impl WetDry {
 
 #[cfg(test)]
 mod tests {
-    use super::Soar;
+    use super::{Lowpass, Soar};
+
+    #[test]
+    fn near_dc_releases_audio_and_holds_the_level_at_design_speed() {
+        let reference = (127_f64 / 128.).powi(147);
+        for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+            for amount in [0., f64::from(f32::MIN_POSITIVE), 1e-9] {
+                let mut audio = 1.;
+                let mut gain = 1.;
+                let pole = Lowpass::new(amount, rate);
+                for _ in 0..(rate / 300.) as usize {
+                    pole.process(&mut audio, 0.);
+                    pole.follow(&mut gain, 0.);
+                }
+                assert!((audio - reference).abs() < 2e-6, "{rate} Hz: {audio}");
+                assert!((gain - 1.).abs() < 2e-7, "{rate} Hz: {gain}");
+            }
+        }
+    }
 
     #[test]
     fn soar_preserves_sign_and_stops_at_zero() {

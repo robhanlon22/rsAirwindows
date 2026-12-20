@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, biquad, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 2, State, 96000>,
+        2,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -55,6 +62,13 @@ impl Curve {
     }
 }
 
+impl airwindows_dsp::resample::Direct<2> for State {
+    fn direct(input: [f64; 2], p: &[f32; 2]) -> [f64; 2] {
+        let dry = 1. - (2. * f64::from(p[0]) - 1.).abs();
+        input.map(|x| x * dry)
+    }
+}
+
 impl Kernel<2> for State {
     fn render(
         &mut self,
@@ -67,7 +81,7 @@ impl Kernel<2> for State {
         let curve = Curve::new(*params);
         self.filter.configure(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let filtered = self.filter.process(input);
             let frame = std::array::from_fn(|i| curve.apply(input[i], filtered[i]));
             [*l, *r] = self.noise.output(frame, precision);

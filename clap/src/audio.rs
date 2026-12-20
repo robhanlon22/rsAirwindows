@@ -190,6 +190,7 @@ impl Processor<'_> {
         }
         let mut dry_start = 0;
         let mut wet_start = 0;
+        let mut edited = false;
         let mut events = changes(desc, events).peekable();
         let mut last_offset = 0;
         while let Some((at, i, value)) = events.next() {
@@ -197,17 +198,18 @@ impl Processor<'_> {
                 continue;
             }
             last_offset = at;
+            edited = true;
             // A host may send several edits to the same control at one
             // sample. Only the final values can change the wet ramp.
             let (mut first, mut last) = (i, i);
-            bank.set(i, value);
+            bank.stage(i, value);
             while let Some((_, i, value)) = events.next_if(|e| e.0 == at) {
-                bank.set(i, value);
+                bank.stage(i, value);
                 first = first.min(i);
                 last = last.max(i);
             }
             if last == self.params.len() {
-                let next = bank.get(last) != 0.;
+                let next = bank.staged(last) != 0.;
                 if next != bypass {
                     self.bypassed[dry_start..at].fill(bypass);
                     dry_start = at;
@@ -215,15 +217,19 @@ impl Processor<'_> {
                 }
             }
             for i in first..(last + 1).min(self.params.len()) {
-                let value = bank.get(i);
+                let value = bank.staged(i);
                 if Some(i) != setup && self.params[i] != value {
                     if wet_start < at {
+                        self.effect.set_block_tail(frames - at);
                         self.wet(wet_start..at, single);
                         wet_start = at;
                     }
                     self.params[i] = value;
                 }
             }
+        }
+        if edited {
+            bank.commit();
         }
         // The active delay and the DSP must agree until the host reactivates us.
         if before != setup.map(|i| bank.get(i)) {

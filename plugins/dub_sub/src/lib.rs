@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, linked::dub, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Divided<State, 10, airwindows_dsp::resample::Linear<9>>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 10>, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {

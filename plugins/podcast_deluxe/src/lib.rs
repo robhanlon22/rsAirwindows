@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, delay::History, linked::podcast, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 1>, metadata::METADATA);
 
 const GOLDEN: f64 = 0.6180339887498949;
 
@@ -23,12 +23,14 @@ fn fold_peak(x: f64) -> f64 {
 struct State {
     // At 192 kHz, the longest delay is 100 frames.
     history: History<[[f64; 2]; 5], 100>,
+    fractional: [[f64; 2]; 5],
     compressors: [podcast::Stage; 5],
     noise: noise::Stereo,
 }
 impl Kernel<1> for State {
     fn reset(&mut self) {
         self.history.reset();
+        self.fractional = [[0.; 2]; 5];
         self.compressors = Default::default();
         self.noise = noise::Stereo::default();
     }
@@ -46,12 +48,28 @@ impl Kernel<1> for State {
 
         let compress = 1.0 + (f64::from(control_boost) * 0.8).powf(2.0);
         let speeds = podcast::speeds(128.0 / compress.powf(2.0) * overallscale);
-        let delays = [23.0, 19.0, 17.0, 13.0, 11.0].map(|n| (n * overallscale) as usize);
+        // A fractional allpass preserves magnitude inside the existing
+        // allpass loops. Keep its delay between 0.5 and 1.5 frames to
+        // avoid a nearly marginal pole just above integer periods.
+        let delays = [23., 19., 17., 13., 11.].map(|n| {
+            let duration = n * overallscale;
+            let whole = duration.round();
+            let lag = duration - (whole - 1.);
+            (whole as usize, (1. - lag) / (1. + lag))
+        });
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             let mut sends = [[0.; 2]; 5];
             for (i, stage) in self.compressors.iter_mut().enumerate() {
-                let delayed = self.history.at(delays[i] - 1)[i];
+                let (whole, coefficient) = delays[i];
+                let earlier = self.history.at(whole - 1)[i];
+                let recent = self.history.at(whole - 2)[i];
+                let delayed = std::array::from_fn(|ch| {
+                    noise::flush_tiny(
+                        earlier[ch] + coefficient * (recent[ch] - self.fractional[i][ch]),
+                    )
+                });
+                self.fractional[i] = delayed;
                 sends[i] = std::array::from_fn(|ch| frame[ch] - delayed[ch] * GOLDEN);
                 let shifted = std::array::from_fn(|ch| sends[i][ch] * GOLDEN + delayed[ch]);
                 frame = stage.process(shifted, speeds[i], compress);

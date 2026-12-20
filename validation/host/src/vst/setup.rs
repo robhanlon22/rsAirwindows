@@ -78,7 +78,10 @@ pub(super) fn check(factory: &ComPtr<IPluginFactory>, desc: &Metadata, index: us
             controller.setParamNormalized(index as u32, rejected),
             kResultFalse
         );
-        assert_eq!(controller.getParamNormalized(index as u32), default);
+        assert_eq!(
+            controller.getParamNormalized(index as u32),
+            initial as f64 / steps as f64
+        );
         assert!(host.observed.take().is_empty());
         assert_eq!(editor.disconnect(editor.as_ptr()), kResultOk);
         assert_eq!(controller.setComponentHandler(null_mut()), kResultOk);

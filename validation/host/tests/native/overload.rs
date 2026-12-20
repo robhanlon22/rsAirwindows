@@ -53,6 +53,42 @@ fn point_center_recovers_dry_audio_immediately() {
 }
 
 #[test]
+fn point_neighboring_center_values_release_the_old_ratio() {
+    for rate in [44_100., 48_000., 96_000., 192_000.] {
+        for single in [false, true] {
+            let mut plugin = load(find("Point"));
+            for center in [0.5_f32.next_down(), 0.5_f32.next_up()] {
+                plugin.reset();
+                run(
+                    &mut plugin,
+                    single,
+                    rate,
+                    &[0.5, 1., 0.],
+                    &mut [0.25; 512],
+                    &mut [-0.5; 512],
+                );
+                let mut left = [0.25; 32];
+                let mut right = [-0.5; 32];
+                run(
+                    &mut plugin,
+                    single,
+                    rate,
+                    &[0.5, center, 0.],
+                    &mut left,
+                    &mut right,
+                );
+                for (l, r) in left.into_iter().zip(right) {
+                    assert!(
+                        (l - 0.25).abs() < 0.0001 && (r + 0.5).abs() < 0.0001,
+                        "rate={rate} single={single} center={center} l={l} r={r}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn point_center_still_applies_input_trim() {
     for single in [false, true] {
         let mut plugin = load(find("Point"));
@@ -102,24 +138,39 @@ fn point_controls_expansion_before_the_first_transient_and_after_reset() {
 fn console_pre_bounds_stacked_gain_without_losing_clean_trim() {
     let desc = find("ConsoleX2Pre");
     for single in [false, true] {
-        for rate in [44_100., 192_000.] {
+        for rate in [44_100., 96_000., 192_000.] {
             let mut plugin = load(desc);
             let mut params = desc.params.iter().map(|p| p.default).collect::<Vec<_>>();
             params[0] = 1.;
-            let mut l = [1.];
-            let mut r = [-0.125];
+            // At 96 kHz this is the first sample. Otherwise require the
+            // same trim as soon as the conversion windows are full.
+            let end = 2 * desc.latency_at(rate) as usize;
+            let mut l = vec![1.; end + 1];
+            let mut r = vec![-0.125; end + 1];
             run(&mut plugin, single, rate, &params, &mut l, &mut r);
-            assert!((l[0] - 8.).abs() < 2e-6 && (r[0] + 1.).abs() < 2e-6);
+            assert!(
+                (l[end] - 8.).abs() < 2e-6 && (r[end] + 1.).abs() < 2e-6,
+                "{rate} {} {}",
+                l[end],
+                r[end]
+            );
             plugin.reset();
             params[2..6].fill(1.);
             params[10] = 0.;
             params[11] = 1.;
             params[16] = 1.;
-            let mut l = [0.25];
-            let mut r = [-0.25];
+            l.fill(0.25);
+            r.fill(-0.25);
             run(&mut plugin, single, rate, &params, &mut l, &mut r);
-            assert!((8.0..=16.000_01).contains(&l[0]), "left {}", l[0]);
-            assert!((-16.000_01..=-8.0).contains(&r[0]), "right {}", r[0]);
+            let peak = l.iter().chain(&r).map(|x| x.abs()).fold(0., f64::max);
+            assert!(peak <= 16.000_01, "{rate} peak {peak}");
+            let first = desc.latency_at(rate) as usize;
+            assert!((8.0..=16.000_01).contains(&l[first]), "left {}", l[first]);
+            assert!(
+                (-16.000_01..=-8.0).contains(&r[first]),
+                "right {}",
+                r[first]
+            );
         }
     }
 }
@@ -269,18 +320,108 @@ fn stacked_bandpasses_limit_the_parallel_return() {
 }
 
 #[test]
+fn chrome_oxide_preserves_the_knee_on_a_moderate_polarity_reversal() {
+    use super::window::sample;
+    // Recreate the same stress signal as stressed_peak. The 192 kHz peak
+    // used to depend on the speed of the bass loop. Independently integrate
+    // the design-rate result on the host timeline, including the pre-ring.
+    let params = [1., 0.];
+    let host: Vec<_> = (0..257 * 8)
+        .map(|i| match i / 257 {
+            0 => 0.25,
+            1..=3 => -0.25,
+            _ => 0.,
+        })
+        .collect();
+    for rate in [48_000., 96_000., 192_000.] {
+        let scale = rate / 44100.;
+        let latency = 2. * (24.0_f64 * scale).ceil();
+        let mut a: Vec<_> = (0..host.len())
+            .map(|i| sample(&host, i as f64 * scale, scale))
+            .collect();
+        let mut b: Vec<_> = a.iter().map(|x| -*x).collect();
+        let mut design = load(find("ChromeOxide"));
+        for (l, r) in a.chunks_mut(257).zip(b.chunks_mut(257)) {
+            run(&mut design, false, 44100., &params, l, r);
+        }
+        let mut expected = 0.0_f64;
+        for channel in [&a, &b] {
+            for i in 0..host.len() {
+                expected = expected.max(sample(channel, (i as f64 - latency) / scale, 1.).abs());
+            }
+        }
+        assert!((0.24..0.4).contains(&expected));
+        for single in [false, true] {
+            let peak = stressed_peak("ChromeOxide", &params, single, rate, 0.25, false);
+            assert!(
+                (peak - expected).abs() < 1e-6,
+                "ChromeOxide {rate} {single} {peak} vs {expected}"
+            );
+        }
+    }
+}
+
+#[test]
 fn overload_protection_keeps_moderate_nonlinear_response() {
     let level = 0.25;
-    for (name, params, expected) in [
-        // A polarity reversal at maximum Intense drives the bass correction
-        // close to its knee. This is the pre-change peak at 192 kHz.
-        ("ChromeOxide", &[1., 0.][..], 0.2964667),
-        ("Density3", &[0., 0., 1., 1.], 1. - f64::cos(level)),
-        ("Sweeten", &[1.], level + level * level),
-    ] {
-        for single in [false, true] {
-            let peak = stressed_peak(name, params, single, 192_000., level, false);
-            assert!((peak - expected).abs() < 1e-6, "{name} {single} {peak}");
+    for single in [false, true] {
+        let peak = stressed_peak(
+            "Density3",
+            &[0., 0., 1., 1.],
+            single,
+            192_000.,
+            level,
+            false,
+        );
+        assert!(
+            (peak - (1. - f64::cos(level))).abs() < 1e-6,
+            "Density3 {single} {peak}"
+        );
+        for rate in [44_100., 48_000., 88_200., 96_000., 176_400., 192_000.] {
+            // Sweeten averages twice, once on each side of the squarer.
+            // On a polarity reversal a fractional tap can briefly exceed
+            // the DC level. Derive that peak from independent Lagrange
+            // products, including the release and both polarities.
+            let scale = rate / 44_100_f64;
+            let ages = (scale as usize - 1)..=(scale as usize + 2);
+            let average = |samples: &[f64]| -> Vec<f64> {
+                (0..samples.len())
+                    .map(|i| {
+                        let mut delayed = 0.;
+                        for k in ages.clone() {
+                            if i >= k {
+                                let w = ages
+                                    .clone()
+                                    .filter(|&j| j != k)
+                                    .map(|j| (scale - j as f64) / (k as f64 - j as f64))
+                                    .product::<f64>();
+                                delayed += w * samples[i - k];
+                            }
+                        }
+                        (delayed + samples[i]) * 0.5
+                    })
+                    .collect()
+            };
+            let signal: Vec<_> = (0..8 * 257)
+                .map(|i| match i / 257 {
+                    0 => level,
+                    1..=3 => -level,
+                    _ => 0.,
+                })
+                .collect();
+            let squared: Vec<_> = average(&signal).iter().map(|x| x * x).collect();
+            let harmonic = average(&squared);
+            assert_eq!(harmonic[400], level * level);
+            let expected = signal
+                .iter()
+                .zip(harmonic)
+                .map(|(x, h)| x.abs() + h.abs())
+                .fold(0.0_f64, f64::max);
+            let peak = stressed_peak("Sweeten", &[1.], single, rate, level, false);
+            assert!(
+                (peak - expected).abs() < 1e-6,
+                "Sweeten {rate} {single} {peak} vs {expected}"
+            );
         }
     }
 }

@@ -5,7 +5,7 @@ use crate::delay::History;
 /// The power supply and cabinet processors add the newest magnitude, remove
 /// the one a window ago, then discharge by a fixed amount. Read the retiring
 /// value before overwriting its slot so the full window is usable.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Envelope<const N: usize> {
     levels: [f64; N],
     cursor: usize,
@@ -66,6 +66,29 @@ impl<const N: usize> Envelope<N> {
         self.value
     }
 
+    /// Interpolate the two adjacent window means while retaining one
+    /// leaky detector. As for [Self::response], call [Self::resize] when
+    /// the integer part changes. Store the charge relative to that lower
+    /// window so the next change in fraction cannot accumulate an offset.
+    pub fn response_at(&mut self, sample: f64, window: f64, leak: f64, limit: f64) -> f64 {
+        let window = window.clamp(1., N as f64);
+        let length = window as usize;
+        let mix = window - length as f64;
+        if mix == 0. {
+            return self.response(sample, length, leak, limit);
+        }
+        let mut sum = sample.abs();
+        for age in 1..length {
+            sum += self.levels[(self.cursor + age) % N];
+        }
+        let oldest = self.levels[(self.cursor + length) % N];
+        let adjustment = mix * (oldest - sum / length as f64) / (length + 1) as f64;
+        let demand = self.demand(sample.abs(), length, leak);
+        let value = (demand + adjustment).clamp(0., limit);
+        self.value = value - adjustment;
+        value
+    }
+
     /// A bypassed stage draws no current. Retire the old sample on
     /// schedule, including the discharge it would have had on silence.
     #[inline]
@@ -98,6 +121,9 @@ pub struct StereoSupply<const N: usize, const GROUPS: usize = 0> {
     levels: [f64; 2],
     window: usize,
     sums: [[f64; 2]; GROUPS],
+    clock: crate::resample::WetClock,
+    rate: f64,
+    gain: [f64; 2],
 }
 
 impl<const N: usize, const GROUPS: usize> Default for StereoSupply<N, GROUPS> {
@@ -108,6 +134,9 @@ impl<const N: usize, const GROUPS: usize> Default for StereoSupply<N, GROUPS> {
             levels: [0.; 2],
             window: 0,
             sums: [[0.; 2]; GROUPS],
+            clock: Default::default(),
+            rate: 0.,
+            gain: [1.; 2],
         }
     }
 }
@@ -118,6 +147,9 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
         self.levels = [0.; 2];
         self.window = 0;
         self.sums.fill([0.; 2]);
+        self.clock = Default::default();
+        self.rate = 0.;
+        self.gain = [1.; 2];
     }
 
     /// Preserve the accumulated discharge relative to the old mean.
@@ -166,6 +198,33 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
 
     #[inline]
     pub fn apply(&mut self, frame: [f64; 2], window: usize, intensity: f64) -> [f64; 2] {
+        self.apply_at(frame, window, intensity, 44100.)
+    }
+
+    /// Integrate rectified demand in 44.1 kHz periods. Leave the signal
+    /// path and the instantaneous color transfer at full host bandwidth.
+    #[inline]
+    pub fn apply_at(
+        &mut self,
+        frame: [f64; 2],
+        window: usize,
+        intensity: f64,
+        rate: f64,
+    ) -> [f64; 2] {
+        if rate != self.rate {
+            // A partial integration interval from the former grid must
+            // not advance a later attack. Keep completed charge samples.
+            self.clock = Default::default();
+            self.rate = rate;
+        }
+        let demand = frame.map(|x| x.abs() * intensity);
+        if let Some(incoming) = self.clock.input(demand, rate) {
+            self.advance(incoming, window);
+        }
+        std::array::from_fn(|i| color(frame[i], (1. - self.levels[i]) * 2. - 1.) * self.gain[i])
+    }
+
+    fn advance(&mut self, incoming: [f64; 2], window: usize) {
         let window = window.clamp(1, N);
         let retired = if self.window == window {
             self.history.at(window - 1)
@@ -173,7 +232,6 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
             self.resize(window);
             [0.; 2]
         };
-        let incoming = frame.map(|x| x.abs() * intensity);
         self.history.push(incoming);
         if GROUPS != 0 {
             let pos = self.history.as_slices().1.len();
@@ -188,19 +246,25 @@ impl<const N: usize, const GROUPS: usize> StereoSupply<N, GROUPS> {
             }
         }
         let divisor = window as f64;
-        std::array::from_fn(|i| {
+        self.gain = std::array::from_fn(|i| {
             let level = &mut self.levels[i];
             let demand = *level + incoming[i] / divisor - retired[i] / divisor - 1e-6;
-            saturate(frame[i], demand, level)
-        })
+            limit(demand, level)
+        });
     }
 }
 
 #[inline]
-fn saturate(x: f64, demand: f64, level: &mut f64) -> f64 {
+fn limit(demand: f64, level: &mut f64) -> f64 {
     let gain = (1.0 - (demand - 1.0).max(0.)).max(0.5);
     *level = demand.clamp(0.0, 1.0);
-    color(x, (1.0 - *level) * 2.0 - 1.0) * gain
+    gain
+}
+
+#[inline]
+fn saturate(x: f64, demand: f64, level: &mut f64) -> f64 {
+    let gain = limit(demand, level);
+    color(x, (1. - *level) * 2. - 1.) * gain
 }
 
 fn color(x: f64, thickness: f64) -> f64 {
@@ -275,6 +339,38 @@ mod tests {
             expected = (expected + (mean - prior_mean) - 1e-4).clamp(0., 0.4);
             prior_mean = mean;
             assert!((level - expected).abs() < 1e-12, "frame {i}");
+        }
+    }
+
+    #[test]
+    fn a_fractional_window_retains_its_discharge_through_an_integer() {
+        let mut envelope = Envelope::<10>::default();
+        let mut history = [0.; 10];
+        let mut previous = 0;
+        let (mut expected, mut last_mean) = (0., 0.);
+        for i in 0..512 {
+            let width = [4., 4.75, 5., 8.5, 8.75, 9., 4.25, 4.][i % 8];
+            let length = width as usize;
+            if length != previous {
+                envelope.resize(previous, length);
+                previous = length;
+            }
+            let sample = if i % 71 < 50 {
+                ((i * 13) % 31) as f64 / 32.
+            } else {
+                0.
+            };
+            history.rotate_right(1);
+            history[0] = sample;
+            let mean = |n: usize| history[..n].iter().sum::<f64>() / n as f64;
+            let now = mean(length) + (mean(length + 1) - mean(length)) * (width - length as f64);
+            expected = (expected + (now - last_mean) - 1e-4).clamp(0., 0.4);
+            last_mean = now;
+            let got = envelope.response_at(sample, width, 1e-4, 0.4);
+            assert!(
+                (got - expected).abs() < 1e-12,
+                "at frame {i}: {got} versus {expected}"
+            );
         }
     }
 

@@ -7,9 +7,24 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, antialias, console, math, noise};
+use airwindows_dsp::{Kernel, Precision, antialias, console, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+impl airwindows_dsp::resample::Direct<9> for State {
+    fn direct(input: [f64; 2], p: &[f32; 9]) -> [f64; 2] {
+        let [_, _, _, _, _, high, low, stable, output] = p.map(f64::from);
+        let dry = stable * 0.597;
+        let scale = dry * (high + low + dry) * 10_f64.powf((output - 1.) * 48. / 20.);
+        input.map(|x| x * scale)
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 9>;
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    9,
+    { u64::MAX },
+    airwindows_dsp::ramp::Reversible<{ u64::MAX }, 2000>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -86,7 +101,7 @@ impl Kernel<9> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 9],
         left: &mut [f64],
         right: &mut [f64],
@@ -102,7 +117,7 @@ impl Kernel<9> for State {
             stable,
             output,
         ] = params.map(f64::from);
-        let amount = cutoff.powf(3.0) / math::scale(rate);
+        let amount = cutoff.powf(3.0);
         let dry = stable * 0.597;
         let total = high_mix + low_mix + dry;
         let crossover = Crossover {

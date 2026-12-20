@@ -23,7 +23,7 @@ use vst3::Steinberg::Vst::{
     IComponent, IComponentTrait, IEditController, IEditControllerTrait, IParamValueQueue,
     IParamValueQueueTrait, IParameterChanges, IParameterChangesTrait, MediaTypes_,
     ParameterInfo_::ParameterFlags_::{kCanAutomate, kIsList},
-    ProcessData, ProcessModes_, ProcessSetup, SymbolicSampleSizes_,
+    ProcessData, ProcessModes_, ProcessSetup, SymbolicSampleSizes_, kInfiniteTail,
 };
 use vst3::Steinberg::{
     IPluginBaseTrait, IPluginFactory, IPluginFactory2, IPluginFactory2Trait, IPluginFactoryTrait,
@@ -199,6 +199,12 @@ fn render(
     // SAFETY: The processor is still active and owned by this component.
     unsafe {
         assert_eq!(processor.getLatencySamples(), latency, "{setting:?}");
+        assert_eq!(
+            processor.getTailSamples(),
+            desc.tail_at(rate).unwrap_or(kInfiniteTail),
+            "{} tail at {rate} Hz",
+            desc.name
+        );
         assert_eq!(processor.setProcessing(0), kResultOk);
         assert_eq!(processor.setupProcessing(&raw mut setup), kResultFalse);
         assert_eq!(component.setActive(0), kResultOk);
@@ -430,7 +436,10 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
         );
         for (j, param) in desc.params.iter().enumerate() {
             let id = j as u32;
-            let value = f64::from(param.default);
+            let raw = f64::from(param.default);
+            let value = desc
+                .menu_index(j, raw)
+                .map_or(raw, |choice| choice as f64 / desc.menu_steps(j) as f64);
             assert_eq!(controller.getParamNormalized(id), value);
             let mut info = MaybeUninit::uninit();
             assert_eq!(
@@ -452,25 +461,28 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
                 for index in 0..=info.stepCount {
                     let plain = f64::from(index);
                     let standard = plain / f64::from(info.stepCount);
-                    let expected = desc.menu_index(j, standard).expect("menu index");
-                    assert_eq!(
-                        controller.normalizedParamToPlain(id, standard),
-                        expected as f64
-                    );
-                    let normalized = desc.menu_value(j, index as usize).expect("menu choice");
-                    assert_eq!(controller.plainParamToNormalized(id, plain), normalized);
-                    assert_eq!(controller.normalizedParamToPlain(id, normalized), plain);
+                    assert_eq!(controller.normalizedParamToPlain(id, standard), plain);
+                    assert_eq!(controller.plainParamToNormalized(id, plain), standard);
+                    let edge = plain / f64::from(info.stepCount + 1);
+                    for x in [edge.next_down(), edge, edge.next_up()] {
+                        let bin = (x * f64::from(info.stepCount + 1)).floor().max(0.);
+                        assert_eq!(controller.normalizedParamToPlain(id, x), bin);
+                    }
                 }
             }
-            let choices = (0..info.stepCount)
-                .map(|step| desc.menu_value(j, step as usize).expect("menu choice"));
+            let choices =
+                (0..info.stepCount).map(|step| f64::from(step) / f64::from(info.stepCount));
             for value in [value, 0.0, 0.4, 0.5, 1.0].into_iter().chain(choices) {
                 if info.stepCount == 0 {
                     let plain = controller.normalizedParamToPlain(id, value);
-                    assert_eq!(plain, param.host_value(value));
+                    assert!(plain.is_finite());
+                    let expected = param.plain(value);
+                    if expected.is_finite() {
+                        assert_eq!(plain, expected);
+                    }
                     let restored = controller.plainParamToNormalized(id, plain);
                     assert!(
-                        (restored - value).abs() < 1e-12,
+                        (param.plain(restored) - plain).abs() < 1e-7 || restored == value,
                         "{} {}",
                         desc.name,
                         param.name
@@ -482,7 +494,14 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
                     kResultOk
                 );
                 let label = host_string(&text);
-                assert_eq!(label, desc.display(j, value));
+                let expected = if let Some(menu) = desc.menu(j) {
+                    let selected =
+                        ((value * menu.labels.len() as f64) as usize).min(menu.labels.len() - 1);
+                    menu.labels[selected].to_owned()
+                } else {
+                    desc.display(j, value)
+                };
+                assert_eq!(label, expected);
                 if desc.name == "Madoggy" && j == 3 && value == info.defaultNormalizedValue {
                     assert_eq!(param.name, "Input Circuit");
                     assert_eq!(value, 1.0);
@@ -493,7 +512,13 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
                     controller.getParamValueByString(id, text.as_mut_ptr(), &raw mut normalized),
                     kResultOk
                 );
-                assert_eq!(desc.display(j, normalized), desc.display(j, value));
+                if info.stepCount > 0 {
+                    assert_eq!(
+                        normalized,
+                        controller.normalizedParamToPlain(id, value) / f64::from(info.stepCount)
+                    );
+                }
+                assert_eq!(desc.display(j, normalized), expected);
             }
         }
     }

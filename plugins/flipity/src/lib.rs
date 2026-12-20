@@ -9,7 +9,7 @@ use metadata::MODES;
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
-struct State;
+struct State(airwindows_dsp::ramp::Crossfade<usize>);
 
 fn route(mode: usize, l: f64, r: f64) -> [f64; 2] {
     let [a, b] = if mode & 4 != 0 { [r, l] } else { [l, r] };
@@ -22,7 +22,7 @@ impl Kernel<1> for State {
     fn render(
         &mut self,
         _precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
@@ -30,7 +30,9 @@ impl Kernel<1> for State {
         let &[control_flipity] = params;
         let flipity = MODES.index(control_flipity);
         for (l, r) in left.iter_mut().zip(right) {
-            [*l, *r] = route(flipity, *l, *r);
+            [*l, *r] = self
+                .0
+                .render(flipity, sample_rate, |mode| route(mode, *l, *r));
         }
     }
 }

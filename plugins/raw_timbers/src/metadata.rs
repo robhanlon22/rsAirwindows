@@ -7,4 +7,4 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Resolution Loss", 0.0).short("Res Loss"),
     ],
 )
-.with_latency(1);
+.with_rate_dependent_latency(airwindows_dsp::raw_quantizer::latency, 1);

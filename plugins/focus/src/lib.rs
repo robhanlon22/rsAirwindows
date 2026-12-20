@@ -11,11 +11,20 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 5, airwindows_dsp::resample::Unity, 44100>,
+        5,
+        0b11011,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
     band: [TransposedState; 2],
+    mode: airwindows_dsp::ramp::Crossfade<Shaper>,
     rate: f64,
     feedback: [f64; 2],
     noise: noise::Stereo,
@@ -29,29 +38,28 @@ struct Settings {
 }
 
 impl Settings {
-    fn process(&self, history: &mut TransposedState, dry: f64) -> f64 {
-        let filtered = history.bandpass(dry.sin(), self.coefficients);
-        let band = filtered.clamp(-1.0, 1.0).asin();
-        let remainder = dry - band;
-        self.shaper.apply(band * self.boost) * self.output + remainder
-    }
-
-    // Isolating the loop from coefficient setup reduces register
-    // spills around the trig calls on Apple silicon.
+    // Filter once. Only the memoryless transfer curves overlap during a
+    // mode change, leaving both the passband and its residual continuous.
     #[inline(never)]
     fn render(
         &self,
-        band: &mut [TransposedState; 2],
-        noise: &mut noise::Stereo,
+        state: &mut State,
         precision: Precision,
         wet: f64,
         left: &mut [f64],
         right: &mut [f64],
     ) {
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = noise.input(*l, *r);
-            let output = std::array::from_fn(|ch| self.process(&mut band[ch], dry[ch]));
-            [*l, *r] = noise.output(math::mix(dry, output, wet), precision);
+            let dry = state.noise.input(*l, *r);
+            let band: [f64; 2] = std::array::from_fn(|i| {
+                let x = state.band[i].bandpass(dry[i].sin(), self.coefficients);
+                x.clamp(-1., 1.).asin()
+            });
+            let shaped = state.mode.render(self.shaper, state.rate, |mode| {
+                band.map(|x| mode.apply(x * self.boost))
+            });
+            let output = std::array::from_fn(|i| shaped[i] * self.output + (dry[i] - band[i]));
+            [*l, *r] = state.noise.output(math::mix(dry, output, wet), precision);
         }
     }
 }
@@ -82,14 +90,7 @@ impl Kernel<5> for State {
             self.rate = rate;
         }
         self.feedback = settings.coefficients.feedback;
-        settings.render(
-            &mut self.band,
-            &mut self.noise,
-            precision,
-            f64::from(wet),
-            left,
-            right,
-        );
+        settings.render(self, precision, f64::from(wet), left, right);
     }
 }
 

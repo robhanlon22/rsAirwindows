@@ -12,6 +12,35 @@ fn lookup(name: &str) -> &'static Metadata {
 }
 
 #[test]
+fn biquad_frequencies_are_physical_including_the_alternate_bank() {
+    for name in [
+        "Biquad",
+        "BiquadDouble",
+        "BiquadTriple",
+        "BiquadOneHalf",
+        "BiquadStereo",
+        "BiquadNonLin",
+    ] {
+        let d = lookup(name);
+        let scale = if name == "BiquadOneHalf" {
+            22050.
+        } else {
+            44100.
+        };
+        assert_eq!(d.unit(1), "Hz");
+        for x in [0., 0.5, 1.] {
+            let cubic = if name == "BiquadStereo" { x } else { x * x * x };
+            let expected = ((cubic * 0.9999 + 0.0001_f64) * 0.499).max(0.0001) * scale;
+            let hz = d.display(1, x).parse::<f64>().unwrap();
+            assert!((hz - expected).abs() < 0.001, "{name} {x} {hz}");
+        }
+        let x = d.parse_display(1, "3750 Hz").unwrap();
+        assert!((d.display(1, x).parse::<f64>().unwrap() - 3750.).abs() < 0.01);
+        assert_eq!(d.parse_display(1, "24000 Hz"), None);
+    }
+}
+
+#[test]
 fn units_curves_and_menus() {
     let gain = lookup("PurestGain");
     assert_eq!(gain.display(0, 0.5), "0");
@@ -40,14 +69,16 @@ fn units_curves_and_menus() {
 fn delay_edits_preserve_zero_and_fractional_offsets() {
     let delay = lookup("SampleDelay");
     assert_eq!(delay.parse_display(0, "0 ms"), Some(0.0));
-    assert_eq!(delay.parse_display(1, "0 samples"), Some(0.0));
+    assert_eq!(delay.parse_display(1, "0 ms"), Some(0.0));
     assert_eq!(delay.parse_display(0, "12.5 ms"), Some(0.125));
-    assert_eq!(delay.display(1, 0.125), "1.25");
+    let text = delay.display(1, 0.125);
+    assert!((text.parse::<f64>().unwrap() * 44.1 - 1.25).abs() < 1e-7);
+    assert_eq!(delay.parse_display(1, &text).unwrap() as f32, 0.125);
     let undelay = lookup("SampleUndelay");
     assert_eq!(undelay.display(0, f64::from(0.005_f32)), "-49");
-    assert_eq!(undelay.display(1, f64::from(0.005_f32)), "1");
+    assert_eq!(undelay.display(1, f64::from(0.005_f32)), "0.0227");
     let node = lookup("NodeDither");
-    assert_eq!(node.display(0, f64::from(node.params[0].default)), "4");
+    assert_eq!(node.display(0, f64::from(node.params[0].default)), "0.0907");
 }
 
 #[test]
@@ -79,9 +110,18 @@ fn sample_undelay_edits_survive_host_precision() {
     let delay = lookup("SampleUndelay");
     for i in 0..=100 {
         for (param, value) in [(0, i - 50), (1, i)] {
-            let text = format!("{value} {}", delay.unit(param));
+            let physical = if param == 0 {
+                f64::from(value)
+            } else {
+                f64::from(value) / 44.1
+            };
+            let text = format!("{physical:.4} ms");
             let edited = delay.parse_display(param, &text).unwrap() as f32;
-            assert_eq!(delay.display(param, f64::from(edited)), value.to_string());
+            let actual: f64 = delay.display(param, f64::from(edited)).parse().unwrap();
+            assert!(
+                (actual - physical).abs() < 0.000051,
+                "{param} {value} {text} became {actual}"
+            );
         }
     }
 }
@@ -206,7 +246,10 @@ fn continuous_automation_preserves_the_processors_float32_values() {
 #[test]
 fn readouts_match_the_signal_path() {
     for (name, i, x, value, unit) in [
-        ("ADT", 1, 0.5, "299.375", "samples"),
+        ("ADT", 1, 0.5, "6.7885", "ms"),
+        ("ADT", 3, 1.0, "108.6168", "ms"),
+        ("CStrip", 10, 1.0, "15.873", "ms"),
+        ("PurestEcho", 0, 1.0, "740.7778", "ms"),
         ("ADT", 5, 1.0, "100", "%"),
         ("BitGlitter", 0, 1.0, "25.7143", "dB"),
         // The subtraction still rounds to -16 in processor precision.
@@ -215,7 +258,8 @@ fn readouts_match_the_signal_path() {
         ("Biquad2", 2, 0.0, "1", ""),
         ("Channel4", 1, 0.125, "12.5", "%"),
         ("ChannelX", 1, 0.12625, "25.25", "%"),
-        ("TapeDelay", 2, 0.5, "22000", "samples"),
+        // Half of the 44,000-step design recording, at 44.1 kHz.
+        ("TapeDelay", 2, 0.5, "498.8662", "ms"),
         ("RingModulator", 0, 0.5, "219.335", "Hz"),
         ("SoftClock3", 2, 0.0, "0.125", "pulses/beat"),
         ("Mackity", 0, 0.1, "0", "dB"),
@@ -245,4 +289,106 @@ fn readouts_match_the_signal_path() {
         let parsed = d.parse_display(i, &label).expect("value with unit");
         assert_eq!(d.display(i, parsed), value, "{name}");
     }
+}
+
+#[test]
+fn edits_round_trip_at_adjacent_processor_positions_and_keep_stored_clap_ranges() {
+    let prime = lookup("PrimeFIR");
+    for x in [0.5_f32.next_down(), 0.5, 0.5_f32.next_up()] {
+        let text = prime.display(2, f64::from(x));
+        assert_eq!(prime.parse_display(2, &text).unwrap() as f32, x);
+    }
+    let fracture = lookup("Fracture");
+    assert_eq!(fracture.display(1, 0.), "1");
+    assert_eq!(fracture.unit(1), "π");
+    assert_eq!(fracture.parse_display(1, "1 π"), Some(0.));
+    assert_eq!(fracture.display(1, 1.), "3.999");
+    let colors = lookup("BussColors4");
+    for index in [1, 2] {
+        let p = &colors.params[index];
+        assert_eq!(p.host_value(0.), -18.);
+        assert_eq!(p.host_value(1.), 18.);
+        assert_eq!(colors.display(index, 1.), "25.7143");
+        assert_eq!(p.normalize_host_value(9.), Some(0.75));
+        assert!((p.plain(0.75) - 90. / 7.).abs() < 1e-12);
+    }
+}
+
+#[test]
+fn routing_and_delay_tail_bounds_follow_the_rate() {
+    for rate in [
+        44100_f64, 44101., 48000., 69999., 70000., 70001., 88200., 96000., 176400., 191999.,
+        192000.,
+    ] {
+        for name in [
+            "BitDualPan",
+            "BitShiftPan",
+            "BitShiftGain",
+            "Flipity",
+            "LeftoMono",
+            "RightoMono",
+        ] {
+            assert_eq!(lookup(name).tail_at(rate), Some(0), "{name}");
+        }
+        // Integer multiples use exact taps. For fractional positions
+        // include the far side of each centered interpolation kernel.
+        let support = if rate % 44100. == 0. {
+            0
+        } else if rate < 70000. {
+            12
+        } else {
+            3
+        };
+        let delay = (4421. * rate / 44100.) as u32 + support;
+        assert_eq!(lookup("SampleDelay").tail_at(rate), Some(delay), "{rate}");
+        // The positive end of SampleUndelay is +50 ms + 101 design
+        // samples after the reported dry frame. For a fractional 50 ms
+        // the maximum advance also needs the near side of the filter.
+        let undelay = lookup("SampleUndelay");
+        let latency = (rate / 20.).ceil() as u32 + if rate % 20. == 0. { 0 } else { support };
+        let last = latency + (2306. * rate / 44100.) as u32 + support;
+        assert_eq!(undelay.latency_at(rate), latency, "{rate}");
+        assert_eq!(undelay.tail_at(rate), Some(last), "{rate}");
+        let window = (256. * rate / 44100.).ceil() as u32;
+        assert_eq!(lookup("Meltdown").latency_at(rate), window);
+        assert_eq!(lookup("Meltdown").tail_at(rate), Some(window));
+        assert_eq!(lookup("SoftClock3").tail_at(rate), None);
+    }
+}
+
+#[test]
+fn calibrated_controls_report_physical_units_and_actual_lower_limits() {
+    let room = lookup("Ultralight");
+    assert_eq!(room.unit(4), "ms");
+    for (position, text) in [(0., "0"), (0.5, "21.3333"), (1., "85.3333")] {
+        assert_eq!(room.display(4, position), text);
+        let parsed = room.parse_display(4, text).unwrap();
+        assert_eq!(room.display(4, f64::from(parsed as f32)), text);
+    }
+    for name in ["Energy", "Energy2"] {
+        for (i, band) in lookup(name).params[..8].iter().enumerate() {
+            assert!(
+                band.name
+                    .contains(&format!("{} samples at 44.1 kHz", i + 2))
+            );
+        }
+    }
+    for (name, floor) in [
+        ("XHighpass", "44.1"),
+        ("XLowpass", "44.1"),
+        ("XBandpass", "2.205"),
+        ("XNotch", "13.23"),
+        ("BiquadPlus", "4.41"),
+        ("XRegion", "3.969"),
+        ("ZRegion", "3.969"),
+        ("ZRegion2", "3.969"),
+    ] {
+        let d = lookup(name);
+        for slot in 1..=if name.contains("Region") { 2 } else { 1 } {
+            assert_eq!(d.unit(slot), "Hz");
+            assert_eq!(d.display(slot, 0.), floor, "{name}");
+            assert_eq!(d.display(slot, 1.), "20000");
+        }
+    }
+    assert_eq!(lookup("XHighpass").display(1, 0.25), "44.1");
 }

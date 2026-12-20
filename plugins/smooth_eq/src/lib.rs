@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<State, 5, 0b11111, airwindows_dsp::ramp::Reversible<0b111>>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::filters::crossover::{MovingCrossovers, Tuning};
 
@@ -27,6 +31,9 @@ impl Kernel<5> for State {
         let levels = [treble * 2.0, mid * 2.0];
         let bass = bass * 2.0;
         let scale = 0.25 / math::scale(rate);
+        // Freeze the lower endpoint too. A normalized minimum moves
+        // this crossover from 11 to 48 Hz as the host clock changes.
+        let minimum = 11.025 / rate;
         let crossovers = [high.powf(2.0) * scale, low.powf(4.0) * scale];
         let tuning = [
             (1.9047076123, 1.02331395383),
@@ -35,13 +42,13 @@ impl Kernel<5> for State {
         ]
         .map(|(ratio, q)| {
             Tuning::new(
-                crossovers.map(|f| (f * ratio).clamp(0.00025, 0.4999)),
+                crossovers.map(|f| (f * ratio).clamp(minimum, 0.4999)),
                 [q; 2],
             )
         });
         let stages = self.stages.retune(&tuning);
         for (l, r) in left.iter_mut().zip(right) {
-            let mut frame = self.noise.input(*l, *r);
+            let mut frame = self.noise.high_gain_input(*l, *r);
             for (stage, coefficients) in stages.iter_mut().zip(&tuning) {
                 frame = stage.split_bounded(frame, coefficients).mix(levels, bass);
             }

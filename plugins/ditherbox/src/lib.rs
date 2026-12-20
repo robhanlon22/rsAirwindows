@@ -18,9 +18,11 @@ struct State {
     left: Channel,
     right: Channel,
     gloss: HighGloss,
-    phase: dither::Phase,
+    clock: dither::PhaseClock,
     noise: noise::Stereo,
-    last_mode: usize,
+    monitor: airwindows_dsp::ramp::Crossfade<usize>,
+    active: u32,
+    slew: listening::Slew,
 }
 
 #[derive(Clone, Copy)]
@@ -36,13 +38,11 @@ enum Mode {
     Spatial,
     Natural,
     Njad,
-    SlewOnly,
-    SubsOnly(f64),
-    Silhouette,
+    Monitor,
 }
 
 impl Mode {
-    fn select(index: usize, rate: f64, precision: Precision) -> (Self, f64) {
+    fn select(index: usize, precision: Precision) -> (Self, f64) {
         // The first two banks use the same algorithms at 16 and 24 bits.
         // The last three entries monitor the signal without quantizing it.
         let quantizers = [
@@ -59,9 +59,7 @@ impl Mode {
             Self::Njad,
         ];
         match index {
-            22 => (Self::SlewOnly, 1.0),
-            23 => (Self::SubsOnly(SubsOnly::amount(rate)), 1.0),
-            24 => (Self::Silhouette, 1.0),
+            22..=24 => (Self::Monitor, 1.),
             index => {
                 let scale = if index < quantizers.len() {
                     32_768.0
@@ -92,35 +90,66 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let index = MODES.index(params[0]);
-        let (mode, scale) = Mode::select(index, sample_rate, precision);
-        if index != self.last_mode {
-            for channel in [&mut self.left, &mut self.right] {
-                match mode {
-                    Mode::Silhouette => channel.silhouette = Silhouette::default(),
-                    Mode::SubsOnly(_) => channel.subs = SubsOnly::default(),
-                    _ => {}
-                }
-            }
-            self.last_mode = index;
+        let (mode, scale) = Mode::select(index, precision);
+        let monitor = index.saturating_sub(21);
+        let amount = SubsOnly::amount(sample_rate);
+        for channel in [&mut self.left, &mut self.right] {
+            channel.previous_draw.prepare(sample_rate);
+            channel.double.prepare(sample_rate);
+            channel.tape.prepare(sample_rate);
+            channel.spatial.prepare(sample_rate);
+            channel.vinyl.shaper.prepare(sample_rate);
+            channel.vinyl.feedback.prepare(sample_rate);
         }
         for (l, r) in left.iter_mut().zip(right) {
             let [a, b] = self.noise.input(*l, *r);
+            // All quantizers share the unprocessed input. Only the three
+            // listening paths require a crossfade, before final rounding.
+            let previous = self.slew.previous([a, b], sample_rate);
+            let mut active = 0;
+            let [a, b] = self.monitor.render(monitor, sample_rate, |path| {
+                let flag = 1 << path;
+                let start = self.active & flag == 0;
+                active |= flag;
+                let listen = |channel: &mut Channel, x: f64, last: f64, seed: &mut u32| match path {
+                    1 => listening::slew_only(x, last),
+                    2 => {
+                        if start {
+                            channel.subs = SubsOnly::default();
+                        }
+                        channel.subs.process(x, amount)
+                    }
+                    3 => {
+                        if start {
+                            channel.silhouette = Default::default();
+                        }
+                        channel.silhouette.prepare(sample_rate);
+                        Silhouette::native(&mut channel.silhouette, x, seed)
+                    }
+                    _ => x,
+                };
+                [
+                    listen(&mut self.left, a, previous[0], &mut self.noise.left),
+                    listen(&mut self.right, b, previous[1], &mut self.noise.right),
+                ]
+            });
+            self.active = active;
+            let (phase, tick) = self.clock.tick(sample_rate);
             let gloss = if matches!(mode, Mode::HighGloss) {
-                self.gloss.offset(self.phase)
+                self.gloss.offset(phase, tick)
             } else {
                 0.0
             };
             let settings = FrameSettings {
                 mode,
                 scale,
-                phase: self.phase,
+                phase,
                 gloss,
             };
             let frame = [
                 self.left.process(a, &mut self.noise.left, settings),
                 self.right.process(b, &mut self.noise.right, settings),
             ];
-            self.phase.advance();
             // All modes consume one final draw. Never add host dither here.
             [*l, *r] = self.noise.output(frame, Precision::Double);
         }
@@ -129,14 +158,14 @@ impl Kernel<1> for State {
 
 #[derive(Debug, Default)]
 struct Channel {
-    previous_draw: f64,
-    previous_input: f64,
-    taps: SharedTaps, // DoublePaul, Tape and Vinyl
+    previous_draw: dither::DrawHistory<f64, 8>,
+    double: dither::DrawHistory<f64, 64>,
+    tape: dither::DrawHistory<f64, 32>,
     vinyl: Vinyl,
     spatial: dither::Spatial,
     benford: Benford,
     subs: SubsOnly,
-    silhouette: Silhouette,
+    silhouette: dither::DrawHistory<[f64; 2], 8>,
 }
 
 impl Channel {
@@ -147,8 +176,6 @@ impl Channel {
             phase,
             gloss,
         } = settings;
-        // SlewOnly differentiates adjacent audio even across a mode change.
-        let previous = std::mem::replace(&mut self.previous_input, input);
         let sample = input * scale;
         let quantized = match mode {
             Mode::Truncate => sample.floor(),
@@ -156,43 +183,29 @@ impl Channel {
             Mode::Triangular => (sample + draw(*seed) + next_draw(seed) - 1.0).floor(),
             Mode::Paul => {
                 let current = draw(*seed);
-                let last = std::mem::replace(&mut self.previous_draw, current);
+                self.previous_draw.push(current);
+                let last = self.previous_draw.at(1);
                 (sample + current - last).floor()
             }
-            Mode::DoublePaul => self.taps.double_paul(sample, draw(*seed)),
-            Mode::Tape => self.taps.tape(sample, draw(*seed)),
+            Mode::DoublePaul => {
+                self.double.push(draw(*seed));
+                (sample + dither::double_paul(&self.double.taps())).floor()
+            }
+            Mode::Tape => {
+                let current = draw(*seed);
+                self.tape.push(current);
+                (sample + current - self.tape.at(4)).floor()
+            }
             Mode::HighGloss => (sample + gloss).floor(),
             Mode::Vinyl(precision) => {
-                return self
-                    .vinyl
-                    .process(input, scale, &mut self.taps, seed, precision);
+                return self.vinyl.process(input, scale, seed, precision);
             }
             Mode::Spatial => self.spatial.add(sample, seed, phase).floor(),
             Mode::Natural => dither::naturalize(&mut self.benford, sample, *seed),
             Mode::Njad => self.benford.round_legacy(sample),
-            Mode::SlewOnly => return listening::slew_only(input, previous),
-            Mode::SubsOnly(amount) => return self.subs.process(input, amount),
-            Mode::Silhouette => return self.silhouette.process(input, seed),
+            Mode::Monitor => return input,
         };
         quantized / scale
-    }
-}
-
-#[derive(Debug, Default)]
-struct SharedTaps([f64; 16]);
-
-impl SharedTaps {
-    fn double_paul(&mut self, sample: f64, current: f64) -> f64 {
-        self.0.copy_within(..9, 1);
-        self.0[0] = current;
-        (sample + dither::double_paul(&self.0)).floor()
-    }
-
-    fn tape(&mut self, sample: f64, current: f64) -> f64 {
-        let delayed = self.0[4];
-        self.0.copy_within(1..4, 2);
-        self.0[1] = current;
-        (sample + current - delayed).floor()
     }
 }
 
@@ -207,21 +220,15 @@ fn next_draw(seed: &mut u32) -> f64 {
 
 #[derive(Debug, Default)]
 struct Vinyl {
-    feedback: f64,
+    feedback: dither::DrawHistory<f64, 8>,
     shaper: dither::Vinyl,
 }
 
 impl Vinyl {
-    fn process(
-        &mut self,
-        input: f64,
-        scale: f64,
-        taps: &mut SharedTaps,
-        seed: &mut u32,
-        precision: Precision,
-    ) -> f64 {
-        let sample = (input - self.feedback) * scale;
-        let quantized = self.shaper.shape(sample, &mut taps.0, seed).floor();
+    fn process(&mut self, input: f64, scale: f64, seed: &mut u32, precision: Precision) -> f64 {
+        let feedback = self.feedback.previous();
+        let sample = (input - feedback) * scale;
+        let quantized = self.shaper.shape(sample, seed).floor();
 
         // The outer feedback path measures error at the host's dry precision.
         let dry = if precision.is_single() {
@@ -230,7 +237,7 @@ impl Vinyl {
             input
         };
         let output = quantized / scale;
-        self.feedback += output - dry;
+        self.feedback.push(feedback + (output - dry));
         output
     }
 }
@@ -263,10 +270,19 @@ mod tests {
         // After Vinyl 16, Paul 24 saves the next draw on each side.
         render(7, 0.25, -0.25);
         render(14, 0.125, -0.125);
-        // Repeating the audio in SlewOnly produces zero. Paul keeps both
-        // random values for the next dither step.
-        assert_eq!(render(22, 0.125, -0.125), [0.0; 2]);
-        assert_eq!(state.left.previous_draw, draw(draws.left));
-        assert_eq!(state.right.previous_draw, draw(draws.right));
+        // Once the interpolation window is full the only audible
+        // contribution is the input, fading out over 96 frames.
+        // Paul keeps both random values for the next dither step.
+        for i in 1..=96 {
+            let [l, r] = render(22, 0.125, -0.125);
+            if i > 3 {
+                let expected = 0.125 * (1. - f64::from(i) / 96.);
+                assert!((l - expected).abs() < 1e-15);
+                assert!((r + expected).abs() < 1e-15);
+            }
+        }
+        assert!(render(22, 0.125, -0.125).iter().all(|x| x.abs() < 1e-15));
+        assert_eq!(state.left.previous_draw.at(0), draw(draws.left));
+        assert_eq!(state.right.previous_draw.at(0), draw(draws.right));
     }
 }

@@ -5,12 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, math, noise,
-    reverb::{STAGE_DELAYS, reverse_index},
+    ramp::{Controls, Crossfade},
+    resample::WetClock,
+    reverb::STAGE_DELAYS,
 };
 use metadata::MODES;
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
 
 // Only SmpRate changes the delay lengths. Reserve enough for its
 // largest setting, regardless of the host's processing rate.
@@ -25,109 +28,80 @@ fn room_length(nominal: usize, scale: f64) -> usize {
     (nominal as f64 * (0.203 * scale)) as usize
 }
 
-// Keep this span of writes and the previous one. Even the longest
-// line has completed a full pass by the time its oldest samples expire.
-const SPAN: usize = predelay(MAX_SCALE) + 1;
-
-// Only the word being written advances. Neither a room edit nor
-// crossing a span needs to walk the rest of the line.
-#[derive(Default, Clone, Copy)]
-struct Writes {
-    span: u64,
-    previous: u64,
-    current: u64,
-}
-
-impl Writes {
-    #[inline]
-    fn record(&mut self, slot: usize, span: u64) {
-        if self.span != span {
-            self.previous = if self.span.wrapping_add(1) == span {
-                self.current
-            } else {
-                0
-            };
-            self.current = 0;
-            self.span = span;
-        }
-        self.current |= 1 << (slot % 64);
-    }
-
-    #[inline]
-    fn contains(&self, slot: usize, span: u64) -> bool {
-        let valid = match span.wrapping_sub(self.span) {
-            0 => self.current | self.previous,
-            1 => self.current,
-            _ => 0,
-        };
-        valid & (1 << (slot % 64)) != 0
-    }
-}
-
+// The internal-rate selector can move all 30 read heads at once.
+// Record at the maximum length. Crossfade only the two reads, keeping
+// the three neighboring taps of each comb on the same pair of heads.
 struct Delay {
     line: Box<[f64]>,
-    written: Box<[Writes]>,
     cursor: usize,
+    valid: usize,
     end: usize,
+    head: Crossfade<usize>,
 }
-
 impl Delay {
-    fn new(max: usize, cursor: usize) -> Self {
+    fn new(max: usize) -> Self {
         Self {
             line: vec![0.; max + 1].into_boxed_slice(),
-            written: vec![Writes::default(); max / 64 + 1].into_boxed_slice(),
-            cursor,
+            cursor: 0,
+            valid: 0,
             end: max,
+            head: Default::default(),
         }
     }
-
-    #[inline]
-    fn read<const TRACK: bool>(&self, tap: usize, span: u64) -> f64 {
-        if !TRACK || self.written[tap / 64].contains(tap, span) {
-            self.line[tap]
-        } else {
-            0.0
-        }
+    fn reset(&mut self) {
+        self.cursor = 0;
+        self.valid = 0;
+        self.head = Default::default();
     }
-
     #[inline]
-    fn write<const TRACK: bool>(&mut self, input: f64, span: u64) {
+    fn read<const N: usize>(&mut self) -> [f64; N] {
+        let (a, b, weight) = self.head.advance(self.end, WetClock::BASE);
+        let taps = |delay: usize| -> [f64; N] {
+            // Read ages d-2, d-1, d for the combs, just d otherwise.
+            let first = delay + 1 - N;
+            array::from_fn(|i| {
+                let age = first + i;
+                if age > self.valid {
+                    return 0.;
+                }
+                let position = if self.cursor >= age {
+                    self.cursor - age
+                } else {
+                    self.cursor + self.line.len() - age
+                };
+                self.line[position]
+            })
+        };
+        let left = taps(a);
+        if a == b {
+            return left;
+        }
+        let right = taps(b);
+        // The rate menu moves all 26 combs together. A linear
+        // endpoint can add coherently through both nonlinear stages.
+        let weight = math::smoothstep(weight);
+        array::from_fn(|i| left[i] * (1. - weight) + right[i] * weight)
+    }
+    #[inline]
+    fn write(&mut self, input: f64) {
         self.line[self.cursor] = noise::flush_tiny(input);
-        if TRACK {
-            self.written[self.cursor / 64].record(self.cursor, span);
-        }
-        self.cursor = reverse_index(self.cursor, self.end);
-    }
-
-    // The incoming comb tap is normally three slots behind
-    // the write in the same word. Its span is already current.
-    #[inline]
-    fn follow(&self, head: usize, span: u64) -> f64 {
-        let tap = head - 3;
-        if head % 64 < 3 {
-            self.read::<true>(tap, span)
-        } else {
-            let word = self.written[head / 64];
-            if (word.current | word.previous) & (1 << (tap % 64)) != 0 {
-                self.line[tap]
-            } else {
-                0.0
-            }
+        self.valid = (self.valid + 1).min(self.line.len());
+        self.cursor += 1;
+        if self.cursor == self.line.len() {
+            self.cursor = 0;
         }
     }
-
-    fn push<const TRACK: bool>(&mut self, input: f64, span: u64) -> f64 {
-        self.write::<TRACK>(input, span);
-        self.read::<TRACK>(self.cursor, span)
+    fn push(&mut self, input: f64) -> f64 {
+        let [output] = self.read();
+        self.write(input);
+        output
     }
-
-    fn allpass<const TRACK: bool>(&mut self, input: f64, span: u64) -> f64 {
+    fn allpass(&mut self, input: f64) -> (f64, f64) {
         const GAIN: f64 = 0.6180339887498949;
-        let next = reverse_index(self.cursor, self.end);
-        let delayed = self.read::<TRACK>(next, span);
+        let [delayed] = self.read();
         let send = input - delayed * GAIN;
-        self.write::<TRACK>(send, span);
-        send * GAIN + delayed
+        self.write(send);
+        (send * GAIN + delayed, delayed)
     }
 }
 
@@ -141,7 +115,7 @@ struct Comb {
 impl Comb {
     fn new(nominal: usize) -> Self {
         Self {
-            delay: Delay::new(room_length(nominal, MAX_SCALE), 3),
+            delay: Delay::new(room_length(nominal, MAX_SCALE)),
             taps: [0.; 3],
             phase: 0.,
             speed: 1. / nominal as f64,
@@ -149,7 +123,7 @@ impl Comb {
     }
 
     fn reset(&mut self) {
-        self.delay.cursor = 3;
+        self.delay.reset();
         self.taps = [0.; 3];
         self.phase = 0.;
         self.speed = self.speed.abs();
@@ -159,13 +133,7 @@ impl Comb {
         self.taps[0] * self.phase + self.taps[2] * (1. - self.phase)
     }
 
-    fn process<const TRACK: bool>(
-        &mut self,
-        input: f64,
-        feedback: f64,
-        span: u64,
-        refresh: bool,
-    ) -> f64 {
+    fn process(&mut self, input: f64, feedback: f64) -> f64 {
         self.phase += self.speed * 0.145;
         if self.phase > 1. || self.phase < 0. {
             self.speed = -self.speed;
@@ -174,28 +142,9 @@ impl Comb {
         // The last return still feeds this write when SmpRate changes.
         // Bound only the send, before the two nonlinear gain stages.
         let combined = self.interpolate() + self.taps[1];
-        let old_head = self.delay.cursor;
+        self.taps = self.delay.read();
         self.delay
-            .write::<TRACK>((combined * feedback + input).clamp(-8., 8.), span);
-
-        // Derive the adjacent taps from one head. Wrapping three
-        // independent indices can collapse them all onto the new end.
-        let c = self.delay.cursor;
-        let b = reverse_index(c, self.delay.end);
-        let a = reverse_index(b, self.delay.end);
-        // A fixed room needs only one read. During an edit the
-        // other two taps can also change at wraps and span boundaries.
-        self.taps = if !TRACK {
-            [self.delay.line[a], self.taps[0], self.taps[1]]
-        } else if !refresh && old_head >= 3 && old_head <= self.delay.end + 1 {
-            [
-                self.delay.follow(old_head, span),
-                self.taps[0],
-                self.taps[1],
-            ]
-        } else {
-            [a, b, c].map(|i| self.delay.read::<TRACK>(i, span))
-        };
+            .write((combined * feedback + input).clamp(-8., 8.));
         self.interpolate() * (0.875 + 0.125 * self.taps[1].abs())
     }
 }
@@ -259,27 +208,23 @@ struct State {
     feedback: [f64; 2],
     detector: Detector,
     bank: usize,
-    clock: usize,
-    span: u64,
+    cutoff: Controls<2>,
     last_scale: Option<f64>,
-    remaining: usize,
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            predelay: array::from_fn(|_| Delay::new(predelay(MAX_SCALE), 1)),
-            diffusion: DIFFUSERS.map(|n| Delay::new(room_length(n, MAX_SCALE), 1)),
+            predelay: array::from_fn(|_| Delay::new(predelay(MAX_SCALE))),
+            diffusion: DIFFUSERS.map(|n| Delay::new(room_length(n, MAX_SCALE))),
             combs: STAGE_DELAYS.map(Comb::new),
             tone: Default::default(),
             feedback: [0.0; 2],
             detector: Detector::default(),
             bank: 0,
-            clock: 0,
-            span: 2,
+            cutoff: Default::default(),
             last_scale: None,
-            remaining: SPAN,
             noise: Default::default(),
         }
     }
@@ -298,87 +243,71 @@ impl State {
         }
     }
 
-    fn diffuse<const TRACK: bool>(&mut self, input: [f64; 2]) -> [f64; 2] {
+    fn diffuse(&mut self, input: [f64; 2]) -> ([f64; 2], [f64; 2]) {
         let [l, r] = array::from_fn(|ch| {
-            self.predelay[ch].push::<TRACK>(input[ch], self.span)
-                + self.feedback[1 - ch].clamp(-1.0, 1.0)
+            self.predelay[ch].push(input[ch]) + self.feedback[1 - ch].clamp(-1., 1.)
         });
         let [mid, side] = &mut self.diffusion;
-        let mid = mid.allpass::<TRACK>(l + r, self.span);
-        let side = side.allpass::<TRACK>(l - r, self.span);
-        // The original L/R delay lines are fed the cleared feedback buffers.
-        // Their only contribution is the direct allpass gain.
-        [
-            l * 0.6180339887498949 + (mid + side) / 2.0,
-            r * 0.6180339887498949 + (mid - side) / 2.0,
-        ]
+        let (mid, m) = mid.allpass(l + r);
+        let (side, s) = side.allpass(l - r);
+        // The original left/right lines receive cleared feedback and
+        // contribute only their direct gain.
+        (
+            [
+                l * 0.6180339887498949 + (mid + side) / 2.,
+                r * 0.6180339887498949 + (mid - side) / 2.,
+            ],
+            [m, s],
+        )
     }
 
-    fn process_room<const TRACK: bool>(
+    fn process_room(
         &mut self,
         precision: Precision,
         params: &[f32; 6],
         scale: f64,
-        left: &mut [f64],
-        right: &mut [f64],
+        [left, right]: [&mut [f64]; 2],
     ) {
-        let &[_, liveness, treble, bass, nonlinear, mix] = params;
+        let &[_, liveness, treble, bass, nonlinear, _] = params;
         let nonlinearity = (f64::from(nonlinear) * 2.0 - 1.0).powf(3.0);
         let liveness = f64::from(liveness).powf(2.0) * 0.05;
         let treble = 1.0 - (1.0 - f64::from(treble)).powf(2.0);
         let treble = ((treble + treble / scale) / 2.0).min(1.1);
         let bass = ((1.0 - f64::from(bass).powf(2.0)) * 0.09 / scale + 0.001).clamp(0.001, 1.0);
-        let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let input = [*l, *r].map(noise::flush_tiny);
+            let [bass, treble] = self.cutoff.follow([bass, treble], WetClock::BASE);
             let feedback = self.detector.feedback(nonlinearity, liveness);
 
             // At unity regeneration the combs retain even a small
             // positive DC input. Keep the dry path's noise outside.
-            let input = self.diffuse::<TRACK>([*l, *r].map(noise::flush_tiny));
+            let (input, energy) = self.diffuse(input);
             let mut sum = [0.0; 2];
-            let refresh = self.clock == 0;
             // A/C/E feed the left sum, B/D/F the right. Preserve the
             // addition order on each channel as the two advance together.
             for pair in self.combs.as_chunks_mut::<2>().0 {
                 for ch in 0..2 {
-                    sum[ch] += pair[ch].process::<TRACK>(input[ch], feedback, self.span, refresh);
+                    sum[ch] += pair[ch].process(input[ch], feedback);
                 }
             }
             let frame = array::from_fn(|ch| {
                 let output = self.tone[ch].process(sum[ch], self.bank, bass, treble);
                 self.feedback[ch] = output * (0.5 - feedback);
-                output * wet + dry[ch] * (1.0 - wet)
+                output
             });
-            self.detector.observe(
-                self.diffusion
-                    .each_ref()
-                    .map(|line| line.read::<TRACK>(line.cursor, self.span)),
-                self.feedback,
-            );
+            self.detector.observe(energy, self.feedback);
             self.bank ^= 1;
             [*l, *r] = self.noise.output(frame, precision);
-            if TRACK {
-                self.clock += 1;
-                if self.clock == SPAN {
-                    self.clock = 0;
-                    self.span = self.span.wrapping_add(1);
-                }
-            }
         }
     }
 }
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        self.clock = 0;
-        // All slots are logically empty. One pass at the next size
-        // will have overwritten the full active part of every line.
-        self.span = self.span.wrapping_add(2);
-        self.remaining = SPAN;
+        self.cutoff = Default::default();
         self.last_scale = None;
         for line in self.predelay.iter_mut().chain(&mut self.diffusion) {
-            line.cursor = 1;
+            line.reset();
         }
         self.combs.iter_mut().for_each(Comb::reset);
         self.tone = Default::default();
@@ -391,7 +320,7 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -410,26 +339,10 @@ impl Kernel<6> for State {
             MAX_SCALE,
         ][MODES.index(mode)];
         if self.last_scale != Some(scale) {
-            if self.last_scale.is_some() {
-                // Finish this span and a complete lap at the new size.
-                // Once stable, freeze the clock at a boundary. Every
-                // active slot belongs to the preceding span and every
-                // inactive slot is older, even if the next edit is years away.
-                self.remaining = 2 * SPAN - self.clock;
-            }
-            self.last_scale = Some(scale);
             self.tune(scale);
+            self.last_scale = Some(scale);
         }
-        let tracked = self.remaining.min(left.len());
-        let (moving_l, fixed_l) = left.split_at_mut(tracked);
-        let (moving_r, fixed_r) = right.split_at_mut(tracked);
-        if tracked > 0 {
-            self.process_room::<true>(precision, params, scale, moving_l, moving_r);
-            self.remaining -= tracked;
-        }
-        if !fixed_l.is_empty() {
-            self.process_room::<false>(precision, params, scale, fixed_l, fixed_r);
-        }
+        self.process_room(precision, params, scale, [left, right]);
     }
 }
 
@@ -437,12 +350,13 @@ impl Kernel<6> for State {
 mod tests {
     use super::*;
 
+    const SPAN: usize = predelay(MAX_SCALE) + 1;
     #[test]
     fn comb_taps_match_individual_sample_ages_across_wraps_and_shrinks() {
         let mut comb = Comb::new(STAGE_DELAYS[0]);
-        let mut written = vec![None; comb.delay.line.len()];
-        // Keep individual timestamps to check the packed span masks.
+        let mut history = Vec::new();
         let mut seed = 17_u32;
+        let mut heads = Crossfade::default();
         for frame in 0..24 * SPAN {
             seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
             let length = match seed % 9 {
@@ -454,32 +368,23 @@ mod tests {
                 _ => comb.delay.end,
             };
             comb.delay.end = length;
-            let span = 2 + (frame / SPAN) as u64;
             let head = comb.delay.cursor;
             let input = f64::from(seed) / f64::from(u32::MAX) - 0.5;
-            comb.process::<true>(input, 0.48, span, frame % SPAN == 0);
-            written[head] = Some((span, comb.delay.line[head]));
-            let mut cursor = head;
-            for tap in comb.taps.into_iter().rev() {
-                cursor = if cursor == 0 || cursor > length + 1 {
-                    length
-                } else {
-                    cursor - 1
+            comb.process(input, 0.48);
+            let (a, b, weight) = heads.advance(length, WetClock::BASE);
+            let weight = weight * weight * (3. - 2. * weight);
+            for (i, tap) in comb.taps.into_iter().rev().enumerate() {
+                let read = |n: usize| {
+                    history
+                        .get(frame.wrapping_sub(n - i))
+                        .copied()
+                        .unwrap_or(0.)
                 };
-                let expected = match written[cursor] {
-                    Some((when, sample)) if when + 1 >= span => sample,
-                    _ => 0.,
-                };
-                assert_eq!(tap, expected, "frame {frame}, slot {cursor}");
+                let expected = read(a) * (1. - weight) + read(b) * weight;
+                assert_eq!(tap, expected, "{frame} tap {i}");
             }
-            assert_eq!(
-                comb.delay.cursor,
-                if head == 0 || head > length + 1 {
-                    length
-                } else {
-                    head - 1
-                }
-            );
+            history.push(comb.delay.line[head]);
+            assert_eq!(comb.delay.cursor, (frame + 1) % comb.delay.line.len());
         }
     }
 
@@ -504,11 +409,9 @@ mod tests {
                     split.render(Precision::Double, 44_100., &[0.; 6], &mut [], &mut []);
                     split.render(Precision::Double, 44_100., &controls, x, y);
                 }
-                assert_eq!(whole.remaining, split.remaining);
-                assert_eq!(whole.clock, split.clock);
+                assert_eq!(whole.predelay[0].cursor, split.predelay[0].cursor);
                 assert!(l == a && r == b);
             }
-            assert_eq!(whole.remaining, 0);
             whole.reset();
             split = State::default();
         }
@@ -581,23 +484,25 @@ mod tests {
 
     #[test]
     fn a_short_change_preserves_the_previous_lap() {
-        let mut line = Delay::new(5, 1);
+        let mut line = Delay::new(5);
         let storage = line.line.as_ptr();
-        assert_eq!(line.push::<true>(1.0, 1), 0.0);
-        assert_eq!(line.push::<true>(2.0, 1), 0.0);
+        assert_eq!(line.push(1.), 0.);
+        assert_eq!(line.push(2.), 0.);
         line.end = 2;
-        assert_eq!(line.push::<true>(3.0, 1), 0.0);
-        assert_eq!(line.push::<true>(4.0, 1), 1.0);
+        let step = 500. / 44100.;
+        let fade = |x: f64| x * x * (3. - 2. * x);
+        assert_eq!(line.push(3.), fade(step));
+        assert_eq!(line.push(4.), 2. * fade(step * 2.));
         line.end = 5;
-        assert_eq!(line.push::<true>(5.0, 1), 2.0);
-        assert_eq!(line.push::<true>(6.0, 1), 3.0);
-        line.cursor = 1;
+        assert_eq!(line.push(5.), 3. * fade(step));
+        assert_eq!(line.push(6.), 1.);
+        line.reset();
         assert_eq!(storage, line.line.as_ptr());
-        assert_eq!(line.push::<true>(1.0, 3), 0.0);
+        assert_eq!(line.push(1.), 0.);
         for _ in 0..4 {
-            assert_eq!(line.push::<true>(0.0, 3), 0.0);
+            assert_eq!(line.push(0.), 0.);
         }
-        assert_eq!(line.push::<true>(0.0, 3), 1.0);
+        assert_eq!(line.push(0.), 1.);
     }
 
     #[test]

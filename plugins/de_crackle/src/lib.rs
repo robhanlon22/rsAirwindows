@@ -7,9 +7,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::{FractionalTap, History},
+    filters::angle::{Pole, Tuning},
+    math, noise, ramp,
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<State, 5, 0b1111>;
 
 const HISTORY: usize = metadata::MAX_SPAN as usize + 1;
 
@@ -23,27 +29,16 @@ struct Frame {
 
 #[derive(Default)]
 struct Channel {
-    samples: [f64; 6],
-    angles: [f64; 6],
+    poles: [Pole; 6],
     target: f64,
     click: f64,
     previous: f64,
 }
 impl Channel {
-    fn filter(&mut self, mut x: f64, rate: f64) -> f64 {
-        for (sample, angle) in self.samples.iter_mut().zip(&mut self.angles) {
-            *angle = *angle * (1.0 - rate) + (x - *sample) * rate;
-            let base = (*sample + *angle * rate) * (1.0 - rate);
-            x = base + x * rate;
-            *sample = base + x * rate;
-        }
-        x
-    }
-
     fn suppress(&mut self, dry: f64, filtered: f64, strength: f64, s: &Settings) -> f64 {
         self.target = (self.target - s.release).max(0.0);
         if strength > self.target {
-            self.target = strength.min(s.maximum);
+            self.target = strength.min(1.);
         }
         self.click = (self.click + s.release).min(self.target);
         let amount = self.click.min(1.0);
@@ -57,9 +52,16 @@ impl Channel {
                 .sin()
                 * 0.5;
             let gate = (s.surface - level * s.surface * 4.0).max(0.0);
-            x = self.previous * weight + x * (1.0 - weight);
-            x = self.previous * gate + x * (1.0 - gate);
-            self.previous = self.previous * gate + x * (1.0 - gate);
+            // Two blends form the output. The third commits it to
+            // memory. Retune that one delay, keeping all three gains.
+            let previous = self.previous;
+            let amount = (1. - weight) * (1. - gate) * (1. - gate);
+            let delayed =
+                previous + s.warp * amount * (x - previous) / (1. - s.warp * (1. - amount));
+            x = delayed * weight + x * (1.0 - weight);
+            x = delayed * gate + x * (1.0 - gate);
+            let next = delayed * gate + x * (1.0 - gate);
+            self.previous = next + s.warp * (next - previous);
         } else {
             self.previous = x;
         }
@@ -68,16 +70,16 @@ impl Channel {
 }
 
 struct Settings {
-    filter: f64,
-    reference: f64,
+    filter: Tuning,
+    reference: Tuning,
     threshold: f64,
-    near: usize,
-    far: usize,
-    trigger: usize,
+    near: f64,
+    far: f64,
+    trigger: f64,
     output: usize,
-    preview: usize,
+    preview: FractionalTap,
     release: f64,
-    maximum: f64,
+    warp: f64,
     wet: f64,
     surface: f64,
 }
@@ -89,25 +91,36 @@ impl Settings {
         // Keep the output centered at the longest lookahead. Resize the
         // detector around that sample without changing the audio delay.
         let output = metadata::latency(rate) as usize;
-        let span = metadata::span(rate, window) as usize;
-        let far = output + span / 2;
-        let near = far - span;
-        let trigger = ((0.5 + window.powf(3.0)).min(0.999) * span as f64) as usize;
-        let offset = (scale * 1.1) as usize;
-        // A zero step freezes both attack and release at maximum Window.
-        // Allow at least half a fade across the longest lookahead.
-        let minimum_step = 0.5 / (output + 1) as f64;
+        let center = output as f64;
+        let half = (window * 100. - 1.).max(0.);
+        let radius = (half * scale).min(center);
+        let near = center - radius;
+        // The original trigger moves from the playback head to one
+        // tick inside the widest window. Join the integer half-window
+        // positions, retaining the original timing at every percent.
+        let lead = |n: f64| {
+            let position = (n + 1.) / 100.;
+            ((0.5 + position.powf(3.)).min(0.999) * (n * 2.)).floor() - n
+        };
+        let lo = half.floor();
+        let before = lead(lo) + (lead(lo + 1.) - lead(lo)) * (half - lo);
+        // Both six-stage filters update position twice. The rectifier
+        // has the same transfer at zero angle feedback.
+        let filter = Tuning::new((filter * 0.618 + 0.1).powf(2.), 1., rate);
+        let reference = Tuning::new(((1. - window) * 0.618 + 0.1).powf(2.), 0., rate);
         Self {
-            filter: (filter * 0.618 + 0.1).powf(2.0) / scale,
-            reference: ((1.0 - window) * 0.618 + 0.1).powf(2.0) / scale,
+            filter,
+            reference,
             threshold: (threshold * 0.618).powf(2.0) - 0.1,
             near,
-            far,
-            trigger: far - trigger,
+            far: center + radius,
+            trigger: (center - before * scale).max(near),
             output,
-            preview: output.saturating_sub(offset).max(near),
-            release: ((1.0 - window).powf(2.0) * 0.2 / scale).max(minimum_step),
-            maximum: scale,
+            preview: FractionalTap::new((center - scale).max(near)),
+            // The target peaks at one. Its entire descent lasts the
+            // original number of seconds, including at maximum Window.
+            release: ((1. - window).powf(2.) * 0.2).max(0.005) / scale,
+            warp: (44100. - rate) / (44100. + rate),
             wet,
             surface: (1.0 - (1.0 - surface).powf(3.0)) * 0.9,
         }
@@ -116,50 +129,69 @@ impl Settings {
 
 #[derive(Default)]
 struct State {
+    monitor: airwindows_dsp::ramp::Switch,
+    mix: airwindows_dsp::ramp::Control,
     channels: [Channel; 2],
-    reference: [f64; 6],
+    reference: [Pole; 6],
     history: History<Frame, HISTORY>,
     noise: noise::Stereo,
 }
 
 impl State {
-    fn reference_level(&mut self, [l, r]: [f64; 2], rate: f64) -> f64 {
-        let mut level = (l * r * 64.0).abs();
-        for tap in &mut self.reference {
-            level = (*tap * (1.0 - rate) + level * rate).abs();
-            *tap = *tap * (1.0 - rate) + level * rate;
-        }
-        level
+    fn magnitude(&self, age: f64, value: impl Fn(Frame) -> f64) -> f64 {
+        let i = age as usize;
+        let x = value(self.history.at(i)).abs();
+        let y = value(self.history.at((i + 1).min(HISTORY - 1))).abs();
+        x + (y - x) * age.fract()
     }
 
-    fn process(&mut self, raw: [f64; 2], settings: &Settings) -> [f64; 2] {
-        let filtered = std::array::from_fn(|i| self.channels[i].filter(raw[i], settings.filter));
-        let level = self.reference_level(raw, settings.reference);
+    fn process(&mut self, raw: [f64; 2], settings: &Settings, rate: f64) -> [f64; 2] {
+        // The normal Surface path follows the full repair behind the
+        // click monitor. Advance both controls through the lookahead.
+        let listen = 1. - ramp::engagement(settings.wet);
+        let monitor = self.monitor.toward(listen, rate);
+        let wet = self
+            .mix
+            .at_rate(listen + (1. - listen) * settings.wet, rate);
+        let filtered = std::array::from_fn(|i| {
+            self.channels[i]
+                .poles
+                .iter_mut()
+                .fold(raw[i], |x, pole| settings.filter.apply(pole, x))
+        });
+        let level = self
+            .reference
+            .iter_mut()
+            .fold((raw[0] * raw[1] * 64.).abs(), |x, pole| {
+                settings.reference.apply(pole, x).abs()
+            });
         self.history.push(Frame {
             raw,
             filtered,
             level,
             recorded: true,
         });
-        let near = self.history.at(settings.near);
-        if !near.recorded {
+        if !self.history.at(settings.near as usize).recorded {
             // A negative threshold can trigger even on silence. Start the
             // detector when the first real frame enters the window.
             return [0.; 2];
         }
-        let background = near.level.max(self.history.at(settings.far).level);
-        let reference = self.history.at(settings.preview).raw;
+        // Interpolate magnitudes. A signed read would make the
+        // detector blind between two samples of opposite polarity.
+        let level = |age| self.magnitude(age, |x| x.level);
+        let background = level(settings.near).max(level(settings.far));
+        let reference: [f64; 2] =
+            std::array::from_fn(|ch| settings.preview.read(|i| self.history.at(i).raw[ch]));
         let output = self.history.at(settings.output);
-        let peak = self.history.at(settings.trigger).raw;
+        let peak = [0, 1].map(|ch| self.magnitude(settings.trigger, |x| x.raw[ch]));
         let strength =
-            peak.map(|x| ((x.abs() - settings.threshold - background).max(0.0) * 16.0).powf(3.0));
+            peak.map(|x| ((x - settings.threshold - background).max(0.0) * 16.0).powf(3.0));
         let volume = background.max(reference[0].abs().max(reference[1].abs())) + 0.001;
         std::array::from_fn(|i| {
             let linked = strength[i].max(strength[1 - i] * 0.618);
             let channel = &mut self.channels[i];
             let dry = output.raw[i];
             let clean = channel.suppress(dry, output.filtered[i], linked, settings);
-            let wet = settings.wet;
             let mix = if wet > 0. && wet < 1. {
                 clean * wet + dry * (1.0 - wet)
             } else {
@@ -168,15 +200,17 @@ impl State {
             // At zero mix the monitor plays only the removed clicks.
             // Keep the normal Surface path running behind it.
             let audio = channel.smooth_surface(mix, dry - reference[i], volume, settings);
-            if wet == 0. { dry - clean } else { audio }
+            (dry - clean) * monitor + audio * (1. - monitor)
         })
     }
 }
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
+        self.monitor = Default::default();
+        self.mix = Default::default();
         self.history.reset();
-        self.reference.fill(0.0);
+        self.reference.fill(Pole::default());
         self.channels = Default::default();
         self.noise = Default::default();
     }
@@ -192,7 +226,7 @@ impl Kernel<5> for State {
         let settings = Settings::new(sample_rate, *params);
         for (l, r) in left.iter_mut().zip(right) {
             let raw = self.noise.input(*l, *r);
-            let frame = self.process(raw, &settings);
+            let frame = self.process(raw, &settings, sample_rate);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
@@ -210,14 +244,13 @@ mod tests {
             for n in 0..=2048 {
                 let window = n as f32 / 2048.;
                 let s = Settings::new(rate, [0.5, window, 1., 0., 1.]);
-                assert!(s.near <= s.trigger && s.trigger <= s.output);
-                assert!(s.near <= s.preview && s.preview <= s.output);
-                assert!(s.output <= s.far && s.far < HISTORY);
+                assert!(s.near <= s.trigger && s.trigger <= s.output as f64);
+                let age = s.preview.read(|i| i as f64);
+                assert!(s.near <= age + 1e-9 && age <= s.output as f64 + 1e-9);
+                assert!(s.output as f64 <= s.far && s.far < HISTORY as f64);
                 assert_eq!(s.output, metadata::METADATA.latency_at(rate) as usize);
-                assert_eq!(
-                    s.far - s.near,
-                    metadata::span(rate, f64::from(window)) as usize
-                );
+                let span = (f64::from(window) * 200. - 2.).max(0.) * rate / 44100.;
+                assert!(((s.far - s.near) - span).abs() <= 1.);
                 assert!(s.release > 0.);
             }
         }

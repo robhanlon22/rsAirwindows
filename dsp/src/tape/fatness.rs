@@ -33,6 +33,7 @@ impl Settings {
 /// Keep one distinct slot for each age from zero through 127.
 #[derive(Debug)]
 pub struct Filter {
+    depth: crate::ramp::Crossfade<usize>,
     cursor: usize,
     history: [[i32; 2]; 128],
 }
@@ -40,6 +41,7 @@ pub struct Filter {
 impl Default for Filter {
     fn default() -> Self {
         Self {
+            depth: Default::default(),
             cursor: 0,
             history: [[0; 2]; 128],
         }
@@ -54,11 +56,27 @@ impl Filter {
         self.cursor = cursor.checked_sub(1).unwrap_or(self.history.len() - 1);
         // A later tone change still needs every tap recorded at neutral.
         if settings.balance == 0.0 {
+            self.depth = Default::default();
             return input;
         }
+        // The two heads share one recording. A depth change blends
+        // complete fixed-point averages, never positions in a sparse grid.
+        let (from, to, amount) = self.depth.advance(settings.taps, 44100.);
+        let first = self.average(cursor, current, from);
+        let average = if from == to {
+            first
+        } else {
+            crate::math::mix(first, self.average(cursor, current, to), amount)
+        };
+        // Lean subtracts the average at unity dry gain. Fat crossfades.
+        let dry = 1. - settings.balance.max(0.);
+        std::array::from_fn(|i| input[i] * dry + average[i] * settings.balance)
+    }
+
+    fn average(&self, cursor: usize, current: [i32; 2], taps: usize) -> [f64; 2] {
         // At full depth 33 scaled samples can exceed an i32 under drive.
         let mut sum = current.map(i64::from);
-        for &offset in &TAPS[..settings.taps] {
+        for &offset in &TAPS[..taps] {
             let pair = self.history[(cursor + offset) % self.history.len()];
             for (total, sample) in sum.iter_mut().zip(pair) {
                 *total += i64::from(sample);
@@ -67,13 +85,8 @@ impl Filter {
 
         // Truncate the signed average in fixed point. Adding a unit to
         // the quotient would feed a DC offset back into TapeDelay.
-        let count = (settings.taps + 1) as i64;
-        // Lean subtracts the average at unity dry gain. Fat crossfades.
-        let dry = 1.0 - settings.balance.max(0.0);
-        std::array::from_fn(|i| {
-            let average = (sum[i] / count) as f64 / SCALE;
-            input[i] * dry + average * settings.balance
-        })
+        let count = (taps + 1) as i64;
+        sum.map(|x| (x / count) as f64 / SCALE)
     }
 }
 
@@ -97,7 +110,11 @@ mod tests {
     #[test]
     fn each_delayed_sample_arrives_once_even_across_wrap() {
         for taps in 3..=TAPS.len() {
-            let settings = Settings { taps, balance: 1.0 };
+            // Exercise the host control too. Only the upper endpoint
+            // selects all 32 taps.
+            let depth = ((taps as f32 - 2.5) / 29.).min(1.);
+            let settings = Settings::new(1., depth);
+            assert_eq!(settings.taps, taps);
             let amplitude = (SCALE / (taps + 1) as f64).trunc() / SCALE;
             for cursor in [0, 1, 64, 126, 127] {
                 let mut filter = Filter {

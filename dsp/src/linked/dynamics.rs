@@ -7,6 +7,25 @@ use crate::{
     math,
 };
 
+/// Point's center is an immediate, transparent detector reset. Ease
+/// the two ramps toward that exact setting inside the first MIDI step
+/// on either side, including when a host lands a float short of center.
+#[derive(Debug, Default)]
+pub struct PointMotion(crate::ramp::Reversible<7>);
+
+impl crate::ramp::Retarget<3> for PointMotion {
+    fn retarget(&mut self, gains: &mut crate::ramp::Gains<3>, old: &[f32; 3], new: &[f32; 3]) {
+        if old[1] != new[1] {
+            let target = f64::from(new[1]);
+            let live = crate::ramp::engagement((target - 0.5).abs());
+            if live < 1. {
+                gains.remap(1, |value| target + (value - target) * live);
+            }
+        }
+        self.0.retarget(gains, old, new);
+    }
+}
+
 #[derive(Debug, Default)]
 struct History {
     newest: f64,
@@ -139,17 +158,17 @@ impl Dynamics<4> for Dynamics2 {
     ) -> GateSettings {
         let scale = math::scale(rate);
         let threshold = (1.0 - f64::from(threshold)).powf(6.0) * 8.0;
-        let fast = (1.0 - f64::from(attack)).powf(8.0) / scale;
-        let slow = ((1.0 - f64::from(release)).powf(12.0) / scale - fast * 0.5).clamp(1e-5, 1.0);
+        let fast = (1.0 - f64::from(attack)).powf(8.0);
+        let slow = ((1.0 - f64::from(release)).powf(12.0) - fast * 0.5).clamp(1e-5, 1.0);
         let gate = f64::from(gate).powf(4.0).powf((threshold + 1.0).sqrt());
         GateSettings {
             // Scale the opening speed while keeping the 44.1 kHz target.
             // Squaring the slow detector's minimum would take hours to close.
-            gate_attack: 0.25 / scale,
-            gate_release: (slow * slow).max(1e-5 / scale),
+            gate_attack: 1. - 0.75_f64.powf(1. / scale),
+            gate_release: (slow * slow).max(1e-5) / scale,
             threshold,
-            fast: fast.clamp(0.0001, 1.0),
-            slow,
+            fast: fast.clamp(0.0001, 1.0) / scale,
+            slow: slow / scale,
             gate,
         }
     }
@@ -184,27 +203,28 @@ impl Dynamics<4> for Dynamics3 {
         &[threshold, attack, release, wet]: &[f32; 4],
     ) -> Blend {
         Blend {
-            response: Response::new(math::scale(rate), attack.into(), release.into()),
+            response: Response::host(rate, attack.into(), release.into()),
             threshold: compressor::threshold(threshold.into()),
             dry: compressor::dry_mix(wet.into()),
             compress: f64::from(wet) > 0.499999,
         }
     }
     fn process<const N: usize>(&mut self, input: [f64; N], s: &Blend) -> [f64; N] {
-        if s.threshold > 4.236 {
-            self.0.release(&s.response);
-            return input;
-        }
-        self.0
-            .process_frame_peak(input, &s.response, s.threshold, s.dry, s.compress)
+        self.0.process_frame_peak(
+            input,
+            &s.response,
+            s.threshold,
+            s.dry,
+            s.compress,
+            s.threshold > 4.236,
+        )
     }
 }
 
 #[derive(Debug, Default)]
 pub struct Dynamics4 {
     detector: Detector,
-    shapers: [clip::Compensation; 2],
-    peak: f64,
+    shapers: [clip::TimedCompensation; 2],
 }
 #[derive(Debug)]
 pub struct Drive {
@@ -215,23 +235,21 @@ pub struct Drive {
     output: f64,
 }
 impl Dynamics<4> for Dynamics4 {
+    const HIGH_GAIN: bool = true;
+
     type Settings = Drive;
     const DECORRELATE: bool = true;
-    fn begin_block<const N: usize>(&mut self, channels: [&[f64]; N]) {
-        self.peak = channels
-            .into_iter()
-            .flatten()
-            .map(|x| x.abs())
-            .fold(0.0, f64::max);
-    }
     fn prepare<const N: usize>(
         &mut self,
         rate: f64,
         &[drive, amount, attack, release]: &[f32; 4],
     ) -> Drive {
         let drive = f64::from(drive) * 10.0;
+        for lane in &mut self.shapers[..N] {
+            lane.prepare(rate, 44100.);
+        }
         Drive {
-            response: Response::new(math::scale(rate), attack.into(), release.into()),
+            response: Response::host(rate, attack.into(), release.into()),
             threshold: compressor::threshold(amount.into()),
             ratio: compressor::ratio(amount.into()),
             drive,
@@ -246,14 +264,15 @@ impl Dynamics<4> for Dynamics4 {
         let mixed = self.detector.process_block_peak(
             dry,
             &s.response,
-            self.peak,
+            peak(dry),
             s.drive,
             s.threshold,
             s.ratio,
         );
         std::array::from_fn(|i| {
             let driven = mixed[i] * s.drive;
-            self.shapers[i].apply(driven, clip::soft_saturate(driven)) * s.output
+            let shaped = clip::soft_saturate(driven);
+            self.shapers[i].apply(driven, shaped) * s.output
         })
     }
 }

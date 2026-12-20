@@ -74,9 +74,11 @@ independent comparisons with upstream.
   a little-endian `u32` parameter count and one little-endian normalized
   `f32` per parameter including bypass. Loading validates every field before
   updating parameters. Delay lines and other signal history remain transient.
-- Every effect conservatively reports an infinite tail. Hosts
-  may keep processing silence. Offline renders should use an explicit end time
-  when the host offers automatic tail detection.
+- BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono and RightoMono
+  report zero tail. Meltdown, SampleDelay and SampleUndelay report a bound
+  in frames at the current sample rate. The other 561 effects report
+  `kInfiniteTail`. Choose an explicit export end time if the host waits
+  for automatic tail detection.
 
 ## Host boundary
 

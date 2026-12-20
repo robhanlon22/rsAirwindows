@@ -4,14 +4,18 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise,
+    Kernel, Precision,
     reverb::{
         matrix::Topology,
         stage::{Darken, Rate, Stage, Venue},
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 3, 2, 44100>, 3, 0b100>,
+    metadata::METADATA
+);
 
 struct CyberCity;
 
@@ -43,14 +47,12 @@ impl Venue for CyberCity {
 #[derive(Default)]
 struct State {
     room: Stage<CyberCity>,
-    noise: noise::Stereo,
     filter: Darken,
 }
 
 impl Kernel<3> for State {
     fn reset(&mut self) {
         self.room.reset();
-        self.noise = Default::default();
         self.filter = Default::default();
     }
 
@@ -63,18 +65,21 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[regen, position, mix] = params;
-        let scale = math::scale(sample_rate);
-        let rate = Rate::city(scale);
-        let tuning = self.room.tune(position, regen, rate);
-        let wet = f64::from(mix);
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let room = self
-                .room
-                .process(dry, &tuning, &self.noise, std::convert::identity);
-            let output = self.filter.process(room, scale, 0.09384);
-            let frame = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output_decorrelated(frame, precision);
-        }
+        let tuning = self.room.tune(position, regen, Rate::city());
+        self.room.render(
+            precision,
+            sample_rate,
+            mix,
+            &tuning,
+            [left, right],
+            (std::convert::identity, |room| {
+                self.filter.process(room, 1., 0.09384)
+            }),
+        );
     }
+}
+
+#[test]
+fn digital_silence_does_not_feed_the_late_network() {
+    airwindows_validation::checks::recovery::assert_quiet_room(&DESCRIPTOR);
 }

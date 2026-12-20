@@ -4,16 +4,21 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise, resample,
+    Kernel, Precision, noise,
     reverb::{
-        RoomHistory, StereoDelay,
+        RoomTap,
         four::diffuse,
         verbity::{Lowpass, Return},
     },
 };
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 4, 3, true>,
+    4,
+    0b1000,
+>;
 
 type Frame = [f64; 2];
 
@@ -27,8 +32,7 @@ const MAX_SIZE: f64 = 1.77 + 0.1;
 
 #[derive(Debug)]
 struct Room {
-    history: RoomHistory<3, 4>,
-    delays: [[StereoDelay; 4]; 3],
+    delays: [[RoomTap; 4]; 3],
     feedback: [[Return; 4]; 2],
     thunder: Frame,
 }
@@ -36,9 +40,8 @@ struct Room {
 impl Default for Room {
     fn default() -> Self {
         Self {
-            history: RoomHistory::default(),
             delays: LENGTHS
-                .map(|row| row.map(|length| StereoDelay::new((length as f64 * MAX_SIZE) as usize))),
+                .map(|row| row.map(|length| RoomTap::new((length as f64 * MAX_SIZE) as usize))),
             feedback: Default::default(),
             thunder: [0.0; 2],
         }
@@ -47,7 +50,6 @@ impl Default for Room {
 
 impl Room {
     fn reset(&mut self) {
-        self.history = RoomHistory::default();
         for delay in self.delays.iter_mut().flatten() {
             delay.reset();
         }
@@ -55,9 +57,10 @@ impl Room {
         self.thunder = [0.0; 2];
     }
 
-    fn process<const MOVING: bool>(
+    fn process(
         &mut self,
         input: Frame,
+        lengths: &[[usize; 4]; 3],
         regen: f64,
         interpolate: f64,
         thunder: f64,
@@ -77,8 +80,7 @@ impl Room {
             }
             for (i, delay) in stage.iter_mut().enumerate() {
                 [lanes[0][i], lanes[1][i]] =
-                    self.history
-                        .push::<MOVING>(row, i, delay, [lanes[0][i], lanes[1][i]]);
+                    delay.push([lanes[0][i], lanes[1][i]], lengths[row][i]);
             }
         }
         for (feedback, values) in self.feedback.iter_mut().zip(lanes.map(diffuse)) {
@@ -94,7 +96,7 @@ impl Room {
 struct State {
     input: Lowpass,
     room: Room,
-    interpolation: resample::Interpolator,
+
     output: Lowpass,
     noise: noise::Stereo,
 }
@@ -103,7 +105,7 @@ impl Kernel<4> for State {
     fn reset(&mut self) {
         self.input = Lowpass::default();
         self.room.reset();
-        self.interpolation = resample::Interpolator::default();
+
         self.output = Lowpass::default();
         self.noise = noise::Stereo::default();
     }
@@ -111,59 +113,28 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = math::scale(sample_rate);
-        self.interpolation.configure(scale);
         let size = f64::from(params[0]) * 1.77 + 0.1;
-        let lengths = |size: f64| LENGTHS.map(|row| row.map(|x| (x as f64 * size) as usize));
-        let moving = self.room.history.prepare(
-            size,
-            self.interpolation.updates(left.len()),
-            &self.room.delays,
-            lengths,
-        );
-
-        if moving {
-            self.process_block::<true>(precision, scale, params, left, right);
-        } else {
-            self.process_block::<false>(precision, scale, params, left, right);
-        }
-    }
-}
-
-impl State {
-    fn process_block<const MOVING: bool>(
-        &mut self,
-        precision: Precision,
-        scale: f64,
-        params: &[f32; 4],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        let [_, longness, darkness, wetness] = *params;
+        let lengths = LENGTHS.map(|row| row.map(|x| (x as f64 * size) as usize));
+        let [_, longness, darkness, _] = *params;
         let regen = 0.0625 + f64::from(longness) * 0.03125;
         let darkness = f64::from(darkness);
-        let lowpass = (1.0 - darkness.powf(2.0)) / scale.sqrt();
+        let lowpass = 1.0 - darkness.powf(2.0);
         let interpolate = darkness.powf(2.0) * 0.6180339887498949;
         let thunder = (0.3 - f64::from(longness) * 0.22) * darkness * 0.1;
 
-        let mix = airwindows_dsp::math::WetDry::new(wetness);
-
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let input = self.input.process(dry, lowpass);
-            if self.interpolation.advance() {
-                let wet = self
-                    .room
-                    .process::<MOVING>(input, regen, interpolate, thunder);
-                self.interpolation.push(wet);
-            }
-            let output = self.output.process(self.interpolation.frame(), lowpass);
-            [*l, *r] = self.noise.output(mix.mix(output, dry), precision);
+            let send = self.noise.input(*l, *r);
+            let input = self.input.process(send, lowpass);
+            let wet = self
+                .room
+                .process(input, &lengths, regen, interpolate, thunder);
+            let wet = self.output.process(wet, lowpass);
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }
@@ -176,19 +147,13 @@ mod tests {
     fn three_stages_keep_the_feedback_on_its_input_channel() {
         let mut room = Room::default();
         let lengths = [[1; 4]; 3];
-        room.history.prepare(
-            1.0,
-            airwindows_dsp::resample::Interpolator::default().updates(1),
-            &room.delays,
-            |_| lengths,
-        );
         let mut input = [1.0, 0.0];
         for _ in 0..3 {
-            let output = room.process::<false>(input, 0.0, 0.0, 0.0);
+            let output = room.process(input, &lengths, 0.0, 0.0, 0.0);
             assert_eq!(output, [0.0; 2]);
             input = [0.0; 2];
         }
-        let output = room.process::<false>(input, 0.0, 0.0, 0.0);
+        let output = room.process(input, &lengths, 0.0, 0.0, 0.0);
         assert_eq!(output, [2.0, 0.0]);
         let [left, right] = room
             .feedback

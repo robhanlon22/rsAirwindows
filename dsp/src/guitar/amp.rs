@@ -15,6 +15,22 @@ use crate::{
 
 pub use crate::clip::SINE_LIMIT as LIMIT;
 
+/// The gain stages and their alternating states run at 96 kHz. At that
+/// setting the original cabinet updates every other sample (48 kHz).
+/// Keep the final dry contribution at the host bandwidth.
+pub type Amplifier<T> = crate::resample::Calibrated<T, 4, Output, 96000, crate::resample::Blend<3>>;
+
+#[derive(Debug, Default)]
+pub struct Output;
+impl crate::resample::Direct<4> for Output {
+    fn send(input: [f64; 2]) -> [f64; 2] {
+        preamp_input(input)
+    }
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        input.map(|x| x * f64::from(p[2]) * (1. - f64::from(p[3])))
+    }
+}
+
 /// Tone at zero closes the power stage while the preamp keeps running.
 /// Limit an upward sweep to full travel in 8 ms. The first control and
 /// any downward change take effect immediately, including a full mute.
@@ -130,8 +146,7 @@ impl<const N: usize> Cabinets<N> {
             });
             self.interpolation.push(frame);
         }
-        let direct = dry.map(|sample| sample * mix.output);
-        math::mix(direct, self.interpolation.frame(), mix.wet)
+        self.interpolation.frame()
     }
 }
 
@@ -465,7 +480,7 @@ impl Decay {
             return None;
         }
         let depth = 1. - input.abs() / QUIET;
-        Some(Self(depth * depth / 128.))
+        Some(Self(depth * depth / 80.))
     }
 
     /// Fade out the extra damping as the coefficient approaches 1/512.
@@ -532,7 +547,7 @@ mod tests {
         }
         let decay = Decay::after_quiet(&mut wait, 1e-7, slow).unwrap();
         let keep = decay.feedback(slow);
-        assert!(keep > 127. / 128. && keep < 1.);
+        assert!(keep > 79. / 80. && keep < 1.);
         assert_eq!(decay.feedback(1. / 512.), 1.);
         assert_eq!(decay.feedback(0.2), 1.);
         assert!(Decay::after_quiet(&mut wait, 0., 0.2).is_none());

@@ -5,36 +5,70 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, clip,
-    delay::{History, modulation::Emphasis},
+    delay::{Recording, emphasis},
     math, noise,
-    pitch::detune::{Voice, speeds},
-    resample,
+    pitch::detune::{Timing, Voice, speeds},
+    ramp::{Control, Crossfade},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
-const DELAY_FRAMES: usize = 48005;
+// One second at the highest supported host rate.
+const DELAY_FRAMES: usize = 192_004;
 
-type Delay = History<[f64; 2], DELAY_FRAMES>;
+#[derive(Debug, Default)]
+struct Delay {
+    history: Recording<[f64; 2], DELAY_FRAMES>,
+    heads: [Crossfade<usize>; 2],
+    banks: [[airwindows_dsp::delay::TapBank<1, 1>; 2]; 2],
+}
 
-fn delayed_pair(history: &mut Delay, input: [f64; 2], taps: [usize; 2]) -> [f64; 2] {
-    history.push(input);
-    std::array::from_fn(|i| history.at(taps[i])[i])
+impl Delay {
+    fn reset(&mut self) {
+        self.heads = Default::default();
+        self.history.reset();
+    }
+
+    fn process(
+        &mut self,
+        input: [f64; 2],
+        taps: [usize; 2],
+        grid: &airwindows_dsp::delay::DelayGrid,
+        rate: f64,
+    ) -> [f64; 2] {
+        self.history.push(input);
+        std::array::from_fn(|ch| {
+            let (a, b, mix) = self.heads[ch].advance(taps[ch], rate);
+            let at = |i| self.history.at(i)[ch];
+            let first = self.banks[ch][0].sequence(grid, a)[0].read(at);
+            if a == b {
+                first
+            } else {
+                first * (1. - mix) + self.banks[ch][1].sequence(grid, b)[0].read(at) * mix
+            }
+        })
+    }
 }
 
 #[derive(Debug, Default)]
 struct Feedback {
     previous: [f64; 2],
+    loop_delay: airwindows_dsp::pitch::FeedbackDelay,
+    amount: Control,
     dc: [f64; 2],
 }
 
 impl Feedback {
     // Remove subsonic energy from the return. With both delays at zero,
     // full feedback otherwise integrates even a single unipolar impulse.
-    fn returns(&mut self, amount: f64, direct: f64, cross: f64) -> [f64; 2] {
+    fn returns(&mut self, dc_cut: f64, target: f64, rate: f64) -> [f64; 2] {
+        let amount = self.amount.at_rate(target, rate);
+        let direct = amount * 0.6180339887498949;
+        let cross = amount * (1.0 - 0.6180339887498949);
+        let previous = self.loop_delay.read(self.previous, rate);
         let [l, r] = std::array::from_fn(|ch| {
-            self.dc[ch] = math::one_pole(self.dc[ch], self.previous[ch], amount);
-            self.previous[ch] - self.dc[ch]
+            self.dc[ch] = math::one_pole(self.dc[ch], previous[ch], dc_cut);
+            previous[ch] - self.dc[ch]
         });
         // Apply the knee only to the signal recirculating in the loop.
         [l * direct + r * cross, r * direct + l * cross].map(|x| clip::soft_limit(x, 0.5))
@@ -43,11 +77,12 @@ impl Feedback {
 
 #[derive(Debug, Default)]
 struct State {
-    emphasis: Emphasis,
+    timing: Timing,
+    emphasis: emphasis::Filter,
     voices: [Voice; 2],
     delay: Delay,
     feedback: Feedback,
-    interpolation: resample::Interpolator,
+    mix: Control,
     noise: noise::Stereo,
 }
 
@@ -58,8 +93,8 @@ impl Kernel<5> for State {
             voice.reset();
         }
         self.feedback = Feedback::default();
-        self.emphasis = Emphasis::default();
-        self.interpolation = resample::Interpolator::default();
+        self.emphasis = Default::default();
+        self.mix = Control::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -72,49 +107,47 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let &[detune, left_time, right_time, feedback, wet] = params;
-        let period = self.interpolation.configure(math::scale(rate));
-        // The original tap lengths use the internal rate rounded to f32.
-        let scale = (f64::from(rate as f32 / period as f32) / 48001.0).clamp(0.0, 0.99999);
-        let range = (48000.0 * scale) as usize as f32;
+        // At 44.1 kHz the longest tap is 44,099 frames and the
+        // unison voice supplies the last sample of the echo.
+        let range = 44099.;
         let taps = [left_time, right_time].map(|t| (t * range) as usize);
+        let timing = self.timing.retune(rate);
         let [speed_l, speed_r] = speeds(detune);
-        let dc_cut = std::f64::consts::TAU * 5.0 * f64::from(period) / rate;
-        let direct = f64::from(feedback) * 0.6180339887498949;
-        let cross = f64::from(feedback) * (1.0 - 0.6180339887498949);
+        let dc_cut = std::f64::consts::TAU * 5.0 / rate;
         let wet = f64::from(wet);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let [a, b] = self.emphasis.process(dry);
-                let [fl, fr] = self.feedback.returns(dc_cut, direct, cross);
-                let input = [a + fl, b + fr];
-                let [a, b] = delayed_pair(&mut self.delay, input, taps);
-                self.feedback.previous = [
-                    self.voices[0].process(a, speed_l),
-                    self.voices[1].process(b, speed_r),
-                ];
-                self.interpolation.push(self.feedback.previous);
-            }
-            let frame = math::mix(dry, self.interpolation.frame(), wet);
+            let [a, b] = self.emphasis.process(dry, &timing.emphasis);
+            let [fl, fr] = self.feedback.returns(dc_cut, f64::from(feedback), rate);
+            let input = [a + fl, b + fr];
+            let [a, b] = self.delay.process(input, taps, &timing.grid, rate);
+            self.feedback.previous = [
+                self.voices[0].at_rate(a, speed_l, timing),
+                self.voices[1].at_rate(b, speed_r, timing),
+            ];
+            let frame = math::mix(dry, self.feedback.previous, self.mix.at_rate(wet, rate));
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::{DELAY_FRAMES, Delay, delayed_pair};
-
-    #[test]
-    fn changing_taps_keeps_stereo_history_across_wrap() {
-        let mut delay = Delay::default();
-        for _ in 1..DELAY_FRAMES {
-            delayed_pair(&mut delay, [0.0; 2], [1, 1]);
-        }
-        assert_eq!(delayed_pair(&mut delay, [1., 2.], [0, 1]), [1., 0.]);
-        assert_eq!(delayed_pair(&mut delay, [3., 4.], [1, 0]), [1., 4.]);
-        assert_eq!(delayed_pair(&mut delay, [0., 0.], [1, 2]), [3., 2.]);
-        delay.reset();
-        assert_eq!(delayed_pair(&mut delay, [0., 0.], [1, 2]), [0., 0.]);
+#[test]
+fn changing_a_tap_keeps_the_other_channel_and_the_recent_lap() {
+    let mut delay = Delay::default();
+    let grid = airwindows_dsp::delay::DelayGrid::new(44100.);
+    for _ in 1..DELAY_FRAMES {
+        delay.process([0.; 2], [0, 1], &grid, 44100.);
+    }
+    assert_eq!(delay.process([1., 2.], [0, 1], &grid, 44100.), [1., 0.]);
+    let [l, r] = delay.process([3., 4.], [1, 1], &grid, 44100.);
+    assert!(l > 2.97 && l < 3.);
+    assert_eq!(r, 2.);
+    assert_eq!(delay.process([5., 6.], [0, 1], &grid, 44100.), [5., 4.]);
+    delay.reset();
+    for _ in 0..DELAY_FRAMES {
+        assert_eq!(
+            delay.process([0.; 2], [DELAY_FRAMES - 1, 2], &grid, 44100.),
+            [0.; 2]
+        );
     }
 }

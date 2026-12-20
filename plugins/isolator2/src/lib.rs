@@ -5,13 +5,27 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, filters::sections::IsolatorBank, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::filters::regions::IsolatorControls<State,4>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
     lowpass: IsolatorBank,
-    gains: Option<[f64; 2]>,
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<4> for State {
+    fn direct(input: [f64; 2], params: &[f32; 4]) -> [f64; 2] {
+        let gain = if *params == [1., 0., 0., 1.] {
+            1.
+        } else {
+            f64::from(params[2]) * (1. - f64::from(params[1]).powi(2))
+        };
+        input.map(|x| x * gain)
+    }
 }
 
 impl Kernel<4> for State {
@@ -29,21 +43,17 @@ impl Kernel<4> for State {
         self.lowpass.tune(cutoff, 1.0 + resonance);
         let next_high = high * (1.0 - resonance);
         let next_low = low * (1.0 - resonance);
-        let target = [next_high, next_low];
-        let [start_high, start_low] = self.gains.replace(target).unwrap_or(target);
         let bypass = frequency == 1.0 && next_high <= 0.0 && next_low >= 1.0;
 
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             // The crossover keeps tracking the input even at full bypass.
-            let filtered = self.lowpass.filter(dry, ramp);
+            let filtered = self.lowpass.filter(dry, ramp::Ramp::END);
             self.lowpass.bound::<256>();
             let output = if bypass {
                 dry
             } else {
-                let high = ramp.between(start_high, next_high);
-                let low = ramp.between(start_low, next_low);
-                std::array::from_fn(|i| filtered[i] * low + (dry[i] - filtered[i]) * high)
+                std::array::from_fn(|i| filtered[i] * next_low + (dry[i] - filtered[i]) * next_high)
             };
             [*l, *r] = self.noise.output(output, precision);
         }

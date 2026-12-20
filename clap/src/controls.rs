@@ -1,6 +1,6 @@
 //! CLAP menus use integer choices. The processor and saved state use normalized values.
 use crate::Main;
-use airwindows_dsp::Metadata;
+use airwindows_dsp::{Metadata, presets::Revision};
 use clack_extensions::params::{
     ParamDisplayWriter, ParamInfo, ParamInfoFlags, ParamInfoWriter, PluginMainThreadParams,
 };
@@ -16,33 +16,57 @@ const BYPASS: ClapId = ClapId::new(0x7fff_ffff);
 
 #[derive(Debug)]
 pub(super) struct Bank {
+    // The active processor (or inactive flush) is the only writer.
+    // Host queries never see intermediate edits in a same-offset group.
+    staged: Box<[AtomicU32]>,
     values: Box<[AtomicU32]>,
+    pub(super) revision: Revision,
 }
 
 impl Bank {
     pub(super) fn new(desc: &Metadata) -> Self {
-        let values = desc
+        let values: Box<[_]> = desc
             .params
             .iter()
             .map(|p| p.default)
             .chain([0.])
             .map(|value| AtomicU32::new(value.to_bits()))
             .collect();
-        Self { values }
+        Self {
+            staged: values
+                .iter()
+                .map(|v| AtomicU32::new(v.load(Ordering::Relaxed)))
+                .collect(),
+            values,
+            revision: Revision::default(),
+        }
     }
 
     pub(super) fn get(&self, index: usize) -> f32 {
         f32::from_bits(self.values[index].load(Ordering::Relaxed))
     }
 
-    pub(super) fn set(&self, index: usize, value: f32) {
-        self.values[index].store(value.to_bits(), Ordering::Relaxed);
+    pub(super) fn stage(&self, index: usize, value: f32) {
+        self.staged[index].store(value.to_bits(), Ordering::Relaxed);
+    }
+
+    pub(super) fn staged(&self, index: usize) -> f32 {
+        f32::from_bits(self.staged[index].load(Ordering::Relaxed))
+    }
+
+    pub(super) fn commit(&self) {
+        self.revision.publish(|| {
+            for (value, pending) in self.values.iter().zip(&self.staged) {
+                value.store(pending.load(Ordering::Relaxed), Ordering::Relaxed);
+            }
+        });
     }
 
     pub(super) fn flush(&self, desc: &Metadata, input: &InputEvents<'_>) {
         for (_, index, value) in changes(desc, input) {
-            self.set(index, value);
+            self.stage(index, value);
         }
+        self.commit();
     }
 }
 
@@ -148,7 +172,12 @@ impl PluginMainThreadParams for Main<'_> {
         let i = index_of(desc, id).ok_or(fmt::Error)?;
         let x = normalized(desc, i, value).ok_or(fmt::Error)?;
         if id == BYPASS {
-            return writer.write_str(if x == 0. { "Off" } else { "On" });
+            let word = if x == 0. { "Off" } else { "On" };
+            return match writer.remaining_len() {
+                0 => Err(fmt::Error),
+                n if n < word.len() => writer.write_str(if x == 0. { "0" } else { "1" }),
+                _ => writer.write_str(word),
+            };
         }
         let text = desc.display(i, f64::from(x));
         let unit = desc.unit(i);

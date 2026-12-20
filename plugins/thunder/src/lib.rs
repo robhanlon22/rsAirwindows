@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, linked, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2>, metadata::METADATA);
 
 #[derive(Default)]
 struct Bass {
@@ -66,12 +66,13 @@ impl Kernel<2> for State {
             threshold = 0.01;
         }
         let mu_makeup_gain: f64 = 1.0 / threshold;
-        let mut release = f64::powf(1.28 - thunder, 5.0) * 32768.0;
-        release /= overallscale;
-        let fastest = f64::sqrt(release);
+        let timing =
+            linked::pressure::Ballistics::new(f64::powf(1.28 - thunder, 5.) * 32768., overallscale);
         let eq: f64 = 0.0275 / sample_rate * 32000.0;
 
-        let basstrim: f64 = 0.01 / eq + 1.0;
+        // EQ is a time step. The makeup gain is dimensionless and must
+        // stay fixed as the resonator takes more steps per second.
+        let basstrim: f64 = 0.01 / (0.0275 / 44100. * 32000.) + 1.;
         let output_gain = f64::from(control_output_trim);
 
         let tone = Tone {
@@ -80,7 +81,10 @@ impl Kernel<2> for State {
             trim: basstrim,
         };
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.input(*l, *r).map(|x| x * mu_makeup_gain);
+            let [a, b] = self
+                .noise
+                .high_gain_input(*l, *r)
+                .map(|x| x * mu_makeup_gain);
             let low_l = self.sides[0].process(a, &tone, true);
             let low_r = self.sides[1].process(b, &tone, true);
             let mid = self.center.process(a + b, &tone, false);
@@ -88,10 +92,7 @@ impl Kernel<2> for State {
             let left = a - low_l * thunder;
             let right = b - low_r * thunder;
             let peak = left.abs().max(right.abs());
-            let gain = self
-                .compressor
-                .track(peak, threshold, release, fastest)
-                .powf(2.0);
+            let gain = self.compressor.track_at(peak, threshold, timing).powf(2.0);
             let frame = [
                 (left * gain + low_l * self.low.abs()) * output_gain,
                 (right * gain + low_r * self.low.abs()) * output_gain,

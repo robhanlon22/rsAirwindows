@@ -8,7 +8,13 @@ use airwindows_dsp::{
     pitch::{Shifter, Tuning},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<
+    State,
+    5,
+    airwindows_dsp::resample::Linear<4>,
+    airwindows_dsp::reverb::Ceiling<4>,
+>;
 
 #[derive(Default)]
 struct State(Shifter);
@@ -20,12 +26,12 @@ impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        _: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[note, trim, tightness, feedback, mix] = params;
+        let &[note, trim, tightness, feedback, _] = params;
         let semitones = metadata::semitones(f64::from(note));
         let trim = f64::from(trim) * 2.0 - 1.0;
         // Preserve the continuous Trim response at Note zero. Multiplying
@@ -36,7 +42,6 @@ impl Kernel<5> for State {
             speeds: [speed; 2],
             tightness,
             feedback: f64::from(feedback) / 1.5,
-            wet: f64::from(mix),
         };
         self.0.render(precision, tuning, left, right);
     }

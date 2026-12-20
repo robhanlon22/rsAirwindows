@@ -5,10 +5,13 @@ use airwindows_catalog::CATALOG;
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
 
+mod adjacent;
 mod automation;
 mod bass;
 mod catalog;
 mod cathedral;
+mod channel_rates;
+mod clip_rates;
 mod clip_timing;
 mod clock;
 mod closed_filters;
@@ -16,15 +19,22 @@ mod console_filters;
 mod console_history;
 mod continuity;
 mod control_levels;
+mod control_rates;
 mod control_tails;
 mod de_essers;
 mod de_rez;
 mod decrackle;
 mod delay_history;
+mod delay_menus;
+mod delay_rates;
 mod display;
 mod driven_filters;
 mod dry_paths;
+mod dynamics_rates;
+mod edits;
 mod envelopes;
+mod filter_motion;
+mod filter_rates;
 mod float_range;
 mod idle_stages;
 mod independent;
@@ -33,12 +43,19 @@ mod modulation;
 mod overload;
 mod pitch;
 mod precision;
+mod rates;
 mod resonators;
 mod retuning;
+mod room_edits;
 mod silent_filters;
 mod startup;
 mod subsonic;
+mod sweep_steps;
 mod tape_decay;
+mod third_rates;
+mod timing_edits;
+#[path = "../support/window.rs"]
+mod window;
 
 fn find(name: &str) -> &'static Metadata {
     CATALOG

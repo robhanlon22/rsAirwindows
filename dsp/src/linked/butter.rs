@@ -6,6 +6,7 @@ pub struct Settings {
     trim: f64,
     rate: f64,
     scale: f64,
+    pub hold: crate::stages::Hold,
 }
 
 impl Settings {
@@ -16,6 +17,7 @@ impl Settings {
             trim: (drive - 1.0) / 1.5 + 1.0,
             rate: 0.012 * (f64::from(compress) / 135.0),
             scale,
+            hold: crate::stages::Hold::new(scale, 1.),
         }
     }
 }
@@ -74,7 +76,7 @@ impl<const N: usize> Channel<N> {
             // At zero the normal detector stops entirely. Let a previous
             // reduction ease back to unity, even while the source plays.
             for x in self.targets.iter_mut().chain(&mut self.gains[bank]) {
-                *x = crate::math::release_to_unity(*x);
+                *x = settings.hold.release_to_unity(*x);
             }
         } else {
             let retain = 1.0 - rate;

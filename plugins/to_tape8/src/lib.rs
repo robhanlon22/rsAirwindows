@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, math, tape};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::tape::Master<State, 9, 8>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,9,0b101111111>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -46,7 +47,7 @@ impl Kernel<9> for State {
         let split = tape::Split::new(shape, recording.bump, scale);
 
         for (left, right) in left.iter_mut().zip(right) {
-            let [l, r] = self.deck.noise.input(*left, *right);
+            let [l, r] = self.deck.noise.high_gain_input(*left, *right);
             let encoded = [
                 eq.encode(l, &mut self.left.encoder),
                 eq.encode(r, &mut self.right.encoder),

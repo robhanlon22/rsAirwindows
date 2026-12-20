@@ -6,7 +6,38 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, math, noise};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Subtract only the sibilance band. Monitoring returns the removed component.
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], p: &[f32; 5]) -> [f64; 2] {
+        input.map(|x| x * (1. - f64::from(p[4])))
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 5>;
+airwindows_dsp::plugin!(stereo, Monitor, metadata::METADATA);
+
+// Select the mode before smoothing its contribution. Both the native
+// return and the removed band then follow the same delayed crossfade.
+// Sharpness remains a detector history length.
+#[derive(Default)]
+struct Monitor(airwindows_dsp::ramp::Continuous<Clocked, 5, 0b11101>);
+
+impl Kernel<5> for Monitor {
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let mut settings = *params;
+        settings[4] = MODES.index(params[4]) as f32;
+        self.0.render(precision, rate, &settings, left, right);
+    }
+}
 
 // At maximum Sharp, 40 input samples give 39 slopes. Keep each
 // adjacent product once, including while the window is narrow.
@@ -138,13 +169,13 @@ impl Kernel<5> for State {
             depth: 1. / (f64::from(depth) + 0.0001),
             filter: f64::from(filter),
         };
-        let monitoring = MODES.index(mode) == 1;
+        let monitoring = f64::from(mode);
         for (l, r) in left.iter_mut().zip(right) {
             let [x, y] = self.noise.input(*l, *r);
             let a = self.channels[0].reduce(x, self.lane, &settings);
             let b = self.channels[1].reduce(y, self.lane, &settings);
             self.lane ^= 1;
-            let frame = if monitoring { [*l - a, *r - b] } else { [a, b] };
+            let frame = math::mix([a, b], [*l - a, *r - b], monitoring);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

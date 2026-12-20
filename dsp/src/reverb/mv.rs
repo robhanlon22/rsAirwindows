@@ -1,25 +1,28 @@
-//! MV and MV2 run the same stereo all-pass cascade. MV2 clocks it at a
-//! lower rate and interpolates before mixing with the full-rate dry signal.
+//! MV and MV2 use the same delays, damping and feedback at 44.1 kHz.
+//! Keep their tuning and decay tied to that clock, including at 48 kHz.
 
 use super::{ReverseAllpass, STAGE_DELAYS};
-use crate::stages::{Depth, HISTORY_FRAMES};
+use crate::{
+    Kernel, Precision, math, noise, ramp,
+    resample::WetClock,
+    stages::{Depth, HISTORY_FRAMES, Selection},
+};
 use std::array;
 
 const STAGES: usize = STAGE_DELAYS.len();
 
 type Frame = [f64; 2];
 
-#[derive(Debug)]
-pub struct Settings {
+#[derive(Debug, Clone, Copy)]
+struct Settings {
     first_active: usize,
     first_damped: usize,
     feedback: f64,
     gain: f64,
-    pub wet: f64,
 }
 
 impl Settings {
-    fn new(&[depth, bright, regen, output, wet]: &[f32; 5]) -> Self {
+    fn new(&[depth, bright, regen, output, _]: &[f32; 5]) -> Self {
         // Depth adds stages from the short end. Both 26 and 27 run the
         // entire cascade, but only 27 can damp the longest delay.
         let depth = (f64::from(depth) * 27.0) as usize;
@@ -29,7 +32,6 @@ impl Settings {
             first_damped: STAGE_DELAYS.len() + 1 - damp,
             feedback: feedback_level(f64::from(regen)),
             gain: f64::from(output),
-            wet: f64::from(wet),
         }
     }
 }
@@ -50,8 +52,88 @@ fn feedback_level(regen: f64) -> f64 {
     }
 }
 
+#[derive(Debug, Default)]
+pub struct Reverb {
+    started: bool,
+    output: crate::resample::Ramped<Tank, 5, crate::resample::Linear<4>>,
+}
+
+impl Kernel<5> for Reverb {
+    fn reset(&mut self) {
+        self.started = false;
+        self.output.reset();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        // Analysis pre-ringing reaches the tank before the leading
+        // edge. Use the controls at the first real input for that
+        // onset, keeping the filter history and host dry ramp intact.
+        if !self.started
+            && left
+                .iter()
+                .chain(right.iter())
+                .any(|&x| noise::flush_tiny(x) != 0.)
+        {
+            self.output.prime(*params);
+            self.started = true;
+        }
+        self.output.render(precision, rate, params, left, right);
+    }
+}
+
+#[derive(Debug, Default)]
+struct Tank {
+    cascade: Cascade,
+    excited: bool,
+    gains: ramp::Controls<2>,
+    noise: noise::Stereo,
+}
+
+impl Kernel<5> for Tank {
+    fn reset(&mut self) {
+        self.cascade.reset();
+        self.excited = false;
+        self.gains = ramp::Controls::default();
+        self.noise = noise::Stereo::default();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        _rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let settings = Settings::new(params);
+        for (l, r) in left.iter_mut().zip(right) {
+            let input = [*l, *r].map(noise::flush_tiny);
+            let output = if self.excited || input != [0.; 2] {
+                self.excited = true;
+                let mut audible = self.cascade.select(settings, 1, WetClock::BASE);
+                [audible.feedback, audible.gain] = self
+                    .gains
+                    .follow([settings.feedback, settings.gain], WetClock::BASE);
+                self.cascade.process(input, &audible)
+            } else {
+                [0.; 2]
+            };
+            [*l, *r] = self.noise.output(output, precision);
+        }
+    }
+}
+
 #[derive(Debug)]
-pub struct Cascade {
+struct Cascade {
+    depth: Selection<STAGES>,
+    damping: Selection<STAGES>,
     stages: [Stage; STAGES],
     clock: Suspensions,
     feedback: Frame,
@@ -60,6 +142,8 @@ pub struct Cascade {
 impl Default for Cascade {
     fn default() -> Self {
         Self {
+            depth: Selection::default(),
+            damping: Selection::default(),
             stages: STAGE_DELAYS.map(Stage::new),
             clock: Suspensions::default(),
             feedback: [0.0; 2],
@@ -68,7 +152,9 @@ impl Default for Cascade {
 }
 
 impl Cascade {
-    pub fn reset(&mut self) {
+    fn reset(&mut self) {
+        self.depth = Selection::default();
+        self.damping = Selection::default();
         for stage in &mut self.stages {
             stage.reset();
         }
@@ -76,17 +162,25 @@ impl Cascade {
         self.clock = Suspensions::default();
     }
 
-    /// Count actual delay updates. MV2 can receive a control change
-    /// that ends before the next update, including at a new sample rate.
-    pub fn prepare(&mut self, params: &[f32; 5], ticks: usize) -> Settings {
-        let settings = Settings::new(params);
-        if ticks > 0 {
-            self.clock.advance(&mut self.stages, &settings, ticks);
-        }
+    /// A partially audible line is still running. Start the suspension
+    /// clock only after its fade actually reaches zero.
+    fn select(&mut self, mut settings: Settings, ticks: usize, rate: f64) -> Settings {
+        settings.first_active = STAGES - self.depth.advance(STAGES - settings.first_active, rate);
+        settings.first_damped = STAGES
+            - self
+                .damping
+                .advance(STAGES.saturating_sub(settings.first_damped), rate);
+        self.clock.advance(&mut self.stages, &settings, ticks);
         settings
     }
 
-    pub fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
+    // Isolate suspension accounting by stepping directly to each endpoint.
+    #[cfg(test)]
+    fn prepare(&mut self, params: &[f32; 5], ticks: usize) -> Settings {
+        self.select(Settings::new(params), ticks, 1.)
+    }
+
+    fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
         let mut frame = array::from_fn(|ch| (input[ch] + self.feedback[ch]).sin());
         // Increasing Depth adds longer delays before the short ones.
         for (index, stage) in self
@@ -95,14 +189,25 @@ impl Cascade {
             .enumerate()
             .skip(settings.first_active)
         {
-            frame = stage.allpass(frame);
+            let n = STAGES - 1 - index;
+            let before = frame;
+            // Up to 26 simultaneous fades multiply in this cascade.
+            // Ease both ends before applying the same weight on the
+            // write and read paths. Retirement still uses elapsed ticks.
+            let through = math::smoothstep(self.depth.through(n));
+            frame = stage.allpass(frame, through);
             if index >= settings.first_damped {
-                frame = stage.damp(frame);
+                frame = math::mix(
+                    frame,
+                    stage.damp(frame),
+                    math::smoothstep(self.damping.through(n)),
+                );
             }
+            frame = math::mix(before, frame, through);
         }
         // Feedback comes from the encoded signal before output gain.
         self.feedback = frame.map(|x| settle(x * settings.feedback));
-        frame.map(|x| (x * settings.gain).clamp(-1.0, 1.0).asin())
+        frame.map(|x| settle(x * settings.gain).clamp(-1.0, 1.0).asin())
     }
 }
 
@@ -210,13 +315,16 @@ impl Stage {
         self.previous = [0.0; 2];
     }
 
-    fn allpass(&mut self, input: Frame) -> Frame {
-        self.line.process_stored(input, 0.5, settle)
+    fn allpass(&mut self, input: Frame, through: f64) -> Frame {
+        // Ramping only the output moves the edge one delay later, when
+        // the first full-level write returns. Taper the recording too.
+        self.line
+            .process_stored(input, 0.5, |x| settle(x * through))
     }
 
     fn damp(&mut self, frame: Frame) -> Frame {
-        let previous = std::mem::replace(&mut self.previous, frame);
-        array::from_fn(|ch| (frame[ch] + previous[ch]) * 0.5)
+        let previous = std::mem::replace(&mut self.previous, frame.map(settle));
+        array::from_fn(|ch| settle((frame[ch] + previous[ch]) * 0.5))
     }
 }
 
@@ -229,9 +337,9 @@ mod tests {
         let mut stage = Stage::new(2);
         let storage = stage.line.samples.as_ptr();
         for _ in 0..2 {
-            assert_eq!(stage.allpass([1.0, -0.5]), [0.5, -0.25]);
-            assert_eq!(stage.allpass([0.0; 2]), [0.0; 2]);
-            assert_eq!(stage.allpass([0.0; 2]), [0.75, -0.375]);
+            assert_eq!(stage.allpass([1.0, -0.5], 1.), [0.5, -0.25]);
+            assert_eq!(stage.allpass([0.0; 2], 1.), [0.0; 2]);
+            assert_eq!(stage.allpass([0.0; 2], 1.), [0.75, -0.375]);
             stage.reset();
             assert_eq!(stage.line.samples.as_ptr(), storage);
         }
@@ -376,11 +484,11 @@ mod tests {
     #[test]
     fn a_long_tail_dies_before_its_half_gain_goes_subnormal() {
         let mut stage = Stage::new(1);
-        stage.allpass([0.25, -0.25]);
+        stage.allpass([0.25, -0.25], 1.);
         for _ in 0..1100 {
-            let out = stage.allpass([0.; 2]);
+            let out = stage.allpass([0.; 2], 1.);
             assert!(out.iter().all(|x| !x.is_subnormal()));
         }
-        assert_eq!(stage.allpass([0.; 2]), [0.; 2]);
+        assert_eq!(stage.allpass([0.; 2], 1.), [0.; 2]);
     }
 }

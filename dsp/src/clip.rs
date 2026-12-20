@@ -3,6 +3,11 @@
 //! that sample and its clipping decisions carry over to the next frame.
 
 use crate::Precision;
+pub mod clock;
+mod differences;
+mod timed;
+pub use differences::TimedCompensation;
+pub use timed::{Timed, TimedClipOnly2, lookahead_latency};
 
 #[expect(
     clippy::approx_constant,
@@ -12,7 +17,7 @@ pub const SINE_LIMIT: f64 = 1.57079633;
 
 /// Track four successive differences of the signal removed by a nonlinear
 /// stage. The higher orders compensate the shaped signal at sharp edges.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Compensation {
     differences: [f64; 4],
 }
@@ -185,6 +190,14 @@ pub fn soften_pair(
 pub struct ClipOnly2(Lookahead);
 
 impl ClipOnly2 {
+    /// Bound reconstruction overshoot only after a design-clock ClipOnly2
+    /// has returned to the host grid. Apply before any output dither.
+    /// The preceding clipper contributes one design frame of latency.
+    #[inline]
+    pub fn guard_return(sample: f64) -> f64 {
+        sample.clamp(-Self::CURVE.threshold, Self::CURVE.threshold)
+    }
+
     const CURVE: Curve = Curve {
         threshold: 0.9549925859,
         edge: 0.7058208,

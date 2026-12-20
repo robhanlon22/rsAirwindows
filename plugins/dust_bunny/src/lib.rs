@@ -22,7 +22,7 @@ impl Channel {
         (input + recent + tweak) * 0.5
     }
 
-    fn process(&mut self, input: f32, mask: u32) -> f32 {
+    fn process(&mut self, input: f32, mask: (u32, u32, f64)) -> f32 {
         let halfway = self.halfway(input);
         let half = filter(&mut self.b, &mut self.a, dropout(halfway, mask));
         let delta = filter(&mut self.a, &mut self.b, dropout(input, mask));
@@ -34,11 +34,13 @@ impl Channel {
 
 /// Measure the change caused by dropping a sample. Both phases inspect
 /// the float mantissa. The low bits of a widened float are always zero.
-fn dropout(sample: f32, mask: u32) -> f32 {
-    if sample.to_bits() & mask == 0 {
-        -sample
-    } else {
-        0.0
+fn dropout(sample: f32, (old, new, mix): (u32, u32, f64)) -> f32 {
+    let kept = |mask| sample.to_bits() & mask != 0;
+    match (kept(old), kept(new)) {
+        (true, true) => 0.,
+        (false, false) => -sample,
+        (false, true) => (f64::from(sample) * mix) as f32 - sample,
+        (true, false) => (f64::from(sample) * (1. - mix)) as f32 - sample,
     }
 }
 
@@ -53,23 +55,45 @@ fn filter(active: &mut f32, other: &mut f32, delta: f32) -> f32 {
 struct State {
     noise: noise::Stereo,
     channels: [Channel; 2],
+    clock: airwindows_dsp::resample::Parallel<u32>,
+    mask: airwindows_dsp::ramp::Crossfade<u32>,
 }
 
 impl Kernel<1> for State {
+    fn reset(&mut self) {
+        self.noise = Default::default();
+        self.channels = Default::default();
+        self.clock.reset();
+        self.mask = Default::default();
+    }
+
     fn render(
         &mut self,
         _precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let bits = ((1.255 - f64::from(params[0])).powf(5.0) * 1000.0) as u32;
         let mask = bits.wrapping_mul(bits);
+        self.clock.start_at_zero(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.noise.float_history_input(*l, *r);
-            *l = f64::from(self.channels[0].process(a as f32, mask));
-            *r = f64::from(self.channels[1].process(b as f32, mask));
+            // The midpoint predictor, mantissa decisions and alternating
+            // residue filters share a clock. Preserve the full native dry path.
+            let dry = [*l, *r].map(noise::float_history_sample);
+            if let Some((input, mask)) = self.clock.capture(dry, dry, mask) {
+                let clean = self.noise.float_history_input(input[0], input[1]);
+                let masks = self.mask.advance(mask, 44100.);
+                let changes = std::array::from_fn(|ch| {
+                    let sample = self.channels[ch].process(clean[ch] as f32, masks);
+                    f64::from(sample) - input[ch]
+                });
+                self.clock.push(changes);
+            }
+            let (changes, original) = self.clock.frame();
+            *l = original[0] + changes[0];
+            *r = original[1] + changes[1];
         }
     }
 }

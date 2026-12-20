@@ -12,7 +12,7 @@ struct State {
     noise: noise::Stereo,
     drive: purest::Fader,
     trim: purest::Fader,
-    compensation: [purest::Compensation; 2],
+    compensation: [airwindows_dsp::clip::TimedCompensation; 2],
 }
 
 fn spiral(x: f64) -> f64 {
@@ -34,8 +34,11 @@ impl Kernel<3> for State {
     ) {
         let &[drive, smooth, trim] = params;
         let timing = purest::timing(rate, smooth);
+        for stage in &mut self.compensation {
+            stage.prepare(rate, 44100.);
+        }
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let drive = self.drive.gain(&timing, f64::from(drive) * 10.0) * 0.5;
             let trim = self.trim.gain(&timing, f64::from(trim)) * 0.5;
             let output = std::array::from_fn(|i| {

@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, biquad, console, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 5, 4, 44100>, 5>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -33,14 +37,10 @@ impl Kernel<5> for State {
         let [gain, lowpass, highpass, pad, wet] = params.map(f64::from);
         let gain = 1.0 - (1.0 - gain).powf(2.0) + 1.0;
         let cutoff = (lowpass * 25000.0 / rate).clamp(0.001, 0.49);
-        let amount = if highpass == 0.0 {
-            0.0
-        } else {
-            (highpass.powf(3.0) * 0.5).max(1e-8) / math::scale(rate)
-        };
+        let amount = highpass.powf(3.0) * 0.5 / math::scale(rate);
         self.filters.retune(cutoff);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let dry = [*l, *r];
             let frame: [f64; 2] = std::array::from_fn(|i| {
                 if self.bass[i].abs() < 1.18e-33 {

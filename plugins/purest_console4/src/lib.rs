@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::purest, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 1>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -24,6 +24,9 @@ impl Kernel<4> for State {
     ) {
         let &[mode, smooth, pan, fader] = params;
         let timing = purest::timing(rate, smooth);
+        for strip in &mut self.strips {
+            strip.prepare(rate);
+        }
         let target = purest::pan(f64::from(fader), pan);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);

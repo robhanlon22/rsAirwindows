@@ -6,7 +6,13 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, noise, tape::fatness};
 use metadata::MAX_DELAY;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Calibrated<State, 6, State>,
+    6,
+    0b111,
+    airwindows_dsp::ramp::Reversible<0b100>,
+>;
 
 type Frame = [f64; 2];
 
@@ -70,6 +76,13 @@ struct State {
     noise: noise::Stereo,
 }
 
+impl airwindows_dsp::resample::Direct<6> for State {
+    fn direct(input: [f64; 2], controls: &[f32; 6]) -> [f64; 2] {
+        let level = f64::from(controls[0]).powf(2.);
+        input.map(|x| noise::flush_tiny(x) * level)
+    }
+}
+
 impl Kernel<6> for State {
     fn reset(&mut self) {
         // Only slot zero is reachable until the loop grows. Each
@@ -100,8 +113,9 @@ impl Kernel<6> for State {
             let input = [*l, *r].map(noise::flush_tiny);
             let write = self.delay.feedback(input, feedback);
             let colored = self.filter.process(write, tone);
-            // Regeneration can exceed unity. Bound only the feedback path.
-            let stored = colored.map(|x| x.clamp(-4.0, 4.0));
+            // Regeneration can exceed unity. Retire an inaudible tail at
+            // the input guard floor before a later gain increase revives it.
+            let stored = colored.map(|x| noise::flush_tiny(x).clamp(-4.0, 4.0));
             let delayed = self.delay.write_and_read(stored, target);
             let output = std::array::from_fn(|i| input[i] * dry + delayed[i] * wet);
             [*l, *r] = self.noise.output(output, precision);

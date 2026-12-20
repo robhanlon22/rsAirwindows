@@ -10,10 +10,10 @@ fn window_changes_never_move_the_audio_or_lose_the_first_sample() {
         for (rate, delay) in [
             (44100., 99),
             (48000., 108),
-            (88200., 199),
-            (96000., 217),
-            (132300., 299),
-            (192000., 434),
+            (88200., 198),
+            (96000., 216),
+            (132300., 297),
+            (192000., 431),
         ] {
             for start in [0., 0.01, 0.5, 1.] {
                 p.reset();
@@ -146,31 +146,45 @@ fn leaving_click_monitor_does_not_send_a_removed_click_through_surface() {
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44100., 96000., 192000.] {
             for window in [0., 0.5, 1.] {
-                let [processed, monitored] = [1., 0.].map(|wet| {
-                    p.reset();
-                    let mut left = [0.; 1024];
-                    let mut right = left;
-                    left[32] = 0.8;
-                    let after = 33 + find("DeCrackle").latency_at(rate) as usize;
-                    process(
-                        &mut p,
-                        rate,
-                        &[0.5, window, 0.6, 1., wet],
-                        &mut left[..after],
-                        &mut right[..after],
-                    );
-                    process(
-                        &mut p,
-                        rate,
-                        &[0.5, window, 0.6, 1., 1.],
-                        &mut left[after..],
-                        &mut right[after..],
-                    );
-                    (left[after - 1], left[after..].to_vec())
-                });
+                let [processed, monitored, returning] =
+                    [(1., 1.), (0., 0.), (0., 1.)].map(|(wet, next)| {
+                        p.reset();
+                        let mut left = [0.; 1024];
+                        let mut right = left;
+                        left[32] = 0.8;
+                        let after = 33 + find("DeCrackle").latency_at(rate) as usize;
+                        process(
+                            &mut p,
+                            rate,
+                            &[0.5, window, 0.6, 1., wet],
+                            &mut left[..after],
+                            &mut right[..after],
+                        );
+                        process(
+                            &mut p,
+                            rate,
+                            &[0.5, window, 0.6, 1., next],
+                            &mut left[after..],
+                            &mut right[after..],
+                        );
+                        (left[after - 1], left[after..].to_vec())
+                    });
                 assert_ne!(processed.0, monitored.0);
-                for (a, b) in processed.1.into_iter().zip(monitored.1) {
-                    assert_eq!(a, b, "{rate} Hz at Window {window}");
+                assert_eq!(returning.0, monitored.0);
+                let mut monitor: f64 = 1.;
+                for ((a, b), y) in processed.1.into_iter().zip(monitored.1).zip(returning.1) {
+                    monitor = (monitor - 500. / rate).max(0.);
+                    // The Surface state must be identical under both
+                    // monitor settings. Only the output blend changes.
+                    let expected = b * monitor + a * (1. - monitor);
+                    if monitor > 0. {
+                        assert!(
+                            (y - expected).abs() < 2e-7,
+                            "{rate} Hz at Window {window}, {y} vs {expected}"
+                        );
+                    } else {
+                        assert_eq!(a, y, "{rate} Hz at Window {window}");
+                    }
                 }
             }
         }

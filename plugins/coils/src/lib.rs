@@ -10,12 +10,29 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 3, State, 44100>,
+        3,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
     core: [TransposedState; 2],
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<3> for State {
+    fn direct(input: [f64; 2], params: &[f32; 3]) -> [f64; 2] {
+        let gain = {
+            let wet = f64::from(params[2]);
+            1. + wet * ((2. * f64::from(params[1]) - 1.).cos() - 1.)
+        };
+        input.map(|x| x * gain)
+    }
 }
 
 impl Kernel<3> for State {

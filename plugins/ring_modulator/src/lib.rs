@@ -8,12 +8,11 @@ use airwindows_dsp::{
     ring::{Carrier, Mix},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, ramp::Retraced<State, 4>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     carriers: [Carrier; 2],
-    increments: ramp::Targets<2>,
     noise: noise::Stereo,
 }
 
@@ -28,15 +27,13 @@ impl Kernel<4> for State {
     ) {
         let [left_freq, right_freq, soar, mix] = params.map(f64::from);
         let scale = math::scale(rate);
-        let increments = self
-            .increments
-            .update([left_freq, right_freq].map(|freq| freq.powf(5.) / scale));
+        let increment = [left_freq, right_freq].map(|freq| freq.powf(5.));
         let mix = Mix::new(soar, mix);
-        for (l, r, step) in ramp::frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r];
-            let increment = increments.at_or_hold(step);
-            let output =
-                std::array::from_fn(|i| self.carriers[i].process(input[i], increment[i], mix));
+            let output = std::array::from_fn(|i| {
+                self.carriers[i].process(input[i], increment[i], scale, mix)
+            });
             [*l, *r] = self.noise.output(output, precision);
         }
     }

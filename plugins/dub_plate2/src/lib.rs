@@ -3,9 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The interleaved nonlinear shelves and both cutter limits share a design interval.
+type Clocked = airwindows_dsp::filters::baxandall::Cutter<State>;
+type Processor = airwindows_dsp::ramp::Retraced<Clocked, 3, 1>;
+airwindows_dsp::plugin!(stereo, Processor, metadata::METADATA);
 
 use airwindows_dsp::{
     filters::baxandall::{Shelves, Tone},
@@ -33,17 +36,11 @@ impl Kernel<3> for State {
         let gain = (input * 2.0).powf(2.0);
         self.tone
             .tune(Shelves::quadratic(rate, treble, bass), left.len());
-        let scale = math::scale(rate);
-        let settings = Settings {
-            side: 0.01862 / scale,
-            mid: 0.01102 / scale,
-            slew: [0.1442 / scale, 0.0274 / scale],
-            blend: [0.5; 2],
-        };
+        let settings = Settings::new(rate, 0.01862, 0.01102, [0.1442, 0.0274], [0.5; 2]);
         for (l, r) in left.iter_mut().zip(right) {
             let encoded = self
                 .noise
-                .input(*l, *r)
+                .high_gain_input(*l, *r)
                 .map(|x| (x * gain).clamp(-FRAC_PI_2, FRAC_PI_2).sin());
             let decoded = self
                 .tone

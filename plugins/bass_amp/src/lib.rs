@@ -14,7 +14,8 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Divided<State, 4>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<Clocked, 4>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -81,6 +82,12 @@ impl Resonance {
             phase.drive(history, x * self.gain, self.frequency);
         }
         history[0] + history[1] + history[2]
+    }
+}
+
+impl airwindows_dsp::resample::Direct<4> for State {
+    fn direct(input: [f64; 2], p: &[f32; 4]) -> [f64; 2] {
+        input.map(|v| v * f64::from(p[1]))
     }
 }
 

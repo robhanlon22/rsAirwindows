@@ -9,7 +9,35 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, biquad, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<Output, 2>, metadata::METADATA);
+
+#[derive(Default)]
+struct Output(
+    airwindows_dsp::resample::Calibrated<State, 2, airwindows_dsp::resample::Unity, 96000>,
+);
+
+impl Kernel<2> for Output {
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 2],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.0.render(precision, rate, params, left, right);
+        // The dry signal stays at host bandwidth. Reapply the original
+        // output ceiling after adding the interpolated exciter return.
+        if rate != 96_000. {
+            for x in left.iter_mut().chain(right) {
+                *x = x.clamp(-1., 1.);
+            }
+        }
+    }
+}
 
 #[derive(Default)]
 struct State {

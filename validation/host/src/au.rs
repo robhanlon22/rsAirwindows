@@ -107,6 +107,13 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
     let channels = if desc.mono { 1 } else { 2 };
     unit.initialize(rate, channels)?;
     check_latency(&unit, rate, desc.latency_at(rate))?;
+    let tail = unit.tail()?;
+    let expected = desc.tail_at(rate).map(|frames| f64::from(frames) / rate);
+    if tail != expected {
+        return Err(format!(
+            "TailTime returned {tail:?} seconds, expected {expected:?}"
+        ));
+    }
     // Reject invalid destinations before the unit pulls or processes input.
     unit.render(channels, 0, MAX + 1, Output::Unit)?;
     unit.render(channels, 0, MAX, Output::ShortLastChannel)?;

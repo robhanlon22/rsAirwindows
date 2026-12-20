@@ -9,10 +9,11 @@ use airwindows_dsp::{
     math, noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 18, { (1 << 18) - 2 }, { 1 << 10 }>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     noise: noise::Stereo,
     silence: airwindows_dsp::stages::StereoSilence,
     tape: x2::Tape,
@@ -24,6 +25,10 @@ struct State {
 }
 
 impl Kernel<18> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn reset(&mut self) {
         self.noise = noise::Stereo::default();
         self.tape.reset();
@@ -43,6 +48,7 @@ impl Kernel<18> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [
             trim,
             more,
@@ -58,7 +64,7 @@ impl Kernel<18> for State {
         ] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let (quiet, linked_quiet) = self.silence.count_linked([left, right]);
-        let tape = self.tape.prepare(trim, more, scale, left.len(), quiet);
+        let tape = x2::TapeSettings::new(trim, more, scale);
         self.eq.prepare(eq, sample_rate, left.len(), quiet);
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         // On a short bypass discard the partial sum but keep the
@@ -72,7 +78,7 @@ impl Kernel<18> for State {
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);
 
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r, ramp) in span.frames(left, right) {
             let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
             let mut frame = self.eq.process(input);
 

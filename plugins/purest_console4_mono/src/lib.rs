@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{MonoKernel, Precision};
 
-airwindows_dsp::plugin!(mono, State, metadata::METADATA);
+airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State, 3, 1>, metadata::METADATA);
 
 use airwindows_dsp::{console::purest, noise};
 
@@ -25,6 +25,7 @@ impl MonoKernel<3> for State {
     ) {
         let &[mode, smooth, gain] = params;
         let timing = purest::timing(rate, smooth);
+        self.strip.prepare(rate);
         let seed = &mut self.noise.left;
         for sample in samples {
             let input = noise::denormal(*sample, *seed);

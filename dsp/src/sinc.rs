@@ -1,5 +1,9 @@
 //! Windowed sinc used by PrimeFIR and Silken.
-use std::sync::{Arc, Mutex, Weak};
+mod automation;
+pub use automation::{Moving, silken_latency};
+
+use crate::shared::{Cache, Shared};
+use std::sync::Arc;
 
 type Frame = [f64; 2];
 const TAPS: usize = 998;
@@ -16,24 +20,23 @@ pub const UNPRIME: [u16; TAPS] = crate::taps::Positions::BetweenOddPrimes.starti
 struct Windows(Box<[f64]>);
 
 impl Windows {
-    fn shared() -> Arc<Self> {
-        static BANK: Mutex<Weak<Windows>> = Mutex::new(Weak::new());
+    fn shared(length: usize) -> Arc<Shared<Self>> {
+        // The two processors design at most 258 taps. A caller using the
+        // full public Filter API may still request up to 998.
+        static DESIGN: Cache<Windows> = Cache::new();
+        static FULL: Cache<Windows> = Cache::new();
+        let shared = if length == TAPS { &FULL } else { &DESIGN };
         // Only Filter::new enters this section. Rendering and resetting
         // use the existing reference without locking or cloning the Arc.
-        let mut bank = BANK.lock().expect("window setup failed");
-        if let Some(windows) = bank.upgrade() {
-            return windows;
-        }
-
-        let mut samples = Vec::with_capacity(Self::start(TAPS + 1));
-        for length in 1..=TAPS {
-            samples.extend(
-                (0..length).map(|i| (i as f64 / length as f64 * std::f64::consts::PI).sin()),
-            );
-        }
-        let windows = Arc::new(Self(samples.into_boxed_slice()));
-        *bank = Arc::downgrade(&windows);
-        windows
+        shared.acquire(|| {
+            let mut samples = Vec::with_capacity(Self::start(length + 1));
+            for length in 1..=length {
+                samples.extend(
+                    (0..length).map(|i| (i as f64 / length as f64 * std::f64::consts::PI).sin()),
+                );
+            }
+            Self(samples.into_boxed_slice())
+        })
     }
 
     // Row n follows rows containing 1 + 2 + ... + (n - 1) samples.
@@ -62,9 +65,8 @@ struct History {
 }
 
 impl History {
-    fn new(offsets: &[u16]) -> Self {
-        let longest = offsets.iter().copied().max().unwrap_or_default();
-        let capacity = (usize::from(longest) + 1).max(TAPS).next_power_of_two();
+    fn new(capacity: usize) -> Self {
+        let capacity = capacity.next_power_of_two();
         Self {
             frames: vec![[0.0; 2]; capacity].into_boxed_slice(),
             write: 0,
@@ -98,7 +100,7 @@ impl Tuning {
 #[derive(Debug)]
 pub struct Filter {
     offsets: &'static [u16; TAPS],
-    windows: Arc<Windows>,
+    windows: Arc<Shared<Windows>>,
     history: History,
     tuning: Option<Tuning>,
     lobes: Box<[f64]>,
@@ -114,14 +116,19 @@ impl Filter {
     /// Panics if any offset is zero.
     pub fn new(offsets: &'static [u16; TAPS]) -> Self {
         assert!(!offsets.contains(&0));
+        let longest = offsets.iter().copied().max().unwrap_or_default();
+        Self::with_capacity(offsets, TAPS, (usize::from(longest) + 1).max(TAPS))
+    }
+
+    fn with_capacity(offsets: &'static [u16; TAPS], length: usize, history: usize) -> Self {
         Self {
             offsets,
-            windows: Windows::shared(),
-            history: History::new(offsets),
+            windows: Windows::shared(length),
+            history: History::new(history),
             tuning: None,
-            lobes: vec![0.0; TAPS].into_boxed_slice(),
+            lobes: vec![0.0; length].into_boxed_slice(),
             radius: 0,
-            taps: vec![0.0; TAPS].into_boxed_slice(),
+            taps: vec![0.0; length].into_boxed_slice(),
         }
     }
 
@@ -140,7 +147,7 @@ impl Filter {
     ) -> Response<'_> {
         let tuning = Tuning::new(length, control, scale, spacing);
         if self.tuning != Some(tuning) {
-            self.update_taps(tuning);
+            self.update_taps::<false>(tuning);
             self.tuning = Some(tuning);
         }
         Response {
@@ -151,7 +158,7 @@ impl Filter {
         }
     }
 
-    fn update_taps(&mut self, tuning: Tuning) {
+    fn update_taps<const BATCH: bool>(&mut self, tuning: Tuning) {
         let Tuning {
             center,
             frequency,
@@ -167,12 +174,21 @@ impl Filter {
         }
         // Sinc is even. Both sides share one evaluation per distance.
         let radius = center.max(length - 1 - center);
-        for d in self.radius + 1..=radius {
-            let phase = match spacing {
-                Spacing::Uniform => d as f64,
-                Spacing::Sparse => f64::from(self.offsets[d]),
-            } * frequency;
-            self.lobes[d] = phase.sin() / phase;
+        if BATCH && radius > self.radius + 64 {
+            automation::sinc(
+                &mut self.lobes[1..=radius],
+                self.offsets,
+                spacing,
+                frequency,
+            );
+        } else {
+            for d in self.radius + 1..=radius {
+                let phase = match spacing {
+                    Spacing::Uniform => d as f64,
+                    Spacing::Sparse => f64::from(self.offsets[d]),
+                } * frequency;
+                self.lobes[d] = phase.sin() / phase;
+            }
         }
         self.radius = self.radius.max(radius);
         let window = self.windows.row(length);

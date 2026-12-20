@@ -19,9 +19,9 @@ struct Compression {
 }
 
 impl Compression {
-    fn new(scale: f64, [threshold, attack, release, mix]: [f64; 4]) -> Self {
+    fn new(rate: f64, scale: f64, [threshold, attack, release, mix]: [f64; 4]) -> Self {
         Self {
-            response: Response::new(scale, attack, release),
+            response: Response::new(rate, scale, attack, release),
             compress: mix > 0.499999,
             bypass: threshold > 0.9999,
         }
@@ -99,7 +99,6 @@ pub struct Settings {
     input: f64,
     mode: f64,
     tape: bool,
-    high_weight: f64,
 }
 
 #[derive(Debug)]
@@ -196,16 +195,31 @@ impl Channel {
         self.eq[0].process(sample * settings.input, settings.crossovers, levels)
     }
 
-    fn output(&mut self, input: f64, levels: &Levels, settings: &Settings, gain: f64) -> f64 {
+    fn output(
+        &mut self,
+        input: f64,
+        levels: &Levels,
+        settings: &Settings,
+        gain: f64,
+        amount: f64,
+    ) -> f64 {
         let mut x = self.eq[1].process(input, settings.crossovers, levels);
-        if settings.tape {
-            x = self.transfer.tape(x * levels.tape);
+        if amount > 0. {
+            let tape = self.transfer.tape(x * levels.tape);
+            x = if amount == 1. {
+                tape
+            } else {
+                x + (tape - x) * amount
+            };
+        } else {
+            // Only the tape differences have expired. The console
+            // encoder and decoder still share their own live history.
+            self.transfer.reset_tape();
         }
         x = self.eq[2].process(x, settings.crossovers, levels);
-        x = self
-            .highpass
-            .highpass(x, levels.highpass, settings.high_weight);
-        x = self.lowpass.lowpass(x, levels.lowpass);
+        let rate = settings.compression.response.rate;
+        x = self.highpass.highpass(x, levels.highpass, rate);
+        x = self.lowpass.lowpass(x, levels.lowpass, rate);
         x *= gain;
         if settings.mode <= 0.5 {
             x = self.transfer.encode(x, settings.mode, Correction::Raw);
@@ -218,6 +232,7 @@ impl Channel {
 pub struct Strip<const N: usize> {
     smoother: Option<Smoother>,
     compressor: Detector,
+    tape_mix: crate::ramp::Switch,
     channels: [Channel; N],
 }
 
@@ -226,6 +241,7 @@ impl<const N: usize> Default for Strip<N> {
         Self {
             smoother: None,
             compressor: Detector::default(),
+            tape_mix: Default::default(),
             channels: std::array::from_fn(|_| Channel::default()),
         }
     }
@@ -235,6 +251,7 @@ impl<const N: usize> Strip<N> {
     pub fn reset(&mut self) {
         self.smoother = None;
         self.compressor = Detector::default();
+        self.tape_mix = Default::default();
         for channel in &mut self.channels {
             channel.transfer = Transfer::default();
             channel.eq = Default::default();
@@ -299,7 +316,7 @@ impl<const N: usize> Strip<N> {
             highpass,
             output,
         };
-        let poles = |q: f64| ((q * 3.0).powf(3.0) + 1.0) as usize;
+        let poles = |q: f64| (q * 3.0).powf(3.0) + 1.0;
         let low_poles = poles(low_q);
         let high_poles = poles(high_q);
         for (channel, samples) in self.channels.iter_mut().zip(audio) {
@@ -311,11 +328,10 @@ impl<const N: usize> Strip<N> {
             targets,
             smoothing: Timing::smoothing(scale, smooth),
             crossovers: [top, middle, bottom].map(|x| Timing::new(x / scale)),
-            compression: Compression::new(scale, [threshold, attack, release, mix]),
+            compression: Compression::new(rate, scale, [threshold, attack, release, mix]),
             input: input * 2.0,
             mode,
             tape: tape >= 0.0001,
-            high_weight: 1.0 / high_poles as f64,
         }
     }
 
@@ -324,22 +340,22 @@ impl<const N: usize> Strip<N> {
             .smoother
             .get_or_insert_with(|| Smoother::new(&settings.targets));
         let levels = smoother.advance(settings);
-        let input = std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
+        let input: [f64; N] =
+            std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
         let comp = &settings.compression;
-        let processed: [f64; N] = if comp.bypass {
-            self.compressor.release(&comp.response);
-            input
-        } else {
-            self.compressor.process_frame_peak(
-                input,
-                &comp.response,
-                levels.threshold,
-                levels.dry,
-                comp.compress,
-            )
-        };
+        let processed = self.compressor.process_frame_peak(
+            input,
+            &comp.response,
+            levels.threshold,
+            levels.dry,
+            comp.compress,
+            comp.bypass,
+        );
+        // Smooth the participation separately from drive. The tri-point
+        // gain smoother can be several hundred frames between ticks.
+        let tape = self.tape_mix.advance(settings.tape, comp.response.rate);
         std::array::from_fn(|i| {
-            self.channels[i].output(processed[i], &levels, settings, levels.output[i])
+            self.channels[i].output(processed[i], &levels, settings, levels.output[i], tape)
         })
     }
 }
@@ -347,6 +363,17 @@ impl<const N: usize> Strip<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_selection_uses_the_supplied_clock() {
+        // A departure a fraction of a tick early changes the stored
+        // position next time a deeper high-pass stage opens.
+        let mut strip = Strip::<2>::default();
+        for rate in [44100., 48000., 96000., 192000.] {
+            let settings = strip.prepare(rate, &[0.5; 20], [0.5; 2], [&[], &[]]);
+            assert_eq!(settings.compression.response.rate, rate);
+        }
+    }
 
     #[test]
     fn a_reversal_keeps_the_middle_control_point() {

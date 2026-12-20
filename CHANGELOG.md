@@ -1,5 +1,21 @@
 # rsAirwindows changelog
 
+## 0.2.0 (unreleased)
+
+Existing projects and presets keep their plug-in identifiers, control order and saved values. **Some existing sessions will sound different.** If you need to recall a mix exactly, keep a copy of the old plug-ins and render the tracks before upgrading. Listen especially to fast automation, the length of reverb tails, pitch shifts and sessions at higher sample rates.
+
+- AU, CLAP and VST3 handle scheduled edits, preset recall and bypass changes more consistently. The adapters reject invalid values before they reach the processing state.
+- Filter changes, moving delays, monitor switches and stage selections now overlap or ramp through the transition. Stepped controls still reach their selected values.
+- Corrected rate-dependent delays, modulation, filter tuning and capture timing. PitchNasty keeps the requested pitch as the read and write heads wrap. Chamber2 retains its deliberate recalled echo.
+- Fixed stale audio, incorrect channel routing, unstable feedback and recovery after large or nonfinite samples.
+- Each effect has a [design-rate record](validation/design-rates.csv). Controls that tracked the project rate, including some upstream sample counts and fractions of Nyquist, now keep a fixed physical calibration. Some wet paths have a bandwidth limit at the chosen rate. Timing, gain and filter changes can also increase CPU use.
+- Keep host delay compensation on. For example, Edge and Creature run directly at 44.1 kHz and add 62 frames at 48 kHz or 122 at 96 kHz. Meltdown now uses a fixed 256-frame interval at 44.1 kHz regardless of the host block size.
+- AU and VST3 report bounded tails where known. Fixed a Mac crash when many different plug-ins were loaded and multiple instances started at once.
+- BezEQ2 now reports about 92.83 ms of crossover delay plus any rate conversion delay. Silken reports a fixed delay for the session rate. Enable host delay compensation when using either on a parallel path.
+- BussColors4 shows the actual trim range of about ±25.7 dB. Fracture shows intermediate fold settings. The saved control values keep their meaning.
+
+See [fix provenance](validation/PROVENANCE.md#audio-and-host-changes-in-020) for the original C++ sources, Rust changes and regression tests.
+
 ## 0.1.0
 
 The first release includes all 567 effects in Chris Johnson’s [upstream Mac catalog](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e). The [three fork variants](#three-new-fork-variants) bring the total to 570. The notes below cover corrections to the original processors and issues found while developing the Rust port. Upstream ports are listed under their original names.

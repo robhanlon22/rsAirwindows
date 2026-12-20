@@ -5,6 +5,50 @@ use super::{
 };
 use crate::{Precision, clip, math, noise, ramp, stages};
 
+/// Keep the five overlapping bandpasses and their saturation on the
+/// same physical timeline. Only the wet signal crosses both filters.
+pub type Clocked<T> = ramp::Continuous<crate::resample::Wet<Endpoint<T>, 5, 4>, 5, 0b10000>;
+
+/// At depth zero the first band uses the distance to Last for gain
+/// compensation, but not the direction of the remaining four bands.
+/// Keep their last active direction while fading depth in either
+/// direction. A mirrored edit in the dormant range cannot retune a tail.
+#[derive(Debug, Default)]
+pub struct Endpoint<T> {
+    above: Option<bool>,
+    inner: ramp::Continuous<T, 5, 0b01111>,
+}
+
+impl<T: crate::Kernel<5>> crate::Kernel<5> for Endpoint<T> {
+    fn reset(&mut self) {
+        self.above = None;
+        self.inner.reset();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let mut p = *params;
+        let [_, first, last, depth, _] = p;
+        let above = self.above.get_or_insert(first < 0.5);
+        if depth != 0. {
+            *above = last > first;
+        } else if (last > first) != *above {
+            let reflected = 2. * f64::from(first) - f64::from(last);
+            // Only the exactly equivalent point preserves first-band gain.
+            if (0. ..=1.).contains(&reflected) && f64::from(reflected as f32) == reflected {
+                p[2] = reflected as f32;
+            }
+        }
+        self.inner.render(precision, rate, &p, left, right);
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Band {
     warped: f64,
@@ -52,8 +96,8 @@ impl Bands {
         let [a, b, c, d] = math::stage_mix(poles);
         let levels = [1.0, a, b, c, d];
         Self(std::array::from_fn(|i| {
-            let frequency = (points[i].powf(3.0) * 20000.0 / rate).max(9e-05);
-            let warped = (std::f64::consts::PI * frequency).tan();
+            let frequency = (points[i].powf(3.0) * 20000.0 / 44100.).max(9e-05);
+            let warped = (std::f64::consts::PI * (frequency / math::scale(rate))).tan();
             let tuning = Coefficients::from_warped::<Bandpass>(warped, super::REGION_Q);
             Band {
                 warped,
@@ -183,10 +227,14 @@ impl RampedRegion {
     }
 
     pub fn tune(&mut self, bands: &Bands) -> [ramp::Block<3>; 5] {
+        self.tune_in(ramp::Span::default(), bands)
+    }
+
+    pub fn tune_in(&mut self, span: ramp::Span, bands: &Bands) -> [ramp::Block<3>; 5] {
         let gains = std::array::from_fn(|i| {
             let band = &bands.0[i];
             self.stages[i].retune(band.tuning);
-            self.levels[i].update(band.levels())
+            self.levels[i].update_in(span, band.levels())
         });
         self.steady = gains
             .iter()
@@ -316,5 +364,44 @@ mod tests {
             std::array::from_fn::<_, 128, _>(|_| active.process([0.; 2]))
         };
         assert_eq!(resume(0.1875), resume(0.3125));
+    }
+}
+
+/// A fully open low-pass explicitly bypasses the original filter. In
+/// gain space that is High=Low=1. Ramp to that equivalent mix before
+/// splitting off the dry branch, so a one-frame visit to the endpoint
+/// cannot insert a single dry sample into a phase-shifted waveform.
+#[derive(Debug, Default)]
+pub struct IsolatorControls<T, const N: usize>(
+    ramp::Continuous<crate::resample::Calibrated<T, N>, N>,
+);
+
+impl<T: crate::Kernel<N> + crate::resample::Direct<N>, const N: usize> crate::Kernel<N>
+    for IsolatorControls<T, N>
+{
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        const { assert!(N == 3 || N == 4) }
+        let mut settings = *params;
+        // One float below full bypass must not cut the entire native
+        // upper band. Measure the distance before ramping, in control
+        // space, so the host and the filtered path see the same mix.
+        let high = f64::from(params[N - 2]);
+        let resonance = if N == 4 { f64::from(params[1]) } else { 0. };
+        let distance = (1. - f64::from(params[0]))
+            .max(resonance)
+            .max(high)
+            .max(1. - f64::from(params[N - 1]));
+        settings[N - 2] = (high + (1. - high) * (1. - ramp::engagement(distance))) as f32;
+        self.0.render(precision, rate, &settings, left, right);
     }
 }

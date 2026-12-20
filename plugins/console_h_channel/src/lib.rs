@@ -9,10 +9,11 @@ use airwindows_dsp::{
     math, noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 26, { (1 << 26) - 2 }, { 1 << 18 }>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
+    block_tail: usize,
     noise: noise::Stereo,
     silence: airwindows_dsp::stages::StereoSilence,
     tape: x2::Tape,
@@ -23,6 +24,10 @@ struct State {
 }
 
 impl Kernel<26> for State {
+    fn set_block_tail(&mut self, frames: usize) {
+        self.block_tail = frames;
+    }
+
     fn reset(&mut self) {
         self.noise = Default::default();
         self.tape.reset();
@@ -41,6 +46,7 @@ impl Kernel<26> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [
             trim,
             more,
@@ -56,13 +62,13 @@ impl Kernel<26> for State {
         ] = params.map(f64::from);
         let scale = math::scale(sample_rate);
         let quiet = self.silence.count_block([left, right]);
-        let tape = self.tape.prepare(trim, more, scale, left.len(), quiet);
+        let tape = x2::TapeSettings::new(trim, more, scale);
         self.eq.prepare(eq, sample_rate, left.len(), quiet);
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);
-        for (l, r, ramp) in ramp::frames(left, right) {
-            let input = self.tape.process(self.noise.input(*l, *r), &tape);
+        for (l, r, ramp) in span.frames(left, right) {
+            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
             let frame = self.eq.process(input, [*l, *r], &dynamics);
             // ConsoleH keeps the detector running on the tape signal even at bypass.
             let peak = input[0].abs().max(input[1].abs());

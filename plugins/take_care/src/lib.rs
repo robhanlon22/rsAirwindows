@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     clip::{Curve, Lookahead},
-    math, noise, ramp,
+    noise, ramp,
     reverb::{Clock, Resampler, diffuse_three},
 };
 use std::{
@@ -14,7 +14,8 @@ use std::{
     f64::consts::{PI, TAU},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 8, airwindows_dsp::reverb::Depth<7>>;
 
 type Frame = [f64; 2];
 type Cells = [Frame; 9];
@@ -194,8 +195,9 @@ struct State {
     diffuser: Diffuser,
     modulation: Modulation,
     sampler: Resampler,
+    random: noise::Stereo,
     clip: [Lookahead; 2],
-    levels: ramp::Targets<3>,
+    levels: ramp::Controls<2>,
     noise: noise::Stereo,
 }
 
@@ -218,6 +220,7 @@ impl Kernel<8> for State {
         self.diffuser.reset();
         self.modulation = Default::default();
         self.sampler = Default::default();
+        self.random = Default::default();
         self.clip = Default::default();
         self.levels = Default::default();
         self.noise = Default::default();
@@ -227,7 +230,7 @@ impl Kernel<8> for State {
         &mut self,
         precision: Precision,
         sample_rate: f64,
-        &[speed, random, depth, regen, rate, buffer, gain, wet]: &[f32; 8],
+        &[speed, random, depth, regen, rate, buffer, gain, _]: &[f32; 8],
         left: &mut [f64],
         right: &mut [f64],
     ) {
@@ -236,21 +239,17 @@ impl Kernel<8> for State {
         let depth = f64::from(depth).powf(2.0) * 0.5;
         let regen = f64::from(regen) * 0.0625;
         let target = (f64::from(buffer).powf(3.0) * 32510.0 + 256.0) as u32;
-        let mut clock = Clock::new(rate, Some(math::scale(sample_rate)));
-        let levels = self.levels.update([
-            clock.step,
-            f64::from(gain),
-            1.0 - (1.0 - f64::from(wet)).powf(2.0),
-        ]);
-        for (l, r, ramp) in ramp::frames(left, right) {
-            let dry = self.noise.input(*l, *r);
-            // The clock mode and interpolation trim belong to the block.
-            // Only the rate itself follows the per-sample ramp.
-            let [step, gain, wet] = levels.at_or_hold(ramp);
+        let mut clock = Clock::room(rate);
+        let levels = [clock.step, f64::from(gain)];
+        for (l, r) in left.iter_mut().zip(right) {
+            let frame = self.noise.input(*l, *r);
+            // Mode and trim belong to the requested subdivision. Advance
+            // the continuous changes at a fixed speed across host splits.
+            let [step, gain] = self.levels.follow(levels, sample_rate);
             clock.step = step;
-            if let Some(input) = self.sampler.accumulate(dry, &clock) {
+            if let Some(input) = self.sampler.accumulate(frame, &clock) {
                 let vibrato = &mut self.modulation;
-                vibrato.advance(speed, random, depth, self.noise.left);
+                vibrato.advance(speed, random, depth, self.random.left);
                 let output = self
                     .diffuser
                     .tick(input, regen, target, vibrato.depth, vibrato.phase);
@@ -258,7 +257,8 @@ impl Kernel<8> for State {
                     .push(array::from_fn(|ch| decode(&mut self.clip[ch], output[ch])));
             }
             let output = self.sampler.interpolate(&clock, -0.25).map(|x| x * gain);
-            [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
+            self.random.advance();
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

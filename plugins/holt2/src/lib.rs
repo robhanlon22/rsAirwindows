@@ -5,12 +5,30 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, filters::holt::Cascade, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 5, State, 44100>,
+        5,
+        0b11111,
+        airwindows_dsp::filters::drive::Cutoff<0, true>,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
     forecast: Cascade<8>,
+}
+
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], params: &[f32; 5]) -> [f64; 2] {
+        let gain = 1.
+            - f64::from(params[4])
+                * (1. - f64::from(params[3]) * (1. - 8. * f64::from(params[2])).max(0.));
+        input.map(|x| x * gain)
+    }
 }
 
 impl Kernel<5> for State {

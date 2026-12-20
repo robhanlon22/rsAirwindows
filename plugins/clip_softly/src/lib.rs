@@ -7,10 +7,11 @@ use airwindows_dsp::{Kernel, Precision, clip, noise};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
+type Clipper = clip::Timed<[f64; 2], 2>;
+
 #[derive(Debug, Default)]
 struct State {
-    previous_l: f64,
-    previous_r: f64,
+    previous: Clipper,
     noise: noise::Stereo,
 }
 
@@ -25,17 +26,17 @@ impl Kernel<0> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.previous.prepare(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let [input_l, input_r] = self.noise.input(*l, *r);
-            let frame = [
-                soften_peak(input_l, &mut self.previous_l),
-                soften_peak(input_r, &mut self.previous_r),
-            ];
+            let [left, right] = self.noise.input(*l, *r);
+            let frame = self
+                .previous
+                .process_frame(|[a, b]| [soften_peak(left, a), soften_peak(right, b)]);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

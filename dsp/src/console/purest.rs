@@ -70,7 +70,13 @@ pub fn buss(input: f64) -> f64 {
 }
 
 pub fn timing(rate: f64, smooth: f32) -> Timing {
-    Timing::smoothing(crate::math::scale(rate), f64::from(smooth))
+    // Quantize the original Bézier period before converting it to seconds.
+    // In particular the slowest setting is about 2.27 s at *every* rate.
+    let design = Timing::smoothing(1., f64::from(smooth));
+    Timing {
+        step: design.step / crate::math::scale(rate),
+        end: 0.99999999,
+    }
 }
 
 pub fn pan(gain: f64, pan: f32) -> [f64; 2] {
@@ -94,7 +100,15 @@ impl Fader {
             self.output = target;
             [target; 3]
         });
-        if timing.tick(&mut self.phase) {
+        self.phase += timing.step;
+        // Preserve fractional periods instead of rounding each one to the
+        // host grid. Snap numerical residue after long, exact cycles.
+        if self.phase >= timing.end - 1e-11 {
+            self.phase = if self.phase > timing.end + 1e-11 {
+                self.phase - timing.end
+            } else {
+                0.
+            };
             *targets = [target, targets[0], targets[1]];
         }
         let [current, previous, oldest] = *targets;
@@ -121,12 +135,16 @@ impl Fader {
 #[derive(Debug, Default)]
 pub struct Strip {
     fader: Fader,
-    compensation: Compensation,
+    compensation: crate::clip::TimedCompensation,
 }
 
 pub use crate::clip::Compensation;
 
 impl Strip {
+    pub fn prepare(&mut self, rate: f64) {
+        self.compensation.prepare(rate, 44100.);
+    }
+
     pub fn process(&mut self, input: f64, mode: f64, timing: &Timing, target: f64) -> f64 {
         let gain = self.fader.interpolate(timing, target, true);
         if mode > 0.5 {
@@ -145,6 +163,37 @@ impl Strip {
                 encoded * (1.0 - mode * 2.0) + dry * (mode * 2.0)
             } else {
                 encoded
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Fader, timing};
+
+    #[test]
+    fn quantized_fader_periods_keep_fractional_host_time() {
+        for (smooth, original, ticks) in [(0., 64., 300), (1., 99_999., 2)] {
+            for rate in [
+                44_100., 47_999.25, 48_000., 88_200., 96_000., 176_400., 192_000.,
+            ] {
+                let mut fader = Fader::default();
+                let clock = timing(rate, smooth);
+                let mut frames = 0;
+                for i in 1..=ticks {
+                    let expected = (f64::from(i) * original * rate / 44_100_f64).ceil() as usize;
+                    while frames < expected {
+                        let before = fader.phase;
+                        fader.gain(&clock, f64::from(i));
+                        frames += 1;
+                        assert_eq!(
+                            fader.phase < before,
+                            frames == expected,
+                            "{rate} Hz, {smooth}, tick {i}, frame {frames}"
+                        );
+                    }
+                }
             }
         }
     }

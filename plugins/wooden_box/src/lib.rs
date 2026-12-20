@@ -4,11 +4,12 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math,
+    Kernel, Precision,
     reverb::four::{Feedback, Resonance, Resonator},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 3, airwindows_dsp::reverb::Depth<2>>;
 
 const PRESETS: [[usize; 16]; 17] = [
     [17, 10, 23, 3, 8, 7, 41, 6, 3, 6, 59, 61, 4, 71, 5, 4],
@@ -76,13 +77,12 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[preset, reso, mix] = params;
-        let rate = 1.0 / math::scale(sample_rate);
+        let &[preset, reso, _] = params;
         let settings = Resonance {
             preset,
             regen: (1.0 - (1.0 - f64::from(reso)).powf(2.0)) * 0.0336,
-            rate,
-            mix: f64::from(mix),
+            host_rate: sample_rate,
+            speed: 1.,
             gain: 0.125,
         };
         self.0

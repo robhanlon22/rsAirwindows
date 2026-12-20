@@ -29,7 +29,7 @@ impl Silence {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Direct {
     inputs: [[f64; 2]; 2],
     outputs: [[f64; 2]; 2],

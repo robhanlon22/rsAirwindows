@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// The alternate ratio lanes and nonlinear filter share the detector clock.
+impl airwindows_dsp::resample::Direct<3> for State {
+    fn direct(input: [f64; 2], _p: &[f32; 3]) -> [f64; 2] {
+        input
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 3>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 3>, metadata::METADATA);
 
 struct Channel {
     previous: f64,

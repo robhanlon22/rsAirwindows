@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, linked::dub, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Divided<State, 10, airwindows_dsp::resample::Linear<9>>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 10>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -25,7 +26,7 @@ impl Kernel<10> for State {
     ) {
         let settings = dub::Settings::new(params, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let (high, low) = self.crossover.split(dry, &settings);
             let bass = self.center.process(
                 (low[0] + low[1]) / 2.0,

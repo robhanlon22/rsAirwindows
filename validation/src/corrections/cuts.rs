@@ -7,6 +7,7 @@ pub(super) enum Filter {
     Bass,
     Angle,
     Clip,
+    Crossover,
     Fixed,
     Variable,
     Guitar,
@@ -17,8 +18,9 @@ pub(super) fn filter(name: &str) -> Option<Filter> {
     match name {
         "AngleFilter" => Some(Filter::Angle),
         "ADClip7" => Some(Filter::Clip),
+        "MultiBandDistortion" => Some(Filter::Crossover),
         "DeEss" | "DeBess" => Some(Filter::DeEsser),
-        "RetroBass" | "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
+        "ConsoleR" | "ConsoleRMono" => Some(Filter::Bass),
         "Cabs2" | "ConsoleX2Pre" | "ConsoleX2Channel" | "ConsoleHChannel" | "ConsoleHPre" => {
             Some(Filter::Fixed)
         }
@@ -34,15 +36,21 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     };
     let channels = if name.ends_with("Mono") { "L" } else { "LR" };
     if matches!(kind, Filter::Bass) {
-        let amount = if name == "RetroBass" {
-            "rbAmount"
-        } else {
-            "bezier[bezierRetroB]"
-        };
+        let amount = "bezier[bezierRetroB]";
         let states = channels.chars().map(|ch| format!("rbSample{ch}"));
         return discharge(name, source, "rbSampleL = (rbSampleL *", amount, states);
     }
 
+    if matches!(kind, Filter::Crossover) {
+        let states = ["iirSampleAL", "iirSampleAR", "iirSampleBL", "iirSampleBR"];
+        return discharge(
+            name,
+            source,
+            "tempLL = iirSampleAL =",
+            "iirAmount",
+            states.into_iter().map(String::from),
+        );
+    }
     if matches!(kind, Filter::Clip) {
         let states = ["iirLowsAL", "iirLowsAR", "iirLowsBL", "iirLowsBR"];
         return discharge(
@@ -126,7 +134,12 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             format!("{}Freq", band.to_ascii_lowercase())
         };
         let marker = format!("iir{band}AngleL[count] = (");
-        discharge(name, source, &marker, &frequency, states)?;
+        let amount = if name.starts_with("Console") {
+            format!("({frequency}*0.02)")
+        } else {
+            frequency
+        };
+        discharge(name, source, &marker, &amount, states)?;
     }
     Ok(())
 }

@@ -5,7 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::desk, math, noise, sag::VariableSupply};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Synchronize the sliding power supply with the nonlinear feedback and slew ceiling.
+type Clocked = airwindows_dsp::resample::Wet<State, 6, 5>;
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    6,
+    { u64::MAX },
+    airwindows_dsp::ramp::AfterQuiet<0b1000, 0b100>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -41,10 +49,10 @@ impl Kernel<6> for State {
         let trim = drive * 2.0 + 1.0;
         let intensity = sag.powf(6.0) * 15.0 + 0.0001;
         let depth = frequency.powf(4.0) * 940.0 + 1e-5;
-        let delay = (depth * scale) as usize;
+        let delay = depth as usize;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let saturated = self.supply.apply(dry, delay, intensity);
+            let saturated = self.supply.apply_at(dry, delay, intensity, sample_rate);
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process_variable(dry[i], saturated[i], &response) * trim * output
             });

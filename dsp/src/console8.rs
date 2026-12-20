@@ -1,6 +1,6 @@
 //! Console8 input, transient shaping and ultrasonic filtering.
 
-use crate::{Kernel, Precision, biquad, clip, noise};
+use crate::{Kernel, Precision, biquad, clip, delay::FractionalTap, noise};
 use std::marker::PhantomData;
 
 type Frame = [f64; 2];
@@ -65,7 +65,7 @@ pub struct Input {
     left: Channel,
     right: Channel,
     high_pass: f64,
-    stride: usize,
+    stride: [FractionalTap; 2],
     filter: Ultrasonic,
 }
 
@@ -111,6 +111,9 @@ impl Channel {
     }
 
     fn high_pass(&mut self, sample: f64, amount: f64) -> f64 {
+        // Protect the slow offset detector and the curvature delay from
+        // out-of-range finite faults. Leave 30 dB above full scale for drive.
+        let sample = sample.clamp(-32., 32.);
         self.low = self.low * (1.0 - amount) + sample * amount;
         // Keep the offset follower a weighted average. A sustained hot
         // input could otherwise drive its feedback coefficient below -1.
@@ -120,34 +123,38 @@ impl Channel {
     }
 }
 
-pub fn stride(rate: f64) -> usize {
-    // The original maps three samples per interval up to four.
-    match crate::math::scale(rate) as usize {
-        0 | 1 => 4,
-        2 => 2,
-        _ => 1,
+/// The buss output clips at the end of the chain. Limit any overshoot
+/// created when interpolating the already clipped frames.
+#[derive(Debug, Default)]
+pub struct OutputCeiling;
+
+impl crate::resample::Direct<1> for OutputCeiling {
+    fn direct(_: [f64; 2], _: &[f32; 1]) -> [f64; 2] {
+        [0.; 2]
     }
+
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output.map(clip::ClipOnly2::guard_return)
+    }
+}
+
+pub fn stride(rate: f64) -> [FractionalTap; 2] {
+    // At the 96 kHz operating point the middle tap is two frames old.
+    let scale = rate / 48000.;
+    [FractionalTap::new(scale), FractionalTap::new(2. * scale)]
 }
 
 #[derive(Debug, Default)]
 pub struct Curvature {
-    history: [f64; 9],
+    history: [f64; 11],
 }
 
 impl Curvature {
     #[inline]
-    pub fn shape(&mut self, input: f64, stride: usize, response: Response) -> f64 {
-        // Keep one timeline. A rate change selects different ages without
-        // bringing back samples from the last block at that rate.
-        self.history.copy_within(..8, 1);
+    pub fn shape(&mut self, input: f64, stride: [FractionalTap; 2], response: Response) -> f64 {
+        self.history.copy_within(..10, 1);
         self.history[0] = input;
-        let interval = match stride {
-            1 => 4,
-            2 => 2,
-            _ => 1,
-        };
-        let middle = self.history[interval];
-        let oldest = self.history[interval * 2];
+        let [middle, oldest] = stride.map(|tap| tap.read(|age| self.history[age]));
         let curvature = input - middle - (middle - oldest);
         let (threshold, weight) = match response {
             Response::Channel => (0.91416342, 0.08583658),
@@ -204,6 +211,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn a_finite_fault_cannot_charge_the_other_channel_or_hold_the_offset() {
+        for rate in [44100., 96000., 192000.] {
+            let mut struck = Input::default();
+            let mut control = Input::default();
+            for input in [&mut struck, &mut control] {
+                input.prepare(rate, 0.76);
+            }
+            for frame in 0..(rate as usize + 1024) {
+                let hot = if frame < 1024 {
+                    f64::from(f32::MAX)
+                } else {
+                    0.
+                };
+                let output = struck.process([hot, 0.125], Response::Hype);
+                let clean = control.process([0., 0.125], Response::Hype);
+                assert_eq!(output[1], clean[1]);
+                assert!(output[0].abs() < 64.);
+            }
+            assert!(struck.process([0.; 2], Response::Hype)[0].abs() < 0.001);
+        }
+    }
+
+    #[test]
     fn bypass_cannot_suspend_an_ultrasonic_tail() {
         let mut stage = Ultrasonic::default();
         stage.prepare(96_000., 0.75);
@@ -224,10 +254,10 @@ mod tests {
             .enumerate()
         {
             let y = filter.shape(i as f64, stride(rate), Response::Hype);
-            if i >= 8 {
-                let age = 8 / stride(rate);
+            if i >= 10 {
+                let age = 2. * rate / 48000.;
                 // With a linear ramp the second difference is zero.
-                assert_eq!(y, (i - age) as f64);
+                assert!((y - (i as f64 - age)).abs() < 1e-12);
             }
         }
     }
@@ -235,10 +265,10 @@ mod tests {
     #[test]
     fn hype_emphasizes_curvature_while_the_standard_input_softens_peaks() {
         let mut channel = Curvature::default();
-        assert_eq!(channel.shape(1.0, 4, Response::Channel), 0.0);
+        assert_eq!(channel.shape(1.0, stride(96000.), Response::Channel), 0.0);
         let mut hype = Curvature::default();
         assert_eq!(
-            hype.shape(1.0, 4, Response::Hype),
+            hype.shape(1.0, stride(96000.), Response::Hype),
             1.0_f64.sin() * 0.61803398
         );
     }

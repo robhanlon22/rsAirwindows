@@ -1,12 +1,14 @@
 //! The comparison hosts keep the C++ delay arrays, write directions and
 //! interpolation arithmetic. Each host renders one case in its own process.
 use super::{cuts::discharge, replace};
-use std::io;
+use std::{fmt::Write, io};
 
 pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
+        "PrimeFIR" => Some(|source| fir(source, "PrimeFIR")),
+        "Silken" => Some(|source| fir(source, "Silken")),
         "kCathedral5" => Some(|source| early_positions(source, "kCathedral5")),
         "kStation" => Some(|source| early_positions(source, "kStation")),
         "kAlienSpaceship" => Some(|source| early_positions(source, "kAlienSpaceship")),
@@ -32,11 +34,7 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         "kPlate240" => Some(|source| plate_delays(source, "kPlate240")),
         "BrightAmbience" => Some(bright_ambience),
         "BrightAmbience2" => Some(bright_ambience2),
-        "Verbity" => Some(|source| {
-            tone_filters(source, "Verbity")?;
-            room_delays(source, "Verbity", 'L', "int(7607.0 * 1.87)")
-        }),
-        "Verbity2" => Some(|source| room_delays(source, "Verbity2", 'Y', "5003")),
+        "Verbity" => Some(|source| tone_filters(source, "Verbity")),
         "Galactic" => Some(|source| galactic_taps(source, "Galactic")),
         "Galactic3" => Some(|source| galactic_taps(source, "Galactic3")),
         "GalacticVibe" => Some(|source| fractional_taps(source, "GalacticVibe", "M")),
@@ -52,8 +50,7 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
                 "highpass",
                 ["iirCL", "iirCR"].into_iter().map(String::from),
             )?;
-            tone_filters(source, "Chamber")?;
-            room_delays(source, "Chamber", 'L', "19900")
+            tone_filters(source, "Chamber")
         }),
         "FastDistance" => Some(|source| distance_steps(source, "FastDistance")),
         "FastDistance2" => Some(|source| distance(source, "FastDistance2", ['l', 'r'])),
@@ -64,6 +61,7 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         }),
         "Ultralight3" => Some(|source| {
             distance(source, "Ultralight3", ['L', 'R'])?;
+            distance_steps(source, "Ultralight3")?;
             predelay_monitor(source, "Ultralight3", &[""])
         }),
         "ChorusEnsemble" => Some(chorus_ensemble),
@@ -78,18 +76,50 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
 }
 
 // Each side writes its own array, sometimes in a different stage.
-// The last entry of the sorted position table is the longest tap.
-fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
+// Keep the original writes and matrix. Read the previous and next
+// positions out of a continuous history on each of its eighteen lines.
+pub(super) fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
+    let rate = if matches!(name, "kRockstar" | "kRockstar2") {
+        "48000./bezFraction"
+    } else {
+        "22050."
+    };
     for tap in 'A'..='I' {
         for ch in ['L', 'R'] {
             let line = format!("3{tap}{ch}");
-            let advance = format!("c{line}++;");
-            let record = format!(
-                "static DelayHistory history{line}(early[35] + 1);
-                history{line}.record(c{line}, ld3{tap}, a{line}, a{line});
-                {advance}"
-            );
-            replace(name, source, &advance, 1, &record)?;
+            replace(
+                name,
+                source,
+                &format!("c{line}++;"),
+                1,
+                &format!(
+                    "static PositionHead head{line};
+                 double delayed{line}=head{line}.read(a{line},c{line},ld3{tap},{rate});"
+                ),
+            )?;
+            // The original cursor guard belongs to the shorter lap.
+            let guard = if matches!(
+                name,
+                "kWoodRoom" | "kRockstar" | "kRockstar2" | "kCyberCity"
+            ) {
+                String::new()
+            } else {
+                format!("c{line} < 0 || ")
+            };
+            replace(
+                name,
+                source,
+                &format!("if ({guard}c{line} > ld3{tap}) c{line} = 0;"),
+                1,
+                "",
+            )?;
+            replace(
+                name,
+                source,
+                &format!("a{line}[c{line}-((c{line} > ld3{tap})?c{line}+1:0)]"),
+                1,
+                &format!("delayed{line}"),
+            )?;
         }
     }
     Ok(())
@@ -97,31 +127,23 @@ fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
 
 fn predelay(source: &mut String, name: &str) -> io::Result<()> {
     if matches!(name, "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD") {
-        return record_delay(
-            source,
+        return replace(
             name,
-            "Z",
-            "adjPredelay",
-            "predelay",
-            DelayClock::Writes,
+            source,
+            "countZ++; if (countZ < 0 || countZ > adjPredelay) countZ = 0;",
+            1,
+            "static RoomTape predelayTape; predelayTape.tick(countZ,adjPredelay,aZL,aZR,false);",
         );
     }
     replace(
         name,
         source,
-        "double inputSampleL = *in1;",
+        "bez[bez_cycle] += derez;",
         1,
-        "static size_t hostFrame = 0; ++hostFrame;
-         double inputSampleL = *in1;",
+        "static size_t roomFrame = 0; ++roomFrame;
+         bez[bez_cycle] += derez;",
     )?;
-    record_delay(
-        source,
-        name,
-        "Z",
-        "adjPredelay",
-        "predelay",
-        DelayClock::HostFrames,
-    )
+    record_delay(source, name, "Z", "adjPredelay", "predelay")
 }
 
 // The original Pear bank stores sample and slope for left and right,
@@ -180,20 +202,7 @@ fn plate_delays(source: &mut String, name: &str) -> io::Result<()> {
 
 fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {
     predelay(source, name)?;
-    record_delay(
-        source,
-        name,
-        "VLF",
-        "adjSubDelay",
-        "vlfpredelay",
-        DelayClock::HostFrames,
-    )
-}
-
-#[derive(Clone, Copy)]
-enum DelayClock {
-    Writes,
-    HostFrames,
+    record_delay(source, name, "VLF", "adjSubDelay", "vlfpredelay")
 }
 
 fn record_delay(
@@ -202,41 +211,47 @@ fn record_delay(
     line: &str,
     length: &str,
     maximum: &str,
-    clock: DelayClock,
 ) -> io::Result<()> {
-    let (history, frame) = match clock {
-        DelayClock::Writes => ("DelayHistory", ""),
-        DelayClock::HostFrames => ("CompensatedHistory", "hostFrame, "),
-    };
     let marker = format!("count{line}++;");
     let record = format!(
-        "static {history} history{line}({maximum} + 1);
-            history{line}.record({frame}count{line}, {length}, a{line}L, a{line}R);
+        "static CompensatedHistory history{line}({maximum} + 1);
+            history{line}.record(roomFrame, count{line}, {length}, a{line}L, a{line}R);
             {marker}"
     );
     replace(name, source, &marker, 1, &record)
 }
 
-// All lines age at the pace of the longest possible line in the room.
-fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io::Result<()> {
-    for line in 'A'..=last {
-        record_delay(
-            source,
-            name,
-            &line.to_string(),
-            &format!("delay{line}"),
-            longest,
-            DelayClock::Writes,
-        )?;
-    }
-    Ok(())
-}
-
-// Keep the original damping interpolation. The preceding frame may
-// have borrowed from the next slot, even if an edit changes the wrap.
 fn infinity(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
-    use std::fmt::Write as _;
-    room_delays(source, name, 'L', "7900")?;
+    room_heads(source, name, 'I'..='L')?;
+    for n in 'A'..='H' {
+        let fraction = if lines.contains(n) { "damping" } else { "0." };
+        let advance =
+            format!("count{n}++; if (count{n} < 0 || count{n} > delay{n}) {{count{n} = 0;}}");
+        replace(
+            name,
+            source,
+            &advance,
+            1,
+            &format!(
+                "static InfinityHead head{n};
+        auto tap{n}=head{n}.tick(count{n},delay{n},{fraction},a{n}L,a{n}R);"
+            ),
+        )?;
+        for (ch, side) in ['L', 'R'].into_iter().enumerate() {
+            let x = format!("{n}{side}");
+            let tap = format!("a{x}[count{n}-((count{n} > delay{n})?delay{n}+1:0)]");
+            let primary = if lines.contains(n) {
+                let preview = format!(
+                    "infinite{x} += (a{x}[count{n}+1-((count{n}+1 > delay{n})?delay{n}+1:0)] * ((damping-floor(damping))) );"
+                );
+                replace(name, source, &preview, 1, "")?;
+                format!("({tap} * (1-(damping-floor(damping))) )")
+            } else {
+                tap
+            };
+            replace(name, source, &primary, 1, &format!("tap{n}[{ch}]"))?;
+        }
+    }
     replace(
         name,
         source,
@@ -247,38 +262,74 @@ fn infinity(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
             *gain = std::max(0., *gain);
         feedbackAL = (infiniteAL",
     )?;
-    let mut setup = String::from(
-        r"static double previousDamping=0.;
-    auto adjust = [&](double* left, double* right, int cursor, int length, int& prior) {
-        const int borrowed = cursor < prior ? cursor+1 : 0;
-        const int next = cursor < length ? cursor+1 : 0;
-        const double after = next == borrowed ? damping : 0.;
-        if (previousDamping > after) {
-            for (auto tap : {left+borrowed, right+borrowed}) {
-                *tap *= (1.-previousDamping)/(1.-after);
-                if (fabs(*tap)<1.18e-23) *tap=0.;
-            }
-        }
-        prior=length;
-    };
-    if (sampleFrames>0) {
-    ",
-    );
-    for letter in lines.chars() {
-        writeln!(
-            setup,
-            "static int prior{letter}=0;
-          adjust(a{letter}L,a{letter}R,count{letter},delay{letter},prior{letter});"
-        )
-        .expect("write to string");
-    }
-    setup.push_str("previousDamping=damping; }\n    while (--sampleFrames >= 0)");
-    replace(name, source, "while (--sampleFrames >= 0)", 1, &setup)
+    Ok(())
 }
 
 fn modulated_room(source: &mut String, name: &str) -> io::Result<()> {
     fractional_taps(source, name, "ABCDEFGH")?;
-    room_delays(source, name, 'M', "7900")
+    room_heads(source, name, 'A'..='M')
+}
+
+fn room_heads(
+    source: &mut String,
+    name: &str,
+    lines: impl Iterator<Item = char>,
+) -> io::Result<()> {
+    // Advance the physical recording independently of the selected
+    // delay. Both modulation neighbors read the same two room sizes.
+    for n in lines {
+        let control = format!("static RoomHeads head{n}; head{n}.follow(delay{n},44100.);");
+        let advance =
+            format!("count{n}++; if (count{n} < 0 || count{n} > delay{n}) {{count{n} = 0;}}");
+        let next = format!("count{n}=(count{n}+1)%(sizeof(a{n}L)/sizeof(a{n}L[0]));");
+        if ('I'..='L').contains(&n) {
+            let first = format!("allpass{n}L -=");
+            replace(name, source, &first, 1, &format!("{control} {first}"))?;
+            replace(name, source, &advance, 1, &next)?;
+        } else {
+            replace(name, source, &advance, 1, &format!("{control} {next}"))?;
+        }
+        for side in ['L', 'R'] {
+            let line = format!("a{n}{side}");
+            if n <= 'H' {
+                for (shift, count) in [("", 2), ("+1", 1)] {
+                    let tap = format!("working{n}{side}{shift}");
+                    let wrapped = format!("{line}[{tap}-(({tap} > delay{n})?delay{n}+1:0)]");
+                    replace(
+                        name,
+                        source,
+                        &wrapped,
+                        count,
+                        &format!("head{n}.read({line},{tap})"),
+                    )?;
+                }
+            } else {
+                if n != 'M' {
+                    replace(
+                        name,
+                        source,
+                        &format!("{line}[allpasstemp]"),
+                        1,
+                        &format!("head{n}.read({line},count{n}+1)"),
+                    )?;
+                }
+                let tap = format!("{line}[count{n}]");
+                let old = if n == 'M' {
+                    format!("= {tap};")
+                } else {
+                    format!("= ({tap});")
+                };
+                replace(
+                    name,
+                    source,
+                    &old,
+                    1,
+                    &format!("= head{n}.read({line},count{n});"),
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {
@@ -303,19 +354,182 @@ fn fractional_taps(source: &mut String, name: &str, lines: &str) -> io::Result<(
     Ok(())
 }
 
-// Reuse upstream's first-use initialization. The reference counts each
-// missed update separately, including host frames between internal ticks.
+// Keep both original tap designers and Silken's softening delay.
+fn fir(source: &mut String, name: &str) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale *= 44100.;",
+    )?;
+    let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
+    let (marker, width, setup, scatter) = if name == "Silken" {
+        (
+            "const int middle = (int)((double)window*positionMiddle);",
+            "C*C*256.+2.",
+            "const int aligned = int(unprime[129]*(getSampleRate()/44100.)+0.5);",
+            "FirFade::add(next,upper,fir,unprime,window,unprime[middle],weight*sqrt(freq*0.6180339887498949),getSampleRate(),aligned);",
+        )
+    } else {
+        (
+            "bool nonPrime = (C < 0.5);",
+            "std::max(2.,B*256.)",
+            "",
+            "FirFade::add(next,upper,fir,nonPrime ? nullptr : prime,window,0,weight*sqrt(freq)*(nonPrime ? .25 : .5),getSampleRate());",
+        )
+    };
+    let design = super::unique_offset(name, source, marker)? + marker.len();
+    // Blend complete neighboring rows at their own sparse offsets.
+    // Keep the pinned window and lobe arithmetic inside each invocation.
+    let row = &source[design..start];
+    let tune = format!(
+        "
+        {setup}
+        static FirFade fade;
+        std::array<double,8192> next={{}};
+        int upper=0;
+        auto addRow=[&](int window,int middle,double weight) {{
+            {row}
+            {scatter}
+        }};
+        auto addWindow=[&](int n,double weight) {{
+            double m=floorDepth(n*positionMiddle);
+            if(m>floor(m)) {{
+                double end=ceil(m), angle=asin(2.*end/n);
+                m=fmin(m,end-stageFraction(fmax(0.,angle-freq)*(32./M_PI)));
+            }}
+            int k=int(m);
+            double t=m-k;
+            addRow(n,k,weight*(1.-t));
+            if(t>0.) addRow(n,k+1,weight*t);
+        }};
+        double width=floorDepth({width});
+        int whole=int(width);
+        double f=width-whole;
+        addWindow(whole,1.-f);
+        if(f>0.) addWindow(whole+1,f);
+        fade.tune(next,upper,getSampleRate());
+        "
+    );
+    let begin = super::unique_offset(name, source, "firBufferL[firp] = inputSampleL;")?;
+    let end = super::unique_offset(name, source, "firPosition--;")?;
+    if name == "Silken" {
+        let dry = super::unique_offset(name, source, "if (firp+unprime[middle] < 32768)")?;
+        let after = super::unique_offset(name, source, "}//dry/wet must use a sample")? + 1;
+        source.replace_range(
+            dry..after,
+            "inputSampleL = firBufferL[(firp+aligned)%32768]*(wet+1.) - inputSampleL*wet;
+             inputSampleR = firBufferR[(firp+aligned)%32768]*(wet+1.) - inputSampleR*wet;",
+        );
+    }
+    let input = if name == "Silken" {
+        "firBufferL[firp] = *in1; firBufferR[firp] = *in2;"
+    } else {
+        "firBufferL[firp] = inputSampleL; firBufferR[firp] = inputSampleR;"
+    };
+    source.replace_range(
+        begin..end,
+        &format!("{input} fade.convolve(firBufferL,firBufferR,firp,inputSampleL,inputSampleR);"),
+    );
+    source.replace_range(design..start, &tune);
+    Ok(())
+}
+
+// Integrate every incoming sample into the wet path. Reconstruct the wet
+// pair before adding the same-frame dry signal and filtering the mix.
 fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
-    let marker = "pointCycle += pointDerez;";
-    let update = r"pointCycle += pointDerez;
-        static unsigned idle[52] = {};
-        for (int index = 0; index < 52; ++index) {
-            if (pointCycle > 0.9999999f && index < distanceSteps) {
-                if (idle[index] == 2048 && index < prevDistance) prevDistance = index;
-                idle[index] = 0;
-            } else if (idle[index] < 2048) ++idle[index];
-        }";
-    replace(name, source, marker, 1, update)
+    let before = super::unique_offset(name, source, "pointCycle += pointDerez;")?;
+    let end = super::unique_offset(
+        name,
+        source,
+        "//this is the linear interpolation between reverb points",
+    )?;
+    let mut update = String::new();
+    if name != "FastDistance" {
+        let open = source[before..end]
+            .find('{')
+            .ok_or_else(|| super::source_changed(name, "missing clock"))?
+            + before
+            + 1;
+        let close = super::unique_offset(
+            name,
+            source,
+            "//dry/wet is not part of the game engine reverb node",
+        )?;
+        let mut tank = source[open..close].to_owned();
+        if name == "Ultralight2" {
+            replace(
+                name,
+                &mut tank,
+                "if (bypassVerb) {inputSampleL = oQL; inputSampleR = oQR;}",
+                1,
+                "inputSampleL = oQL*direct + inputSampleL*(1.f-direct);
+                 inputSampleR = oQR*direct + inputSampleR*(1.f-direct);",
+            )?;
+        }
+        if name == "Ultralight3" {
+            replace(
+                name,
+                &mut tank,
+                "if (bypassVerb) inputSampleL = inputSampleR = oQ;",
+                1,
+                "",
+            )?;
+            replace(
+                name,
+                &mut tank,
+                "float inputSample = (inputSampleL + inputSampleR) * 0.5f;",
+                1,
+                "float inputSample = (float(inputSampleL)+float(inputSampleR))*0.5f;",
+            )?;
+            tank.push_str(
+                "inputSampleL = oQ*direct + inputSampleL*(1.-direct);
+                 inputSampleR = oQ*direct + inputSampleR*(1.-direct);",
+            );
+        }
+        update = format!(
+            "static RoomInput resample;
+            if (resample.tick(inputSampleL,inputSampleR,getSampleRate())) {{
+                {tank}
+                pointAL=pointBL; pointBL=inputSampleL;
+                pointAR=pointBR; pointBR=inputSampleR;
+            }}
+            double mixedL = resample.mix(*in1,pointAL,pointBL,wet);
+            double mixedR = resample.mix(*in2,pointAR,pointBR,wet);
+        "
+        );
+    } else {
+        update.push_str("double mixedL = *in1, mixedR = *in2;\n");
+    }
+    if name == "Ultralight3" {
+        update.push_str("inputSampleL = mixedL; inputSampleR = mixedR;\n");
+    } else {
+        let nominal = if name == "FastDistance" { 44100 } else { 48000 };
+        update.push_str("static DistancePoles polesL, polesR;\n");
+        let filter = format!(
+            "inputSampleL = postRoomDistance ? mixedL : polesL.filter(mixedL,distanceSteps,distance,{nominal}.,getSampleRate());
+            inputSampleR = postRoomDistance ? mixedR : polesR.filter(mixedR,distanceSteps,distance,{nominal}.,getSampleRate());\n"
+        );
+        update.push_str(&filter);
+    }
+    source.replace_range(before..end, &update);
+    if name == "Ultralight3" {
+        for ch in ['L', 'R'] {
+            let final_mix = format!("inputSample{ch} = fd{ch}C+fd{ch}D;");
+            replace(
+                name,
+                source,
+                &final_mix,
+                1,
+                &format!(
+                    "{final_mix}
+                inputSample{ch} = inputSample{ch}*fmin(1.,H*8.) + mixed{ch}*(1.-fmin(1.,H*8.));"
+                ),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn distance(source: &mut String, name: &str, lanes: [char; 2]) -> io::Result<()> {
@@ -343,30 +557,120 @@ fn room_return(source: &mut String, name: &str) -> io::Result<()> {
 
 fn ultralight(source: &mut String) -> io::Result<()> {
     let name = "Ultralight";
+    let start = super::unique_offset(name, source, "lZ[cZ] = inputSampleL;")?;
+    let end = super::unique_offset(name, source, "//end predelay")?;
+    super::check_occurrences(name, &source[start..end], "cZ++;", 1)?;
+    source.replace_range(
+        start..end,
+        "static RoomPredelay zL,zR;
+        inputSampleL=zL.process(inputSampleL,preDlay);
+        inputSampleR=zR.process(inputSampleR,preDlay);
+        ",
+    );
+    distance_steps(source, name)?;
+    room_return(source, name)?;
+    let marker = "static RoomPredelay zL,zR;";
     replace(
         name,
         source,
-        "cZ++;",
+        marker,
         1,
-        "static DelayHistory historyZ(4097);
-        historyZ.record(cZ, preDlay, lZ, rZ);
-        cZ++;",
+        &format!(
+            "{marker}
+        static ControlRamp tail,correction;
+        const float gain=correction.follow(rtSixty==0.0625f ? 47.f/48.f : 1.f,96);
+        const float decay=tail.follow(rtSixty,96);"
+        ),
     )?;
-    distance_steps(source, name)?;
-    room_return(source, name)?;
-    for lane in 'A'..='D' {
+    for (i, lane) in ('A'..='D').enumerate() {
+        let condition = format!("furnish < {}", 4 - i);
+        replace(
+            name,
+            source,
+            &format!("if ({condition})"),
+            1,
+            &format!(
+                "static BypassFade furnish{lane};
+            const float coefficient{lane}=0.5f*float(furnish{lane}.follow({condition},48000.));
+            if (coefficient{lane}>0.f)"
+            ),
+        )?;
+        replace(
+            name,
+            source,
+            &format!("d4{lane}+1:0)]*0.5)"),
+            2,
+            &format!("d4{lane}+1:0)]*double(coefficient{lane}))"),
+        )?;
         for ch in ['L', 'R'] {
-            let tap = format!("f{lane}{ch}");
-            let product = format!("({tap} * rtSixty)");
-            replace(name, source, &product, 2, &format!("roomReturn{product}"))?;
-            let store = format!("fh{lane}{ch} += {tap};");
             replace(
                 name,
                 source,
-                &store,
+                &format!("h{lane}{ch} *= 0.5;"),
                 1,
-                &format!("{store} if(rtSixty==0.0625f) {tap} *= 47.f/48.f;"),
+                &format!("h{lane}{ch} *= coefficient{lane};"),
             )?;
+            let tap = format!("f{lane}{ch}");
+            let product = format!("({tap} * rtSixty)");
+            replace(
+                name,
+                source,
+                &product,
+                2,
+                &format!("roomReturn({tap}*decay)"),
+            )?;
+        }
+    }
+    damping(name, source, &["L", "R"])
+}
+
+// Run each original fallthrough list in full so bypassed filters
+// observe the live tank. Blend their contributions per lane.
+fn damping(name: &str, source: &mut String, channels: &[&str]) -> io::Result<()> {
+    let first = name == "Ultralight";
+    let (low, high) = if first {
+        ("reflect", "wallDns")
+    } else {
+        ("unReflect", "unSolid")
+    };
+    for control in [low, high] {
+        replace(
+            name,
+            source,
+            &format!("switch ({control})"),
+            1,
+            "switch (0)",
+        )?;
+    }
+    for (i, lane) in ('A'..='D').enumerate() {
+        let threshold = if first { i } else { 3 - i };
+        for ch in channels {
+            let x = format!("f{lane}{ch}");
+            let (memory, amount, gain) = if first {
+                ("0.5f", "0.0625f", "gain")
+            } else {
+                ("0.25f", "0.125f", "1.f")
+            };
+            let l = format!("{x} = ({x}+fl{lane}{ch})*0.5f; fl{lane}{ch} = {x};");
+            let h = format!(
+                "fh{lane}{ch} *= {memory}; {x} -= fh{lane}{ch}*{amount}; fh{lane}{ch} += {x};"
+            );
+            for (body, control, limit, correction) in
+                [(&l, low, threshold, "1.f"), (&h, high, i, gain)]
+            {
+                replace(
+                    name,
+                    source,
+                    body,
+                    1,
+                    &format!(
+                        "{{ static BypassFade enabled;
+                     float raw={x}, blend=enabled.follow({control}<={limit},48000.);
+                     {body}
+                     {x}=raw*(1.f-blend)+{x}*{correction}*blend; }}"
+                    ),
+                )?;
+            }
         }
     }
     Ok(())
@@ -374,30 +678,53 @@ fn ultralight(source: &mut String) -> io::Result<()> {
 
 fn predelay_monitor(source: &mut String, name: &str, channels: &[&str]) -> io::Result<()> {
     room_return(source, name)?;
-    let (left, right) = if channels.len() == 1 {
-        ('a', 'a')
+    let first = channels[0];
+    let start = super::unique_offset(name, source, &format!("oQ{first} = oR{first} -"))?;
+    let end = super::unique_offset(name, source, "if (bypassPre)")?;
+    let end = end
+        + source[end..]
+            .find("//plugin only")
+            .ok_or_else(|| super::source_changed(name, "predelay bypass"))?;
+    super::check_occurrences(name, &source[start..end], "cQ++; cR++; cS++; cT++;", 1)?;
+    let mut block = String::from(
+        "static BypassFade bypassDelay;
+        const float bypassMix=bypassDelay.follow(bypassPre,48000.);\n",
+    );
+    let precision = if channels.len() == 1 {
+        "double"
     } else {
-        ('l', 'r')
+        "float"
     };
-    for line in 'Q'..='T' {
-        let advance = format!("c{line}++;");
-        let record = format!(
-            "static DelayHistory history{line}(7920);
-            history{line}.record(c{line}, dp{line}, {left}{line}, {right}{line});
-            {advance}"
-        );
-        replace(name, source, &advance, 1, &record)?;
+    write!(
+        block,
+        "static ControlRamp tail;
+        const float decay=tail.follow(bypassVerb ? 0.059375f : damping,96);
+        const {precision} direct=resample.listen(bypassVerb,getSampleRate());"
+    )
+    .expect("write to string");
+    for ch in channels {
+        write!(
+            block,
+            "
+            static RoomPredelay delayQ{ch},delayR{ch},delayS{ch},delayT{ch};
+            oQ{ch}=delayQ{ch}.process(oR{ch},dpQ,true);
+            oR{ch}=delayR{ch}.process(oS{ch},dpR,true);
+            oS{ch}=delayS{ch}.process(oT{ch},dpS,true);
+            oT{ch}=delayT{ch}.process(inputSample{ch},dpT);
+            oQ{ch}=float(inputSample{ch})*bypassMix+oQ{ch}*(1.f-bypassMix);
+        "
+        )
+        .expect("write to string");
     }
+    source.replace_range(start..end, &block);
     for lane in 'A'..='D' {
         for ch in channels {
             let feed = format!("f{lane}{ch}*damping + oQ{ch}");
-            let return_only = format!(
-                "roomReturn(f{lane}{ch}*(bypassVerb ? 0.059375f : damping)) + (bypassVerb ? 0.f : oQ{ch})"
-            );
+            let return_only = format!("roomReturn(f{lane}{ch}*decay) + (1.f-float(direct))*oQ{ch}");
             replace(name, source, &feed, 1, &return_only)?;
         }
     }
-    Ok(())
+    damping(name, source, channels)
 }
 
 fn bright_ambience(source: &mut String) -> io::Result<()> {
@@ -407,7 +734,7 @@ fn bright_ambience(source: &mut String) -> io::Result<()> {
         source,
         "int32_t temp;",
         1,
-        r"int64_t temp;
+        r"static SettingFade sustain;
         const auto wetReturn = [](double x) {
             return fabs(x) <= 2.0 ? x : copysign(4.0 - 4.0 / fabs(x), x);
         };",
@@ -423,10 +750,33 @@ fn bright_ambience(source: &mut String) -> io::Result<()> {
     replace(
         name,
         source,
-        "((double)(temp/(8388352.0*scale))*wet)",
-        2,
-        "wetReturn(temp/(8388352.0*scale)*wet)",
-    )
+        "count = gcount;",
+        1,
+        "count = gcount; sustain.follow(cpu,getSampleRate());",
+    )?;
+    for ch in ['L', 'R'] {
+        replace(
+            name,
+            source,
+            &format!("//begin {ch}"),
+            1,
+            &format!("auto bank{ch}=[&](int cpu){{int64_t temp;"),
+        )?;
+        replace(
+            name,
+            source,
+            &format!(
+                "inputSample{ch} = (inputSample{ch}*(1-wet))+((double)(temp/(8388352.0*scale))*wet);"
+            ),
+            1,
+            &format!(
+                "return wetReturn(temp/(8388352.0*scale)*wet); }};
+            inputSample{ch}=inputSample{ch}*(1.-wet)+bank{ch}(sustain.a)*(1.-sustain.mix);
+            if(sustain.a!=sustain.b)inputSample{ch}+=bank{ch}(sustain.b)*sustain.mix;"
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 fn bright_ambience2(source: &mut String) -> io::Result<()> {
@@ -437,8 +787,6 @@ fn bright_ambience2(source: &mut String) -> io::Result<()> {
         "double wet = D;",
         1,
         r"double wet = D;
-    const double scale = sqrt(length+1);
-    if (sampleFrames > 0) previousScale = std::max(scale, previousScale);
     auto record = [](double value) {
         const double top = std::numeric_limits<float>::max();
         if (fabs(value) >= top + 0x1p103) return 0.0f;
@@ -448,7 +796,7 @@ fn bright_ambience2(source: &mut String) -> io::Result<()> {
     };",
     )?;
     // The input guard still feeds the dry mix.
-    for (channel, input, feedback) in [("L", 1, "A"), ("R", 2, "B")] {
+    for (channel, feedback) in [("L", "A"), ("R", "B")] {
         let echo = format!("((sin(feedback{feedback})/sqrt(length+1))*feedbackAmount)");
         replace(
             name,
@@ -456,7 +804,7 @@ fn bright_ambience2(source: &mut String) -> io::Result<()> {
             &format!("p{channel}[count] = inputSample{channel} + {echo};"),
             1,
             &format!(
-                "p{channel}[count] = record(*in{input} + (sin(feedback{feedback})/previousScale)*feedbackAmount);"
+                "p{channel}[count] = record(inputSample{channel} + (sin(feedback{feedback})/previousScale)*feedbackAmount);"
             ),
         )?;
     }
@@ -502,38 +850,68 @@ fn tone_filters(source: &mut String, name: &str) -> io::Result<()> {
 }
 
 fn golem(source: &mut String) -> io::Result<()> {
-    for (old, new) in [
-        ("p[count+2048] = p[count] = inputSampleL;", ""),
-        ("p[count+2048] = p[count] = inputSampleR;", ""),
-        (
-            "inputSampleR = p[count+near]",
-            "inputSampleR = right[count+near]",
-        ),
-        (
-            "inputSampleR += p[count+far]",
-            "inputSampleR += right[count+far]",
-        ),
-        (
-            "if (offset > 0)",
-            r"static double right[4099] = {};
-        p[count+2048] = p[count] = inputSampleL;
-        right[count+2048] = right[count] = inputSampleR;
-        if (offset > 0)",
-        ),
+    let start = super::unique_offset(
+        "Golem",
+        source,
+        "if (phase == 2) inputSampleL = -inputSampleL;",
+    )?;
+    let end = super::unique_offset("Golem", source, "inputSampleR = inputSampleL;")?;
+    let original = source
+        .get(start..end)
+        .ok_or_else(|| super::source_changed("Golem", "mic order"))?;
+    for marker in [
+        "p[count+2048] = p[count] = inputSampleL;",
+        "p[count+2048] = p[count] = inputSampleR;",
+        "inputSampleL = p[count+near]*nearLevel;",
+        "inputSampleR += p[count+far]*farLevel;",
     ] {
-        replace("Golem", source, old, 1, new)?;
+        super::check_occurrences("Golem", original, marker, 1)?;
     }
+    source.replace_range(start..end,r"static TimedHistory a,b;
+        static TapFade position;
+        static ControlRamp balance;
+        const double spacing=(1./44100.)*getSampleRate();
+        a.data.push_back(inputSampleL);
+        b.data.push_back(inputSampleR);
+        position.select(offset,phase==2||phase==4,getSampleRate());
+        const double right=balance.follow(gainR,int(getSampleRate()*0.002));
+        auto response=[&](int index){
+            double delay=position.x[index];
+            auto &mic=delay<0.?b:a;
+            int near=int(fabs(delay));
+            double f=fabs(delay)-near;
+            double tap=mic.preciseHead(near*spacing,spacing)*(1.-f)+mic.preciseHead((near+1)*spacing,spacing)*f;
+            double x=delay>0.?tap:inputSampleL;
+            double y=delay<0.?tap:inputSampleR;
+            return (position.y[index]?-x:x)*(1.-right)+y*right;
+        };
+        double first=response(position.a);
+        inputSampleL=position.a==position.b?first:first*(1.-position.mix)+response(position.b)*position.mix;
+        ");
     Ok(())
 }
 fn wider(source: &mut String) -> io::Result<()> {
+    let name = "Wider";
+    replace(name, source, "* 20 * overallscale", 1, "* 20")?;
     replace(
-        "Wider",
+        name,
         source,
-        "count -= 1;",
+        "if (count < 1 || count > 2048)",
         1,
-        "if (offset == 0) p[count+2048] = p[count] = side;
-        count -= 1;",
-    )
+        "static TimedHistory line;
+         line.data.push_back(side);
+         if (count < 1 || count > 2048)",
+    )?;
+    for (tap, op) in [("near", "="), ("far", "+=")] {
+        replace(
+            name,
+            source,
+            &format!("side {op} p[count+{tap}]*{tap}Level"),
+            1,
+            &format!("side {op} line.audio({tap},getSampleRate())*{tap}Level"),
+        )?;
+    }
+    Ok(())
 }
 fn chorus_ensemble(source: &mut String) -> io::Result<()> {
     // C++ decrements the cursor after writing. The current write is
@@ -548,20 +926,61 @@ fn chorus_ensemble(source: &mut String) -> io::Result<()> {
     )
 }
 fn stereo_ensemble(source: &mut String) -> io::Result<()> {
-    // Keep twelve separate rings. Read the selected age in each complete
-    // array before advancing its write head.
-    for id in 'A'..='L' {
-        let op = if "ACEGIK".contains(id) { "=" } else { "+=" };
+    let name = "StereoEnsemble";
+    replace(
+        name,
+        source,
+        "int cycleEnd = floor(overallscale);",
+        1,
+        "int cycleEnd = 1;",
+    )?;
+    let start = super::unique_offset(name, source, "double temp = 0.0;")?;
+    let end = super::unique_offset(name, source, "inputSampleL = (outL * outlevel)")?;
+    let mut sum = source[start..end].to_owned();
+    for (i, id) in ('A'..='L').enumerate() {
+        let (ch, op) = if i % 2 == 0 { ("L", "=") } else { ("R", "+=") };
         let old = format!(
             "one{id}--; if (one{id} < 0 || one{id} > maxdelay{id}) {{one{id} = maxdelay{id};}} temp {op} d{id}[one{id}];"
         );
-        let new = format!(
-            "const int len{id} = sizeof(d{id}) / sizeof(d{id}[0]);
-            temp {op} d{id}[(one{id}+maxdelay{id}) % len{id}];
-            if (--one{id} < 0) one{id} = len{id}-1;"
-        );
-        replace("StereoEnsemble", source, &old, 1, &new)?;
+        replace(
+            name,
+            &mut sum,
+            &format!("d{id}[one{id}] = inputSample{ch};"),
+            1,
+            "",
+        )?;
+        replace(
+            name,
+            &mut sum,
+            &old,
+            1,
+            &format!("temp {op} ensemble{ch}.preciseHead(ages[{i}]*overallscale,overallscale);"),
+        )?;
     }
+    source.replace_range(start..end,&format!(
+        "static TimedHistory ensembleL,ensembleR;
+        ensembleL.data.push_back(inputSampleL); ensembleR.data.push_back(inputSampleR);
+        static SettingFade voices;
+        static std::array<int,12> delays[2];
+        std::array<int,12> request={{maxdelayA,maxdelayB,maxdelayC,maxdelayD,maxdelayE,maxdelayF,maxdelayG,maxdelayH,maxdelayI,maxdelayJ,maxdelayK,maxdelayL}};
+        if(voices.a<0) delays[0]=request;
+        int slot=voices.a<0?0:voices.a;
+        voices.follow(delays[slot]==request?slot:1-slot,getSampleRate());
+        if(voices.start) delays[voices.b]=request;
+        auto mix=[&](auto ages){{
+            double outL=0.,outR=0.;
+            {sum}
+            return std::array<double,2>{{outL,outR}};
+        }};
+        auto a=mix(delays[voices.a]), b=mix(delays[voices.b]);
+        outL=a[0]*(1.-voices.mix)+b[0]*voices.mix;
+        outR=a[1]*(1.-voices.mix)+b[1]*voices.mix;
+        static ControlRamp blend;
+        double target=outlevel;
+        double outlevel=blend.follow(target,int(getSampleRate()*0.002));
+        dryL=dryR=1.-outlevel*0.65;
+        "
+    ));
     Ok(())
 }
 fn take_care(source: &mut String) -> io::Result<()> {
@@ -588,7 +1007,34 @@ fn disintegrate(source: &mut String) -> io::Result<()> {
     for (old, count, new) in [
         ("?dscBuf:0", 4, "?dscBufMax:0"),
         (">= dscBuf)", 2, ">= dscBufMax)"),
-        ("dBdly++;", 2, "if (dscBuf != 1) ++dBdly;"),
+        ("]*dscBuf)", 4, "]*positionSpan)"),
+        ("*= boost;", 2, "*= fmin(boost,1.+1./(x+2));"),
+        (
+            "if (fabs(inputSampleL)<1.18e-23) inputSampleL = fpdL * 1.18e-17;",
+            1,
+            "",
+        ),
+        (
+            "if (fabs(inputSampleR)<1.18e-23) inputSampleR = fpdR * 1.18e-17;",
+            1,
+            "",
+        ),
+        (
+            "inputSampleR *= topdB;",
+            1,
+            r"inputSampleR *= topdB;
+        static StageFade<20> selection;
+        selection.select(layers,getSampleRate());
+        auto weight=[&](int n) {
+            auto taper=[](double x){ return x*x*(3.-2.*x); };
+            return (n?taper(selection.through[n-1]):1.)-(n<selection.end?taper(selection.through[n]):0.);
+        };
+        static GainRamp span,drive;
+        int duration=int(getSampleRate()*0.002);
+        double positionSpan=span.follow(dscBuf==1 ? 0. : dscBuf,duration);
+        double target=boost;
+        double boost=drive.follow(target,duration);",
+        ),
         (
             "double wet = E;",
             1,
@@ -623,7 +1069,22 @@ fn disintegrate(source: &mut String) -> io::Result<()> {
     ] {
         replace("Disintegrate", source, old, count, new)?;
     }
-    Ok(())
+    super::blocks(
+        "Disintegrate",
+        source,
+        "for (int x = 0; x < layers; x++) {",
+        2,
+        |side, body| {
+            let ch = ['L', 'R'][side];
+            Ok(format!(
+                "double mixed{ch}=inputSample{ch}*weight(0);
+            for(int x=0;x<selection.end;++x){{ {body}
+                mixed{ch}+=inputSample{ch}*weight(x+1);
+            }}
+            inputSample{ch}=mixed{ch};"
+            ))
+        },
+    )
 }
 
 // Compare with the original forward-writing C++ arrays. The center tap
@@ -632,65 +1093,108 @@ fn decrackle(source: &mut String) -> io::Result<()> {
     let name = "DeCrackle";
     for (old, new) in [
         (
+            "double maxHeight = 1.0*overallscale;",
+            "double maxHeight = 1.0;",
+        ),
+        (
+            "(int)(B*((double)(kshort/8)*overallscale))",
+            "int(B*double(kshort/8))",
+        ),
+        (
             "int halfTrig =",
             r"adjDelay = std::max(0,adjDelay);
-        const int full = int((kshort/8)*overallscale)-2;
-        const int center = (full+1)/2;
-        iirCut = fmax(iirCut, 0.5/(center+1));
+        const int center = int(round(99.*overallscale));
+        iirCut = fmax(iirCut, 0.005/overallscale);
         int halfTrig =",
         ),
         (
+            "int halfBez = 0.5*adjDelay;",
+            r"int halfBez = 0;
+        const double radius=fmax(0.,100.*B-1.);
+        double width=fmin(center,radius*overallscale);
+        auto peakLead=[](double n) {
+            return floor(fmin(0.5+pow((n+1.)/100.,3.),0.999)*2.*n)-n;
+        };
+        double lead=peakLead(floor(radius));
+        lead+=(peakLead(ceil(radius))-lead)*(radius-floor(radius));
+        const double attack=fmax(center-width,center-lead*overallscale);",
+        ),
+        (
+            "rect = fabs((iirCSample",
+            r"PoleDelay level(iirCSample[x],rect,filterRef*filterRef,getSampleRate());
+            rect = fabs((iirCSample",
+        ),
+        (
             "count++; if (count < 0 || count > adjDelay) count = 0;",
-            r"const int oldest = (count+kshort-center-halfRaw)%kshort;
+            r"const int oldest = (count+kshort-center)%kshort;
+        auto readLevel=[&](auto *data,double age){
+            int i=(count+kshort-int(age))%kshort;
+            double v=fabs(data[i]);
+            return v+(fabs(data[(i+kshort-1)%kshort])-v)*(age-int(age));
+        };
+        double floorLevel=readLevel(aCL,center+width);
+        double ceilLevel=readLevel(aCL,center-width);
+        double beforeL=readLevel(aAL,attack), beforeR=readLevel(aAR,attack);
         count = (count+1)%kshort;
+        static TimedHistory previousL, previousR;
+        previousL.data.push_back(drySampleL);
+        previousR.data.push_back(drySampleR);
         static int recorded=0;
         if (recorded<kshort) ++recorded;
-        if (recorded>center+halfRaw-adjDelay) {",
+        if (recorded>int(center-width)) {",
         ),
         ("fmax(prevL,prevR)", "fmax(fabs(prevL),fabs(prevR))"),
         (
             "if (wet == 0.0) {\n\t\t\tinputSampleL = outL - inputSampleL;\n\t\t\tinputSampleR = outR - inputSampleR;\n\t\t}",
+            "",
+        ),
+        (
+            "if (wet < 1.0 && wet > 0.0) {",
             r"const double removedL = outL - inputSampleL;
-            const double removedR = outR - inputSampleR;",
-        ),
-        ("if (surface > 0.0 && wet > 0.0)", "if (surface > 0.0)"),
-        (
-            "double near = rect;",
-            "double near = aCL[(oldest+adjDelay)%kshort];",
+            const double removedR = outR - inputSampleR;
+            if (wet < 1.0 && wet > 0.0) {",
         ),
         (
-            "aCL[count-((count > adjDelay)?adjDelay+1:0)]",
-            "aCL[oldest]",
+            "if (surface > 0.0 && wet > 0.0) {",
+            r"if (surface > 0.0) {
+            const double gatePower = (1.-gateOnAudio)*(1.-gateOnAudio);
+            PoleDelay left(prevOutL,inputSampleL,gatePower*(1.-surfaceL),getSampleRate());
+            PoleDelay right(prevOutR,inputSampleR,gatePower*(1.-surfaceR),getSampleRate());",
         ),
+        ("double near = rect;", "double near = ceilLevel;"),
+        ("aCL[count-((count > adjDelay)?adjDelay+1:0)]", "floorLevel"),
         (
             "} //if we're also adding surface noise reduction that goes here",
             r"} else {
             prevOutL = inputSampleL;
             prevOutR = inputSampleR;
         }
-        if (wet == 0.0) {
-            inputSampleL = removedL;
-            inputSampleR = removedR;
-        }
+        inputSampleL = removedL*monitor + inputSampleL*(1.-monitor);
+        inputSampleR = removedR*monitor + inputSampleR*(1.-monitor);
         } else inputSampleL = inputSampleR = 0.0;",
         ),
     ] {
         replace(name, source, old, 1, new)?;
     }
-    for (tap, offset) in [
-        ("halfRaw+offset", "std::min(adjDelay,halfRaw+offset)"),
-        ("halfRaw", "halfRaw"),
-        ("halfBez", "halfBez"),
-        ("halfTrig", "halfTrig"),
-    ] {
+    replace(name, source, "2.0)/overallscale;", 2, "2.0);")?;
+    for side in ["L", "R"] {
+        let assign = format!("iir{side}Angle[x] =");
+        let delayed = format!(
+            "AngleDelays pole(iir{side}Angle[x],iir{side}Sample[x],bez{side},filterOut,1.,getSampleRate()); {assign}"
+        );
+        replace(name, source, &assign, 1, &delayed)?;
+        let preview = format!(
+            "aA{side}[(count+halfRaw+offset)-(((count+halfRaw+offset) > adjDelay)?adjDelay+1:0)]"
+        );
+        let read = format!("previous{side}.read(fmax(center-overallscale,center-width))");
+        replace(name, source, &preview, 1, &read)?;
+        let trigger =
+            format!("aA{side}[(count+halfTrig)-(((count+halfTrig) > adjDelay)?adjDelay+1:0)]");
+        replace(name, source, &trigger, 1, &format!("before{side}"))?;
+    }
+    for tap in ["halfRaw", "halfBez"] {
         let read = format!("[(count+{tap})-(((count+{tap}) > adjDelay)?adjDelay+1:0)]");
-        replace(
-            name,
-            source,
-            &read,
-            2,
-            &format!("[(oldest+{offset})%kshort]"),
-        )?;
+        replace(name, source, &read, 2, "[oldest]")?;
     }
     Ok(())
 }

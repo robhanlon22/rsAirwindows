@@ -17,7 +17,7 @@ fn bright_ambience_returns_all_seventeen_short_reflections() {
             find("BrightAmbience"),
             &[1., 0., 0.],
             single,
-            44100.,
+            96000.,
             127,
             &mut left,
             &mut right,
@@ -69,14 +69,16 @@ fn adclip7_releases_bass_when_enhance_closes() {
         for rate in [44_100., 192_000.] {
             for enhance in [0., 0.00001] {
                 let mut p = load_small(find("ADClip7"));
-                // Turn down Enhance immediately after the first bass tap.
-                let mut remaining = (612. * rate / 44_100.) as usize + 2;
+                // Turn down Enhance immediately after the first bass tap
+                // has reached every phase of the design period.
+                let spacing = (rate / 44_100_f64).ceil() as usize;
+                let mut remaining = (613. * rate / 44_100.).ceil() as usize + spacing;
                 let mut first = true;
                 while remaining > 0 {
                     let n = remaining.min(1024);
                     let mut left = [0.; 1024];
                     if first {
-                        left[0] = 2.;
+                        left[..spacing].fill(2.);
                         first = false;
                     }
                     render(
@@ -90,12 +92,13 @@ fn adclip7_releases_bass_when_enhance_closes() {
                 }
                 let mut left = [0.; 1024];
                 let mut right = [0.; 1024];
-                for block in 0..8 {
+                for block in 0..(8 * spacing) {
                     left.fill(0.);
                     right.fill(0.);
                     render(&mut p, rate, &[0., 1., enhance, 1.], &mut left, &mut right);
                     if block == 0 {
-                        assert!(left[0] < -0.00009, "the tail should fade, got {}", left[0]);
+                        let lowest = left[..spacing].iter().copied().fold(0., f64::min);
+                        assert!(lowest < -0.00009, "the tail should fade, got {lowest}");
                     }
                     assert!(right.iter().all(|x| x.abs() < 1e-6));
                 }
@@ -135,6 +138,46 @@ fn boost_cannot_poison_the_adclip7_enhancement_filters() {
         );
         for (i, (l, r)) in left.iter().zip(right).enumerate() {
             assert!(l.abs() <= 1. && r.abs() <= 1., "frame {i} {l} {r}");
+        }
+    }
+}
+
+#[test]
+fn colored_dither_uses_distinct_whole_draws_at_fixed_physical_ages() {
+    // Three exact common periods at each laboratory rate. Vary the pull
+    // size so resetting the fractional origin at a call would fail.
+    for rate in [44100usize, 48000, 88200, 96000, 176400, 192000] {
+        let period = 441;
+        for lag in [1usize, 4, 100] {
+            let frames = period * 6;
+            let signal = 0.25;
+            let mut left = vec![signal; frames];
+            let mut right = left.clone();
+            render_in_blocks(
+                find("NodeDither"),
+                &[lag as f32 / 100., 0.],
+                false,
+                rate as f64,
+                103,
+                &mut left,
+                &mut right,
+            );
+            let mut seeds = noise::Stereo::default();
+            let mut draws = Vec::new();
+            let mut sum = 0;
+            for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+                let age = (lag * rate + ((i + 1) * rate) % 44100) / 44100;
+                sum += age;
+                let current = [seeds.left, seeds.right].map(|x| f64::from(x) / noise::UINT_MAX);
+                let delayed = if i < age { [0.; 2] } else { draws[i - age] };
+                let expected = std::array::from_fn(|ch| {
+                    (signal * quantize::HD + current[ch] - delayed[ch]).floor() / quantize::HD
+                });
+                assert_eq!([l, r], expected, "{rate} draw {i} lag {lag}");
+                draws.push(current);
+                seeds.advance();
+            }
+            assert_eq!(sum * 44100, lag * rate * frames);
         }
     }
 }
@@ -267,10 +310,21 @@ fn golem_uses_the_correct_microphone_after_crossing_or_leaving_zero() {
             l.fill(0.);
             r.fill(0.);
             fx.process(44_100., &[0.5, to, phase], &mut l, &mut r);
-            for sample in l.into_iter().chain(r) {
+            // In the first two milliseconds the old endpoint is still
+            // audible. Both heads must read the correct microphone.
+            let old = if from == 0. {
+                -0.0625
+            } else if from == 1. {
+                0.125
+            } else {
+                0.
+            };
+            for (i, sample) in l.into_iter().chain(r).enumerate() {
+                let t = ((i % frames + 1) as f64 * 500. / 44100.).min(1.);
+                let target = old * (1. - t) + expected * t;
                 assert!(
-                    (sample - expected).abs() < 1e-7,
-                    "{from} to {to} gave {sample}"
+                    (sample - target).abs() < 1e-7,
+                    "{from} to {to} gave {sample}, expected {target}"
                 );
             }
         }
@@ -278,9 +332,47 @@ fn golem_uses_the_correct_microphone_after_crossing_or_leaving_zero() {
 }
 
 #[test]
+fn golem_reverses_mode_and_balance_without_rewriting_the_recording() {
+    for rate in [44100., 48000., 96000., 192000.] {
+        for process in [
+            airwindows_host::Vst3::process,
+            airwindows_host::Vst3::process_f32,
+        ] {
+            let mut fx = load(find("Golem"));
+            let mut last = 0.25;
+            // Record the left microphone even while its gain is zero.
+            // Arm the long offset, reverse polarity mid-fade, then
+            // settle with the right microphone completely muted.
+            for (count, params) in [
+                (1024, [1., 1., 0.45]),
+                (1024, [1., 1., 0.45]),
+                (1024, [1., 1., 0.45]),
+                (17, [0., 1., 0.2]),
+                (11, [0., 1., 0.45]),
+                (512, [0., 1., 0.6]),
+            ] {
+                let mut l = vec![0.5; count];
+                let mut r = vec![0.25; count];
+                process(&mut fx, rate, &params, &mut l, &mut r);
+                for (x, y) in l.into_iter().zip(r) {
+                    assert!((x - y).abs() < 1e-6);
+                    assert!(
+                        (x - last).abs() < 1.8 / (rate * 0.002),
+                        "{rate} Hz, {x} from {last}"
+                    );
+                    last = x;
+                }
+            }
+            assert!((last + 0.5).abs() < 1e-6, "{rate} Hz, {last}");
+        }
+    }
+}
+
+#[test]
 fn equal_width_and_center_still_record_the_side_signal() {
-    // Width stays fixed so changing only Center does not alter the
-    // recorded side signal. The first delayed side must be identical.
+    // Changing Center glides from zero to the final side delay.
+    // With constant anti-phase input no point of that glide should
+    // encounter a missing sample in the recording, even on frame one.
     let start = |center| {
         let mut fx = load(find("Wider"));
         fx.process(
@@ -289,14 +381,22 @@ fn equal_width_and_center_still_record_the_side_signal() {
             &mut [0.125; 64],
             &mut [-0.125; 64],
         );
-        let mut l = [0.; 64];
-        let mut r = l;
+        let mut l = [0.125; 192];
+        let mut r = [-0.125; 192];
+        l[128..].fill(0.);
+        r[128..].fill(0.);
         fx.process(44_100., &[1., 0., 1.], &mut l, &mut r);
-        (l, r)
+        [l, r]
     };
     let steady = start(0.);
-    assert!(steady.0[0] > 0.1);
-    assert_eq!(start(1.), steady);
+    assert!(steady[0][128] > 0.1);
+    for (a, b) in start(1.)
+        .into_iter()
+        .flatten()
+        .zip(steady.into_iter().flatten())
+    {
+        assert!((a - b).abs() < 1e-15, "{a} vs {b}");
+    }
 }
 
 #[test]
@@ -560,14 +660,21 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
                 effect.reset();
                 let mut left: [f64; 1024] =
                     std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
-                let mut right = left.map(|x| -x * 0.5);
-                process(
-                    &mut effect,
-                    rate,
-                    &[1., 0.75, mid, 0.25, 0.],
-                    &mut left,
-                    &mut right,
-                );
+                let signal = left;
+                let mut right = [0.; 1024];
+                let delay = airwindows_dsp::resample::latency_with_lookahead::<44100, 4094>(rate);
+                for _ in 0..1 + delay.div_ceil(1024) {
+                    left = signal;
+                    right = left.map(|x| -x * 0.5);
+                    process(
+                        &mut effect,
+                        rate,
+                        &[1., 0.75, mid, 0.25, 0.],
+                        &mut left,
+                        &mut right,
+                    );
+                }
+                assert_eq!(effect.latency(), delay);
                 // A zero Mid gain must still leave the high band audible.
                 assert!(left[900..].iter().any(|x| x.abs() > 0.1));
                 left.fill(0.);
@@ -593,7 +700,8 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
 #[test]
 fn bez_eq2_preserves_the_first_frame_at_equal_gains() {
     // At 44.1 kHz the two crossover delays span 0 through 2,047 frames each.
-    for (upper, lower, delay) in [(1., 1., 0), (0.75, 0.25, 7), (0., 0., 4094)] {
+    let delay = 4094;
+    for (upper, lower) in [(1., 1.), (0.75, 0.25), (0., 0.)] {
         for single in [false, true] {
             let mut left = vec![0.; 8192];
             let mut right = left.clone();
@@ -665,7 +773,7 @@ fn bright_ambience_keeps_polarity_and_continuity_when_taps_align() {
         for _ in 0..14 {
             let mut l = [0.5; 1024];
             let mut r = [-0.5; 1024];
-            render(&mut p, 44100., &[1., 1., 0.], &mut l, &mut r);
+            render(&mut p, 96000., &[1., 1., 0.], &mut l, &mut r);
             for (x, y) in l.into_iter().zip(r) {
                 assert!(
                     (-1e-6..4.000001).contains(&x) && (x + y).abs() < 1e-6,
@@ -685,12 +793,15 @@ fn bright_ambience_keeps_recording_while_dry() {
     let mut p = load_small(find("BrightAmbience"));
     let mut l = [0.5];
     let mut r = [-0.5];
-    p.process(44100., &[0., 0., 0.], &mut l, &mut r);
+    p.process(96000., &[0., 0., 0.], &mut l, &mut r);
     assert_eq!((l, r), ([0.5], [-0.5]));
-    let mut l = [0.; 11];
+    // Open the send over two milliseconds. The late half of the
+    // cluster is still present after the gain has settled.
+    let mut l = [0.; 313];
     let mut r = l;
-    p.process(44100., &[1., 0., 0.], &mut l, &mut r);
-    assert_eq!([l[10], r[10]], [0.125, -0.125]);
+    p.process(96000., &[1., 0., 0.], &mut l, &mut r);
+    assert!(l[10] > 0. && l[10] < 0.125);
+    assert_eq!([l[312], r[312]], [0.125, -0.125]);
 }
 
 #[test]
@@ -858,12 +969,18 @@ fn maximum_distance_releases_both_position_and_velocity() {
         let mut p = load_small(find(name));
         for render in [Vst3::process, Vst3::process_f32] {
             for (rate, distance) in [(48000., 1.), (192000., 0.99)] {
-                let mut params = base.to_vec();
+                // Prime the full velocity path. Ultralight3 smoothly introduces
+                // it over the first eighth of the control, from exact bypass.
+                let mut start = base.to_vec();
+                if name == "Ultralight3" {
+                    *start.last_mut().unwrap() = 0.125;
+                }
+                let mut params = start.clone();
                 *params.last_mut().unwrap() = distance;
                 p.reset();
                 let mut l = [0.25; 256];
                 let mut r = [-0.25; 256];
-                render(&mut p, rate, base, &mut l, &mut r);
+                render(&mut p, rate, &start, &mut l, &mut r);
                 assert!(l[255] > 0.24 && r[255] < -0.24);
                 for block in 0..=32 {
                     l.fill(0.);
@@ -889,33 +1006,41 @@ fn maximum_distance_releases_both_position_and_velocity() {
 fn tape_delay_does_not_replay_a_removed_slot_on_growth() {
     for process in [Vst3::process, Vst3::process_f32] {
         let mut fx = load_small(find("TapeDelay"));
-        let mut run = |delay, input, frames| {
-            let mut l = [input; 1024];
-            let mut r = [input * -0.75; 1024];
-            process(
-                &mut fx,
-                44100.,
-                &[0., 1., delay, 0., 0.5, 0.],
-                &mut l[..frames],
-                &mut r[..frames],
-            );
-            [l[frames - 1], r[frames - 1]]
+        let mut run = |delay, input, frames: usize| {
+            let mut peak = 0_f64;
+            for start in (0..frames).step_by(1024) {
+                let n = (frames - start).min(1024);
+                let mut l = [input; 1024];
+                let mut r = [input * -0.75; 1024];
+                process(
+                    &mut fx,
+                    44100.,
+                    &[0., 1., delay, 0., 0.5, 0.],
+                    &mut l[..n],
+                    &mut r[..n],
+                );
+                peak = l[..n]
+                    .iter()
+                    .chain(&r[..n])
+                    .map(|x| x.abs())
+                    .fold(peak, f64::max);
+            }
+            peak
         };
-        // Reach end 4 and prime the chase counter to exactly 9,000.
-        run(1., 0., 4);
-        for n in [1024, 1024, 202] {
-            run(0., 0., n);
-        }
-        run(4. / 44000., 0., 1);
-        run(4. / 44000., 0.25, 1);
-        run(0., 0., 1);
-        // Slot 4 is outside the loop. Grow it again away from the write head.
-        for _ in 0..8 {
-            run(3. / 44000., 0., 1024);
-        }
-        run(1., 0., 1);
-        let sample = run(4. / 44000., 0., 2);
-        assert!(sample.into_iter().all(|x| x.abs() < 1e-6), "{sample:?}");
+        // The chase crosses 9,000 four times at 2,251, 5,252,
+        // 9,753 and 18,754 ticks. At 19,000 it next writes slot 4.
+        run(4. / 44000., 0., 19000);
+        // The two 44-tick control ramps feed integer targets to the
+        // counter. The switch to 3 occurs at tick 2,289, just before
+        // the pulse in slot 4 could have been read.
+        run(0., 0., 2285);
+        run(0., 0.25, 1);
+        run(0., 0., 3);
+        run(3. / 44000., 0., 8200);
+        // Grow away from the write head and test the entire return,
+        // including the first wrap through slot 4 on tick 8,901.
+        let peak = run(4. / 44000., 0., 9000);
+        assert!(peak < 1e-6, "removed slot replayed {peak}");
     }
 }
 
@@ -962,6 +1087,60 @@ fn phase_nudge_initializes_returning_taps_at_both_ends_of_the_dial() {
 }
 
 #[test]
+fn tape_speed_edits_begin_on_the_existing_waveform() {
+    // A 1x to 26x tape acceleration will eventually produce steep slopes.
+    // Compare against the unedited recording just as the speed starts to
+    // change, then verify the bend does arrive.
+    for (name, motion) in [("PitchDelay", 0.5), ("TapeDelay2", 0.)] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for hz in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+                let frames = hz * 2 + hz / 5 + 27;
+                let rate = hz as f64;
+                let mut probe = |time| {
+                    p.reset();
+                    let lag = find(name).latency_at(rate) as usize;
+                    let mut l: Vec<_> = (0..frames + lag + 100 * hz / 44_100)
+                        .map(|i| {
+                            (std::f64::consts::TAU * (i as f64 * 150. / rate + 0.19)).sin() * 0.25
+                        })
+                        .collect();
+                    let mut r = l.clone();
+                    let params = |t| [t, 0., 0.5, 0., motion, 1.];
+                    for (x, y) in l[..frames]
+                        .chunks_mut(1024)
+                        .zip(r[..frames].chunks_mut(1024))
+                    {
+                        render(&mut p, rate, &params(0.), x, y);
+                    }
+                    render(
+                        &mut p,
+                        rate,
+                        &params(time),
+                        &mut l[frames..],
+                        &mut r[frames..],
+                    );
+                    l.split_off(frames + lag)
+                };
+                let held = probe(0.);
+                let moved = probe(1.);
+                let difference = |ticks| {
+                    (0..ticks * hz / 44_100)
+                        .map(|i| (held[i] - moved[i]).abs())
+                        .fold(0., f64::max)
+                };
+                assert!(
+                    difference(4) < 0.008,
+                    "{name} {hz} attack {}",
+                    difference(4)
+                );
+                assert!(difference(100) > 0.1, "{name} {hz} missed speed change");
+            }
+        }
+    }
+}
+
+#[test]
 fn delay_heads_ignore_tuning_between_clock_ticks() {
     for (name, motion) in [("PitchDelay", 0.5), ("TapeDelay2", 0.)] {
         let settings = [1., 0.25, 0.42, 0.75, motion, 1.];
@@ -972,15 +1151,20 @@ fn delay_heads_ignore_tuning_between_clock_ticks() {
             fixed.reset();
             moved.reset();
             let mut peak = 0_f64;
-            // At 192 kHz only the fourth frame clocks the tape.
-            for block in 0..22 {
+            // At 192 kHz, 640 frames span exactly 147 design periods.
+            // Prime t=0 before editing. Frames 1, 2 and 3 lie strictly
+            // between the first two centered capture instants.
+            for effect in [&mut fixed, &mut moved] {
+                render(effect, 192000., &settings, &mut [0.], &mut [0.]);
+            }
+            for block in 0..44 {
                 render(&mut fixed, 192_000., &settings, &mut [0.; 3], &mut [0.; 3]);
                 render(&mut moved, 192_000., &between, &mut [0.; 3], &mut [0.; 3]);
-                let mut l = [0.; 1021];
+                let mut l = [0.; 637];
                 let mut r = l;
                 if block == 0 {
-                    l[1020] = 0.5;
-                    r[1020] = -0.25;
+                    l[636] = 0.5;
+                    r[636] = -0.25;
                 }
                 let mut x = l;
                 let mut y = r;

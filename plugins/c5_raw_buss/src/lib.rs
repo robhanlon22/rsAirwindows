@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, console, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<console::channel::Raw<State>, 1>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -17,7 +21,7 @@ impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        _: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],

@@ -100,6 +100,24 @@ impl<T: Copy + Default> VariableDelay<T> {
     pub fn push(&mut self, input: T, delay: usize) -> T {
         self.recent.push(&mut self.line, input, delay, self.span)
     }
+
+    /// A moving read head needs the whole line even at minimum length.
+    #[inline]
+    pub(super) fn record(&mut self, input: T) {
+        self.push(input, self.line.samples.len() - 1);
+    }
+
+    /// Read before recording. An age of one is the last completed write.
+    #[inline]
+    pub(super) fn past(&self, age: usize) -> T {
+        let cursor = self.line.write;
+        debug_assert!((1..self.line.samples.len()).contains(&age));
+        self.read(if cursor >= age {
+            cursor - age
+        } else {
+            cursor + self.line.samples.len() - age
+        })
+    }
 }
 
 /// Predelay and bass lines shorten as the tank clock slows. One write
@@ -280,21 +298,6 @@ impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
         }
         self.size = Some(size);
         self.lengths = lengths;
-    }
-
-    #[inline]
-    pub(super) fn ahead<const MOVING: bool>(
-        &self,
-        row: usize,
-        tap: usize,
-        line: &StereoDelay,
-    ) -> Frame {
-        let length = self.lengths[row][tap];
-        if MOVING {
-            self.recent[row][tap].read(line, line.next(length))
-        } else {
-            line.read_ahead(length)
-        }
     }
 
     /// Pass the result of [Self::prepare] as the same constant for every tap in a block.

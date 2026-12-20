@@ -14,16 +14,28 @@ fn closing_the_de_esser_filter_releases_both_histories() {
                         let mut p = load_small(desc);
                         let mut params = vec![0.; desc.params.len()];
                         params[slot] = 1.;
-                        render(&mut p, rate, &params, &mut [level; 2], &mut [-level; 2]);
+                        // Both interleaved lanes are clocked in design periods.
+                        let spacing = (rate / 44100_f64).round() as usize;
+                        let frames = 2 * spacing;
+                        render(
+                            &mut p,
+                            rate,
+                            &params,
+                            &mut [level; 16][..frames],
+                            &mut [-level; 16][..frames],
+                        );
                         params[slot] = cutoff;
-                        for _ in 0..8 {
+                        for _ in 0..(8. * rate / 44100.).ceil() as usize {
                             render(&mut p, rate, &params, &mut [0.; 1024], &mut [0.; 1024]);
                         }
                         params[0] = 1.;
-                        let mut left = [0.125, -0.125];
-                        let mut right = [-0.125, 0.125];
+                        let delay = desc.latency_at(rate) as usize;
+                        let mut left = [0.; 256];
+                        left[..spacing].fill(0.125);
+                        left[spacing..frames].fill(-0.125);
+                        let mut right = left.map(|x| -x);
                         render(&mut p, rate, &params, &mut left, &mut right);
-                        [left, right]
+                        [left, right].map(|side| [side[delay], side[delay + spacing]])
                     };
                     let fresh = probe(0.);
                     let restored = probe(0.5);

@@ -81,7 +81,6 @@ impl Default for Setup {
 }
 
 impl Setup {
-    #[cfg(test)]
     pub(super) fn source(&self) -> Source {
         self.source
     }
@@ -197,6 +196,11 @@ impl Request {
     }
 
     fn pull(&self, setup: &Setup, flags: &mut Flags, kernel: &mut Kernel) -> Result<List, i32> {
+        // A connected unit can lend us its output buffers. A render
+        // callback must instead receive storage for every input channel.
+        if !setup.allocate[0] && matches!(setup.source, Source::Callback(_)) {
+            return Err(au::kAudioUnitErr_InvalidPropertyValue);
+        }
         let mut list = List {
             count: self.channels,
             buffers: std::array::from_fn(|ch| {

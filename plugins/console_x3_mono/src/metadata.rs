@@ -27,4 +27,5 @@ pub(super) const METADATA: Metadata = Metadata::mono(
         Parameter::percent("Highpass Depth", 0.0),
         Parameter::percent("Fader", 1.0),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::latency::<96000>, 48);

@@ -11,7 +11,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     noise: noise::Stereo,
     gain: console::Chase,
-    previous: [f64; 2],
+    previous: airwindows_dsp::delay::TapHistory<1, 2, 8>,
 }
 
 impl Kernel<1> for State {
@@ -23,15 +23,17 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.gain.set(f64::from(params[0]));
-        let scale = math::scale(rate);
+        self.gain.set_at(f64::from(params[0]), rate, 44_100.);
+        self.previous.prepare(math::scale(rate));
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.advance();
+            let signal = input.map(|x| x * gain);
+            self.previous.push(signal);
+            let previous = self.previous.frames().next().expect("one slope tap");
             let output = std::array::from_fn(|i| {
-                let driven = input[i] * gain;
-                let slew = ((driven - self.previous[i]).abs() * scale).min(1.0);
-                self.previous[i] = driven;
+                let driven = signal[i];
+                let slew = (driven - previous[i]).abs().min(1.);
                 driven + console::curve::cubic(driven) * (1.0 - slew)
             });
             [*l, *r] = self.noise.output(output, precision);

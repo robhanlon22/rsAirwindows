@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2>, metadata::METADATA);
 
 struct Band {
     decay: f64,
@@ -42,9 +42,14 @@ struct Channel {
     full: f64,
 }
 impl Channel {
-    fn process(&mut self, x: f64, lane: usize, [bass, treble, full]: &[Band; 3]) -> f64 {
-        let low = self.low[lane] * 0.9 + x * 0.1;
-        self.low[lane] = low;
+    fn process(
+        &mut self,
+        x: f64,
+        lane: usize,
+        [bass, treble, full]: &[Band; 3],
+        filter: math::Lowpass,
+    ) -> f64 {
+        let low = filter.process(&mut self.low[lane], x);
         let low_band = bass.distort(low, &mut self.bass);
         let high_band = treble.distort(x - low, &mut self.treble);
         full.distort(low_band + high_band, &mut self.full)
@@ -90,10 +95,11 @@ impl Kernel<2> for State {
         ];
         let gain = 10.0_f64.powf(f64::from(control_louder) * 24.0 / 20.0);
         let output = f64::from(control_output);
+        let filter = math::Lowpass::new(0.1, sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let processed = std::array::from_fn(|i| {
-                (self.channels[i].process(dry[i] * gain, self.lane, &bands) * output)
+                (self.channels[i].process(dry[i] * gain, self.lane, &bands, filter) * output)
                     .clamp(-0.95, 0.95)
             });
             self.lane ^= 1;

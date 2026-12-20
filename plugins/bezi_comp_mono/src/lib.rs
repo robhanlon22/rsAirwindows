@@ -5,31 +5,39 @@ mod metadata;
 
 use airwindows_dsp::{
     MonoKernel,
-    bezi::{Compression, Envelope},
-    clip::ClipOnly2,
+    bezi::{Compression, TimedEnvelope},
+    clip::TimedClipOnly2,
     noise,
 };
 
-airwindows_dsp::plugin!(mono, State, metadata::METADATA);
+airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State, 3, { u64::MAX }, airwindows_dsp::ramp::Reversible<0b010>>, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {
-    envelope: Envelope,
-    clip: ClipOnly2,
+    envelope: TimedEnvelope,
+    clip: TimedClipOnly2,
     seed: u32,
 }
+
+const SEED: u32 = 123_456_789;
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            envelope: Envelope::default(),
-            clip: ClipOnly2::default(),
-            seed: 123_456_789,
+            envelope: TimedEnvelope::default(),
+            clip: TimedClipOnly2::default(),
+            seed: SEED,
         }
     }
 }
 
 impl MonoKernel<3> for State {
+    fn reset(&mut self) {
+        self.envelope.reset();
+        self.clip = Default::default();
+        self.seed = SEED;
+    }
+
     fn render_mono(
         &mut self,
         _precision: airwindows_dsp::Precision,
@@ -38,10 +46,11 @@ impl MonoKernel<3> for State {
         samples: &mut [f64],
     ) {
         let settings = Compression::new(*params, sample_rate);
+        self.clip.prepare(sample_rate);
         for sample in samples {
             let dry = noise::denormal(*sample, self.seed);
-            let gain = self.envelope.gain(dry.abs(), &settings);
-            let mut output = self.clip.process(settings.apply(dry, gain));
+            let [compressed] = self.envelope.frame([dry], &settings);
+            let mut output = self.clip.process(compressed);
 
             // BeziCompMono applies float dither in both precision modes.
             noise::xorshift(&mut self.seed);

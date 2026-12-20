@@ -5,12 +5,26 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Retraced<airwindows_dsp::resample::Calibrated<State, 8>, 8, 0b00001111>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::bez_eq::{Crossover, Equalizer};
 
 #[derive(Default)]
 struct State(Equalizer);
+
+// The treble term contains the unfiltered signal. Each four-band
+// pass applies its high gain once, independently of the split points.
+impl airwindows_dsp::resample::Direct<8> for State {
+    fn direct(input: [f64; 2], params: &[f32; 8]) -> [f64; 2] {
+        let level = f64::from(params[0]);
+        let gain = (((level + 0.5).powf(3.) + 2.) * 0.3333333).powi(3);
+        input.map(|x| x * gain)
+    }
+}
 
 impl Kernel<8> for State {
     fn render(

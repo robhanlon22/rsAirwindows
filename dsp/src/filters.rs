@@ -11,6 +11,19 @@ use crate::{
     ramp::Ramp,
 };
 
+/// A bilinear bandpass peaks at the requested frequency but the sides
+/// of that peak move with the sample rate. The log-frequency slope of
+/// tan(pi*f) is 2*pi*f/sin(2*pi*f). Match the bandwidth at the peak
+/// to the original 44.1 kHz filter. Both frequencies are below Nyquist.
+pub fn matched_q(hz: f64, rate: f64, q: f64) -> f64 {
+    if rate == 44_100. || hz == 0. {
+        return q;
+    }
+    let sinc = |x: f64| x.sin() / x;
+    let angle = std::f64::consts::TAU * hz;
+    q * (sinc(angle / rate) / sinc(angle / 44_100.))
+}
+
 pub mod angle;
 pub mod baxandall;
 pub mod classic;
@@ -25,7 +38,9 @@ pub(crate) mod integrator;
 pub use integrator::Resonator;
 pub mod kalman;
 pub mod limits;
+pub mod menu;
 pub mod parametric;
+pub(crate) mod power;
 pub mod regions;
 mod retune;
 pub mod sections;
@@ -162,7 +177,7 @@ impl CoefficientRamp {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Section {
     history: [TransposedState; 2],
 }
@@ -182,7 +197,7 @@ impl Section {
 
 /// Keep the last poles with the samples they produced. When a cascade
 /// bypasses a stage, both can be suspended or cleared together.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct MovingSection {
     feedback: Feedback,
     state: Section,

@@ -12,12 +12,60 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, SlewSonic, metadata::METADATA);
+
+#[derive(Default)]
+struct SlewSonic {
+    last_active_mute: f32,
+    path: airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 2, State, 96000>,
+        2,
+    >,
+}
+
+impl Kernel<2> for SlewSonic {
+    fn reset(&mut self) {
+        self.last_active_mute = 0.;
+        self.path.reset();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        &[mute, bright]: &[f32; 2],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        // While Bright is off, moving Mute must not retune a filter
+        // whose final audible samples are still fading out.
+        if bright > 0. {
+            self.last_active_mute = mute;
+        }
+        self.path.render(
+            precision,
+            rate,
+            &[self.last_active_mute, bright],
+            left,
+            right,
+        );
+    }
+}
 
 #[derive(Default)]
 struct State {
     filter: Slew,
     noise: noise::Stereo,
+}
+
+impl airwindows_dsp::resample::Direct<2> for State {
+    fn direct(input: [f64; 2], p: &[f32; 2]) -> [f64; 2] {
+        let dry = (1. - 3. * f64::from(p[1])).max(0.).powi(2);
+        input.map(|x| x.clamp(-1., 1.) * dry)
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output.map(|x| x.clamp(-1., 1.))
+    }
 }
 
 impl Kernel<2> for State {

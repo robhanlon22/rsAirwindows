@@ -1,16 +1,17 @@
 //! Madoggy · Mackity drive with a selectable MS1202 line input.
 //! Only the nonlinear transfer runs at the higher sample rate. The input
-//! and output filters retain Mackity's original host-rate voicing.
+//! and output filters match Mackity's 44.1 kHz response at native rate.
 #![forbid(unsafe_code)]
 
 mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    console::{Lowpass, channel::highpass, mackity_gain, mackity_saturate},
+    console::{mackity::Bandwidth, mackity_gain, mackity_saturate},
     math,
     oversampling::{Oversampler, drive_latency},
     ramp::Smoother,
+    stages::{Hold, SilentFrames},
 };
 use metadata::{INPUT, QUALITY};
 
@@ -70,17 +71,26 @@ impl TrimBranch {
     }
 }
 
-#[derive(Default)]
 struct Coupling {
     bass: f64,
     capacitor: Capacitor,
-    original: f64,
+    original: math::Lowpass,
     desk: f64,
 }
 
+impl Default for Coupling {
+    fn default() -> Self {
+        Self {
+            bass: 0.,
+            capacitor: Capacitor::default(),
+            original: math::Lowpass::new(0., 44100.),
+            desk: 0.,
+        }
+    }
+}
 impl Coupling {
     fn tune(&mut self, rate: f64, amount: f64, resistance: f64) {
-        self.original = amount / math::scale(rate);
+        self.original = math::Lowpass::new(amount, rate);
         self.desk = 1.0 / (1.0 + 2.0 * rate * resistance * 22e-6);
     }
 
@@ -89,7 +99,7 @@ impl Coupling {
         if self.bass.abs() < 1e-37 {
             self.bass = 0.0;
         }
-        let original = highpass(x, &mut self.bass, self.original);
+        let original = x - self.original.process(&mut self.bass, x);
         let desk = x - self.capacitor.low(x, self.desk);
         (original, desk)
     }
@@ -99,13 +109,41 @@ impl Coupling {
 struct Channel {
     line: Coupling,
     trim: Capacitor,
+    muted: SilentFrames,
+    quiet: SilentFrames,
     drive: Oversampler,
     insert: Coupling,
 }
 
 impl Channel {
-    fn input(&mut self, x: f64, branch: &TrimBranch, blend: f64) -> f64 {
-        let (original, line) = self.line.split(x);
+    fn input(&mut self, x: f64, branch: &TrimBranch, blend: f64, bleed: f64, hold: Hold) -> f64 {
+        // Leave short trim rides and the circuit under signal alone. Once
+        // the digital mute has settled in silence, drain the hidden charge
+        // over 10 ms. Otherwise a later 40 dB boost amplifies the old bias.
+        let age = self
+            .quiet
+            .advance_at(x.abs() < airwindows_dsp::noise::DENORMAL_THRESHOLD, hold);
+        let desk_bleed = if self.muted.advance_at(bleed != 1. && x.abs() < 1e-12, hold) > 0 {
+            self.line.bass *= bleed;
+            bleed
+        } else if age > 0 {
+            // The line input and 470 µF trim also carry voltage when
+            // Mackity is selected. Retire the hidden desk path after the
+            // normal quiet hold. In 1202 mode allow two more line RCs,
+            // then ease in the discharge over the following time constant.
+            let dt = hold.step() / 44_100.;
+            let cycles = age as f64 * dt / (LINE * 22e-6);
+            let amount = 1. - blend * (1. - math::smoothstep(cycles - 2.));
+            1. - amount * 100. * dt
+        } else {
+            1.
+        };
+        if desk_bleed != 1. {
+            self.line.capacitor.0 *= desk_bleed;
+            self.trim.0 *= desk_bleed;
+        }
+        // Bound the voltage admitted to the model before the slow capacitors.
+        let (original, line) = self.line.split(x.clamp(-32., 32.));
         let desk = line - branch.depth * self.trim.low(line, branch.coefficient);
         original * (1.0 - blend) + desk * blend
     }
@@ -188,8 +226,8 @@ impl Automation {
 struct State {
     automation: Automation,
     channels: [Channel; 2],
-    pre: Lowpass,
-    post: Lowpass,
+    pre: Bandwidth,
+    post: Bandwidth,
     rate: f64,
     stages: usize,
 }
@@ -202,9 +240,7 @@ impl State {
             self.reset();
             self.rate = rate;
             self.stages = stages;
-            let cutoff = (19160.0 / rate).min(0.45);
-            self.pre.tune(cutoff, 0.431684981684982);
-            self.post.tune(cutoff, 1.1582298);
+            [self.pre, self.post] = Bandwidth::pair(rate);
             for channel in &mut self.channels {
                 channel.line.tune(rate, 0.001860867, LINE);
                 channel.insert.tune(rate, 0.000287496, INSERT);
@@ -213,17 +249,23 @@ impl State {
         self.automation.update(rate, trim, pad, input, changed);
     }
 
-    fn process(&mut self, input: [f64; 2], delay: usize) -> [f64; 2] {
+    fn process(&mut self, input: [f64; 2], delay: usize, hold: Hold) -> [f64; 2] {
         let (gain, blend, output) = self.automation.advance(delay);
         let branch = TrimBranch::new(self.rate, gain);
-        let driven = self.pre.filter_flushed(std::array::from_fn(|i| {
-            self.channels[i].input(input[i], &branch, blend) * gain
+        let bleed = if gain == 0. {
+            1. - 100. / self.rate
+        } else {
+            1.
+        };
+        let driven = self.pre.filter(std::array::from_fn(|i| {
+            self.channels[i].input(input[i], &branch, blend, bleed, hold) * gain
         }));
-        let shaped = self.post.filter_flushed(std::array::from_fn(|i| {
+        let shaped = std::array::from_fn(|i| {
             self.channels[i]
                 .drive
                 .process(self.stages, driven[i], |_, x| mackity_saturate(x))
-        }));
+        });
+        let shaped = self.post.filter(shaped);
         std::array::from_fn(|i| self.channels[i].output(shaped[i], output))
     }
 }
@@ -239,10 +281,16 @@ impl Kernel<4> for State {
     ) {
         self.prepare(rate, *params);
         let delay = drive_latency(self.stages);
+        let hold = Hold::new(rate, 44_100.);
         for (l, r) in left.iter_mut().zip(right) {
-            [*l, *r] = self.process([*l, *r], delay);
+            [*l, *r] = self.process([*l, *r], delay, hold);
         }
     }
+}
+
+#[test]
+fn a_loud_burst_does_not_suppress_the_next_phrase() {
+    airwindows_validation::checks::recovery::assert_return(&DESCRIPTOR, f64::from(f32::MAX), None);
 }
 
 #[cfg(test)]
@@ -251,6 +299,62 @@ mod tests {
     use std::f64::consts::TAU;
 
     const RATE: f64 = 48_000.0;
+
+    #[test]
+    fn reopening_a_quiet_trim_does_not_amplify_the_previous_phrase() {
+        for stage in 0..4 {
+            for circuit in [0., 1.] {
+                let mut effect = (DESCRIPTOR.create)();
+                let mut params = [1., 1., stage as f32 / 3., circuit];
+                let mut l =
+                    std::array::from_fn::<_, 1024, _>(|i| (TAU * i as f64 / 128.).sin() * 0.25);
+                let mut r = l.map(|x| -x);
+                effect.process(RATE, &params, &mut l, &mut r);
+                params[0] = 0.;
+                for _ in 0..72 {
+                    effect.process(RATE, &params, &mut [0.; 1024], &mut [0.; 1024]);
+                }
+                params[0] = 1.;
+                l.fill(0.);
+                r.fill(0.);
+                effect.process(RATE, &params, &mut l, &mut r);
+                let peak = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
+                assert!(peak < 1e-5, "{stage}, circuit {circuit}, peak {peak}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_late_boost_cannot_recover_charge_from_a_silent_input() {
+        for rate in [44_100., 192_000.] {
+            for circuit in [0., 1.] {
+                let mut effect = (DESCRIPTOR.create)();
+                let mut p = [0.1, 1., 2. / 3., circuit];
+                let n = (0.025 * rate) as usize;
+                let mut l: Vec<_> = (0..n)
+                    .map(|i| 0.25 * (TAU * i as f64 * 97. / rate).sin())
+                    .collect();
+                let mut r = l.clone();
+                effect.process(rate, &p, &mut l, &mut r);
+                // Leave the trim open and keep the right input live.
+                let live: [f64; 256] =
+                    std::array::from_fn(|i| if i % 32 < 16 { 0.01 } else { -0.01 });
+                for _ in 0..(rate * 2.) as usize / 256 {
+                    let mut other = live;
+                    effect.process(rate, &p, &mut [0.; 256], &mut other);
+                }
+                p[0] = 1.;
+                p[3] = 1.;
+                for _ in 0..n.div_ceil(256) {
+                    let mut quiet = [0.; 256];
+                    let mut other = live;
+                    effect.process(rate, &p, &mut quiet, &mut other);
+                    assert!(quiet.iter().all(|v| v.abs() < 1e-7), "{rate}, {circuit}");
+                    assert!(other.iter().any(|v| v.abs() > 0.001));
+                }
+            }
+        }
+    }
 
     #[test]
     fn defaults_to_1202_at_four_times_with_unity_gain() {
@@ -348,8 +452,45 @@ mod tests {
     }
 
     #[test]
+    fn both_input_circuits_hold_the_driven_high_band_at_each_quality() {
+        const HZ: f64 = 19_650.;
+        for stage in 0..4 {
+            for input in [0., 1.] {
+                let measure = |rate: f64| {
+                    // The final 20 ms spans 393 cycles at every rate.
+                    let len = rate as usize / 50;
+                    let phase = TAU * HZ / rate;
+                    let mut l: Vec<_> = (0..3 * len)
+                        .map(|i| 0.5 * (phase * i as f64).sin())
+                        .collect();
+                    let mut r = l.clone();
+                    let params = [0.27, 1., stage as f32 / 3., input];
+                    (DESCRIPTOR.create)().process(rate, &params, &mut l, &mut r);
+                    let (mut real, mut imag) = (0., 0.);
+                    for (i, sample) in l[2 * len..].iter().enumerate() {
+                        let (s, c) = (phase * i as f64).sin_cos();
+                        real += sample * c;
+                        imag += sample * s;
+                    }
+                    real.hypot(imag) / len as f64
+                };
+                let reference = measure(44100.);
+                for rate in [48000., 88200., 96000., 176400., 192000.] {
+                    let db = 20. * (measure(rate) / reference).log10();
+                    assert!(
+                        db.abs() < 0.12,
+                        "stage {stage} input {input} rate {rate} {db}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn oversampling_rejects_the_folded_fifth_and_seventh_harmonics() {
-        for (quality, expected) in [(0.0, [-34.0, -35.1]), (2.0 / 3.0, [-89.4, -84.4])] {
+        // Measured with the native pre/post pair. A changed drive phase
+        // changes alias levels even at the same fundamental gain.
+        for (quality, expected) in [(0.0, [-32.52, -35.23]), (2.0 / 3.0, [-89.28, -84.64])] {
             let mut signal = tone(7_000.0, 0.25);
             let mut silent = vec![0.0; signal.len()];
             (DESCRIPTOR.create)().process(
@@ -361,7 +502,10 @@ mod tests {
             let carrier = magnitude(&signal, 7_000.0);
             for (hz, db) in [13_000.0, 1_000.0].into_iter().zip(expected) {
                 let measured = 20.0 * (magnitude(&signal, hz) / carrier).log10();
-                assert!((measured - db).abs() < 1.0, "{quality} at {hz}: {measured}");
+                assert!(
+                    (measured - db).abs() < 0.25,
+                    "{quality} at {hz}: {measured}"
+                );
             }
         }
     }

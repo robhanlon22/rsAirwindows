@@ -94,6 +94,18 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => unreachable!(),
     }
+    if matches!(name, "Channel9" | "BiquadNonLin") {
+        setup=setup.replace(
+            "static bool active[18] = {};",
+            "static FilterHistory<bool[18]> activeState; auto& active=activeState.get();",
+        ).replace(
+            "static double last1[18] = {}, last2[18] = {};",
+            "static FilterHistory<double[18]> d1,d2; auto& last1=d1.get(); auto& last2=d2.get();",
+        ).replace(
+            "static double lastTaps[5][7] = {};",
+            "static FilterHistory<double[5][7]> taps; auto& lastTaps=taps.get();",
+        ).replace("auto retune = []","auto retune = [&]");
+    }
     insert(name, source, "while (--sampleFrames >= 0)", &setup)
 }
 
@@ -350,7 +362,7 @@ fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
         _ => None,
     } {
         if name == "Channel9" {
-            setup.push_str("if (biquadA[0] < 0.49999) {\n");
+            setup.push_str(CHANNEL_FILTERS);
         }
         for (i, suffix) in banks.chars().enumerate() {
             let bank = format!("biquad{suffix}");
@@ -402,6 +414,40 @@ fn direct(name: &str, source: &str, setup: &mut String) -> io::Result<()> {
     }
     Ok(())
 }
+
+// Channel9 suspends the two ultrasonic filters in its first three
+// modes. A menu fork copies the elapsed bypass along with its taps.
+const CHANNEL_FILTERS: &str = r"
+    struct Age { int off=0,quiet[2]={},missed[2]={}; };
+    static FilterHistory<Age> ages;
+    auto& age=ages.get();
+    const bool enabled=biquadA[0]<.49999;
+    for(int ch=0;ch<2;++ch) {
+        if(fabs(*inputs[ch])>=1.18e-23) age.quiet[ch]=0;
+        else if(age.quiet[ch]<2048) ++age.quiet[ch];
+        else if(!enabled && age.missed[ch]<2048) ++age.missed[ch];
+    }
+    if(!enabled) age.off=std::min(2048,age.off+1);
+    if(enabled) {
+        for(int i=0;i<2 && age.off;++i) {
+            double* bank=i==0 ? biquadA : biquadB;
+            if(age.off>=2048) {
+                std::fill(bank+7,bank+15,0.);
+                active[i]=false;
+            } else if(active[i]) {
+                const double d=last1[i]*last1[i]-4.*last2[i];
+                const double radius=d>0. ? .5*(fabs(last1[i])+sqrt(d)) : sqrt(last2[i]);
+                for(int ch=0;ch<2;++ch) if(age.missed[ch]) {
+                    const double gain=pow(radius,age.missed[ch]);
+                    for(int j=7+4*ch;j<11+4*ch;++j) {
+                        bank[j]*=gain;
+                        if(fabs(bank[j])<1.18e-23) bank[j]=0.;
+                    }
+                }
+            }
+        }
+        age.off=age.missed[0]=age.missed[1]=0;
+";
 
 // Reconstruct the response to two silent samples using the previous
 // coefficients. Solve the new two-tap representation for both channels.

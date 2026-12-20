@@ -5,13 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    distance::{Depth, Distance},
+    distance::RoomOutput,
     noise,
-    reverb::ultralight::{Predelay, Room, delay_lengths},
+    reverb::ultralight::{Predelay, Room, RoomClock, delay_lengths},
 };
-use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<RoomOutput<State, 6, 4>, 6, 0b10000>,
+    metadata::METADATA
+);
 
 const LENGTHS: [[usize; 4]; 4] = [
     [1317, 40, 71, 74],
@@ -21,18 +24,20 @@ const LENGTHS: [[usize; 4]; 4] = [
 ];
 
 struct State {
+    clock: RoomClock,
+    monitor: airwindows_dsp::ramp::Switch,
     predelay: Predelay<2>,
     room: Room,
-    distance: Distance,
     noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
+            clock: RoomClock::default(),
+            monitor: Default::default(),
             predelay: Predelay::default(),
             room: Room::new(LENGTHS),
-            distance: Distance::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -40,9 +45,10 @@ impl Default for State {
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
+        self.clock = RoomClock::default();
+        self.monitor = Default::default();
         self.predelay.reset();
         self.room.reset();
-        self.distance = Distance::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -54,8 +60,8 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [damping, solid, reflect, predelay, wet, distance] = *params;
-        let step = 1.0 / ((1.0_f32 / 48_000.0) * sample_rate as f32);
+        let [damping, solid, reflect, predelay, wet, _] = *params;
+        let step = RoomClock::step(sample_rate);
         let bypass_predelay = if precision.is_single() {
             predelay * 998.0 < 1.0
         } else {
@@ -66,34 +72,32 @@ impl Kernel<6> for State {
         let decay = 0.0625 - damping.max(1) as f32 * 0.003_125;
         let solid = (solid * 4.99) as usize;
         let reflect = (reflect * 4.99) as usize;
-        let depth = Depth::new(distance);
         for (l, r) in left.iter_mut().zip(right) {
-            if self.distance.advance(step) {
-                // This version uses float audio even on the double host path.
-                let dry = self
-                    .noise
-                    .float_history_input(f64::from(*l as f32), f64::from(*r as f32))
-                    .map(|x| x as f32);
+            let admitted = [*l, *r].map(noise::float_history_sample);
+            let input = self.noise.high_gain_input(admitted[0], admitted[1]);
+            if let Some(dry) = self.clock.accumulate(input, step) {
                 // Keep predelay running even when listening to the direct tap.
-                let predelayed = self.predelay.process(dry, lengths);
-                let source = if bypass_predelay { dry } else { predelayed };
+                let source = self.predelay.process(dry, lengths, bypass_predelay);
                 // Damping zero auditions the predelay alone. Let the room
                 // ring out at its longest finite decay without new input.
-                let send = if damping == 0 { [0.; 2] } else { source };
+                let blend = self.monitor.advance(damping == 0, sample_rate.min(48000.)) as f32;
+                let send = source.map(|x| x * (1. - blend));
                 let sum = self.room.process(send, decay, 0);
                 self.room.damp_lows(4 - solid..4, 0.25, 0.125, 1.);
                 self.room.damp_highs(0..reflect);
-                let tail = if damping == 0 {
-                    source
-                } else {
-                    sum.map(|x| x * 0.0625)
-                };
-                let mixed = array::from_fn(|ch| tail[ch] * wet + dry[ch] * (1.0 - wet));
-                self.distance.push_f32(mixed, &depth);
+                self.clock.push(std::array::from_fn(|i| {
+                    source[i] * blend + sum[i] * 0.0625 * (1. - blend)
+                }));
             }
             // Both paths advance the seeds without dither.
             self.noise.advance_decorrelated();
-            [*l, *r] = self.distance.frame();
+            let mixed = self.clock.mix(admitted, wet);
+            [*l, *r] = mixed;
         }
     }
+}
+
+#[test]
+fn zero_distance_keeps_the_dry_signal_at_host_rate() {
+    airwindows_validation::checks::assert_direct_path(&DESCRIPTOR);
 }

@@ -9,7 +9,8 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::filters::baxandall::Encoded<State, 1>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<Clocked, 3, 0b001>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -34,7 +35,7 @@ impl Kernel<3> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let input = self
                 .noise
-                .input(*l, *r)
+                .high_gain_input(*l, *r)
                 .map(|x| (x * gain).clamp(-FRAC_PI_2, FRAC_PI_2).sin());
             let frame = self
                 .tone

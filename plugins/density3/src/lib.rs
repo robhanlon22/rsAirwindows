@@ -3,14 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console, math, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,4,0b1101>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
     bass: [f64; 2],
+    cutoff: ramp::Control,
 }
 
 // Preserve the original series and evaluation order in both directions.
@@ -64,6 +65,18 @@ fn saturate(sample: f64, density: f64) -> f64 {
     sample * (1.0 - blend) + shaped * blend
 }
 
+// Reciprocal squared high-pass magnitude is affine in cot²(w/2).
+// Preserve its low-frequency slope and gain at 11.025 kHz.
+fn fitted_highpass(amount: f64, scale: f64, correction: f64) -> (f64, f64) {
+    if scale == 1. || amount == 1. {
+        return (amount, 1.);
+    }
+    let k = amount / (2. - amount);
+    let d = (1. + k * k * correction).sqrt();
+    let cutoff = k * scale;
+    (2. * cutoff / (d + cutoff), (1. - k) / (d - cutoff))
+}
+
 impl Kernel<4> for State {
     fn render(
         &mut self,
@@ -74,18 +87,27 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let [drive, cutoff, trim, wet] = params.map(f64::from);
-        let amount = cutoff.powf(3.0) / math::scale(rate);
+        let amount = cutoff.powf(3.0);
         let density = drive * 5.0;
-        if amount == 0.0 {
-            self.bass = [0.0; 2];
-        }
+        let scale = 44_100. / rate;
+        let z = scale / (std::f64::consts::FRAC_PI_4 * scale).tan();
+        let correction = 1. - z * z;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let bass = &mut self.bass;
-            let processed: [f64; 2] = std::array::from_fn(|i| {
-                let x = console::channel::highpass(input[i], &mut bass[i], amount);
-                saturate(x, density) * trim
+            // A zero target follows the same coefficient ramp as its nearest
+            // neighbour. Let the low-pass release its own stored charge.
+            let amount = self.cutoff.at_rate(amount, rate);
+            let (new_amount, gain) = fitted_highpass(amount, scale, correction);
+            let frame: [f64; 2] = std::array::from_fn(|i| {
+                let low = if amount < math::NEAR_DC {
+                    math::Lowpass::new(amount, rate).process(&mut self.bass[i], input[i])
+                } else {
+                    self.bass[i] = self.bass[i] * (1. - new_amount) + input[i] * new_amount;
+                    self.bass[i]
+                };
+                (input[i] - low) * gain
             });
+            let processed: [f64; 2] = frame.map(|x| saturate(x, density) * trim);
             let output = std::array::from_fn(|i| input[i] * (1.0 - wet) + processed[i] * wet);
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }

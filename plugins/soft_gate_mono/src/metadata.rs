@@ -7,4 +7,5 @@ pub(super) const METADATA: Metadata = Metadata::mono(
         Parameter::percent("Darken Speed", 0.5),
         Parameter::percent("Base Silence", 0.0),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::Detector::aligned_latency, 0);

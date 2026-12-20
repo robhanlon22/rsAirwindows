@@ -9,10 +9,11 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    clock: airwindows_dsp::resample::Parallel<[f64; 4]>,
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
@@ -27,7 +28,6 @@ struct Channel {
 
 impl Channel {
     fn generate(&mut self, input: f64, frequency: f64, root: f64, sub: f64) -> f64 {
-        self.octave.track(input);
         let low = lowpass(&mut self.root, input, frequency);
         let octave = self.octave.rectify(low);
         self.bump += (octave * sub + input * root) * frequency;
@@ -42,6 +42,12 @@ impl Channel {
 }
 
 impl Kernel<4> for State {
+    fn reset(&mut self) {
+        self.clock.reset();
+        self.channels = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         _precision: Precision,
@@ -51,14 +57,27 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let [root, sub, frequency, mix] = params.map(f64::from);
-        let frequency = 0.01 + frequency.powf(4.0) / rate * 32000.0;
+        let frequency = 0.01 + frequency.powf(4.0) / 44100. * 32000.0;
         let wet = (mix * 2.0).min(1.0);
         let dry = (2.0 - mix * 2.0).min(1.0);
+        self.clock.start_at_zero(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            [*l, *r] = std::array::from_fn(|i| {
-                input[i] * dry + self.channels[i].generate(input[i], frequency, root, sub) * wet
-            });
+            let raw = [*l, *r];
+            let direct = self.noise.input(*l, *r).map(|x| x * dry);
+            if let Some(([a, b], [root, sub, freq, mix])) =
+                self.clock.capture(raw, direct, [root, sub, frequency, wet])
+            {
+                let input = self.noise.input(a, b);
+                let [l, r] = self.clock.divider_input([a, b]);
+                let trigger = self.noise.input(l, r);
+                self.clock.push(std::array::from_fn(|i| {
+                    let channel = &mut self.channels[i];
+                    channel.octave.track(trigger[i]);
+                    channel.generate(input[i], freq, root, sub) * mix
+                }));
+            }
+            let (bass, direct) = self.clock.frame();
+            [*l, *r] = std::array::from_fn(|i| direct[i] + bass[i]);
         }
     }
 }

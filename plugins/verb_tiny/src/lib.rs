@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::reverb;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 5, airwindows_dsp::resample::Linear<4>>;
 
 const EARLY: [[usize; 4]; 4] = [
     [136, 52, 53, 1261],

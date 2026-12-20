@@ -1,4 +1,227 @@
-//! Reconstruct the host-rate signal for processors that run once every 1–4 frames.
+//! Rate conversion for processors with an independent design clock.
+mod parallel;
+mod wet;
+pub(crate) use parallel::GainReturn;
+pub use parallel::{Detector, Generator, Parallel, driven_latency, latency, parallel_latency};
+pub(crate) use wet::Routing;
+pub use wet::{
+    Balance, Blend, Calibrated, Direct, Divided, Driven, Linear, Lookahead, MinimumRate, Ramped,
+    RampedSplit, Return, Serial, Switched, Tapered, Wet, minimum_latency,
+};
+
+/// A parallel correction that adds to or subtracts from the original
+/// signal at unity gain. Keep this branch at full host bandwidth.
+#[derive(Debug, Default)]
+pub struct Unity;
+
+impl<const N: usize> Direct<N> for Unity {
+    fn direct(input: [f64; 2], _controls: &[f32; N]) -> [f64; 2] {
+        input
+    }
+}
+
+/// Delay the converted branch to the first host frame on or after the
+/// design lookahead. The phase offset is in host-frame × design-Hz units.
+#[inline]
+fn alignment<const HZ: usize, const FRAMES: usize>(rate: f64) -> (usize, f64) {
+    let span = FRAMES as f64 * rate;
+    let whole = (span / HZ as f64).ceil();
+    (whole as usize, whole * HZ as f64 - span)
+}
+
+/// Whole-frame latency for an aligned design-frame delay.
+pub fn latency_with_lookahead<const HZ: usize, const FRAMES: usize>(rate: f64) -> u32 {
+    latency::<HZ>(rate) + alignment::<HZ, FRAMES>(rate).0 as u32
+}
+
+/// Whole-frame compensation for the one-tick Lookahead processor.
+pub fn aligned_latency<const HZ: usize>(rate: f64) -> u32 {
+    latency_with_lookahead::<HZ, 1>(rate)
+}
+
+/// Fractional clock for a wet path tuned in samples at a specific rate.
+/// Count Hz rather than adding a rounded fraction of a period. For instance
+/// 160 frames at 48 kHz must always yield exactly 147 ticks at 44.1 kHz.
+/// Accumulate the area of the input, including both sides of a boundary
+/// frame, then interpolate successive returns. Leave dry audio at host rate.
+#[derive(Debug, Default)]
+pub struct WetClock {
+    rate: f64,
+    position: f64,
+    sum: [f64; 2],
+    returns: [[f64; 2]; 8],
+}
+
+impl WetClock {
+    pub const BASE: f64 = 44_100.;
+
+    /// How many network updates a block will perform. Only committed
+    /// writes can retire an old tap. A block without a clock boundary
+    /// must not retune filters or advance the delay history.
+    pub fn ticks(&self, rate: f64, frames: usize) -> usize {
+        if rate <= Self::BASE {
+            return frames;
+        }
+        let mut start = self.position;
+        if self.rate != 0. && self.rate != rate {
+            start *= rate / self.rate;
+        }
+        if start.fract() == 0. && rate.fract() == 0. {
+            return ((start + frames as f64 * Self::BASE) / rate) as usize;
+        }
+        // Follow the actual floating-point additions at unusual host
+        // rates, including a partial frame preserved by a rate change.
+        let mut count = 0;
+        for _ in 0..frames {
+            start += Self::BASE;
+            if start >= rate {
+                start -= rate;
+                count += 1;
+            }
+        }
+        count
+    }
+
+    #[inline]
+    pub fn input(&mut self, input: [f64; 2], rate: f64) -> Option<[f64; 2]> {
+        self.accumulate(input, rate, Self::BASE)
+    }
+
+    #[inline]
+    pub fn accumulate(&mut self, input: [f64; 2], rate: f64, frequency: f64) -> Option<[f64; 2]> {
+        if self.rate != rate {
+            // Preserve fractional progress and input on a live rate change.
+            if self.rate != 0. {
+                self.position *= rate / self.rate;
+            }
+            self.rate = rate;
+        }
+        let step = frequency.min(rate);
+        self.position += step;
+        let carry = (self.position - rate).max(0.);
+        let part = (step - carry) / rate;
+        for (sum, x) in self.sum.iter_mut().zip(input) {
+            *sum += x * part;
+        }
+        if self.position < rate {
+            return None;
+        }
+        self.position = carry;
+        Some(std::mem::replace(
+            &mut self.sum,
+            input.map(|x| x * (carry / rate)),
+        ))
+    }
+
+    #[inline]
+    pub fn push(&mut self, wet: [f64; 2]) {
+        self.returns.copy_within(..7, 1);
+        self.returns[0] = wet;
+    }
+
+    /// For a wet-only read from a delay of at least four samples, read
+    /// ahead by this much to pay for the converter's group delay. Never
+    /// advance the signal returned to the feedback path.
+    pub fn lookahead(&self) -> usize {
+        if self.rate <= Self::BASE { 0 } else { 4 }
+    }
+
+    /// Match the dry frame's clock. An integrated input frame is centered
+    /// (1 - step) / 2 samples after its index. Use the six neighboring
+    /// returns on that time grid for fifth-order Lagrange interpolation.
+    pub fn aligned(&self) -> [f64; 2] {
+        let head = self.lookahead();
+        if head == 0 {
+            return self.returns[0];
+        }
+        let age = head as f64 - (self.position + (self.rate - Self::BASE) * 0.5) / self.rate;
+        let n = age as usize;
+        let x = age - n as f64;
+        let y = 1. - x;
+        let a = y * (y + 1.) * (y + 2.);
+        let b = x * (x + 1.) * (x + 2.);
+        let weights = [
+            a * x * (x + 1.) / 120.,
+            -a * x * (x + 2.) / 24.,
+            a * (x + 1.) * (x + 2.) / 12.,
+            b * (y + 1.) * (y + 2.) / 12.,
+            -b * y * (y + 2.) / 24.,
+            b * y * (y + 1.) / 120.,
+        ];
+        let mut output = [0.; 2];
+        for (weight, tap) in weights.into_iter().zip(&self.returns[n - 2..]) {
+            for ch in 0..2 {
+                output[ch] += tap[ch] * weight;
+            }
+        }
+        output
+    }
+
+    /// Four-point reconstruction of a tank without a separate monitor
+    /// head. Preserve the original same-sample path at the design rate.
+    pub fn smooth(&self) -> [f64; 2] {
+        if self.rate <= Self::BASE && self.position == 0. {
+            return self.returns[0];
+        }
+        let x = self.position / self.rate;
+        let a = (1. - x) * (2. - x);
+        let b = (1. + x) * x;
+        std::array::from_fn(|i| {
+            a * (self.returns[2][i] * (1. + x) * 0.5 - self.returns[3][i] * x / 6.)
+                + b * (self.returns[1][i] * (2. - x) * 0.5 - self.returns[0][i] * (1. - x) / 6.)
+        })
+    }
+
+    /// Interpolate after the tick. At the tuning rate use the original
+    /// same-frame signal, with no interpolation or additional latency.
+    #[inline]
+    pub fn output(&self) -> [f64; 2] {
+        if self.rate <= Self::BASE && self.position == 0. {
+            return self.returns[0];
+        }
+        self.interpolate()
+    }
+
+    #[inline]
+    pub fn interpolate(&self) -> [f64; 2] {
+        if self.rate == 0. {
+            return [0.; 2];
+        }
+        let fraction = self.position / self.rate;
+        std::array::from_fn(|ch| {
+            let a = self.returns[1][ch];
+            a + (self.returns[0][ch] - a) * fraction
+        })
+    }
+}
+
+#[test]
+fn fractional_room_periods_conserve_area_and_count_all_updates() {
+    for rate in [
+        44100, 48000, 88199, 88200, 96000, 132299, 132300, 176400, 192000,
+    ] {
+        let mut clock = WetClock::default();
+        let mut ticks = 0;
+        let mut area = 0.;
+        for i in 0..rate {
+            let x = if (13..29).contains(&i) { 0.5 } else { 0. };
+            if let Some(pair) = clock.input([x, 0.25], f64::from(rate)) {
+                ticks += 1;
+                assert!((pair[1] - 0.25).abs() < 1e-14);
+                area += pair[0];
+                clock.push(pair);
+            }
+            let out = clock.output();
+            if rate == 44100 {
+                assert_eq!(out, [x, 0.25]);
+            } else if ticks >= 2 {
+                assert!((out[1] - 0.25).abs() < 1e-14);
+            }
+        }
+        assert_eq!(ticks, 44100);
+        assert!((area * f64::from(rate) / 44100. - 8.).abs() < 1e-12);
+    }
+}
 
 /// Linear interpolation between successive DSP frames. Call [`Self::advance`]
 /// once per host frame, [`Self::push`] when it returns true, then read
@@ -191,6 +414,20 @@ impl Smoothed {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn tick_forecast_matches_writes_across_partial_blocks_and_rate_changes() {
+        let mut clock = WetClock::default();
+        for rate in [48_000., 192_000., 88_199., 96_000.5, 44_100., 48_000.] {
+            for len in [0, 1, 1, 3, 2, 512, 7, 257, 4096, 160] {
+                let expected = clock.ticks(rate, len);
+                let actual = (0..len)
+                    .filter(|_| clock.input([1.; 2], rate).is_some())
+                    .count();
+                assert_eq!(actual, expected, "{rate} Hz, {len} frames");
+            }
+        }
+    }
 
     #[test]
     fn inactive_periods_count_host_frames_even_between_updates() {

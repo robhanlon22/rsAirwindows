@@ -11,9 +11,13 @@ airwindows_dsp::plugin!(stereo, Stereo<Recurve>, metadata::METADATA);
 struct Recurve(Follower<2>);
 
 impl Dynamics<0> for Recurve {
-    type Settings = ();
-    fn prepare<const N: usize>(&mut self, _: f64, _: &[f32; 0]) {}
-    fn process<const N: usize>(&mut self, dry: [f64; N], (): &()) -> [f64; N] {
-        self.0.apply(dry).map(|x| x.clamp(-0.9999, 0.9999))
+    type Settings = airwindows_dsp::stages::Hold;
+    fn prepare<const N: usize>(&mut self, rate: f64, _: &[f32; 0]) -> Self::Settings {
+        Self::Settings::new(rate, 44100.)
+    }
+    fn process<const N: usize>(&mut self, dry: [f64; N], hold: &Self::Settings) -> [f64; N] {
+        self.0
+            .apply_at(dry, *hold)
+            .map(|x| x.clamp(-0.9999, 0.9999))
     }
 }

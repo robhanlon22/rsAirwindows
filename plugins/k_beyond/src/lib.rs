@@ -8,7 +8,8 @@ use airwindows_dsp::{
     reverb::{Diffusion, Early, render::PredelayedRoom},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 const LATE: [[usize; 6]; 6] = [
     [2, 3, 536, 190, 504, 609],
@@ -54,7 +55,7 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -62,14 +63,10 @@ impl Kernel<6> for State {
         let frequency = (f64::from(params[2]) * std::f64::consts::FRAC_PI_2).max(0.5);
         let taps = Sinc::coefficients(frequency);
         let gain = frequency.sqrt();
-        self.room.render(
-            precision,
-            sample_rate,
-            params,
-            0.125,
-            [left, right],
-            |early| self.filter.process(early, &taps, gain),
-        );
+        self.room
+            .render(precision, params, 0.125, [left, right], |early| {
+                self.filter.process(early, &taps, gain)
+            });
     }
 }
 

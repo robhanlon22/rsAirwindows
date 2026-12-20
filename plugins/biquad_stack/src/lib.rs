@@ -6,15 +6,21 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     filters::parametric::{self, Band, Tuning},
-    noise, ramp,
+    noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 3, airwindows_dsp::resample::Unity, 96000>,
+        3,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
     band: Band,
-    previous: Tuning,
     noise: noise::Stereo,
 }
 
@@ -29,19 +35,14 @@ impl Kernel<3> for State {
     ) {
         let [frequency, drive, resonance] = params.map(f64::from);
         let cutoff = (frequency.powf(4.0) * 19980.0 + 20.0) / sample_rate;
-        let target = Tuning::new(cutoff, drive, resonance);
-        if !self.previous.is_initialized() {
-            self.previous = target;
-        }
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let settings = Tuning::new(cutoff, drive, resonance);
+        self.band.retune(&settings);
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let settings = self.previous.interpolate(&target, ramp);
-            self.band.retune(&settings);
             let band = self.band.process(input, &settings);
             self.band.bound::<16>();
             let output = parametric::mix(input, band, 1.0);
             [*l, *r] = self.noise.output(output, precision);
         }
-        self.previous = target;
     }
 }

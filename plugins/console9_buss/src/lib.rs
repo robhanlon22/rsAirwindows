@@ -7,17 +7,15 @@ use airwindows_dsp::{
     Kernel, Precision,
     console::{
         curve,
-        strip::{LinearControl, Pan},
+        strip::{Pan, fader_gain},
     },
     noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 2>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    pan: Pan,
-    fader: LinearControl,
     noise: noise::Stereo,
 }
 
@@ -31,12 +29,11 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [pan, fader] = params.map(f64::from);
-        self.pan.set(pan);
-        self.fader.set(fader * 2.0);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        let gain = fader_gain(fader * 2.);
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let gain = self.fader.gain(ramp) * 2.0;
-            let output = self.pan.apply(input.map(curve::power_decode), gain, ramp);
+            let gain = gain * 2.0;
+            let output = Pan::at_position(input.map(curve::power_decode), gain, pan);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

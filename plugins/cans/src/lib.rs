@@ -6,7 +6,8 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, reverb};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Effect,5,0b100>, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 5, State, airwindows_dsp::reverb::Ceiling<1>>;
 
 #[derive(Default)]
 struct State(reverb::four::Headphones);
@@ -24,9 +25,16 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[room, diffuse, damping, crossfeed, wet] = params;
-        let settings = [diffuse, damping, crossfeed, wet].map(f64::from);
+        let &[room, diffuse, damping, crossfeed, _] = params;
+        let settings = [diffuse, damping, crossfeed].map(f64::from);
         self.0
             .render(precision, rate, MODES.index(room), settings, left, right);
+    }
+}
+
+impl airwindows_dsp::resample::Balance<5> for State {
+    fn gains(p: &[f32; 5]) -> [f64; 2] {
+        let wet = f64::from(p[4]).powf(1.618033988749895);
+        [wet, 1. - wet]
     }
 }

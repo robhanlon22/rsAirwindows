@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::reverb::{Reverb, Room};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 type State = Reverb<Cathedral>;
 struct Cathedral;

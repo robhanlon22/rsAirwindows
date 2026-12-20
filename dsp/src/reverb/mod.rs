@@ -9,6 +9,8 @@ pub mod four;
 pub mod galactic;
 pub mod hall;
 mod history;
+mod retime;
+pub use retime::RoomTap;
 pub mod infinity;
 pub mod matrix;
 pub mod modulated;
@@ -21,6 +23,64 @@ pub mod verbity;
 pub mod wide;
 
 use std::array;
+
+/// In the six-control rooms, D scales the audible early reflections.
+/// Move it on the design timeline, before the room's own subdivisions.
+/// The host wet/dry ramps apply to the complete return separately.
+pub type EarlyReturn<T> =
+    crate::resample::Ramped<crate::ramp::Continuous<T, 6, 0b1000>, 6, crate::resample::Linear<5>>;
+
+/// Output bound after the return and direct signal are combined.
+#[derive(Debug, Default)]
+pub struct Ceiling<const MAX: u8>;
+impl<const N: usize, const MAX: u8> crate::resample::Direct<N> for Ceiling<MAX> {
+    fn direct(input: [f64; 2], _: &[f32; N]) -> [f64; 2] {
+        input
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        let limit = f64::from(MAX);
+        output.map(|x| x.clamp(-limit, limit))
+    }
+}
+
+/// Reduce the direct gain by a power of the remaining mix.
+#[derive(Debug)]
+pub struct Depth<const MIX: usize, const EXP: u8 = 2>;
+impl<const N: usize, const MIX: usize, const EXP: u8> crate::resample::Balance<N>
+    for Depth<MIX, EXP>
+{
+    fn gains(params: &[f32; N]) -> [f64; 2] {
+        const {
+            assert!(MIX < N);
+        }
+        let dry = (1. - f64::from(params[MIX])).powf(f64::from(EXP));
+        [1. - dry, dry]
+    }
+}
+
+/// MatrixVerb and Reverb fade the send inside the tank. Their returned
+/// tail continues at unity after a move to fully dry.
+#[derive(Debug)]
+pub struct SendGain<const MIX: usize>;
+impl<const N: usize, const MIX: usize> crate::resample::Balance<N> for SendGain<MIX> {
+    fn gains(params: &[f32; N]) -> [f64; 2] {
+        const {
+            assert!(MIX < N);
+        }
+        [1., 1. - f64::from(params[MIX])]
+    }
+}
+
+/// Unity at the midpoint, with a squared send below it. Keep the
+/// dry attenuation linear above the midpoint.
+#[derive(Debug)]
+pub struct Squared<const MIX: usize>;
+impl<const N: usize, const MIX: usize> crate::resample::Balance<N> for Squared<MIX> {
+    fn gains(params: &[f32; N]) -> [f64; 2] {
+        let [wet, dry] = crate::resample::Linear::<MIX, true>::gains(params);
+        [wet * wet, dry]
+    }
+}
 
 pub use delay::{Delay, ReverseAllpass, StereoDelay, reverse_index};
 pub(crate) use history::CompensatedDelay;
@@ -215,7 +275,7 @@ impl Early {
     }
 }
 
-/// The same sorted positions drive immediate and quiet retuning.
+/// Each position selects a group of nine sorted taps.
 #[derive(Debug)]
 struct RoomPositions([usize; 36]);
 
@@ -226,10 +286,6 @@ impl RoomPositions {
         Self(positions)
     }
 
-    fn span(&self) -> usize {
-        self.0[35] + 1
-    }
-
     fn at(&self, position: f32) -> [[usize; 3]; 3] {
         // Nine consecutive taps must fit, even at the far end of the room.
         let start = (f64::from(position.clamp(0.0, 1.0)) * 27.0) as usize;
@@ -238,11 +294,44 @@ impl RoomPositions {
     }
 }
 
+/// Keep recording at the longest setting. Each change reads two
+/// different ages from the same history without cutting the write loop.
+#[derive(Debug)]
+struct EarlyTap {
+    line: Delay,
+    fade: crate::ramp::Crossfade<usize>,
+}
+
+impl EarlyTap {
+    fn new(max: usize) -> Self {
+        Self {
+            line: Delay::new(max),
+            fade: Default::default(),
+        }
+    }
+
+    fn push(&mut self, sample: f64, length: usize, rate: f64) -> f64 {
+        let (a, b, x) = self.fade.advance(length, rate);
+        self.line.record(sample);
+        let current = self.line.at_age(a + 1);
+        if a == b {
+            current
+        } else {
+            current * (1. - x) + self.line.at_age(b + 1) * x
+        }
+    }
+
+    fn reset(&mut self) {
+        self.line.reset();
+        self.fade = Default::default();
+    }
+}
+
 /// The listener moves through nine consecutive lengths in the sorted
 /// late-delay matrix. The left and right stages visit them in different orders.
 #[derive(Debug)]
 pub struct PositionedEarly {
-    delays: [[[VariableDelay<f64>; 3]; 3]; 2],
+    delays: [[[EarlyTap; 3]; 3]; 2],
     lengths: [[[usize; 3]; 3]; 2],
     positions: RoomPositions,
 }
@@ -251,9 +340,7 @@ impl PositionedEarly {
     pub fn new(late: [[usize; 6]; 6]) -> Self {
         let positions = RoomPositions::new(late);
         let lengths = stereo_layout(positions.at(1.0));
-        let span = positions.span();
-        let delays =
-            lengths.map(|stages| stages.map(|row| row.map(|n| VariableDelay::with_span(n, span))));
+        let delays = lengths.map(|stages| stages.map(|row| row.map(EarlyTap::new)));
         Self {
             delays,
             lengths,
@@ -271,7 +358,7 @@ impl PositionedEarly {
         }
     }
 
-    fn taps(&mut self, input: [f64; 2]) -> [[f64; 3]; 2] {
+    fn taps(&mut self, input: [f64; 2], rate: f64) -> [[f64; 3]; 2] {
         array::from_fn(|ch| {
             let mut taps = [input[ch]; 3];
             for (stage, lines) in self.delays[ch].iter_mut().enumerate() {
@@ -279,7 +366,7 @@ impl PositionedEarly {
                     taps = diffuse_three(taps);
                 }
                 for (i, line) in lines.iter_mut().enumerate() {
-                    taps[i] = line.push(taps[i], self.lengths[ch][stage][i]);
+                    taps[i] = line.push(taps[i], self.lengths[ch][stage][i], rate);
                 }
             }
             taps
@@ -287,12 +374,17 @@ impl PositionedEarly {
     }
 
     pub fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        self.taps(input).map(|[a, b, c]| (a + b + c) * 0.03125)
+        self.taps(input, 22_050.)
+            .map(|[a, b, c]| (a + b + c) * 0.03125)
     }
 
     /// kWoodRoom listens to the first reflection after a final diffusion.
     pub fn first_reflection(&mut self, input: [f64; 2]) -> [f64; 2] {
-        self.taps(input)
+        self.first_at(input, 22_050.)
+    }
+
+    fn first_at(&mut self, input: [f64; 2], rate: f64) -> [f64; 2] {
+        self.taps(input, rate)
             .map(|taps| diffuse_three(taps)[0] * -0.0625)
     }
 }
@@ -321,7 +413,7 @@ enum Sampling {
     Legacy,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Clock {
     pub step: f64,
     trim: f64,
@@ -339,10 +431,9 @@ impl Clock {
         }
     }
 
-    pub fn fixed(control: f32, sample_rate: f64) -> Self {
-        let desired = f64::from(control) / crate::math::scale(sample_rate);
-        let period = (1.0 / desired) as i32;
-        Self::legacy((1.0 / f64::from(period)).clamp(0.0005, 1.0))
+    pub fn fixed(control: f32) -> Self {
+        let period = (1. / f64::from(control)).floor().clamp(1., 2000.);
+        Self::legacy(1. / period)
     }
 
     /// Earlier reverbs use a fixed step without input or output averaging.
@@ -355,21 +446,55 @@ impl Clock {
     }
 
     /// The left half of a rate control snaps to integer subdivisions. Its right
-    /// half is continuous. Only the outer clock runs at the host sample rate.
-    pub fn new(control: f32, host_scale: Option<f64>) -> Self {
+    /// half is continuous. Both subdivisions belong to the original
+    /// 44.1 kHz grid. Convert the wet path only at the outer boundary.
+    pub fn room(control: f32) -> Self {
+        Self::reduction(control, true, |x| x)
+    }
+
+    pub fn filter(control: f32) -> Self {
+        Self::reduction(control, false, |x| x)
+    }
+
+    /// DeBez uses the same two clock modes as the room filter,
+    /// with a cubic control before division.
+    pub fn capture(control: f32) -> Self {
+        Self::reduction(control, false, |x| x.powf(3.))
+    }
+
+    pub fn advance(&self, phase: &mut f64) -> bool {
+        *phase += self.step;
+        if *phase <= 1. {
+            return false;
+        }
+        *phase = self.phase_reset().next(*phase, 1.);
+        true
+    }
+
+    /// A restarted period of n waits for n+1 design samples.
+    pub fn ticks_per_second(&self) -> f64 {
+        let ticks = self.step * 44100.;
+        if self.mode == Sampling::Continuous {
+            ticks
+        } else {
+            ticks / (1. + self.step)
+        }
+    }
+
+    fn reduction(control: f32, room: bool, curve: impl FnOnce(f64) -> f64) -> Self {
         let mut step = f64::from(control) * 2.0;
         let stepped = step <= 1.0;
         if !stepped {
             step = 1.0 - (step - 1.0);
         }
-        step = (step / host_scale.unwrap_or(1.0)).clamp(0.0005, 1.0);
+        step = curve(step).clamp(0.0005, 1.0);
         let trim = if stepped {
             let fraction = (1.0 / step).floor();
             step = 1.0 / fraction;
             1.0 - step * (fraction / (fraction + 1.0))
         } else {
-            if let Some(scale) = host_scale {
-                step /= 2.0 / scale.powf(0.5 - (scale - 1.0) * 0.0375);
+            if room {
+                step *= 0.5;
             }
             1.0 - (step * 0.5).powf(1.0 / (step * 0.5))
         };
@@ -385,9 +510,50 @@ impl Clock {
     }
 }
 
+/// The stepped clock includes a complete extra sample in its average.
+/// A mode switch can otherwise halve the gain in one capture. Blend
+/// complete histories at a division boundary. The continuous half
+/// remains one moving clock, including during the outgoing fade.
+#[derive(Debug)]
+pub struct CaptureFade<T> {
+    states: [T; 2],
+    motion: Clock,
+    fade: crate::ramp::Crossfade<Option<Clock>>,
+}
+
+impl<T: Default> Default for CaptureFade<T> {
+    fn default() -> Self {
+        Self {
+            states: Default::default(),
+            motion: Clock::legacy(1.),
+            fade: Default::default(),
+        }
+    }
+}
+
+impl<T: Clone> CaptureFade<T> {
+    pub fn render(
+        &mut self,
+        clock: Clock,
+        rate: f64,
+        mut process: impl FnMut(&mut T, &Clock) -> [f64; 2],
+    ) -> [f64; 2] {
+        let division = if clock.mode == Sampling::Continuous {
+            self.motion = clock;
+            None
+        } else {
+            Some(clock)
+        };
+        self.fade
+            .render_with(division, rate, &mut self.states, |fixed, state| {
+                process(state, fixed.as_ref().unwrap_or(&self.motion))
+            })
+    }
+}
+
 /// Stereo input accumulation and quadratic Bézier interpolation. The two
 /// clocks use independent histories, one for the room and one for its filter.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Resampler {
     phase: f64,
     previous_input: [f64; 2],
@@ -474,7 +640,7 @@ pub struct Reverb<R> {
     early: PositionedEarly,
     tail: Tail,
     room: Resampler,
-    filter: Resampler,
+    filter: CaptureFade<Resampler>,
     noise: crate::noise::Stereo,
     tuning: std::marker::PhantomData<R>,
 }
@@ -485,7 +651,7 @@ impl<R: Room> Default for Reverb<R> {
             early: PositionedEarly::new(R::LENGTHS),
             tail: Tail::new(R::LENGTHS),
             room: Resampler::default(),
-            filter: Resampler::default(),
+            filter: Default::default(),
             noise: crate::noise::Stereo::default(),
             tuning: std::marker::PhantomData,
         }
@@ -496,15 +662,18 @@ impl<R: Room> Reverb<R> {
     fn reflections(
         &mut self,
         input: [f64; 2],
-        clock: &Clock,
+        clock: Clock,
+        rate: f64,
         regen: f64,
         early_gain: f64,
     ) -> [f64; 2] {
         let reflections = self.early.process(input);
-        if let Some(filtered) = self.filter.accumulate(reflections, clock) {
-            self.filter.push(filtered);
-        }
-        let filtered = self.filter.interpolate(clock, 0.0625);
+        let filtered = self.filter.render(clock, rate, |filter, clock| {
+            if let Some(frame) = filter.accumulate(reflections, clock) {
+                filter.push(frame);
+            }
+            filter.interpolate(clock, 0.0625)
+        });
         let tail = self
             .tail
             .process(filtered, regen, 0.001953125, FirstTap::Rectified);
@@ -522,36 +691,39 @@ impl<R: Room> crate::Kernel<6> for Reverb<R> {
         self.early.reset();
         self.tail.reset();
         self.room = Resampler::default();
-        self.filter = Resampler::default();
+        self.filter = Default::default();
         self.noise = crate::noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: crate::Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[regen, rate, filter, early, position, mix] = params;
+        let &[regen, rate, filter, early, position, _] = params;
         let feedback = (0.0009765625 + 0.0009765625 + 0.001953125) * 0.3333333;
         let regen = (1.0 - (1.0 - f64::from(regen)).powf(R::REGEN_EXPONENT)) * feedback;
-        let room_clock = Clock::new(rate, Some(crate::math::scale(sample_rate)));
-        let filter_clock = Clock::new(filter, None);
+        let room_clock = Clock::room(rate);
+        let filter_clock = Clock::filter(filter);
         let early_gain = f64::from(early);
         self.early.set_position(position);
-        let wet = f64::from(mix);
-
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.room.accumulate(dry, &room_clock) {
-                let output = self.reflections(input, &filter_clock, regen, early_gain);
+            let frame = self.noise.high_gain_input(*l, *r);
+            if let Some(input) = self.room.accumulate(frame, &room_clock) {
+                let output = self.reflections(
+                    input,
+                    filter_clock,
+                    room_clock.ticks_per_second(),
+                    regen,
+                    early_gain,
+                );
                 self.room.push(output);
             }
             let output = self.room.interpolate(&room_clock, -0.0625);
-            let mixed = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output(mixed, precision);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }
@@ -591,6 +763,40 @@ mod tests {
     }
 
     #[test]
+    fn moving_early_taps_only_read_the_current_recording() {
+        for length in [0, 1, 7, 18, 175] {
+            let mut tap = EarlyTap::new(length);
+            for lap in 0..2 {
+                tap.reset();
+                for tick in 0..512 {
+                    // Below 500 Hz a complete fade takes one tick.
+                    let delay = (tick * 31) % (length + 1);
+                    let sample = |i: usize| (lap * 512 + i + 1) as f64;
+                    let want = if delay > tick {
+                        0.
+                    } else {
+                        sample(tick - delay)
+                    };
+                    assert_eq!(tap.push(sample(tick), delay, 441.), want);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn early_reflections_blend_in_network_time() {
+        let mut tap = EarlyTap::new(200);
+        for _ in 0..200 {
+            tap.push(1., 0, 22_050.);
+        }
+        for tick in 1..=45 {
+            let got = tap.push(0., 200, 22_050.);
+            let expected = (f64::from(tick) / 44.1).min(1.);
+            assert!((expected - got).abs() < 1e-14);
+        }
+    }
+
+    #[test]
     fn every_stereo_tap_advances_once_per_tick() {
         let lengths = array::from_fn(|r| array::from_fn(|c| 1 + r * 6 + c));
         let mut tail = Tail::new(lengths);
@@ -612,7 +818,7 @@ mod tests {
 
     #[test]
     fn filter_accumulates_the_right_input_independently() {
-        let clock = Clock::new(0.5, None);
+        let clock = Clock::filter(0.5);
         let mut filter = Resampler::default();
         assert_eq!(filter.accumulate([1.0, -0.5], &clock), Some([0.5, -0.25]));
         assert_eq!(filter.accumulate([0.0, 0.0], &clock), None);

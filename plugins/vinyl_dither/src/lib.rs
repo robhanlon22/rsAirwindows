@@ -8,26 +8,24 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, Dithered<Vinyl>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Dithered<Vinyl>, 2, 0b10>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
-struct Channel {
-    taps: [f64; 16],
-    shaper: dither::Vinyl,
-}
-
-impl Channel {
-    fn process(&mut self, x: f64, seed: &mut u32) -> f64 {
-        self.shaper.shape(x, &mut self.taps, seed)
-    }
-}
-#[derive(Default)]
-struct Vinyl([Channel; 2]);
+struct Vinyl([dither::Vinyl; 2]);
 impl Dither for Vinyl {
+    fn prepare(&mut self, rate: f64) {
+        for ch in &mut self.0 {
+            ch.prepare(rate);
+        }
+    }
     fn add(&mut self, [l, r]: [f64; 2], noise: &mut noise::Stereo) -> [f64; 2] {
         let frame = [
-            self.0[0].process(l, &mut noise.left),
-            self.0[1].process(r, &mut noise.right),
+            self.0[0].shape(l, &mut noise.left),
+            self.0[1].shape(r, &mut noise.right),
         ];
         noise.advance();
         frame

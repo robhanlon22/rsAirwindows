@@ -2,7 +2,7 @@
 //! HipCrush uses three bands and ConsoleH adds a fourth.
 
 use super::{Bandpass, Coefficients};
-use crate::{biquad::TransposedState, noise};
+use crate::{biquad::TransposedState, quantize::excitation};
 
 /// A fixed tuning uses the original transposed biquad. When tuning
 /// changes, carry the two physical integrator values to the new poles.
@@ -76,7 +76,10 @@ impl Band {
     fn process(&mut self, sample: f64, channel: usize, amount: f64) -> f64 {
         let mut x = self.first.process(sample * self.level.abs(), channel);
         if self.factor != 0.0 {
-            x = (x * self.factor + self.bias).floor() / self.factor * amount;
+            // A legitimate attack can leave a sign-changing filter
+            // residue during release, even on an exactly silent input.
+            let drive = amount * excitation(x);
+            x = (x * self.factor + self.bias).floor() / self.factor * drive;
         }
         self.second.process(x, channel) * self.level
     }
@@ -85,14 +88,14 @@ impl Band {
 #[derive(Debug)]
 pub struct Bank<const N: usize> {
     bands: [Band; N],
-    remaining: [u16; 2],
+    remaining: [f64; 2],
 }
 
 impl<const N: usize> Default for Bank<N> {
     fn default() -> Self {
         Self {
             bands: std::array::from_fn(|_| Band::default()),
-            remaining: [0; 2],
+            remaining: [0.; 2],
         }
     }
 }
@@ -107,7 +110,7 @@ impl<const N: usize> Bank<N> {
                 continue;
             }
             let gain = crate::stages::release_gain(frames);
-            self.remaining[ch] = self.remaining[ch].saturating_sub(frames as u16);
+            self.remaining[ch] = (self.remaining[ch] - frames as f64).max(0.);
             for band in &mut self.bands {
                 band.first.channels[ch].decay(gain);
                 band.second.channels[ch].decay(gain);
@@ -130,12 +133,8 @@ impl<const N: usize> Bank<N> {
     pub fn process(&mut self, input: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|ch| {
             let frames = &mut self.remaining[ch];
-            *frames = if dry[ch].abs() < noise::DENORMAL_THRESHOLD {
-                frames.saturating_sub(1)
-            } else {
-                768
-            };
-            let amount = f64::from((*frames).min(512)) / 512.0;
+            *frames = (*frames - 1.).max(768. * excitation(dry[ch]));
+            let amount = frames.min(512.) / 512.;
             self.bands
                 .iter_mut()
                 .fold(0.0, |sum, band| sum + band.process(input[ch], ch, amount))

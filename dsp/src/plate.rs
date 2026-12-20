@@ -5,9 +5,9 @@
 use crate::{
     Kernel, Precision, biquad,
     linked::curve::Follower,
-    math, noise,
-    resample::Interpolator,
-    reverb::{self, Clock, CompensatedDelay, Resampler, VariableDelay, diffuse_five},
+    noise,
+    resample::WetClock,
+    reverb::{self, Clock, CompensatedDelay, Resampler, RoomTap, diffuse_five},
 };
 use std::{array, marker::PhantomData};
 
@@ -134,27 +134,6 @@ impl Tank {
 
 fn average(current: f64, previous: &mut f64) -> f64 {
     (current + std::mem::replace(previous, current)) * 0.5
-}
-
-#[derive(Debug)]
-struct Mix {
-    wet: f64,
-    dry: f64,
-}
-
-impl Mix {
-    fn new(control: f32) -> Self {
-        // The middle of the control is unity on both paths.
-        let wet = f64::from(control) * 2.0;
-        Self {
-            wet: wet.clamp(0.0, 1.0),
-            dry: (2.0 - wet).clamp(0.0, 1.0),
-        }
-    }
-
-    fn blend(&self, wet: Frame, dry: Frame) -> Frame {
-        array::from_fn(|ch| wet[ch] * self.wet + dry[ch] * self.dry)
-    }
 }
 
 #[derive(Debug)]
@@ -309,19 +288,18 @@ impl Damping {
     }
 }
 
-// The plate runs every floor(rate / 44100) frames. Just below the first
-// subdivision, the internal rate rounds to 88200 Hz. Store half a second.
-const MAX_PREDELAY: usize = 44100;
+// Half a second of history on the room clock, plus the wrap slot
+// owned by RoomTap.
+const MAX_PREDELAY: usize = WetClock::BASE as usize / 2;
 
 #[derive(Debug)]
 pub struct Classic<T> {
     input: Input,
     early: Matrix<3>,
-    predelay: VariableDelay<Frame>,
+    predelay: RoomTap,
     tank: Tank,
     damping: Damping,
     output: Output,
-    interpolator: Interpolator,
     noise: noise::Stereo,
     tuning: PhantomData<T>,
 }
@@ -331,11 +309,10 @@ impl<T: ClassicTuning> Default for Classic<T> {
         Self {
             input: Input::default(),
             early: Matrix::new(T::EARLY),
-            predelay: VariableDelay::new(MAX_PREDELAY),
+            predelay: RoomTap::new(MAX_PREDELAY),
             tank: Tank::new(T::TAIL),
             damping: Damping::default(),
             output: Output::default(),
-            interpolator: Interpolator::default(),
             noise: noise::Stereo::default(),
             tuning: PhantomData,
         }
@@ -364,38 +341,32 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
         self.tank.reset();
         self.damping = Damping::default();
         self.output = Output::default();
-        self.interpolator = Interpolator::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [pad, damping, cut, predelay, wet] = *params;
-        let period = self.interpolator.configure(math::scale(sample_rate));
-        let rate = f64::from(sample_rate as f32 / period as f32);
+        let [pad, damping, cut, predelay, _] = *params;
+        let rate = WetClock::BASE;
         let regen = (f64::from(damping) * T::DAMPING_SCALE + T::DAMPING_OFFSET) * 0.0001 + 0.00024;
         let cut = (f64::from(cut) * 0.3 + 0.04) * 1000.0 / rate;
         let length = (rate * (f64::from(predelay).powf(2.0) * 0.5)) as usize;
-        let mix = Mix::new(wet);
         self.damping.tune::<T>(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            if self.interpolator.advance() {
-                let source = self.input.process::<T>(dry, f64::from(pad), cut);
-                let early = self.early.reflections(source);
-                let delayed = self.predelay.push(early, length);
-                let tail = self.process_tank(delayed, regen);
-                let output = self.output.process(tail, T::OUTPUT_SMOOTHING, dry);
-                self.interpolator.push(output);
-            }
-            let wet = self.interpolator.frame().map(|x| T::DRIVE.decode(x));
-            [*l, *r] = self.noise.output(mix.blend(wet, dry), precision);
+            let sample = self.noise.input(*l, *r);
+            let source = self.input.process::<T>(sample, f64::from(pad), cut);
+            let early = self.early.reflections(source);
+            let delayed = self.predelay.push(early, length);
+            let tail = self.process_tank(delayed, regen);
+            let output = self.output.process(tail, T::OUTPUT_SMOOTHING, sample);
+            let wet = output.map(|x| T::DRIVE.decode(x));
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }
@@ -525,6 +496,7 @@ impl Feedback {
 #[derive(Debug)]
 pub struct Modulated<T> {
     sampler: Resampler,
+    random: noise::Stereo,
     frames: usize,
     input: BassDelay,
     tank: Tank,
@@ -538,6 +510,7 @@ impl<T: ModulatedTuning> Default for Modulated<T> {
     fn default() -> Self {
         Self {
             sampler: Resampler::default(),
+            random: Default::default(),
             frames: 0,
             input: BassDelay::new(T::BASS_DELAY),
             tank: Tank::new(T::TAIL),
@@ -563,8 +536,8 @@ impl<T: ModulatedTuning> Modulated<T> {
         allpass[0][0] = 0.6180339887498949;
         allpass[1][4] = 0.6180339887498949;
         self.tank.delays.stage(4, &mut taps, allpass);
-        taps[0][0] = self.vibrato.process(0, taps[0][0], self.noise.left);
-        taps[1][4] = self.vibrato.process(1, taps[1][4], self.noise.right);
+        taps[0][0] = self.vibrato.process(0, taps[0][0], self.random.left);
+        taps[1][4] = self.vibrato.process(1, taps[1][4], self.random.right);
         let tail = self.tank.return_signal(taps, 5);
         for (state, value) in self
             .feedback
@@ -581,6 +554,7 @@ impl<T: ModulatedTuning> Modulated<T> {
 impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
     fn reset(&mut self) {
         self.sampler = Resampler::default();
+        self.random = Default::default();
         self.frames = 0;
         self.input.reset();
         self.tank.reset();
@@ -592,35 +566,31 @@ impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [pad, regen, resolution, predelay, wet] = *params;
+        let [pad, regen, resolution, predelay, _] = *params;
         let decay = Decay::new::<T>(f64::from(regen));
-        let clock = Clock::fixed(resolution, sample_rate);
+        let clock = Clock::fixed(resolution);
         let predelay = (f64::from(MODULATED_PREDELAY as f32 * predelay) * clock.step) as usize;
         let bass_delay = (T::BASS_DELAY as f64 * clock.step) as usize;
-        let mut mix = Mix::new(wet);
-        mix.wet *= mix.wet;
-        let start = self.frames;
-        self.frames = self.frames.wrapping_add(left.len());
-        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
-            let dry = self.noise.input(*l, *r);
-            let padded = dry.map(|x| x * f64::from(pad));
+        for (l, r) in left.iter_mut().zip(right) {
+            let frame = self.noise.input(*l, *r);
+            self.frames = self.frames.wrapping_add(1);
+            let padded = frame.map(|x| x * f64::from(pad));
             if let Some(input) = self.sampler.accumulate(padded, &clock) {
-                let delayed =
-                    self.input
-                        .process(input, predelay, bass_delay, start.wrapping_add(i + 1));
+                let delayed = self.input.process(input, predelay, bass_delay, self.frames);
                 let output = self.process_tank(delayed, &decay);
                 self.sampler.push(output);
             }
+            self.random.advance();
             let wet = self
                 .sampler
                 .interpolate(&clock, 0.125)
-                .map(|x| x.clamp(-1.0, 1.0));
-            [*l, *r] = self.noise.output(mix.blend(wet, dry), precision);
+                .map(|x| x.clamp(-1., 1.));
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }

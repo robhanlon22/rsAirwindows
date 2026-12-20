@@ -9,6 +9,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
+    gains: airwindows_dsp::ramp::Gains<4>,
     noise: noise::Stereo,
 }
 
@@ -23,7 +24,7 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
@@ -33,6 +34,9 @@ impl Kernel<3> for State {
         let balance = bit_shift::pan(1, curve);
         let wet = f64::from(effect);
         for (l, r) in left.iter_mut().zip(right) {
+            let [gain, neg, pos, wet] =
+                self.gains.follow([gain, balance[0], balance[1], wet], rate);
+            let balance = [neg, pos];
             let input = self.noise.input(*l, *r);
             let output = input.map(|x| inflame(x * gain, balance) * wet + x * (1.0 - wet));
             [*l, *r] = self.noise.output(output, precision);

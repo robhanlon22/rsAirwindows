@@ -1,6 +1,17 @@
 //! Transfer curves shared by Distortion, Focus and the standalone shapers.
 use crate::{Menu, console::curve};
 
+/// A two-stage four ms ramp for gains feeding a hard knee or a
+/// slew dead zone. At 48 kHz the ordinary two ms transition still
+/// crosses these boundaries abruptly during 32-frame edits.
+pub type Smoothed<T, const N: usize> = crate::ramp::Continuous<T, N, { u64::MAX }, DriveMotion>;
+
+#[derive(Debug, Default)]
+pub struct DriveMotion;
+impl<const N: usize> crate::ramp::Retarget<N> for DriveMotion {
+    const DURATION_SCALE: f64 = 2.;
+}
+
 pub const MODES: Menu = Menu::new(&["Density", "Drive", "Spiral", "Mojo", "Dyno"]);
 
 #[expect(
@@ -36,7 +47,7 @@ pub fn dyno(sample: f64) -> f64 {
 }
 
 /// Only Drive has a model-specific gain after the transfer curve.
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Shaper {
     index: usize,
     drive_gain: f64,
@@ -70,8 +81,8 @@ impl Shaper {
 pub const SLEW_LIMIT: f64 = 3.1415926;
 pub const SKEW_GAIN: f64 = 1.557079633;
 
-pub fn skew(previous: &mut f64, x: f64, aura: f64) -> f64 {
-    let change = x - std::mem::replace(previous, x);
+pub fn skew(previous: &mut crate::delay::PhaseDelay<1>, x: f64, aura: f64, rate: f64) -> f64 {
+    let change = x - previous.delay(x, rate);
     let bend = change.abs().min(SLEW_LIMIT).sin();
     let signed = if change > 0.0 { bend } else { -bend };
     signed * aura * x * SKEW_GAIN

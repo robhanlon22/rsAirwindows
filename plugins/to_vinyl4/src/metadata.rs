@@ -12,4 +12,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("High Limit", 0.32),
         Parameter::percent("Groove Wear", 0.064),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);

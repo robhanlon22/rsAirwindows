@@ -168,6 +168,49 @@ fn the_input_guard_cannot_open_a_crusher_on_either_channel() {
 }
 
 #[test]
+fn sub_ulp_residue_cannot_reopen_a_quantizer_after_a_hit() {
+    use airwindows_host::Vst3;
+
+    for d in crush().into_iter().chain([find("DeRez"), find("DeRez2")]) {
+        let params = if d.name.starts_with("DeRez") {
+            [1., 0., 1., 1.][..d.params.len()].to_vec()
+        } else {
+            crushed(d, 1.)
+        };
+        let mut fx = load(d);
+        for rate in [44100, 48000, 88199, 88201, 96000, 192000] {
+            for process in [Vst3::process, Vst3::process_f32] {
+                let mut render = |floor| {
+                    fx.reset();
+                    let mut left = vec![floor; rate / 8];
+                    let mut right = left.clone();
+                    // Include a pulse that lands between converter ticks.
+                    left[rate / 100 + 1] = 0.37;
+                    for (a, b) in left.chunks_mut(137).zip(right.chunks_mut(137)) {
+                        process(&mut fx, rate as f64, &params, a, b);
+                    }
+                    assert!(left.iter().any(|x| x.abs() > 0.01));
+                    assert!(
+                        right.iter().all(|x| x.abs() < 1e-6),
+                        "{} {rate} idle channel",
+                        d.name
+                    );
+                    left
+                };
+                let reference = render(0.);
+                let residue = render(1e-21);
+                let error = reference
+                    .iter()
+                    .zip(residue)
+                    .map(|(a, b)| (a - b).abs())
+                    .fold(0., f64::max);
+                assert!(error < 1e-6, "{} {rate} tail changed by {error}", d.name);
+            }
+        }
+    }
+}
+
+#[test]
 fn retuning_cannot_build_a_tone_from_silence() {
     for d in crush() {
         check_retuning(d, crushed(d, 0.5));

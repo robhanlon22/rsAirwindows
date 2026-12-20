@@ -170,6 +170,7 @@ fn expected_exports(names: &[String], format: &str) -> bool {
 }
 
 fn au_entry(desc: &Metadata, name: &str) -> String {
+    let version = Metadata::AU_VERSION;
     let subtype = desc
         .au_subtype()
         .map(char::from)
@@ -183,7 +184,7 @@ fn au_entry(desc: &Metadata, name: &str) -> String {
             <key>manufacturer</key><string>rsAw</string>
             <key>subtype</key><string>{subtype}</string>
             <key>name</key><string>{VENDOR}: {name}</string>
-            <key>version</key><integer>256</integer>
+            <key>version</key><integer>{version}</integer>
             <key>factoryFunction</key><string>rsAirwindowsFactory</string>
             <key>sandboxSafe</key><true/>
             <key>tags</key><array><string>Effects</string></array>
@@ -207,7 +208,7 @@ fn manifest(executable: &str, identifier: &str, component: &str) -> String {
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>{version}</string>
-    <key>CFBundleVersion</key><string>1</string>
+    <key>CFBundleVersion</key><string>2</string>
 {component}</dict>
 </plist>
 "#
@@ -216,8 +217,29 @@ fn manifest(executable: &str, identifier: &str, component: &str) -> String {
 
 #[cfg(test)]
 mod tests {
-    use super::{MachOFile64, check_string_table, expected_exports};
+    use super::{MachOFile64, Metadata, au_entry, check_string_table, expected_exports, manifest};
     use object::macho::{CPU_TYPE_ARM64, LC_SYMTAB, MH_DYLIB, MH_MAGIC_64};
+
+    #[test]
+    fn mac_bundles_and_the_installation_guide_agree_on_the_release() {
+        let desc = Metadata::stereo("PurestGain", &[]);
+        let au = au_entry(&desc, "rsPurestGain");
+        let [hi, lo, minor, patch] = Metadata::AU_VERSION.to_be_bytes();
+        let major = u16::from_be_bytes([hi, lo]);
+        let release = format!("{major}.{minor}.{patch}");
+        assert_eq!(release, env!("CARGO_PKG_VERSION"));
+        assert!(au.contains(&format!(
+            "<key>version</key><integer>{}</integer>",
+            Metadata::AU_VERSION
+        )));
+        let plist = manifest("rsPurestGain", "rsAirwindows.PurestGain.au", &au);
+        assert!(plist.contains(&format!(
+            "<key>CFBundleShortVersionString</key><string>{release}</string>"
+        )));
+        assert!(
+            include_str!("../../INSTALL.txt").starts_with(&format!("rsAirwindows {release}\n"))
+        );
+    }
 
     #[test]
     fn the_linkedit_string_pool_must_start_on_an_eight_byte_boundary() {

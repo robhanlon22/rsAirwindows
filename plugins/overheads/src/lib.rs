@@ -10,7 +10,10 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug)]
 struct State {
     noise: noise::Stereo,
-    // The longest comparison is 70 frames at 192 kHz.
+    clock: airwindows_dsp::resample::Parallel<(f64, f64, f64, bool)>,
+    levels: airwindows_dsp::ramp::Gains<2>,
+    offset: airwindows_dsp::ramp::Crossfade<f64>,
+    // The comparison spans up to 17 frames at 44.1 kHz.
     history: History<[f64; 2], 128>,
     gain: f64,
     silence: SilentFrames,
@@ -22,6 +25,9 @@ impl Default for State {
             noise: noise::Stereo::default(),
             history: History::default(),
             gain: 1.0,
+            levels: Default::default(),
+            offset: Default::default(),
+            clock: Default::default(),
             silence: SilentFrames::default(),
         }
     }
@@ -43,6 +49,9 @@ impl Kernel<3> for State {
         self.history.reset();
         self.noise = noise::Stereo::default();
         self.gain = 1.;
+        self.levels = Default::default();
+        self.offset = Default::default();
+        self.clock.reset();
         self.silence = SilentFrames::default();
     }
 
@@ -57,24 +66,77 @@ impl Kernel<3> for State {
         let [compression, sharp, wet] = params.map(f64::from);
         let drive = 1.0 + compression.powf(3.0);
         let trim = drive * drive;
-        let offset = (sharp.powf(7.0) * 16.0 * math::scale(rate) + 1.0) as usize;
+        let offset = airwindows_dsp::stages::floor_depth(sharp.powf(7.0) * 16.0 + 1.0);
+        self.clock.start_at_zero(rate);
         for (l, r) in left.iter_mut().zip(right) {
             // The upstream noise guard can persist after the source stops.
             // Count frames below one 24-bit step on both channels before adding noise.
             let quiet = l.abs().max(r.abs()) < f64::from(f32::EPSILON);
-            let past_hold = self.silence.advance_while(quiet) > 0;
+            let [trim, wet] = self.levels.follow([trim, wet], rate);
             let dry = self.noise.input(*l, *r);
-            let input = dry.map(|x| x * trim);
-            self.history.push(input);
-            // No difference can drive the detector at zero compression
-            // or after sustained quiet input. Keep the delay current in both cases.
-            self.gain = if trim == 1.0 || past_hold {
-                math::release_to_unity(self.gain)
-            } else {
-                detect(self.gain, input, self.history.at(offset), trim)
-            };
-            let processed = input.map(|x| x * self.gain);
-            [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
+            // The periodic detector can change the gain on every design tick.
+            // Multiply on that same grid so a deep dip hits the transient that
+            // caused it. Only the gain reduction needs band-limited conversion.
+            let direct = dry.map(|x| x * (1. - wet + trim * wet));
+            if let Some((sample, (trim, wet, offset, quiet))) =
+                self.clock.capture(dry, direct, (trim, wet, offset, quiet))
+            {
+                // At high rates a transient can arrive between two tick
+                // centers. Its filtered energy must also wake the detector.
+                let quiet = quiet && sample[0].abs().max(sample[1].abs()) < f64::from(f32::EPSILON);
+                let past_hold = self.silence.advance_while(quiet) > 0;
+                self.history.push(sample);
+                let (first, next, amount) = self.offset.advance(offset, 44100.);
+                // Apply one trim to both samples so the detector only
+                // sees differences in the audio when the knob moves.
+                self.gain = if trim == 1. {
+                    // A disengaged detector must release even with a
+                    // sustained tone. About one ms per time constant.
+                    let error = self.gain - 1.;
+                    if error.abs() < 1e-12 {
+                        1.
+                    } else {
+                        1. + error * (47. / 48.)
+                    }
+                } else if past_hold {
+                    math::release_to_unity(self.gain)
+                } else {
+                    // Interpolating audio inside the sine detector
+                    // sweeps it through many lobes during a tap change.
+                    // Blend the bounded, linked gain responses instead.
+                    let current = sample.map(|x| x * trim);
+                    let at = |i| {
+                        detect(
+                            self.gain,
+                            current,
+                            self.history.at(i).map(|x| x * trim),
+                            trim,
+                        )
+                    };
+                    let response = |delay: f64| {
+                        let tap = delay as usize;
+                        let fraction = delay - tap as f64;
+                        let value = at(tap);
+                        if fraction == 0. {
+                            value
+                        } else {
+                            value * (1. - fraction) + at(tap + 1) * fraction
+                        }
+                    };
+                    let gain = response(first);
+                    if first == next {
+                        gain
+                    } else {
+                        gain * (1. - amount) + response(next) * amount
+                    }
+                };
+                self.clock
+                    .push(sample.map(|x| x * trim * (self.gain - 1.) * wet));
+            }
+            let (reduction, direct) = self.clock.frame();
+            [*l, *r] = self
+                .noise
+                .output(std::array::from_fn(|i| direct[i] + reduction[i]), precision);
         }
     }
 }

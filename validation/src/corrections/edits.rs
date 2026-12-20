@@ -37,15 +37,19 @@ fn block_state(name: &str) -> &'static [Edit] {
         // Move both original tap calculations inside the sample loop.
         "ResEQ" => &[
             ("while (--sampleFrames >= 0)\n    {", ""),
-            ("//each process frame", "while (--sampleFrames >= 0) {\n    //each process frame"),
+            (
+                "//each process frame",
+                "while (--sampleFrames >= 0) {\n    //each process frame",
+            ),
         ],
         // Keep both full switch statements and the original divisor search.
         // The first frame sets all lengths. Size automation schedules one
         // stage per sample without restarting at Z on every new target.
         "PocketVerbs" => &[
             ("while (--sampleFrames >= 0)\n    {", ""),
-            ("if (savedRoomsize != roomsize) {savedRoomsize = roomsize; countdown = 26;}",
-             "if (roomsize > 1.0) roomsize = 1.0;
+            (
+                "if (savedRoomsize != roomsize) {savedRoomsize = roomsize; countdown = 26;}",
+                "if (roomsize > 1.0) roomsize = 1.0;
               bool starting = savedRoomsize < 0.0;
               if (savedRoomsize != roomsize) {savedRoomsize = roomsize; pendingStages = 26;}
               while (--sampleFrames >= 0) {
@@ -58,22 +62,24 @@ fn block_state(name: &str) -> &'static [Edit] {
                         delayG, delayH, delayI, delayJ, delayK, delayL, delayM,
                         delayN, delayO, delayP, delayQ, delayR, delayS, delayT,
                         delayU, delayV, delayW, delayX, delayY, delayZ};
-                    int previousDelay = delays[countdown - 1];"),
-            ("countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
-             "countdown--; pendingStages--; }"),
+                    int previousDelay = delays[countdown - 1];",
+            ),
+            (
+                "countdown--; //every buffer we'll do one of the recalculations for prime buffer sizes",
+                "countdown--; pendingStages--; }",
+            ),
         ],
-        // Use the existing per-lane limit fields for the next target.
-        // Re-arm only the polarity whose threshold changed.
         "OneCornerClip" => &[
-            ("double inputGain = pow(10.0,(((A*36.0)-12.0)/20.0));",
-             "double inputGain = A == 1.0f/3.0f ? 1.0 : pow(10.0,(((A*36.0)-12.0)/20.0));"),
+            (
+                "double inputGain = pow(10.0,(((A*36.0)-12.0)/20.0));",
+                "double inputGain = A == 1.0f/3.0f ? 1.0 : pow(10.0,(((A*36.0)-12.0)/20.0));",
+            ),
             ("if (voicing == 0.618)", "if (D == 0.618f)"),
-            ("double posTargetL = posThreshold;", "double &posTargetL = limitPosL;"),
-            ("double posTargetR = posThreshold;", "double &posTargetR = limitPosR;
-             if (posThreshold != previousPos) previousPos = posTargetL = posTargetR = posThreshold;"),
-            ("double negTargetL = negThreshold;", "double &negTargetL = limitNegL;"),
-            ("double negTargetR = negThreshold;", "double &negTargetR = limitNegR;
-             if (negThreshold != previousNeg) previousNeg = negTargetL = negTargetR = negThreshold;"),
+            // The phase-local targets live in the timing adapter.
+            ("double posTargetL = posThreshold;", ""),
+            ("double posTargetR = posThreshold;", ""),
+            ("double negTargetL = negThreshold;", ""),
+            ("double negTargetR = negThreshold;", ""),
         ],
         _ => &[],
     }
@@ -115,7 +121,9 @@ fn feedback(name: &str) -> &'static [Edit] {
                 "static const double initial = frequencytarget;
                  static bool swept = false;
                  swept |= frequencytarget != initial;
-                 static int previous = type;
+                 static FilterHistory<int> priorMode;
+                 int& previous=priorMode.get();
+                 if(!previous) previous=type;
                  if (previous != type) {
                      // Resolve the outgoing filter into its next two residuals
                      // at the old cutoff, then set up the new input/output pairs.
@@ -215,8 +223,8 @@ fn feedback(name: &str) -> &'static [Edit] {
             ),
         ],
         "Dirt" | "Edge" => &[(
-            "if (iirAmount < 0.00000001)",
-            "if (iirAmount > 0.0 && iirAmount < 0.00000001)",
+            "if (iirAmount < 0.00000001) iirAmount = 0.00000001;",
+            "",
         )],
         "TakeCare" => &[(
             "vibDepth = (vibDepth*0.99)+(targetDepth*0.01);",
@@ -224,6 +232,8 @@ fn feedback(name: &str) -> &'static [Edit] {
         if (vibDepth < 2.*std::numeric_limits<double>::min()) vibDepth=0.;",
         )],
         "FathomFive" => &[
+            ("if (inputSampleL > 0)", "if ((dividerTrigger[0] == 0. ? inputSampleL : dividerTrigger[0]) > 0)"),
+            ("if (inputSampleR > 0)", "if ((dividerTrigger[1] == 0. ? inputSampleR : dividerTrigger[1]) > 0)"),
             (
                 "if (iirSampleLA > 0) iirSampleLA -= dcblock;\n\t\telse iirSampleLA += dcblock;",
                 "iirSampleLA -= fmax(-dcblock, fmin(dcblock, iirSampleLA * 0.5));",
@@ -242,7 +252,7 @@ fn feedback(name: &str) -> &'static [Edit] {
             ),
             (
                 "double derez = (derezA*temp)+(derezB*(1.0-temp));",
-                "double derez = derezA == derezB ? derezB : (derezA*temp)+(derezB*(1.0-temp));",
+                "static ControlRamp timing; double derez = timing.follow(derezB,int(getSampleRate()*0.002));",
             ),
         ],
         "TapeDelay2" => &[
@@ -343,23 +353,6 @@ fn reconstruction(name: &str) -> &'static [Edit] {
 
 fn envelopes(name: &str) -> &'static [Edit] {
     match name {
-        "Overheads" => &[
-            (
-                "double inputSampleR = *in2;",
-                "double inputSampleR = *in2;
-             quiet = fmax(fabs(inputSampleL), fabs(inputSampleR)) < std::numeric_limits<float>::epsilon() ?
-                     std::min(quiet + 1, 2049u) : 0;",
-            ),
-            (
-                "double ovhClamp = sin(",
-                "if (ovhTrim == 1.0 || quiet > 2048) {
-                 double difference = ovhGain - 1.0;
-                 ovhGain = fabs(difference) < 1.0e-12 ? 1.0 : 1.0 + difference * (127.0 / 128.0);
-             } else {
-             double ovhClamp = sin(",
-            ),
-            ("inputSampleL *= ovhGain;", "} inputSampleL *= ovhGain;"),
-        ],
         "ConsoleX3Mono" => &[(
             "double ctrl = fmin(inputSampleL,sqrThresh*",
             "double ctrl = fmin(fabs(inputSampleL),sqrThresh*",
@@ -525,17 +518,9 @@ fn delays(name: &str) -> &'static [Edit] {
         "PitchNasty" => &[
             (
                 "inputSampleL += (feedbackSampleL * feedback);",
-                "if (feedback != 0.0) {
-                 if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
+                "if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
                  if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;
-             }
              inputSampleL += (feedbackSampleL * feedback);",
-            ),
-            (
-                "inputSampleL = (dL[inCount] * switchAmountL)",
-                "if (fabs(switchAmountL) < 1.18e-23) switchAmountL = 0.0;
-             if (fabs(switchAmountR) < 1.18e-23) switchAmountR = 0.0;
-             inputSampleL = (dL[inCount] * switchAmountL)",
             ),
             (
                 "feedbackSampleL = inputSampleL;",
@@ -546,32 +531,53 @@ fn delays(name: &str) -> &'static [Edit] {
             (
                 "dL[inCount] = inputSampleL;",
                 "written[inCount] = ++clock;
-             valid = std::min(valid + 1, uint64_t(grindRef * 8.0) + 1);
+             valid = std::min(valid + 1, uint64_t((floor(44100.*8./261.6)+1.)*((1./44100.)*getSampleRate())) +
+                                             (fmod(getSampleRate(),44100.)==0.?1:getSampleRate()<70000.?13:4));
              dL[inCount] = inputSampleL;",
             ),
+        ],
+        "PhaseNudge" => &[
             (
-                "int arrayWidth = floor(width);",
-                "int arrayWidth = floor(width);
-             auto expire = [&](int index) {
-                 if (clock - written[index] >= valid) dL[index] = dR[index] = 0.0;
-             };
-             expire(inCount);
-             expire(count > arrayWidth ? count - arrayWidth - 1 : count);
-             expire(count + 1 > arrayWidth ? count - arrayWidth : count + 1);",
+                "if (fabs(maxdelay - maxdelayTarget) > 1500) maxdelay = maxdelayTarget;",
+                r"static BypassFade phaseGate;
+                 static double zeroL=0.,zeroR=0.;
+                 const int requested=maxdelayTarget;
+                 const double moving=phaseGate.follow(requested>0 || (maxdelay>1 && maxdelay!=9001),44100.);
+                 if(maxdelay==1 && !moving) { one=0;dL[0]=zeroL;dR[0]=zeroR; }
+                 const int maxdelayTarget=std::max(requested,int(moving>0.));
+                 if (maxdelay == 9001) maxdelay = maxdelayTarget;
+                 const double nextL=inputSampleL-zeroL*outallpass;
+                 const double nextR=inputSampleR-zeroR*outallpass;",
+            ),
+            (
+                "inputSampleR += (dR[one]);",
+                r"inputSampleR += (dR[one]);
+                 if(maxdelay==0) { zeroL=dL[0];zeroR=dR[0]; }
+                 else {
+                     zeroL=nextL; zeroR=nextR;
+                     inputSampleL=inputSampleL*moving+nextL*(1.+outallpass)*(1.-moving);
+                     inputSampleR=inputSampleR*moving+nextR*(1.+outallpass)*(1.-moving);
+                 }",
             ),
         ],
-        "PhaseNudge" => &[(
-            "if (fabs(maxdelay - maxdelayTarget) > 1500) maxdelay = maxdelayTarget;",
-            "if (maxdelay == 9001) maxdelay = maxdelayTarget;",
-        )],
         "BrightAmbience" => &[(
             "if (gcount < 0 || gcount > 12680) {gcount = 12680;}",
             "if (gcount < 0 || gcount >= 12680) {gcount = 12679;}",
         )],
-        "NodeDither" => &[(
-            "if (gcount < 0 || gcount > 2450) {gcount = 2450;}",
-            "if (gcount < 0 || gcount >= 2450) {gcount = 2449;}",
-        )],
+        "NodeDither" => &[
+            (
+                "int offsetA = (int)((A*100) * overallscale);",
+                "int offsetA = 1;
+                 static double origin=0.;
+                 double desired=fmax(1.,floor(A*100))*getSampleRate();",
+            ),
+            (
+                "if (gcount < 0 || gcount > 2450) {gcount = 2450;}",
+                "origin=fmod(origin+getSampleRate(),44100.);
+                 offsetA=int((desired+origin)/44100.);
+                 if (gcount < 0 || gcount >= 2450) {gcount = 2449;}",
+            ),
+        ],
         "ADClip7" => &[
             (
                 "if (gcount < 0 || gcount > 11020) {gcount = 11020;}",
@@ -592,19 +598,13 @@ fn delays(name: &str) -> &'static [Edit] {
                 "if (dCount < 0 || dCount >= 32768) {dCount = 32767;}",
             ),
             ("d[dCount + 22050]", "d[dCount + 32768]"),
-            // Each test process renders one instance at one precision.
-            // Leave the second tuning loop at the low endpoint alone.
-            (
-                "int count;\n\tfor(count = 1; count < 165; count++)",
-                r"int count;
-    static float previousScale = 0.0;
-    static int previousRange = 0;
-    const bool retune = previousScale != scaleDirect || previousRange != rangeDirect;
-    previousScale = scaleDirect;
-    previousRange = rangeDirect;
-    if (retune) for(count = 1; count < 165; count++)",
-            ),
         ],
+        "TapeDustFix" => &[(
+            "if (wet < 1.0) {",
+            "inputSampleL -= drySampleL / (1. + 1.4*rRange);
+             inputSampleR -= drySampleR / (1. + 1.4*rRange);
+             if (wet < 1.0) {",
+        )],
         "TapeFat" | "TapeDelay" => &[
             ("int sumtotalL = 0;", "long long sumtotalL = 0;"),
             ("int sumtotalR = 0;", "long long sumtotalR = 0;"),
@@ -613,12 +613,54 @@ fn delays(name: &str) -> &'static [Edit] {
                 "if (gcount < 0 || gcount >= 128) {gcount = 127;}",
             ),
             ("(sumtotalL/fatness+1)", "(sumtotalL/(fatness+1))"),
-            ("(sumtotalR/fatness+1)", "(sumtotalR/(fatness+1))"),
+            (
+                "switch (fatness)",
+                r"static SettingFade depth;
+                if (leanfat == 0.) depth = SettingFade{};
+                else depth.follow(fatness,getSampleRate());
+                auto average = [&](int fatness) {
+                    sumtotalL = pL[count];
+                    sumtotalR = pR[count];
+                    switch (fatness)",
+            ),
+            (
+                "floattotalR = (double)(sumtotalR/fatness+1);",
+                r"floattotalR = (double)(sumtotalR/(fatness+1));
+                };
+                average(depth.a < 0 ? fatness : depth.a);
+                if (depth.a != depth.b) {
+                    double l = floattotalL, r = floattotalR;
+                    average(depth.b);
+                    floattotalL = l + (floattotalL-l)*depth.mix;
+                    floattotalR = r + (floattotalR-r)*depth.mix;
+                }",
+            ),
         ],
         "Hull" => &[
             ("bPointer += 2000;", "bPointer += 2001;"),
             ("bL[bPointer+2000]", "bL[bPointer+2001]"),
             ("bR[bPointer+2000]", "bR[bPointer+2001]"),
+            ("double divisorA = 1.0/limitA;","const double lengthA=hullSetting*2000.0+1.0; double divisorA=1./lengthA;"),
+            ("longAverageL *= divisorA;",
+            "if (lengthA > limitA) {
+                longAverageL += bL[bPointer+limitA] * (lengthA-limitA);
+                longAverageR += bR[bPointer+limitA] * (lengthA-limitA);
+            }
+            longAverageL *= divisorA;"),
+            ("double divisorB = 1.0/limitB;","const double lengthB=hullSetting*1000.0+1.0; double divisorB=1./lengthB;"),
+            ("shortAverageL *= divisorB;",
+            "if (lengthB > limitB) {
+                shortAverageL += bL[bPointer+limitB] * (lengthB-limitB);
+                shortAverageR += bR[bPointer+limitB] * (lengthB-limitB);
+            }
+            shortAverageL *= divisorB;"),
+            ("double divisorC = 1.0/limitC;","const double lengthC=std::min(45.,sqrt(hullSetting*2000.0)+1.0); double divisorC=1./lengthC;"),
+            ("shortestAverageL *= divisorC;",
+            "if (lengthC > limitC) {
+                shortestAverageL += cL[cPointer+limitC] * (lengthC-limitC);
+                shortestAverageR += cR[cPointer+limitC] * (lengthC-limitC);
+            }
+            shortestAverageL *= divisorC;"),
         ],
         _ => &[],
     }
@@ -626,35 +668,14 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "ADT" => &[
-            QUIET_LEFT,
-            QUIET_RIGHT,
-            (
-                "offsetA = ((offsetA*999.0)+targetA)/1000.0;",
-                "if (offsetA != targetA) {
-                  const double before = offsetA;
-                  offsetA = ((offsetA*999.0)+targetA)/1000.0;
-                  if (offsetA == before) offsetA = targetA;
-              }
-             if (offsetA < 2*std::numeric_limits<double>::min()/1.18e-23) offsetA = 0.;",
-            ),
-            (
-                "offsetB = ((offsetB*999.0)+targetB)/1000.0;",
-                "if (offsetB != targetB) {
-                  const double before = offsetB;
-                  offsetB = ((offsetB*999.0)+targetB)/1000.0;
-                  if (offsetB == before) offsetB = targetB;
-              }
-             if (offsetB < 2*std::numeric_limits<double>::min()/1.18e-23) offsetB = 0.;",
-            ),
-        ],
         "BrightAmbience3" | "MV" | "MV2" | "PitchDelay" | "Echojam" => &[(
             "double drySampleR = inputSampleR;",
             "double drySampleR = inputSampleR;
              if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
              if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;",
         )],
-        "Dark"
+        "ADT"
+        | "Dark"
         | "Beam"
         | "NotJustAnotherDither"
         | "RawGlitters"
@@ -671,11 +692,15 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ToTape5"
         | "XBandpass"
         | "RingModulator" => &[QUIET_LEFT, QUIET_RIGHT],
-        "Dynamics3Mono" | "ConsoleX3Mono" => &[(
+        "Dynamics3Mono" | "Dynamics4Mono" | "ConsoleX3Mono" | "ToTape7Mono" | "ToTape8Mono" => &[(
             "inputSampleL = fpd * 1.18e-17;",
             "inputSampleL = fpd * 1.18e-37;",
         )],
-        "Pop3Mono" => &[(
+        "ToTape9Mono" | "ConsoleRMono" => &[(
+            "inputSampleL = fpdL * 1.18e-17;",
+            "inputSampleL = fpdL * 1.18e-37;",
+        )],
+        "Pop3Mono" | "OrbitKickMono" | "Pressure4Mono" | "PyewacketMono" => &[(
             "inputSample = fpd * 1.18e-17;",
             "inputSample = fpd * 1.18e-37;",
         )],
@@ -687,6 +712,20 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         "DeRez" | "DeRez2" => &[
             ("inputSampleL = fpdL * 1.18e-17;", "inputSampleL = *in1;"),
             ("inputSampleR = fpdR * 1.18e-17;", "inputSampleR = *in2;"),
+            (
+                "if (incrementB > 0.0005)",
+                "const double driveL = crushExcitation(inputSampleL);
+                 const double driveR = crushExcitation(inputSampleR);
+                 if (incrementB > 0.0005)",
+            ),
+            (
+                "inputSampleL *= (1.0 - incrementB);",
+                "inputSampleL *= (1.0 - incrementB)*driveL;",
+            ),
+            (
+                "inputSampleR *= (1.0 - incrementB);",
+                "inputSampleR *= (1.0 - incrementB)*driveR;",
+            ),
         ],
         "XLowpass" => &[
             QUIET_LEFT,
@@ -696,11 +735,16 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
                 r"double drySampleR = inputSampleR;
         // This test process has one instance and one precision.
         static unsigned silent[2]{};
+        static double active[2]{};
         auto feedback = [&](int channel, double input) {
+            const double signal = fabs(input)*16777216.;
+            const double t = std::clamp(signal-1.,0.,1.);
             unsigned& frames = silent[channel];
-            frames = input == 0.0 ? std::min(frames + 1, 2304u) : 0;
-            const double fade = std::max(0.0, (double(frames) - 2048.0) / 256.0);
-            return 1.0 - fade * (1.0 - 1.0 / clipFactor);
+            frames = signal < 2. ? std::min(frames+1,2049u) : 0;
+            double &live = active[channel];
+            if (frames>2048) live -= 1./256.;
+            live = fmax(live, t*t*(3.-2.*t));
+            return 1. - (1.-live)*(1.-1./clipFactor);
         };
         const double feedbackL = feedback(0, drySampleL);
         const double feedbackR = feedback(1, drySampleR);",
@@ -739,6 +783,46 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "ZLowpass2"
         | "ZNotch2"
         | "LRConvolve3"
+        | "Dubly"
+        | "Dubly2"
+        | "Dubly3"
+        | "IronOxide5"
+        | "IronOxideClassic"
+        | "IronOxideClassic2"
+        | "ToTape6"
+        | "ToTape7"
+        | "ToTape8"
+        | "ToTape9"
+        | "ADClip7"
+        | "ADClip8"
+        | "Fracture2"
+        | "Tape"
+        | "FromTape"
+        | "Dattorro"
+        | "Donut"
+        | "Suzan"
+        | "VerbSixes"
+        | "kBeyond"
+        | "kCathedral4"
+        | "kAlienSpaceship"
+        | "kStation"
+        | "kCathedral5"
+        | "kGuitarHall2"
+        | "VerbSevens"
+        | "VerbThic"
+        | "VerbTiny"
+        | "ClearCoat"
+        | "CloudCoat"
+        | "kCosmos"
+        | "kCyberCity"
+        | "kRockstar"
+        | "kRockstar2"
+        | "kWoodRoom"
+        | "Ultralight"
+        | "Ultralight2"
+        | "Ultralight3"
+        | "Infinity"
+        | "Infinity2"
         | "BigAmp"
         | "FireAmp"
         | "GrindAmp"
@@ -766,6 +850,92 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "Monitoring"
         | "Monitoring2"
         | "Monitoring3"
+        | "Air"
+        | "Air3"
+        | "Air4"
+        | "AngleEQ"
+        | "Apicolypse"
+        | "Balanced"
+        | "BassDrive"
+        | "Baxandall"
+        | "Baxandall2"
+        | "Baxandall3"
+        | "BezEQ3"
+        | "BezEQ4"
+        | "Biquad2"
+        | "BiquadDouble"
+        | "BiquadTriple"
+        | "BlockParty"
+        | "BussColors4"
+        | "CStrip"
+        | "CStrip2"
+        | "Calibre"
+        | "Cider"
+        | "ConsoleHBuss"
+        | "ConsoleHChannel"
+        | "ConsoleHPre"
+        | "ConsoleLAChannel"
+        | "ConsoleMCChannel"
+        | "ConsoleMDChannel"
+        | "ConsoleR"
+        | "ConsoleX2Buss"
+        | "Crystal"
+        | "Dirt"
+        | "Distortion"
+        | "Drive"
+        | "DrumSlam"
+        | "DubCenter"
+        | "DubPlate2"
+        | "Dynamics4"
+        | "EQ"
+        | "Elation"
+        | "EveryTrim"
+        | "FatEQ"
+        | "Fracture"
+        | "HardVacuum"
+        | "HipCrush"
+        | "Hypersoft"
+        | "Logical4"
+        | "Loud"
+        | "Luxor"
+        | "MackEQ"
+        | "Mackity"
+        | "NCSeventeen"
+        | "Neverland"
+        | "OneCornerClip"
+        | "OrbitKick"
+        | "Podcast"
+        | "PodcastDeluxe"
+        | "Point"
+        | "Pop"
+        | "Pop2"
+        | "Precious"
+        | "Pressure4"
+        | "Pressure5"
+        | "PurestDualPan"
+        | "PurestFade"
+        | "PurestGain"
+        | "PurestSaturation"
+        | "PurestSquish"
+        | "Pyewacket"
+        | "Shape"
+        | "SmoothEQ"
+        | "SmoothEQ2"
+        | "Spiral3"
+        | "Stonefire"
+        | "SubTight"
+        | "TapeHack2"
+        | "Thunder"
+        | "Weave"
+        | "X2Buss"
+        | "YBandpass"
+        | "YHighpass"
+        | "YLowpass"
+        | "YNotBandpass"
+        | "YNotHighpass"
+        | "YNotLowpass"
+        | "YNotNotch"
+        | "YNotch"
         | "DubSub2" => &[
             (
                 "inputSampleL = fpdL * 1.18e-17;",
@@ -852,6 +1022,20 @@ fn signal_history(name: &str) -> &'static [Edit] {
         "Texturize" => &[
             TEXTURE_RELEASE,
             (
+                "if (inputSampleL < 0) {",
+                "static double inputSampleLFloor = 0.;
+                 const bool inputSampleLNegative = inputSampleL < -inputSampleLFloor;
+                 inputSampleLFloor=fabs(inputSampleL)/32768.;
+                 if (inputSampleLNegative) {",
+            ),
+            (
+                "if (inputSampleR < 0) {",
+                "static double inputSampleRFloor = 0.;
+                 const bool inputSampleRNegative = inputSampleR < -inputSampleRFloor;
+                 inputSampleRFloor=fabs(inputSampleR)/32768.;
+                 if (inputSampleRNegative) {",
+            ),
+            (
                 "iirSampleL = (iirSampleL",
                 "if (!release(0, *in1, iirSampleL, noiseCL)) { iirSampleL = (iirSampleL",
             ),
@@ -864,6 +1048,20 @@ fn signal_history(name: &str) -> &'static [Edit] {
         ],
         "TexturizeMS" => &[
             TEXTURE_RELEASE,
+            (
+                "if (mid < 0) {",
+                "static double midFloor = 0.;
+                 const bool midNegative = mid < -midFloor;
+                 midFloor=fabs(mid)/32768.;
+                 if (midNegative) {",
+            ),
+            (
+                "if (side < 0) {",
+                "static double sideFloor = 0.;
+                 const bool sideNegative = side < -sideFloor;
+                 sideFloor=fabs(side)/32768.;
+                 if (sideNegative) {",
+            ),
             (
                 "iirSampleM = (iirSampleM",
                 "if (!release(0, double(*in1)+*in2, iirSampleM, noiseCM)) { iirSampleM = (iirSampleM",
@@ -892,13 +1090,6 @@ fn signal_history(name: &str) -> &'static [Edit] {
             (
                 "bR[82] = bR[81];",
                 "for (int i = 87; i > 82; --i) bR[i] = bR[i-1]; bR[82] = bR[81];",
-            ),
-        ],
-        "Ultralight3" => &[
-            ("if (bypassVerb) inputSampleL = inputSampleR = oQ;", ""),
-            (
-                "//dry/wet is not part of the game engine reverb node",
-                "if (bypassVerb) inputSampleL = inputSampleR = oQ;",
             ),
         ],
         "Slew4" => &[
@@ -949,7 +1140,7 @@ fn quantization(name: &str) -> &'static [Edit] {
                 "else inputSampleL = quantB;",
                 r"else inputSampleL = quantB;
              if (float(fabs(*in1) * double(outScale)) >= 0.5f) idleL = 0;
-             else if (idleL < 2048) ++idleL;
+             else if (idleL < unsigned(2048.*slopeRate/44100.)) ++idleL;
              else {
                  for (float& x : lastSampleL) x = 0.f;
                  inputSampleL = 0.;
@@ -959,7 +1150,7 @@ fn quantization(name: &str) -> &'static [Edit] {
                 "else inputSampleR = quantB;",
                 r"else inputSampleR = quantB;
              if (float(fabs(*in2) * double(outScale)) >= 0.5f) idleR = 0;
-             else if (idleR < 2048) ++idleR;
+             else if (idleR < unsigned(2048.*slopeRate/44100.)) ++idleR;
              else {
                  for (float& x : lastSampleR) x = 0.f;
                  inputSampleR = 0.;
@@ -1029,6 +1220,26 @@ fn quantization(name: &str) -> &'static [Edit] {
         ],
         "DitherFloat" => &[
             (
+                "double inputSampleL = *in1 + (gain-1);",
+                "static ControlRamp amount;
+              static MenuFade fade;
+              double mix=amount.follow(blend,int(getSampleRate()*.002));
+              auto beforeL=fpdL, beforeR=fpdR;
+              auto output=fade.render<true>(floatOffset,getSampleRate(),[&](int bits) {
+                  fpdL=beforeL; fpdR=beforeR;
+                  const double offset=bits==floatOffset?gain:std::ldexp(1.,bits);
+                  const double gain=offset, blend=mix;
+                  double inputSampleL = *in1 + (gain-1);",
+            ),
+            (
+                "*out1 = inputSampleL - (gain-1);",
+                "return MenuFade::Frame{inputSampleL-(gain-1),inputSampleR-(gain-1)}; });",
+            ),
+            (
+                "*out2 = inputSampleR - (gain-1);",
+                "*out1=output[0]; *out2=output[1];",
+            ),
+            (
                 "int expon; frexpf",
                 r"auto addNoise = [gain](double& x, double amount) {
                   const double top = std::numeric_limits<float>::max();
@@ -1097,6 +1308,15 @@ fn channels(name: &str) -> &'static [Edit] {
             "int console = (int)(A*11.999);",
         )],
         "DeBess" => &[
+            ("if (monitoring > 0.49999) {", "if (monitoring > 0.) {"),
+            (
+                "inputSampleL = *in1 - inputSampleL;",
+                "inputSampleL = inputSampleL*(1.-monitoring)+(*in1-inputSampleL)*double(monitoring);",
+            ),
+            (
+                "inputSampleR = *in2 - inputSampleR;",
+                "inputSampleR = inputSampleR*(1.-monitoring)+(*in2-inputSampleR)*double(monitoring);",
+            ),
             // Retain all 40 samples and explicitly terminate the
             // current window. Keep the upstream slope calculations.
             (
@@ -1178,10 +1398,36 @@ fn clock(name: &str) -> &'static [Edit] {
 
 fn timing(name: &str) -> &'static [Edit] {
     match name {
-        "TapeDelay" => &[(
-            "maxdelay += 1; delay += 1;",
-            "maxdelay += 1; dL[maxdelay] = dR[maxdelay] = 0.0; delay += 1;",
-        )],
+        "LRFlipTimer" | "MSFlipTimer" => &[
+            ("uint32_t time = (uint32_t)", "double time = "),
+            ("uint32_t transition = (uint32_t)", "double transition = "),
+            (
+                "tick++;\n\t\tif (tick > time*2) tick = 0;",
+                r"if (time != interval) {
+                if (interval > 0) this->tick *= time/interval;
+                interval = time;
+            }
+            age++;
+            if (++this->tick >= time) {
+                this->tick -= time;
+                age = this->tick;
+                reversed = !reversed;
+            }
+            const double tick = (reversed ? time : 0.0) + fmin(age, transition);",
+            ),
+        ],
+        "TapeDelay" => &[
+            (
+                "chase += abs(maxdelay - targetdelay);",
+                "storedelayL = fabs(storedelayL)<1.18e-23 ? 0. : std::clamp(storedelayL,-4.,4.);
+                 storedelayR = fabs(storedelayR)<1.18e-23 ? 0. : std::clamp(storedelayR,-4.,4.);
+                 chase += abs(maxdelay - targetdelay);",
+            ),
+            (
+                "maxdelay += 1; delay += 1;",
+                "maxdelay += 1; dL[maxdelay] = dR[maxdelay] = 0.0; delay += 1;",
+            ),
+        ],
         // Supply a hold for a positive onset without changing the counter
         // that measures the actual negative part of the waveform.
         "DigitalBlack" => &[
@@ -1195,31 +1441,37 @@ fn timing(name: &str) -> &'static [Edit] {
             ),
         ],
         "SampleUndelay" => &[
-            ("count < 16385;", "count < 19302;"),
+            ("count < 16385;", "count < 19646;"),
             (
                 "(50.0 + GetParameter( kParam_One )) * (44.1*overallscale)",
-                "(50.0 + GetParameter( kParam_One )) * GetSampleRate() / 1000.0",
+                "(50.0 + GetParameter( kParam_One )) * 44100.0 / 1000.0",
             ),
             (
                 "if (offset > 16380) offset = 16380;",
-                "if (offset > 19300) offset = 19300;",
+                "if (offset > 4510) offset = 4510;",
             ),
-            ("int maxtime = 16382;", "int maxtime = 19301;"),
+            ("int maxtime = 16382;", "int maxtime = 19645;"),
             (
                 "double drySample = inputSample;",
-                "const int hostDelay = int(GetSampleRate()/20.0);",
+                "const double halfWindow = GetSampleRate()/20.0;
+                 const int center = int(std::round(halfWindow));
+                 const bool exact = fabs(halfWindow-center) <= 4.*std::numeric_limits<double>::epsilon()*halfWindow;
+                 const int support = GetSampleRate() < 70000 ? 12 : 3;
+                 const int hostDelay = exact ? center : int(std::ceil(halfWindow))+support;",
             ),
             (
                 "p[count] = inputSample;",
                 "p[count] = inputSample; double drySample = p[(count+hostDelay)%(maxtime+1)];",
             ),
         ],
-        // Keep the C++ rings and both interpolators. Read the dry and
-        // low-mid taps at their combined ages before applying any gain.
+        // Keep both upstream interpolators. Align the dry, low-mid and
+        // bass bands to the longest combined delay before applying gains.
         "BezEQ2" => &[
+            ("aL[countA] = inputSampleL;", "aL[countA] = *in1;"),
+            ("aR[countA] = inputSampleR;", "aR[countA] = *in2;"),
             (
                 "countA++; if (countA < 0 || countA > midDelay) countA = 0;",
-                "int dry = (countA + predelay - midDelay - bassDelay) % predelay; countA = (countA+1) % predelay;",
+                "int dry = (countA + predelay - 4094) % predelay; countA = (countA+1) % predelay;",
             ),
             ("aL[countA-((countA > midDelay)?midDelay+1:0)]", "aL[dry]"),
             ("aR[countA-((countA > midDelay)?midDelay+1:0)]", "aR[dry]"),
@@ -1231,41 +1483,41 @@ fn timing(name: &str) -> &'static [Edit] {
             ),
             (
                 "countB++; if (countB < 0 || countB > bassDelay) countB = 0;",
-                "int body = (countB + predelay - bassDelay) % predelay; countB = (countB+1) % predelay;",
+                "static AlignedBand body, base;
+                 static double lowL[predelay] = {}, lowR[predelay] = {};
+                 lowL[countB] = bassL; lowR[countB] = bassR;
+                 body.advance(4094-midDelay,getSampleRate());
+                 base.advance(4094-midDelay-bassDelay,getSampleRate());
+                 bassL = base.read(lowL,countB);
+                 bassR = base.read(lowR,countB);",
             ),
             (
                 "bL[countB-((countB > bassDelay)?bassDelay+1:0)]",
-                "bL[body]",
+                "body.read(bL,countB)",
             ),
             (
                 "bR[countB-((countB > bassDelay)?bassDelay+1:0)]",
-                "bR[body]",
+                "body.read(bR,countB)",
+            ),
+            ("midL -= bassL;", "countB = (countB+1) % predelay;"),
+            ("midR -= bassR;", ""),
+            (
+                "inputSampleL = (bassL*bassGain) + (midL*midGain);",
+                "inputSampleL = inputSampleL*trebleGain + midL*(midGain-trebleGain) + bassL*(bassGain-midGain);",
             ),
             (
-                "midL -= bassL;",
-                "double trebleL = inputSampleL - midL; midL -= bassL;",
-            ),
-            (
-                "midR -= bassR;",
-                "double trebleR = inputSampleR - midR; midR -= bassR;",
-            ),
-            (
-                "+ (midL*midGain);",
-                "+ (midL*midGain) + (trebleL*trebleGain);",
-            ),
-            (
-                "+ (midR*midGain);",
-                "+ (midR*midGain) + (trebleR*trebleGain);",
+                "inputSampleR = (bassR*bassGain) + (midR*midGain);",
+                "inputSampleR = inputSampleR*trebleGain + midR*(midGain-trebleGain) + bassR*(bassGain-midGain);",
             ),
         ],
         "Pop2" => &[
             (
                 "double drySampleL = inputSampleL;",
-                "double drySampleL = pendingL; pendingL = inputSampleL;",
+                "double drySampleL = pendingL[dryIndex];pendingL[dryIndex] = inputSampleL;",
             ),
             (
                 "double drySampleR = inputSampleR;",
-                "double drySampleR = pendingR; pendingR = inputSampleR;",
+                "double drySampleR = pendingR[dryIndex];pendingR[dryIndex] = inputSampleR;dryIndex=(dryIndex+1)%unsigned(ceil(getSampleRate()/44100.));",
             ),
         ],
         // Keep the original cascaded clippers and independent overshoot
@@ -1348,10 +1600,6 @@ fn timing(name: &str) -> &'static [Edit] {
                 "swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;\n\tdouble swing = (triplet+swagger)*bpmTarget*0.33333;",
             ),
         ],
-        "PurestEcho" => &[(
-            "if (gcount < 0 || gcount > loopLimit) gcount = loopLimit;",
-            "if (gcount < 0 || gcount >= loopLimit) gcount = loopLimit - 1;",
-        )],
         "Melt" => &[
             // The mirrored writes are 16,000 samples apart. Slot 16,000
             // belongs to slot zero, so it cannot be the next write head.
@@ -1378,6 +1626,31 @@ fn timing(name: &str) -> &'static [Edit] {
         ],
         // Interpolate gain with a floating-point fraction up to each peak.
         "Meltdown" => &[
+            (
+                "if (highestBufferGainL < 1.0-meltdown) highestBufferGainL = 1.0-meltdown;",
+                "const double rawPeakL = highestBufferGainL;",
+            ),
+            (
+                "if (highestBufferGainL > 0.0) highestBufferGainL = 1.0/highestBufferGainL;",
+                "",
+            ),
+            (
+                "if (highestBufferGainR < 1.0-meltdown) highestBufferGainR = 1.0-meltdown;",
+                "const double rawPeakR = highestBufferGainR;",
+            ),
+            (
+                "if (highestBufferGainR > 0.0) highestBufferGainR = 1.0/highestBufferGainR;",
+                "",
+            ),
+            (
+                "double rampGainL = highestBufferGainL;",
+                r"meltdown = meltdownMix[inFramesToProcess - sampleFrames - 1];
+            highestBufferGainL = fmax(rawPeakL,1.-meltdown);
+            highestBufferGainR = fmax(rawPeakR,1.-meltdown);
+            if (highestBufferGainL > 0.) highestBufferGainL = 1./highestBufferGainL;
+            if (highestBufferGainR > 0.) highestBufferGainR = 1./highestBufferGainR;
+            double rampGainL = highestBufferGainL;",
+            ),
             (
                 "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)",
                 "((double)(inFramesToProcess-sampleFrames)/highestGainPosL)",
@@ -1474,11 +1747,12 @@ fn levels(name: &str) -> &'static [Edit] {
              "const double lastGain = gainchase, lastFade = gainBchase;
               chasespeed *= 0.9999;"),
             ("outputgain = gainchase * gainBchase;",
-             "if (targetgain == 1. && targetBgain == 1.
+             "gainchase = fmin(gainchase,lastGain*pow(10.,.005*(44100./getSampleRate())));
+              if (targetgain == 1. && targetBgain == 1.
                   && lastGain == gainchase && lastFade == gainBchase) {
                   gainchase = 1.; gainBchase = 1.;
               }
-              if (gainBchase < 2.0 * std::numeric_limits<double>::min() / (1.18e-23 * 0.01)) gainBchase = 0.;
+              if (gainBchase < 2.0 * std::numeric_limits<double>::min() / (1.18e-37 * 0.01)) gainBchase = 0.;
               outputgain = gainchase * gainBchase;"),
         ],
         "ADClip9" => &[
@@ -1512,43 +1786,6 @@ fn levels(name: &str) -> &'static [Edit] {
         "ToTape9Mono" => &[(
             "//begin Left\n\t\tinputSampleL *= inputGain;",
             "//begin Left",
-        )],
-        // The small-signal gain of each new stage is -2 at DC. The input
-        // has its own trim, but the stored filter state still reflects the old trim.
-        "SubTight" => &[
-            (
-                "double inputSampleR = *in2;",
-                "double inputSampleR = *in2;
-                 static int quietL = 0, quietR = 0;
-                 quietL = fabs(inputSampleL) < 1.18e-23 ? quietL+1 : 0;
-                 quietR = fabs(inputSampleR) < 1.18e-23 ? quietR+1 : 0;
-                 for (int stage=subStages; stage<16; ++stage) {
-                     if (quietL>2048) subL[stage] = 0.;
-                     if (quietR>2048) subR[stage] = 0.;
-                 }",
-            ),
-            ("0.5+fabs(subSampleL*0.5);","std::min(1.,0.5+fabs(subSampleL*0.5));"),
-            ("0.5+fabs(subSampleR*0.5);","std::min(1.,0.5+fabs(subSampleR*0.5));"),
-            (
-            "double subTrim =",
-            r"static int previous = subStages;
-            static int skipped[16] = {};
-            for (int n=0; n<16; ++n) {
-                if (n>=subStages) skipped[n]+=sampleFrames;
-                else {
-                    if (skipped[n]>=2048) subL[n]=subR[n]=0.;
-                    skipped[n]=0;
-                }
-            }
-            if (subStages > previous) {
-                const double scale = ldexp(1.0, previous - subStages);
-                for (int i = 0; i < subStages; ++i) {
-                    subL[i] *= scale;
-                    subR[i] *= scale;
-                }
-            }
-            previous = subStages;
-            double subTrim =",
         )],
         // The offline reference can convert the whole buffer on a scale
         // change. Each render case runs in a separate process.
@@ -1647,6 +1884,13 @@ fn levels(name: &str) -> &'static [Edit] {
                 "inputSampleR = directR + (effxct",
             ),
         ],
+        "SingleEndedTriode" => &[(
+            "inputSampleR /= intensity;",
+            "inputSampleR /= intensity;
+            const double engaged=consoleEngagement(A);
+            inputSampleL = drySampleL*(1.-engaged) + inputSampleL*engaged;
+            inputSampleR = drySampleR*(1.-engaged) + inputSampleR*engaged;",
+        )],
         "Huge" => &[
             (
                 "inputSampleR *= huge;",
@@ -1668,7 +1912,11 @@ fn levels(name: &str) -> &'static [Edit] {
             (
                 "inputSampleL *= scaleFactor;",
                 r"const double rawL = inputSampleL, rawR = inputSampleR;
-                const double previousL = lastSampleL, previousR = lastSampleR;
+                inputSampleL = tapL.push(rawL,getSampleRate());
+                inputSampleR = tapR.push(rawR,getSampleRate());
+                const double previousL = lastSampleL = tapL.center, previousR = lastSampleR = tapR.center;
+                lastSample2L = tapL.older;
+                lastSample2R = tapR.older;
                 auto scaled = [scaleFactor](double x) {
                     return x * scaleFactor + 0.381966011250105;
                 };

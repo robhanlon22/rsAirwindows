@@ -6,12 +6,14 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, math, noise};
 use metadata::{DEFAULT_VOICING, UNITY};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<State, 5>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    channels: [Channel; 2],
+    // Preserve the asymmetrical onset's physical duration. No delay on
+    // this clipper, so both spacings see the very same native dry frame.
+    channels: airwindows_dsp::clip::Timed<[Channel; 2], 3, false>,
 }
 
 #[derive(Debug, Default)]
@@ -30,27 +32,37 @@ struct Corner {
 impl Corner {
     fn set_threshold(&mut self, threshold: f64) {
         if self.threshold != threshold {
+            // Full edits rearm this corner on the first moving frame.
+            // A one-ULP change should not throw away the entire descent.
+            // Blend active targets only inside one 14-bit MIDI step.
+            if self.target == self.threshold {
+                self.target = threshold;
+            } else {
+                let reset = math::smoothstep((threshold - self.threshold).abs() * 16383.);
+                self.target = self.target * (1. - reset) + threshold * reset;
+            }
             self.threshold = threshold;
-            self.target = threshold;
         }
     }
 
     fn round(&mut self, previous: f64, voicing: f64) -> f64 {
-        if voicing == 1.0 {
-            if self.threshold == 0.0 {
-                // Even denormal noise can keep triggering a zero threshold.
-                self.target = math::release(previous);
-                return self.target;
-            }
-            if previous * self.threshold <= 0.0 {
-                // After a reversal, a target across zero would clip
-                // silence to the previous sample indefinitely.
-                self.target = self.threshold;
-                return previous;
+        // At a zero threshold the denormal guard can keep a corner
+        // engaged indefinitely. Drain the unexcited state, including
+        // voicings one or two representable values short of unity.
+        let drive = (1. - voicing).max(self.threshold.abs());
+        let previous = math::release_near_dc(previous, drive);
+        let rounded = previous * voicing + self.threshold * (1. - voicing);
+        self.target = rounded;
+        if previous * self.threshold <= 0. && self.threshold != 0. {
+            // A remembered target on the wrong side of zero can re-clip
+            // the same opposite-polarity value for minutes. Return the
+            // target to its own threshold smoothly near full voicing.
+            let keep = airwindows_dsp::ramp::engagement(1. - voicing);
+            if keep < 1. {
+                self.target = self.threshold + (rounded - self.threshold) * keep;
             }
         }
-        self.target = previous * voicing + self.threshold * (1.0 - voicing);
-        self.target
+        rounded
     }
 }
 
@@ -95,17 +107,21 @@ impl Kernel<5> for State {
             0.6180339887498949
         } else {
             f64::from(voice)
-        } / math::scale(sample_rate);
-        for channel in &mut self.channels {
-            channel.positive.set_threshold(f64::from(positive));
-            channel.negative.set_threshold(-f64::from(negative));
-        }
+        };
+        self.channels.prepare(sample_rate);
         let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            let (a, clipped_l) = self.channels[0].clip(dry[0] * gain, voicing);
-            let (b, clipped_r) = self.channels[1].clip(dry[1] * gain, voicing);
-            if gain == 1.0 && !clipped_l && !clipped_r {
+            let dry = self.noise.high_gain_input(*l, *r);
+            let [a, b, engaged] = self.channels.process_frame(|channels| {
+                for channel in &mut *channels {
+                    channel.positive.set_threshold(f64::from(positive));
+                    channel.negative.set_threshold(-f64::from(negative));
+                }
+                let (a, left) = channels[0].clip(dry[0] * gain, voicing);
+                let (b, right) = channels[1].clip(dry[1] * gain, voicing);
+                [a, b, if left || right { 1. } else { 0. }]
+            });
+            if gain == 1.0 && engaged == 0.0 {
                 self.noise.advance();
                 continue;
             }

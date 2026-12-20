@@ -5,7 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{MonoKernel, Precision, console::x3::Strip, noise};
 
-airwindows_dsp::plugin!(mono, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    mono,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Serial<State, 21, 96000>,
+        21,
+        0b10100011100011110000,
+    >,
+    metadata::METADATA
+);
 
 const INITIAL_SEED: u32 = 123_456_789;
 

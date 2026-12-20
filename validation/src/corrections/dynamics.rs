@@ -13,7 +13,9 @@ pub(super) fn applies(name: &str) -> bool {
             | "Pressure5"
             | "VariMu"
             | "Thunder"
+            | "Overheads"
             | "Pop"
+            | "Pop2"
             | "PurestSquish"
             | "BlockParty"
             | "Dynamics2"
@@ -65,7 +67,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Pressure4" | "Pressure4Mono" | "Pressure5" | "Thunder" => {
             pressure(name, source, &[""], "AB")
         }
-        "VariMu" | "Pop" => pressure(name, source, &["L", "R"], "AB"),
+        "Overheads" => overheads(source),
+        "VariMu" | "Pop" | "Pop2" => pressure(name, source, &["L", "R"], "AB"),
         "PurestSquish" | "BlockParty" => pressure(name, source, &["L", "R"], "ABCDE"),
         "Dynamics" | "DynamicsMono" | "CStrip" | "PointyGuitar" | "PunchyGuitar" => {
             let channels: &[&str] = if name == "DynamicsMono" {
@@ -77,6 +80,21 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 let detector = if matches!(name, "Dynamics" | "DynamicsMono") {
                     classic(name, source, ch)?;
                     "drySample"
+                } else if matches!(name, "PointyGuitar" | "PunchyGuitar") {
+                    let index = usize::from(*ch == "R");
+                    replace(name,source,&format!("if (inputSample{ch} > 0.0)"),1,
+                        &format!("double key{ch}=guitarSidechain ? guitarDetector[{index}] : inputSample{ch};
+                         if (key{ch} > 0.0)"))?;
+                    for threshold in ["onthreshold", "offthreshold"] {
+                        replace(
+                            name,
+                            source,
+                            &format!("fabs(inputSample{ch}) > {threshold}"),
+                            1,
+                            &format!("fabs(key{ch}) > {threshold}"),
+                        )?;
+                    }
+                    "key"
                 } else {
                     "inputSample"
                 };
@@ -544,22 +562,183 @@ fn recover(
 }
 
 fn pressure(name: &str, source: &mut String, channels: &[&str], banks: &str) -> io::Result<()> {
+    let moving = matches!(name, "PurestSquish" | "BlockParty");
+    let pop2 = name == "Pop2";
+    let scale = if name == "VariMu" {
+        "(overallscale*0.5)"
+    } else {
+        "overallscale"
+    };
+    if pop2 {
+        super::clip_rates::clip_only2(name, source, false)?;
+    }
+    if moving {
+        for ch in channels {
+            replace(
+                name,
+                source,
+                &format!("release{ch} /= overallscale;"),
+                1,
+                "",
+            )?;
+        }
+        if name == "BlockParty" {
+            replace(
+                name,
+                source,
+                "if (overallscale > 0.0) voicing /= overallscale;",
+                1,
+                "",
+            )?;
+        } else {
+            replace(
+                name,
+                source,
+                "pow(B,4)/overallscale",
+                1,
+                "1.-pow(1.-pow(B,4),1./overallscale)",
+            )?;
+        }
+    } else if pop2 {
+        replace(name, source, ")*overallscale;", 2, ");")?;
+    } else {
+        let normalized = if name == "VariMu" {
+            "release /= 2.;"
+        } else {
+            ""
+        };
+        replace(name, source, "release /= overallscale;", 1, normalized)?;
+        if name == "Pressure5" {
+            replace(name, source, "fastest /= overallscale;", 1, "")?;
+        }
+    }
     for ch in channels {
         for bank in banks.chars() {
             let speed = format!("muSpeed{bank}{ch}");
             let step = format!("muNewSpeed{ch} / {speed}");
-            let mut upper = format!("({speed}+10000.)");
-            if !matches!(name, "PurestSquish" | "BlockParty") {
-                upper = format!("fmin({upper},fmax(10000.,40.*release+fastest))");
+            for (expression, count) in [
+                (format!("sqrt(fabs({speed}))"), 1),
+                (format!("({speed} * {speed})"), 2),
+            ] {
+                replace(
+                    name,
+                    source,
+                    &expression,
+                    count,
+                    &format!("detectorDuration({expression},{scale})"),
+                )?;
+            }
+            let mut next = if pop2 {
+                step.clone()
+            } else {
+                format!("fmax(1.,fmin({step},{speed}+10000.))")
+            };
+            next = format!("detectorStep({speed},{next},{scale})");
+            if !moving && !pop2 {
+                next = format!("fmin({next},40.*release+fastest)");
             }
             replace(
                 name,
                 source,
                 &format!("{speed} = {step};"),
+                if pop2 { 2 } else { 1 },
+                &format!("{speed} = {next};"),
+            )?;
+        }
+        if name == "VariMu" {
+            let makeup = format!("inputSample{ch} *= muMakeupGain;");
+            replace(
+                name,
+                source,
+                &makeup,
                 1,
-                &format!("{speed} = fmax(1.,fmin({step},{upper}));"),
+                &format!("if(measureVariMu)inputSample{ch}=drySample{ch}=1.; {makeup}"),
             )?;
         }
     }
     Ok(())
+}
+
+fn overheads(source: &mut String) -> io::Result<()> {
+    let name = "Overheads";
+    replace(
+        name,
+        source,
+        "int offset = (pow(B,7) * 16.0 * overallscale)+1;",
+        1,
+        "const double offset=floorDepth(pow(B,7)*16.+1.);",
+    )?;
+    replace(name,source,"double inputSampleR = *in2;",1,
+        "double inputSampleR = *in2;
+         static unsigned quiet = 0;
+         static GainRamp amount,blend;
+         double drive=amount.follow(ovhTrim,int(0.002*getSampleRate()));
+         double mix=blend.follow(wet,int(0.002*getSampleRate()));
+         double ovhTrim=drive,wet=mix;
+         bool silent = fmax(fabs(inputSampleL),fabs(inputSampleR)) < std::numeric_limits<float>::epsilon();")?;
+    replace(
+        name,
+        source,
+        "ovhCount--;",
+        1,
+        "static ParallelCorrection<4> clock(getSampleRate());clock.origin=clock.half;
+         static SettingBlend<double> sharp;
+         double analysisL=drySampleL, analysisR=drySampleR;
+         const double direct=1.-wet+ovhTrim*wet;
+         if (clock.capture(analysisL,analysisR,{drySampleL*direct,drySampleR*direct},{ovhTrim,wet,double(offset),double(silent)})) {
+             const double ovhTrim=clock.controls[0],wet=clock.controls[1];
+             const double offset=clock.controls[2];
+             quiet = clock.controls[3] && fmax(fabs(analysisL),fabs(analysisR)) < std::numeric_limits<float>::epsilon() ? std::min(quiet+1,2049u) : 0;
+             sharp.follow(offset,44100.);
+             ovhCount--;",
+    )?;
+    for ch in ["L", "R"] {
+        let tap = |offset: &str| {
+            format!("ovh{ch}[(ovhCount+{offset})-(((ovhCount+{offset}) > 128)?129:0)]")
+        };
+        replace(
+            name,
+            source,
+            &format!("ovh{ch}[ovhCount] = inputSample{ch};"),
+            1,
+            &format!("ovh{ch}[ovhCount] = analysis{ch};"),
+        )?;
+        replace(
+            name,
+            source,
+            &format!("inputSample{ch} - {}", tap("offset")),
+            1,
+            &format!("analysis{ch}*ovhTrim - {}*ovhTrim", tap("offset")),
+        )?;
+    }
+    replace(name,source,"double ovhClamp = sin(",1,
+        "if (ovhTrim==1. || quiet>2048) {
+             double difference=ovhGain-1.;
+             ovhGain=fabs(difference)<1.e-12 ? 1. : 1.+difference*(ovhTrim==1. ? 47./48. : 127./128.);
+         } else {
+            const double prior=ovhGain;
+            auto detect=[&](int offset){
+                double ovhGain=prior;
+                double ovhClamp = sin(")?;
+    replace(
+        name,
+        source,
+        "inputSampleL *= ovhGain; inputSampleR *= ovhGain;",
+        1,
+        "       return ovhGain;
+            };
+            auto at=[&](double delay){
+                int i=int(delay);
+                double part=delay-i;
+                double gain=detect(i);
+                return part==0.?gain:gain*(1.-part)+detect(i+1)*part;
+            };
+            ovhGain=at(sharp.a)*(1.-sharp.mix)+at(sharp.b)*sharp.mix;
+         }
+             clock.wet.push_back({analysisL*ovhTrim*(ovhGain-1.)*wet,analysisR*ovhTrim*(ovhGain-1.)*wet});
+         }
+         double originalL,originalR;
+         clock.output(inputSampleL,inputSampleR,originalL,originalR);
+         inputSampleL+=originalL;inputSampleR+=originalR;wet=1.;",
+    )
 }

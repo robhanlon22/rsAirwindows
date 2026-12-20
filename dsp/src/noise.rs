@@ -6,7 +6,7 @@ pub const RESOLUTIONS: crate::Menu = crate::Menu::new(&["16-bit", "24-bit"]);
 
 /// Stereo state shared by the standard paths. Specialized effects also draw
 /// from the individual channels for modulation or noise shaping.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Stereo {
     pub left: u32,
     pub right: u32,
@@ -18,6 +18,17 @@ impl Default for Stereo {
             left: 123_456_789,
             right: 987_654_321,
         }
+    }
+}
+
+/// Retain the exact dry value for valid audio, including zero. The wet
+/// path may add its own denormal floor after this input check.
+#[inline]
+pub fn float_history_sample(sample: f64) -> f64 {
+    if sample.abs() <= f64::from(f32::MAX) / 65536.0 {
+        sample
+    } else {
+        0.0
     }
 }
 
@@ -33,14 +44,7 @@ impl Stereo {
     /// Reject a bad sample before it can poison the delay, one channel at a time.
     #[inline]
     pub fn float_history_input(&self, left: f64, right: f64) -> [f64; 2] {
-        let admit = |sample: f64| {
-            if sample.abs() <= f64::from(f32::MAX) / 65536.0 {
-                sample
-            } else {
-                0.0
-            }
-        };
-        self.input(admit(left), admit(right))
+        self.input(float_history_sample(left), float_history_sample(right))
     }
 
     /// High-gain stages can amplify the usual denormal guard to audible levels.
@@ -224,12 +228,15 @@ pub fn denormal(sample: f64, seed: u32) -> f64 {
     }
 }
 
+// Smallest nonzero contribution from a high-gain guard (seed == 1).
+pub(crate) const HIGH_GAIN_FLOOR: f64 = 1.18e-37;
+
 /// Use a lower noise floor before a stage with extreme gain.
 /// Read the same seed as the standard guard, without advancing it.
 #[inline]
 pub fn high_gain_denormal(sample: f64, seed: u32) -> f64 {
     if sample.abs() < DENORMAL_THRESHOLD {
-        f64::from(seed) * 1.18e-37
+        f64::from(seed) * HIGH_GAIN_FLOOR
     } else {
         sample
     }
@@ -254,7 +261,7 @@ pub fn residue(input: f64, source: &mut i32) -> f64 {
 
 /// The random walks alternate direction every sample. At irregular intervals
 /// their direction is reset toward zero, using a shared quadratic sequence.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct WalkClock {
     position: i32,
     remaining: i32,
@@ -282,7 +289,7 @@ impl WalkClock {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Walk {
     level: f64,
     positive: bool,

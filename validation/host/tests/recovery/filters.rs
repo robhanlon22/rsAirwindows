@@ -96,11 +96,13 @@ fn aura_retunes_without_exciting_its_feedback() {
             ([1., 0.], [0.8, 0.], 50, 5),
         ] {
             host.reset();
+            let delay = host.desc.latency_at(host.rate) as usize;
+            let pulse = (host.rate / 44100.).round() as usize;
             let mut render = |params: [f32; 2], frames: usize, impulse: f64| {
                 let mut l = [0.; 1024];
                 let mut r = l;
-                l[0] = impulse;
-                r[0] = -impulse;
+                l[..pulse].fill(impulse);
+                r[..pulse].fill(-impulse);
                 host.render(&params, &mut l[..frames], &mut r[..frames]);
                 l[..frames]
                     .iter()
@@ -112,7 +114,7 @@ fn aura_retunes_without_exciting_its_feedback() {
                 assert!(render(a, n, 0.) < 1e-5, "{a:?} for {n} frames");
                 assert!(render(b, m, 0.) < 1e-5, "{b:?} for {m} frames");
             }
-            assert!((0.01..0.1).contains(&render([1., 1.], 1, 0.25)));
+            assert!((0.01..0.1).contains(&render([1., 1.], delay + pulse, 0.25)));
             for _ in 0..64 {
                 render([1., 0.], 1024, 0.);
             }
@@ -172,21 +174,39 @@ fn biquad2_sweeps_cannot_excite_resonance_from_silence() {
 fn preponderant_preserves_channel_balance_on_identical_impulses_after_silence() {
     check_formats("Preponderant", |host| {
         for params in [[0.75, 0.25, 0.875, 0., 1.], [0.25, 0.5, 0.75, 0.5, 1.]] {
+            // Use complete 10 ms intervals so the three probes excite
+            // the same fractional position in the analysis window.
+            let delay = host.desc.latency_at(host.rate) as usize;
+            let width = (host.rate / 44_100.).round() as usize;
             let mut first = 0.;
-            for pause in [0, 8, 128] {
+            // A new converter has no preceding analysis taps. Check this
+            // onset too, but compare pauses after the same pre-roll.
+            for pause in [0, 1, 19, 300] {
                 host.reset();
-                for _ in 0..pause {
-                    host.render(&params, &mut [0.; 1024], &mut [0.; 1024]);
+                let quiet = pause * (host.rate as usize / 100);
+                for i in (0..quiet).step_by(1024) {
+                    let n = (quiet - i).min(1024);
+                    host.render(&params, &mut [0.; 1024][..n], &mut [0.; 1024][..n]);
                 }
-                let mut l = [0.125];
+                let mut l = [0.; 256];
+                l[..width].fill(0.125);
                 let mut r = l;
                 host.render(&params, &mut l, &mut r);
-                if pause == 0 {
-                    first = l[0];
+                if pause <= 1 {
+                    first = l[delay];
                 }
-                assert!(first > 0.01);
-                assert!(l[0] > 0.98 * first);
-                assert!((l[0] - r[0]).abs() < 1e-6, "{l:?} {r:?}");
+                assert!(
+                    first > 0.01,
+                    "Preponderant at {} Hz returned {first}",
+                    host.rate
+                );
+                assert!(
+                    l[delay] > 0.98 * first,
+                    "{} Hz, {pause}, {first} vs {}",
+                    host.rate,
+                    l[delay]
+                );
+                assert!(l.into_iter().zip(r).all(|(a, b)| (a - b).abs() < 1e-6));
             }
         }
     });
@@ -223,7 +243,10 @@ fn subtight_clears_stale_bass_on_the_quiet_channel_during_slope_changes() {
         }
         assert!(a[1..].iter().all(|(left, _)| left.abs() < 1e-5), "{a:?}");
         if host.rate == 44100. {
-            assert!(a[0].0.abs() > 0.05);
+            // This one-frame return now includes only the first step
+            // of the rising path. Check the tap before attenuation.
+            let contribution = a[0].0.abs() / (500. / host.rate);
+            assert!((0.05..4.01).contains(&contribution), "{a:?}");
         }
     });
 }
@@ -318,7 +341,7 @@ fn region_tuning_while_bypassed_cannot_erase_the_tail() {
                 let mut l = [1e-20; 129];
                 let mut r = [-1e-20; 129];
                 host.render(&[level, 0.5, last, 0., 1.], &mut l[..1], &mut r[..1]);
-                // Complete the ZRegion2 control ramp in one frame.
+                // Reverse the depth ramp after exactly one dormant frame.
                 host.render(&enabled, &mut l[1..2], &mut r[1..2]);
                 host.render(&enabled, &mut l[2..], &mut r[2..]);
                 [l, r]
@@ -326,10 +349,11 @@ fn region_tuning_while_bypassed_cannot_erase_the_tail() {
             assert!(reference[0][1..].iter().any(|x| x.abs() > 0.05));
             assert_eq!(reference, edited, "{name} at {} Hz", host.rate);
             if host.rate == 44100. {
+                // Reference levels from the corrected C++ depth fade.
                 let target = if name == "XRegion" {
-                    0.700347035
+                    0.763889981
                 } else {
-                    0.312032446
+                    0.761443403
                 };
                 assert!((reference[0][1] - target).abs() < 2e-6);
             }
@@ -390,10 +414,24 @@ pub(super) fn strip_crossovers(host: &mut Offline<'_>) {
         }
         // A constant signal must not get a discontinuity from a cold restart.
         let steady = render(host, 0.125, 0.125, false);
-        assert!(
-            steady[0].iter().all(|x| (x - steady[0][0]).abs() < 1e-6),
-            "{control}"
-        );
+        if control == "Bass" {
+            let peak = steady[0]
+                .windows(2)
+                .map(|p| (p[0] - p[1]).abs())
+                .fold(0., f64::max);
+            // The last pulse starts a 2 ms level ramp, so compare
+            // adjacent samples. The gain should rise by at least 0.09
+            // here without a discontinuity in the constant input.
+            assert!(
+                peak < 0.0035 && steady[0][63] - steady[0][0] > 0.09,
+                "{control} step {peak}"
+            );
+        } else {
+            assert!(
+                steady[0].iter().all(|x| (x - steady[0][0]).abs() < 1e-6),
+                "{control}"
+            );
+        }
         assert_eq!(
             quiet,
             render(host, 0.125, 1e-5, true),
@@ -414,7 +452,8 @@ pub(super) fn compressor_controls_the_eq_clock(host: &mut Offline<'_>) {
     host.render(&on, &mut [0.125; 1024], &mut [-0.125; 1024]);
     for _ in 0..64 {
         host.render(&held, &mut [1e-5; 1024], &mut [-1e-5; 1024]);
-        // Two frames of compression restore the bank index without updating the EQ.
+        // Two frames restore the bank index. The tone ramp can give
+        // the parked bank just one update before it stops again.
         host.render(&flat, &mut [1e-5; 2], &mut [-1e-5; 2]);
     }
     let mut l = [1e-5; 64];

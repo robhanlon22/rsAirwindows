@@ -5,22 +5,35 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel,
-    bezi::{Compression, Envelope},
-    clip::ClipOnly2,
+    bezi::{Compression, TimedEnvelope},
+    clip::TimedClipOnly2,
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    State,
+    3,
+    { u64::MAX },
+    airwindows_dsp::ramp::Reversible<0b010>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    envelope: Envelope,
-    clip_l: ClipOnly2,
-    clip_r: ClipOnly2,
+    envelope: TimedEnvelope,
+    clip_l: TimedClipOnly2,
+    clip_r: TimedClipOnly2,
     noise: noise::Stereo,
 }
 
 impl Kernel<3> for State {
+    fn reset(&mut self) {
+        self.envelope.reset();
+        self.clip_l = Default::default();
+        self.clip_r = Default::default();
+        self.noise = Default::default();
+    }
+
     fn render(
         &mut self,
         precision: airwindows_dsp::Precision,
@@ -30,13 +43,14 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let settings = Compression::new(*params, sample_rate);
+        self.clip_l.prepare(sample_rate);
+        self.clip_r.prepare(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let [dry_l, dry_r] = self.noise.input(*l, *r);
-            let peak = dry_l.abs().max(dry_r.abs());
-            let gain = self.envelope.gain(peak, &settings);
+            let compressed = self.envelope.frame([dry_l, dry_r], &settings);
             let frame = [
-                self.clip_l.process(settings.apply(dry_l, gain)),
-                self.clip_r.process(settings.apply(dry_r, gain)),
+                self.clip_l.process(compressed[0]),
+                self.clip_r.process(compressed[1]),
             ];
             [*l, *r] = self.noise.output(frame, precision);
         }

@@ -1,6 +1,6 @@
 //! VerbTiny and VerbThic blend a cross-fed tank with a dual-mono tank.
 use super::{
-    Banks, PhaseReset, delay_banks,
+    Banks, delay_banks,
     four::{diffuse, reflections},
     render::Accumulator,
     reset_banks,
@@ -59,6 +59,7 @@ pub struct Room<P> {
     mono: Tank,
     room: Accumulator,
     filter: Accumulator,
+    controls: crate::ramp::Controls<4>,
     noise: crate::noise::Stereo,
     profile: std::marker::PhantomData<P>,
 }
@@ -70,16 +71,11 @@ impl<P: Profile> Default for Room<P> {
             mono: Tank::new(P::LENGTHS),
             room: Default::default(),
             filter: Default::default(),
+            controls: Default::default(),
             noise: Default::default(),
             profile: std::marker::PhantomData,
         }
     }
-}
-
-fn rate(control: f64, scale: f64) -> (f64, f64) {
-    let period = (1.0 / (control.powf(2.0) / scale).clamp(0.0001, 1.0)).floor();
-    let step = 1.0 / period;
-    (step, 1.0 - step * (period / (period + 1.0)))
 }
 
 impl<P: Profile> Room<P> {
@@ -107,6 +103,7 @@ impl<P: Profile> Kernel<5> for Room<P> {
         self.mono.reset();
         self.room = Default::default();
         self.filter = Default::default();
+        self.controls = Default::default();
         self.noise = Default::default();
     }
 
@@ -118,29 +115,28 @@ impl<P: Profile> Kernel<5> for Room<P> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [replace, derez, filter, width, wet] = params.map(f64::from);
-        let scale = crate::math::scale(sample_rate);
-        let (step, trim) = rate(derez, scale);
-        let (frequency, filter_trim) = rate(filter, scale);
-        let replace = 1.0 - (1.0 - replace).powf(2.0);
-        let regen = 0.03125 + replace * 0.03125;
+        let [replace, derez, filter, width, _] = params.map(f64::from);
+        let targets = [
+            1.0 - (1.0 - replace).powf(2.0),
+            derez.powf(2.).max(0.0001),
+            filter.powf(2.).max(0.0001),
+            width * 2.,
+        ];
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let [replace, step, frequency, width] = self.controls.follow(targets, sample_rate);
+            let regen = 0.03125 + replace * 0.03125;
+            let dry = self.noise.high_gain_input(*l, *r);
             let send = dry.map(|x| x * (1.0 - replace));
-            if let Some(input) = self.room.accumulate(send, step, 1.0, PhaseReset::Restart) {
-                let response = self.widen(input, regen, width * 2.0);
+            if let Some(input) = self.room.integrate(send, step, sample_rate) {
+                let response = self.widen(input, regen, width);
                 self.room.push(response);
             }
-            let output = self.room.interpolate(trim, -0.25);
-            if let Some(frame) = self
-                .filter
-                .accumulate(output, frequency, 1.0, PhaseReset::Restart)
-            {
+            let output = self.room.interpolate(1., -0.25);
+            if let Some(frame) = self.filter.integrate(output, frequency, sample_rate) {
                 self.filter.push(frame);
             }
-            let output = self.filter.interpolate(filter_trim, 0.5);
-            let mixed = array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
-            [*l, *r] = self.noise.output(mixed, precision);
+            let output = self.filter.interpolate(1., 0.5);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

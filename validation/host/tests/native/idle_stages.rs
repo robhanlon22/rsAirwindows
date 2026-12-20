@@ -191,6 +191,8 @@ fn widening_an_average_reads_the_most_recent_samples() {
     fx.process(44_100., &[1., 0., 1.], &mut l, &mut r);
     // Narrow to one tap, then restore all ten. The preceding nine
     // samples are still part of the input window during the short average.
+    // Let the width settle at one tap before recording a new level.
+    fx.process(44_100., &[0., 0., 1.], &mut [0.25; 128], &mut [-0.125; 128]);
     l.fill(0.125);
     r.fill(-0.25);
     fx.process(44_100., &[0., 0., 1.], &mut l, &mut r);
@@ -280,9 +282,16 @@ fn c_strip_lag_uses_recent_input_even_after_a_zero_setting() {
     fx.process(44_100., &p, &mut left, &mut [0.; 700]);
     assert_eq!(left[0], 0.25);
     p[10] = 1.;
-    let mut now = [0.];
+    let mut now = [-0.125];
     fx.process(44_100., &p, &mut now, &mut [0.]);
-    assert_eq!(now, [0.25]);
+    // The incoming head reads the retained impulse on its first
+    // frame. It reaches full level after the two-ms overlap.
+    let fade = 500. / 44100.;
+    assert_eq!(now, [0.25 * fade - 0.125 * (1. - fade)]);
+    let mut after = [0.; 701];
+    after[0] = 0.25;
+    fx.process(44_100., &p, &mut after, &mut [0.; 701]);
+    assert_eq!(after[700], 0.25);
 }
 
 #[test]
@@ -296,9 +305,10 @@ fn c_strip2_resumes_compression_without_switching_to_a_stale_eq_bank() {
     let mut l = [0.25; 1024];
     let mut r = [-0.125; 1024];
     fx.process(192_000., &params, &mut l, &mut r);
-    // The EQ is still engaged, but only one half-rate bank is updating.
+    // The EQ is still engaged but only one half-rate bank is updating.
+    // Hold the bypass for 8192 design frames even on a 192 kHz host.
     params[7] = 0.;
-    for _ in 0..8 {
+    for _ in 0..(8usize * 192000).div_ceil(44100) {
         l.fill(0.);
         r.fill(0.);
         fx.process(192_000., &params, &mut l, &mut r);
@@ -404,47 +414,80 @@ fn stationary_chimey_guitar_speed_is_independent_of_block_size() {
 }
 
 #[test]
-fn reopening_the_desk_or_personality_retires_only_long_idle_filters() {
+fn reopening_the_desk_retires_only_long_idle_filters() {
+    let name = "Channel9";
+    // At 44.1 kHz Mackie uses both ultrasonic filters. Neve bypasses them.
+    let on = &[1., 0.25, 1.];
+    let off = [0., 0.25, 1.];
+    for process in [Vst3::process, Vst3::process_f32] {
+        for gap in [2047, 2048] {
+            let mut fx = load_small(find(name));
+            process(&mut fx, 44100., on, &mut [0.25], &mut [-0.125]);
+            let mut left = [0.; 1024];
+            let mut right = left;
+            for n in [1024, gap - 1024] {
+                left.fill(0.);
+                right.fill(0.);
+                process(&mut fx, 44100., &off, &mut left[..n], &mut right[..n]);
+            }
+            left.fill(0.);
+            right.fill(0.);
+            process(&mut fx, 44100., on, &mut left, &mut right);
+            for (lane, level) in [(&left, 0.25), (&right, 0.125)] {
+                assert!(lane.iter().all(|sample| sample.is_finite()), "{name}");
+                let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
+                if gap < 2048 {
+                    // The incoming filter is audible at 1/88.2 on its
+                    // first frame. Its clipped impulse previously passed
+                    // at full gain. Check the retained and faded tail.
+                    assert!(
+                        (0.05..0.065).contains(&(peak / level)),
+                        "{name} short tail at {gap}: {peak}"
+                    );
+                } else {
+                    assert!(peak < 1e-5, "{name} returned stale audio at {gap}: {peak}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn personality_finishes_the_impulse_at_zero_and_never_replays_it() {
     for name in [
-        "Channel9",
         "Apicolypse",
         "Calibre",
+        "Elation",
         "Cider",
         "Crystal",
         "Luxor",
         "Neverland",
         "Precious",
-        "Elation",
     ] {
-        let (on, index): (&[f32], usize) = if name == "Channel9" {
-            // At 44.1 kHz Mackie uses both ultrasonic filters. Neve bypasses them.
-            (&[1., 0.25, 1.], 0)
-        } else {
-            (&[1., 1. / 3., 1. / 3., 1.], 1)
-        };
-        let mut off = on.to_vec();
-        off[index] = 0.;
         for process in [Vst3::process, Vst3::process_f32] {
-            for gap in [2047, 2048] {
-                let mut fx = load_small(find(name));
-                process(&mut fx, 44100., on, &mut [0.25], &mut [-0.125]);
-                let mut left = [0.; 1024];
-                let mut right = left;
-                for n in [1024, gap - 1024] {
-                    left.fill(0.);
-                    right.fill(0.);
-                    process(&mut fx, 44100., &off, &mut left[..n], &mut right[..n]);
-                }
-                left.fill(0.);
-                right.fill(0.);
-                process(&mut fx, 44100., on, &mut left, &mut right);
-                for lane in [&left, &right] {
-                    assert!(lane.iter().all(|sample| sample.is_finite()), "{name}");
-                    let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
-                    if gap < 2048 {
-                        assert!(peak > 0.01, "{name} lost a short tail at {gap}: {peak}");
-                    } else {
-                        assert!(peak < 1e-5, "{name} returned stale audio at {gap}: {peak}");
+            let on = [1., 1. / 3., 1. / 3., 1.];
+            let off = [1., 0., 1. / 3., 1.];
+            for gap in [1, 32, 2047, 2048] {
+                let mut fx = load(find(name));
+                let [active, bypassed] = [on, off].map(|controls| {
+                    fx.reset();
+                    process(&mut fx, 44100., &on, &mut [0.25], &mut [-0.125]);
+                    let mut l = vec![0.; gap + 128];
+                    let mut r = l.clone();
+                    process(&mut fx, 44100., &controls, &mut l[..gap], &mut r[..gap]);
+                    process(&mut fx, 44100., &on, &mut l[gap..], &mut r[gap..]);
+                    [l, r]
+                });
+                for (reference, actual) in active.iter().zip(bypassed) {
+                    assert!(
+                        actual[..33].iter().any(|x| x.abs() > 0.01),
+                        "{name} lost its taps"
+                    );
+                    for (i, (a, b)) in reference.iter().zip(actual).enumerate() {
+                        assert!(
+                            (a - b).abs() < 1e-5,
+                            "{name}, gap {gap}, frame {i}, {a} vs {b}"
+                        );
                     }
                 }
             }
@@ -493,6 +536,10 @@ fn chimey_compression_recovers_when_the_whole_stack_has_been_idle() {
                 process(p, 44100., controls, &mut l, &mut r);
                 [l[0], r[0]]
             };
+            // Match the first rising sample, including the depth fade.
+            controls[0] = 0.;
+            probe(&mut fx, &controls);
+            controls[0] = drive;
             let fresh = probe(&mut fx, &controls);
             for gap in [2047, 2048] {
                 fx.reset();
@@ -510,7 +557,11 @@ fn chimey_compression_recovers_when_the_whole_stack_has_been_idle() {
                 let restored = probe(&mut fx, &controls);
                 for (start, end) in fresh.into_iter().zip(restored) {
                     if gap < 2048 {
-                        assert!((start - end).abs() > 0.01, "{name} lost compression");
+                        let selected = 500. / 44100.;
+                        assert!(
+                            (start - end).abs() / selected > 0.01,
+                            "{name} lost compression"
+                        );
                     } else {
                         assert!(
                             (start - end).abs() < 1e-6,
@@ -569,6 +620,10 @@ fn brief_cutoff_pulses_release_silent_poles_and_preserve_the_live_channel() {
                     left[1023].abs() > 1e-4,
                     "{name} cutoff {id} did not warm up"
                 );
+                // Only 1/88 of the returning fourth pole is audible on
+                // a single-frame pulse. Check the tail relative to this
+                // model's steady output, including the guitar gain.
+                let warm = left[1023].abs();
                 for pulse in 0..24 {
                     other.fill(0.25);
                     reference.fill(-0.25);
@@ -595,7 +650,7 @@ fn brief_cutoff_pulses_release_silent_poles_and_preserve_the_live_channel() {
                     assert_eq!(right[0], reference[0], "{name} cutoff {id} pulse {pulse}");
                     if pulse < 2 {
                         assert!(
-                            left[0].abs() > 1e-4,
+                            left[0].abs() > warm * 0.001,
                             "{name} cutoff {id} lost its short tail"
                         );
                     }
@@ -615,14 +670,19 @@ fn brief_cutoff_pulses_release_silent_poles_and_preserve_the_live_channel() {
 }
 
 #[test]
-fn distance_reseeds_only_the_stages_that_were_idle() {
+fn distance_tracks_the_input_through_short_and_long_bypasses() {
     for name in ["FastDistance", "Ultralight", "Ultralight2"] {
         let d = find(name);
         for render in [Vst3::process, Vst3::process_f32] {
-            for (rate, gap, expired) in [
-                (44_100., 2047, false),
+            // Active poles keep following the input. Brief reversals
+            // preserve a real tail, but returning just before the idle
+            // timeout must not replay the last sample before bypass.
+            for (rate, gap, quiet) in [
+                (44_100., 1, false),
+                (44_100., 2047, true),
                 (44_100., 2048, true),
                 (192_000., 16, false),
+                (192_000., 2047, true),
                 (192_000., 2048, true),
             ] {
                 for distance in [0.15, 1.] {
@@ -656,7 +716,13 @@ fn distance_reseeds_only_the_stages_that_were_idle() {
                     let mut right = [-0.25; 256];
                     render(&mut p, rate, &controls, &mut left, &mut right);
                     let peak = left.into_iter().map(f64::abs).fold(0., f64::max);
-                    let pass = if expired { peak < 1e-6 } else { peak > 0.20 };
+                    let pass = if quiet {
+                        peak < 1e-6
+                    } else if distance == 1. {
+                        peak > 0.20
+                    } else {
+                        peak > 0.01
+                    };
                     assert!(
                         pass,
                         "{name} at {rate}, distance {distance}, gap {gap} returned {peak}"
@@ -678,44 +744,59 @@ fn holt_releases_bypassed_forecasts_only_on_the_quiet_channel() {
     for name in ["Holt", "Holt2"] {
         let d = find(name);
         for render in [Vst3::process, Vst3::process_f32] {
-            let mut p = load_small(d);
-            let mut live = load_small(d);
-            for _ in 0..16 {
-                for instance in [&mut p, &mut live] {
+            // One frame only opens the first fraction of a pole.
+            // Also allow the 2 ms depth ramp to reach the full forecast.
+            for active in [1, 88] {
+                let rest = 1024 - active;
+                let mut p = load_small(d);
+                let mut live = load_small(d);
+                for _ in 0..16 {
+                    for instance in [&mut p, &mut live] {
+                        render(
+                            instance,
+                            44_100.,
+                            &on,
+                            &mut [0.25; 1024],
+                            &mut [-0.25; 1024],
+                        );
+                    }
+                }
+                // Only the left channel has gone quiet. Compare the entire
+                // active interval on the other side against a live reference.
+                for pulse in 1..=16 {
                     render(
-                        instance,
+                        &mut p,
+                        44_100.,
+                        &off,
+                        &mut vec![0.; rest],
+                        &mut vec![-0.25; rest],
+                    );
+                    render(
+                        &mut live,
+                        44_100.,
+                        &off,
+                        &mut vec![0.25; rest],
+                        &mut vec![-0.25; rest],
+                    );
+                    let mut left = vec![0.; active];
+                    let mut right = vec![-0.25; active];
+                    let mut reference = vec![-0.25; active];
+                    render(&mut p, 44_100., &on, &mut left, &mut right);
+                    render(
+                        &mut live,
                         44_100.,
                         &on,
-                        &mut [0.25; 1024],
-                        &mut [-0.25; 1024],
+                        &mut vec![0.25; active],
+                        &mut reference,
                     );
-                }
-            }
-            // One active frame every 1,024 keeps all the poles from
-            // expiring together. Only the left channel has gone quiet.
-            for pulse in 1..=16 {
-                render(&mut p, 44_100., &off, &mut [0.; 1023], &mut [-0.25; 1023]);
-                render(
-                    &mut live,
-                    44_100.,
-                    &off,
-                    &mut [0.25; 1023],
-                    &mut [-0.25; 1023],
-                );
-                let mut left = [0.];
-                let mut right = [-0.25];
-                let mut reference = [-0.25];
-                render(&mut p, 44_100., &on, &mut left, &mut right);
-                render(&mut live, 44_100., &on, &mut [0.25], &mut reference);
-                assert_eq!(right, reference, "{name} live channel at pulse {pulse}");
-                if pulse <= 2 {
-                    assert!(left[0] > 0.15, "{name} lost the tail at pulse {pulse}");
-                } else if pulse >= 4 {
-                    assert!(
-                        left[0].abs() < 1e-6,
-                        "{name} replayed {} at pulse {pulse}",
-                        left[0]
-                    );
+                    assert_eq!(right, reference, "{name} live channel at pulse {pulse}");
+                    let peak = left.iter().map(|x| x.abs()).fold(0_f64, f64::max);
+                    if pulse <= 2 {
+                        let lower = if active == 1 { 4e-5 } else { 0.15 };
+                        assert!(peak > lower, "{name} lost the tail at pulse {pulse}");
+                    } else if pulse >= 4 {
+                        assert!(peak < 1e-6, "{name} replayed {} at pulse {pulse}", peak);
+                    }
                 }
             }
         }
@@ -758,17 +839,30 @@ fn quiet_returns(
             );
             assert_eq!(&r[..n], &expected[..n], "{name} changed the live side");
             assert!(l[..n].iter().all(|x| x.is_finite()));
-            l[..n].iter().map(|x| x.abs()).fold(0., f64::max)
+            (
+                l[..n].iter().map(|x| x.abs()).fold(0., f64::max),
+                l[n - 1].abs(),
+            )
         };
         block(active, 0.125, prime);
-        for pulse in 1..=64 {
+        // Compare the late return after the same duration, including
+        // the 3.969 Hz Region filter at its minimum cutoff.
+        let pulses = (64. * rate / 44100.).ceil() as usize;
+        for pulse in 1..=pulses {
             block(bypass, 0., 1);
             block(bypass, 0., 1023);
-            let peak = block(active, 0., if pulse == 64 { 1024 } else { 1 });
+            let (peak, _) = block(active, 0., if pulse == pulses { 1024 } else { 1 });
             if pulse == 3 {
-                // Check the remaining tail just beyond the silence threshold.
+                // Observe the one-frame pulse after its converter delay,
+                // without holding the reopened section active any longer.
+                let delay = find(name).latency_at(rate) as usize;
+                let peak = if delay == 0 {
+                    peak
+                } else {
+                    block(bypass, 0., delay).1
+                };
                 assert!(third.contains(&peak), "{name} third return {peak}");
-            } else if pulse == 64 {
+            } else if pulse == pulses {
                 assert!(peak < 1e-5, "{name} replayed {peak}");
             }
         }
@@ -777,24 +871,68 @@ fn quiet_returns(
 
 #[test]
 fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
-    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 0.02..0.04);
-    pulsed_filter("SlewSonic", 44_100., &[1., 1.], 1, 0.003..0.005);
-    pulsed_filter("Channel9", 48_000., &[0.5, 0., 1.], 0, 1e-6..0.0001);
+    // The independent full-history C++ filter produces both tails
+    // while following the cutoff down to 20 Hz during each fade.
+    // Its third returns are 4.35415e-5 and 1.12973e-4 respectively,
+    // including the 96-frame conversion delay in the latter case.
+    pulsed_filter("BiquadHiLo", 96_000., &[0.01, 0.], 0, 4.35e-5..4.36e-5);
+    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 1.125e-4..1.135e-4);
+    // The two millisecond brightness ramp keeps the 25 kHz stage
+    // active long enough to drain its tail. Even the third pulse
+    // should now be quiet. Check the short return separately in
+    // changing_mute_with_bright_off_preserves_slew_sonic_filter_history.
+    for rate in [44100., 96000., 192000.] {
+        pulsed_filter("SlewSonic", rate, &[1., 1.], 1, 0.0..1e-5);
+    }
+    // Channel9 engages the pair on Mackie and bypasses it on Neve.
+    pulsed_filter("Channel9", 44_100., &[1., 0., 1.], 0, 1e-6..0.0001);
 }
 
 #[test]
 fn brief_pole_changes_release_the_idle_z_sections() {
-    for (name, third) in [
-        ("ZBandpass2", 0.0015..0.003),
-        ("ZLowpass2", 0.0002..0.0005),
-        ("ZHighpass2", 0.00002..0.00005),
-        ("ZNotch2", 0.0002..0.0006),
+    // At 44.1 kHz the third one-frame pulse is now only 1/1936
+    // of the depth command. Check its first sample and then hold the
+    // control for 32 frames to expose the surviving first-stage tail.
+    // The C++ comparison ends before the dormant stages return. Those
+    // histories expire in the port after 2,048 idle frames.
+    for (name, third, peak) in [
+        ("ZBandpass2", 3.62e-10..3.63e-10, 6.392_27e-5),
+        ("ZLowpass2", 2.89e-10..2.90e-10, 5.054_81e-5),
+        ("ZHighpass2", 1.50e-10..1.51e-10, 2.642_71e-5),
+        ("ZNotch2", 3.75e-10..3.76e-10, 6.560_74e-5),
     ] {
-        pulsed_filter(name, 44_100., &[0.1, 0., 0.1, 1.], 3, third);
+        let active = [0.1, 0., 0.1, 1.];
+        pulsed_filter(name, 44_100., &active, 3, third);
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut block = |controls: &[f32], x, n| {
+                let mut l = [x; 1024];
+                render(
+                    &mut p,
+                    44100.,
+                    controls,
+                    &mut l[..n],
+                    &mut [-0.125; 1024][..n],
+                );
+                l[..n].iter().map(|v| v.abs()).fold(0., f64::max)
+            };
+            block(&active, 0.125, 256);
+            for pulse in 1..=3 {
+                block(&[0.1, 0., 0.1, 0.], 0., 1024);
+                let value = block(&active, 0., if pulse == 3 { 32 } else { 1 });
+                if pulse == 3 {
+                    assert!((value - peak).abs() < 1e-9, "{name}: {value}");
+                }
+            }
+        }
     }
     let region = [0.1, 0., 0., 1., 1.];
-    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.02..0.03);
-    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.06..0.09);
+    // Depth now fades through zero like the Z filters above. The
+    // full-history C++ response at the third pulse is 0.06438262
+    // before the port's idle-stage expiry and 0.01806083 at 192 kHz.
+    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.06448..0.06449);
+    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.01806..0.01807);
 }
 
 #[test]
@@ -813,7 +951,20 @@ fn intermittent_strip_filters_release_stale_audio() {
         for label in ["Bass", "Treble", "Mid", cuts[0], cuts[1]] {
             let mut active = bypass.clone();
             active[index(label)] = if cuts.contains(&label) { 0.1 } else { 1. };
-            quiet_returns(name, 44_100., &active, &bypass, 1024, 2e-6..2e-4);
+            // Third pulse after 1024-frame gaps, checked against both
+            // corrected C++ methods. Observe the band itself, independent
+            // of the old input guard (which used to exceed the bass tail).
+            let third = match (name, label) {
+                ("CStrip2", "Lowpass") => 4.02e-7..4.06e-7,
+                ("CStrip" | "EQ", "Highpass") => 4.17e-7..4.23e-7,
+                ("CStrip2", "Highpass") => 4.9e-10..5.0e-10,
+                ("CStrip2", "Bass" | "Mid") => 3.32e-8..3.36e-8,
+                (_, "Bass" | "Mid") => 3.24e-8..3.28e-8,
+                ("CStrip2", "Treble") => 5.3e-13..5.4e-13,
+                (_, "Treble") => 3.4e-11..3.5e-11,
+                _ => 0.0..1e-23,
+            };
+            quiet_returns(name, 44_100., &active, &bypass, 1024, third);
         }
     }
 }

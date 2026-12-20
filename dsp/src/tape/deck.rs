@@ -157,7 +157,7 @@ impl MonoDeck {
     }
 
     pub fn input(&self, sample: f64) -> f64 {
-        noise::denormal(sample, self.seed)
+        noise::high_gain_denormal(sample, self.seed)
     }
 
     pub fn record(&mut self, sample: f64, settings: &Recording) -> f64 {

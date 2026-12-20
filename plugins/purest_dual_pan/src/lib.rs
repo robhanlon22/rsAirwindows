@@ -9,11 +9,10 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 4>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    controls: ramp::Targets<4>,
     noise: noise::Stereo,
 }
 
@@ -36,10 +35,9 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let controls = self.controls.update(params.map(f64::from));
-        for (l, r, step) in ramp::frames(left, right) {
-            let [a, b] = self.noise.input(*l, *r);
-            let [vol_l, pan_l, vol_r, pan_r] = controls.at(step);
+        let [vol_l, pan_l, vol_r, pan_r] = params.map(f64::from);
+        for (l, r) in left.iter_mut().zip(right) {
+            let [a, b] = self.noise.high_gain_input(*l, *r);
             let left = pan(a, vol_l, pan_l);
             let right = pan(b, vol_r, pan_r);
             let output = std::array::from_fn(|ch| left[ch] + right[ch]);

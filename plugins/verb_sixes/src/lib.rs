@@ -13,7 +13,8 @@ use airwindows_dsp::{
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Serial<State, 0, 44100>;
 
 const LATE: [[usize; 6]; 6] = [
     [729, 1170, 20, 1089, 17, 221],
@@ -59,7 +60,7 @@ impl Kernel<0> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
@@ -67,9 +68,8 @@ impl Kernel<0> for State {
         const FOUR: f64 = 0.0625 + 0.0625 + 0.03125;
         const SIX: f64 = 0.0009765625 + 0.0009765625 + 0.001953125;
         self.clock.render(
-            &Clock::fixed(1.0, rate),
+            &Clock::fixed(1.0),
             0.125,
-            1.0,
             precision,
             [left, right],
             |input| {

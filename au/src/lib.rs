@@ -164,7 +164,7 @@ impl Plugin {
 
     fn latency_seconds(&self, rate: f64) -> f64 {
         let samples = self.desc.configured_latency(rate, |i| {
-            f32::from_bits(self.controls.params[i].load(Relaxed))
+            f32::from_bits(self.controls.current().params[i].load(Relaxed))
         });
         f64::from(samples) / rate
     }
@@ -190,17 +190,33 @@ impl Plugin {
     }
 
     fn initialize(&self) -> Status {
+        self.initialize_with(properties::source_rate)
+    }
+
+    fn initialize_with(
+        &self,
+        source_rate: impl FnOnce(&Self, au::AudioUnitConnection) -> Result<f64, i32>,
+    ) -> Status {
         let setup = self.setup.try_borrow().map_err(|_| BUSY)?;
+        // The source can change format between MakeConnection and Initialize.
+        // Hold only a shared borrow while querying it, so reentrant reads work
+        // and the host cannot replace the connection during the query.
+        if let render::Source::Connection(source) = setup.source()
+            && source_rate(self, source)? != setup.rates[0]
+        {
+            return Err(au::kAudioUnitErr_FormatNotSupported);
+        }
         let mut kernel = self.kernel.try_borrow_mut().map_err(|_| BUSY)?;
         if setup.rates[0] != setup.rates[1] {
             return Err(au::kAudioUnitErr_FormatNotSupported);
         }
         if kernel.is_none() {
             self.controls.reset()?;
-            *kernel = Some(Kernel::new(
+            *kernel = Some(Kernel::allocate(
                 self.desc,
                 setup.max_frames as usize,
                 setup.rates[1],
+                setup.allocate,
             ));
         }
         self.last_error.store(0, Relaxed);
@@ -266,7 +282,7 @@ extern "C" fn get_parameter(
     elem: u32,
     out: Option<&mut std::mem::MaybeUninit<f32>>,
 ) -> i32 {
-    let Some(value) = unit.controls.params.get(id as usize) else {
+    let Some(value) = unit.controls.current().params.get(id as usize) else {
         return au::kAudioUnitErr_InvalidParameter;
     };
     let Some(out) = out else {
@@ -287,7 +303,7 @@ extern "C" fn set_parameter(
     value: f32,
     offset: u32,
 ) -> i32 {
-    let Some(param) = unit.controls.params.get(id as usize) else {
+    if id as usize >= unit.desc.params.len() {
         return au::kAudioUnitErr_InvalidParameter;
     };
     if scope != 0 || elem != 0 {
@@ -300,12 +316,7 @@ extern "C" fn set_parameter(
         if offset > 0 {
             return au::kAudioUnitErr_InvalidParameterValue;
         }
-        return guard(|| {
-            unit.update_setup(|| {
-                param.store(value.to_bits(), Relaxed);
-                Ok(())
-            })
-        });
+        return guard(|| unit.update_setup(|| unit.controls.queue(id, 0, value)));
     }
     if offset > 0 {
         return guard(|| {
@@ -316,8 +327,7 @@ extern "C" fn set_parameter(
             unit.controls.queue(id, offset, value)
         });
     }
-    unit.controls.immediate(id as usize, value);
-    0
+    guard(|| unit.controls.queue(id, 0, value))
 }
 
 #[cfg(test)]
@@ -397,7 +407,7 @@ mod tests {
     fn live_setup_changes_realign_bypass_without_a_host_reset() -> Status {
         let unit = setup_delay();
         unit.initialize()?;
-        unit.controls.bypass.store(true, Relaxed);
+        unit.controls.current().bypass.store(true, Relaxed);
         let mut state = unit.kernel.borrow_mut();
         let kernel = state.as_mut().expect("initialized kernel");
         for (step, delay) in [(2, 80), (3, 84), (1, 64), (0, 0), (2, 80)] {
@@ -479,7 +489,10 @@ mod tests {
             .expect("initialize installs a kernel")
             .process(&unit.controls, 44_100.0, 8)
             .expect("valid automation should survive a rejected offset");
-        assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+        assert_eq!(
+            f32::from_bits(unit.controls.current().params[0].load(Relaxed)),
+            0.25
+        );
     }
 
     #[test]
@@ -488,7 +501,7 @@ mod tests {
         unit.initialize()?;
         let mut state = unit.kernel.borrow_mut();
         let kernel = state.as_mut().expect("initialized");
-        let value = || f32::from_bits(unit.controls.params[0].load(Relaxed));
+        let value = || f32::from_bits(unit.controls.current().params[0].load(Relaxed));
         {
             let _scope = unit.controls.render_scope(8)?;
             unit.controls.schedule(std::iter::once((0, 0, 0.25)))?;
@@ -522,7 +535,10 @@ mod tests {
             .as_mut()
             .expect("initialized")
             .process(&unit.controls, 44_100.0, 4)?;
-        assert_eq!(f32::from_bits(unit.controls.params[0].load(Relaxed)), 0.25);
+        assert_eq!(
+            f32::from_bits(unit.controls.current().params[0].load(Relaxed)),
+            0.25
+        );
         Ok(())
     }
 

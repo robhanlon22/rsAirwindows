@@ -8,7 +8,11 @@ use airwindows_dsp::{
     stages::SilentFrames,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<amp::Amplifier<State>, 4>,
+    metadata::METADATA
+);
 
 #[test]
 fn opening_gain_does_not_recall_the_quiet_channel() {

@@ -8,7 +8,11 @@ use airwindows_dsp::{
     stages::SilentFrames,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<amp::Amplifier<State>, 4>,
+    metadata::METADATA
+);
 
 #[test]
 fn preamp_releases_a_single_overload() {
@@ -105,7 +109,7 @@ impl Kernel<4> for State {
                 trim: tone,
                 // This model computes the original tone coefficient in single precision.
                 eq: f64::from(params[1] / rate as f32 * 22050.0f32),
-                skew_level: tone.powf(2.0) * output,
+                skew_level: tone.powf(2.0) * output * airwindows_dsp::ramp::engagement(gain),
             },
             output,
         };

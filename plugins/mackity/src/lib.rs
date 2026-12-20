@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::mackity::Input, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 2, 44100>, 2>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -25,7 +29,7 @@ impl Kernel<2> for State {
         let drive = self.input.tune(params[0], rate);
         let pad = f64::from(params[1]);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let output = self.input.process(input, &drive).map(|x| x * pad);
             [*l, *r] = self.noise.output(output, precision);
         }

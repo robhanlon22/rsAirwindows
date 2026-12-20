@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::plate::{Classic, ClassicTuning, Drive};
 
-airwindows_dsp::plugin!(stereo, Classic<Tuning>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::resample::Ramped<Classic<Tuning>, 5, airwindows_dsp::resample::Linear<4, true>>;
 
 struct Tuning;
 

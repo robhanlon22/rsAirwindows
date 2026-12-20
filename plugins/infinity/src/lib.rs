@@ -3,19 +3,24 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, reverb::infinity::Network};
+use airwindows_dsp::{
+    Kernel, Precision, noise, ramp::Control, resample::WetClock, reverb::infinity::Network,
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::resample::Ramped<State, 4, airwindows_dsp::resample::Linear<3>>;
 
 #[derive(Debug, Default)]
 struct State {
     network: Network,
+    mix: Control,
     noise: noise::Stereo,
 }
 
 impl Kernel<4> for State {
     fn reset(&mut self) {
         self.network.reset();
+        self.mix = Default::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -30,37 +35,34 @@ impl Kernel<4> for State {
         let [filter, damping, size, wet] = params.map(f64::from);
         let damping = damping.powf(2.0) * 0.5;
         let damping = [damping, 0.0, 0.0, 0.0, damping, 0.0, 0.0, 0.0];
-        let moving = self.network.tune(
-            sample_rate,
+        self.network.tune(
+            WetClock::BASE,
             filter,
             size.powf(2.0) * 90.0 + 10.0,
             damping,
             left.len(),
         );
-        if moving {
-            self.process::<true>(precision, left, right, wet);
-        } else {
-            self.process::<false>(precision, left, right, wet);
-        }
+        self.process(precision, sample_rate, [left, right], wet);
     }
 }
 
 impl State {
-    fn process<const MOVING: bool>(
+    fn process(
         &mut self,
         precision: Precision,
-        left: &mut [f64],
-        right: &mut [f64],
-        wet: f64,
+        rate: f64,
+        [left, right]: [&mut [f64]; 2],
+        target: f64,
     ) {
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
+            let wet = self.mix.at_rate(target, rate);
             let input = self.network.filter(dry).map(|x| x * wet * 0.5);
             // Infinity feeds its first group in reverse allpass order.
-            let [a, b, c, d] = self.network.diffuse::<MOVING>(input);
+            let [a, b, c, d] = self.network.diffuse(input);
             let sends = [d, c, b, a, a, b, c, d];
-            let output = self.network.output::<MOVING>(sends, dry, 1.0);
-            [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
+            let output = self.network.output(sends, dry, 1.0);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }

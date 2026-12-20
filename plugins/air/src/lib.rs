@@ -9,7 +9,19 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Only the correction from the two-, three- and four-phase resonators needs conversion.
+impl airwindows_dsp::resample::Direct<6> for State {
+    fn direct(input: [f64; 2], p: &[f32; 6]) -> [f64; 2] {
+        let gain = 1. - f64::from(p[5]) + f64::from(p[5]) * f64::from(p[4]);
+        input.map(|x| x * gain)
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 6>;
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Clocked, 6>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -50,7 +62,7 @@ impl Kernel<6> for State {
         ];
         let damping = 2.1 - q;
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let processed =
                 std::array::from_fn(|i| self.channels[i].process(input[i], levels, damping) * pad);
             let output = math::mix(input, processed, wet);

@@ -1,11 +1,17 @@
 use super::*;
 
+const INPUT_GUARDS: &str = "inputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n";
+
 #[test]
 fn both_directions_of_the_stereo_link_are_required_in_each_path() {
     let name = "Pop3";
     let left = "if (popCompL > popCompR) popCompL -= (popCompL * compAttack);";
     let right = "if (popCompR > popCompL) popCompR -= (popCompR * compAttack);";
-    let detector = "inputSampleL = fpdL * 1.18e-17;
+    let detector = "double compAttack = 1./(100.*overallscale);
+                   double compRelease = 1./(200.*overallscale);
+                   double gateRelease = 1./(300.*overallscale);
+                   while (--sampleFrames >= 0)
+                   inputSampleL = fpdL * 1.18e-17;
                    inputSampleR = fpdR * 1.18e-17;
                    if (fabs(inputSampleL) > compThresh)
                    if (fabs(inputSampleR) > compThresh)
@@ -33,7 +39,7 @@ fn both_directions_of_the_stereo_link_are_required_in_each_path() {
 #[test]
 fn only_corrected_profiles_patch_both_precision_paths() {
     let name = "EveryConsole";
-    let selector = "int console = (int) A*11.999;";
+    let selector = "int console = (int) A*11.999; switch (console) {} if (outTrim != 1.0) {}";
     let mut source = paths(name, selector, selector);
     let upstream = Profile {
         upstream: true,
@@ -48,7 +54,9 @@ fn only_corrected_profiles_patch_both_precision_paths() {
 #[test]
 fn soft_clock_recomputes_swing_in_both_precision_paths() {
     let name = "SoftClock3";
-    let method = "if (bpm != currentBPM) {
+    let method = "overallscale *= getSampleRate();
+        double bpmTarget = (getSampleRate()*60.0)/((double)bpm*notes);
+        if (bpm != currentBPM) {
             swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;
         }
         double swing = (triplet+swagger)*bpmTarget*0.33333;
@@ -58,7 +66,9 @@ fn soft_clock_recomputes_swing_in_both_precision_paths() {
         barPos += 1.0;
         if (barPos>bpmTarget) {barPos=0.0;}
         if ((barPos < (pulseWidth+beatSwing[beatPos])) && (barPos > beatSwing[beatPos]))
-        sinePos += inc;";
+        sinePos += inc;
+        if (sinePos > 6.283185307179586) sinePos -= 6.283185307179586;
+        inputSampleL = inputSampleR = sin(sin(sinePos)*inc*5.0);";
     let mut source = paths(name, method, method);
     assert!(!needs_correction(
         name,
@@ -83,7 +93,12 @@ fn soft_clock_recomputes_swing_in_both_precision_paths() {
 
 #[test]
 fn meltdown_interpolates_both_channels_in_both_precision_paths() {
-    let method = "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)
+    let method = "if (highestBufferGainL < 1.0-meltdown) highestBufferGainL = 1.0-meltdown;
+        if (highestBufferGainL > 0.0) highestBufferGainL = 1.0/highestBufferGainL;
+        if (highestBufferGainR < 1.0-meltdown) highestBufferGainR = 1.0-meltdown;
+        if (highestBufferGainR > 0.0) highestBufferGainR = 1.0/highestBufferGainR;
+        double rampGainL = highestBufferGainL;
+        (double)((inFramesToProcess-sampleFrames)/highestGainPosL)
         (double)((inFramesToProcess-sampleFrames)/highestGainPosR)
         prevBufferGainL < fabs(*prescanL)
         prevBufferGainR < fabs(*prescanR)
@@ -113,8 +128,9 @@ fn logical4_keeps_left_and_right_detectors_independent() {
     );
     let left = right.replace("targetposCR", "targetposCL");
     let counter = "if (gcount < 0 || gcount > 499) {gcount = 499;}";
-    let mut method =
-        format!("inputSampleR = *in2;\n{counter}\nif (ratioselector > 0) {{\n{left}\n{right}");
+    let mut method = format!(
+        "inputSampleR = *in2;\n{INPUT_GUARDS}{counter}\nif (ratioselector > 0) {{\n{left}\n{right}"
+    );
     for stage in ["", "B", "C"] {
         for bank in ["A", "B"] {
             for sign in ["pos", "neg"] {
@@ -148,13 +164,19 @@ fn logical4_keeps_left_and_right_detectors_independent() {
 fn fractional_taps_require_both_channels_in_each_precision() {
     let name = "GalacticVibe";
     let left = "int workingML = countM + offsetML;";
-    let both = format!("{left} int workingMR = countM + offsetMR;");
+    let both = format!(
+        "overallscale *= getSampleRate();
+        vibM += (oldfpd*drift);
+        {left} int workingMR = countM + offsetMR;
+        //predelay that applies vibrato
+        if (wet != 1.0) {{}}"
+    );
     let mut source = paths(name, &both, &both);
     apply_corrections(name, &mut source).unwrap();
-    assert_eq!(source.matches("floor(offsetML)").count(), 2);
-    assert_eq!(source.matches("floor(offsetMR)").count(), 2);
+    assert_eq!(source.matches("motion.read(0,getSampleRate())").count(), 2);
+    assert_eq!(source.matches("motion.read(1,getSampleRate())").count(), 2);
 
-    let mut partial = paths(name, &both, left);
+    let mut partial = paths(name, &both, &both.replace("countM + offsetMR;", "countM;"));
     assert!(apply_corrections(name, &mut partial).is_err());
 }
 
@@ -174,7 +196,7 @@ fn changed_source_is_an_error_even_when_only_one_path_matches() {
 
 #[test]
 fn compressor_edits_require_ordered_markers() {
-    let start = "double temp = inputSampleL;";
+    let start = "if (dCount < 1 || dCount > 5000) dCount=5000; double temp = inputSampleL;";
     let end = "if (output < 1.0)";
     let name = "Compresaturator";
     let mut malformed = paths(name, &format!("{end} {start}"), &format!("{start} {end}"));
@@ -182,11 +204,13 @@ fn compressor_edits_require_ordered_markers() {
 
     let double = format!(
         "{start}
+        double randy = double(fpdL);
         if (bridgerectifier < 0.01) padFactorL *= 0.9999;
         dL[dCount + 5000] = dL[dCount] = overspill * satComp;
         padFactorL -= dL[dCount+lastWidthL];
         padFactorL -= dL[dCount+lastWidthL];
         if (padFactorL < 0) padFactorL = 0;
+        randy = double(fpdR);
         if (bridgerectifier < 0.01) padFactorR *= 0.9999;
         dR[dCount + 5000] = dR[dCount] = overspill * satComp;
         padFactorR -= dR[dCount+lastWidthR];
@@ -211,7 +235,7 @@ fn compressor_edits_require_ordered_markers() {
                     .count(),
                 2
             );
-            assert!(method.contains(&format!("quiet{lane} && d{lane}[dCount]==0.")));
+            assert!(method.contains(&format!("quiet{lane} && fabs(d{lane}[dCount])<1.e-18")));
             assert!(method.contains(&format!("if (idle{lane}==lastWidth{lane} ||")));
             assert!(method.contains(&format!(
                 "soft{lane}==lastWidth{lane} && padFactor{lane}>lastWidth{lane}*1.e-6"
@@ -228,12 +252,15 @@ fn compressor_edits_require_ordered_markers() {
 #[test]
 fn gain_and_word_size_corrections_touch_only_the_affected_method() {
     let single = "double drySampleL = inputSampleL;\nif (inputgain != 1.0)";
-    let mut source = paths("Tape", single, single);
+    let method =
+        format!("inputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n{single}");
+    let mut source = paths("Tape", &method, &method);
     apply_corrections("Tape", &mut source).expect("both Tape methods are present");
     let (_, updated, original) = vst_methods("Tape", &source).expect("distinct methods");
     assert!(updated.contains("if (inputgain < 1.0)"));
     assert!(updated.contains("if (inputgain > 1.0)"));
     assert!(original.contains(single));
+    assert_eq!(source.matches("1.18e-37;").count(), 4);
 
     let original = "iirAmount += fabs(tight);";
     let mut single = original.to_owned();
@@ -262,6 +289,7 @@ fn bass_release_requires_every_phase_in_both_methods() {
             .expect("write the reference method");
         }
     }
+    method.push_str(INPUT_GUARDS);
     let mut source = paths("DubCenter", &method, &method);
     apply_corrections("DubCenter", &mut source).expect("all six phases are present");
     assert_eq!(source.matches("copysign(fmax").count(), 12);
@@ -341,7 +369,17 @@ fn check_each_precision_even_when_protecting_unmodified_references() {
 
 #[test]
 fn third_points_are_reordered_once_per_channel_and_method() {
-    let method = "lastRefL[2] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;
+    let method = "overallscale *= getSampleRate();
+        cycle++;
+        if (fabs(hiIntensity) > 0.0001) {}
+        if (fabs(tripletIntensity) > 0.0001) {}
+        if (fabs(airIntensity) > 0.0001) {
+            if (flop) {a = a + airFactorAL; b = b + airFactorAR;}
+            else {a = a + airFactorBL; b = b + airFactorBR;}
+        }
+        if (drymix < 1.0) {drySampleL *= drymix; drySampleR *= drymix;}
+        inputSampleL += drySampleL;
+        lastRefL[2] = (lastRefL[0]+lastRefL[0]+inputSampleL)/3;
         lastRefL[1] = (lastRefL[0]+inputSampleL+inputSampleL)/3;
         lastRefR[2] = (lastRefR[0]+lastRefR[0]+inputSampleR)/3;
         lastRefR[1] = (lastRefR[0]+inputSampleR+inputSampleR)/3;";
@@ -356,10 +394,18 @@ fn third_points_are_reordered_once_per_channel_and_method() {
         assert_eq!(source.matches(&second).count(), 2);
     }
 
-    let incomplete = method.replace("lastRefR[1] =", "lastRefR[2] =");
-    let mut changed = paths("Air2", &incomplete, method);
-    assert!(apply_corrections("Air2", &mut changed).is_err());
-    assert_eq!(changed, paths("Air2", &incomplete, method));
+    for marker in [
+        "lastRefR[1] =",
+        " + airFactorAL",
+        "fabs(hiIntensity)",
+        "fabs(tripletIntensity)",
+        "fabs(airIntensity)",
+    ] {
+        let incomplete = method.replace(marker, "missing");
+        let mut changed = paths("Air2", &incomplete, method);
+        assert!(apply_corrections("Air2", &mut changed).is_err());
+        assert_eq!(changed, paths("Air2", &incomplete, method));
+    }
 }
 
 fn room_delay_markers() -> String {
@@ -397,6 +443,8 @@ fn pocket_verbs_advances_the_oldest_feedback_tap_in_all_six_modes() {
         writeln!(method, "{marker}").unwrap();
     }
     method.push_str(&room_delay_markers());
+    method.push_str("wetness *= peakL; wetness *= peakR;");
+    method.push_str("switch (verbtype)\n\t\t{}\nswitch (verbtype)\n\t\t{}\n");
     for mode in 0..6 {
         for ch in ['L', 'R'] {
             if matches!(mode, 0 | 1 | 5) {
@@ -431,7 +479,20 @@ fn pocket_verbs_advances_the_oldest_feedback_tap_in_all_six_modes() {
 #[test]
 fn filter_reference_requires_both_precision_paths() {
     let name = "Cabs2";
-    let method = "iirHAngleL[count] = (x); iirLAngleL[count] = (x);";
+    let method = "pow(fmax(A,0.002),overallscale);
+    pow(B,overallscale+2.0); //the highpass
+    if (hFreq > 0.0) {
+        iirHAngleL[count] = (iirHAngleL[count]*x);
+        iirHPositionL[count] = ((iirHPositionL[count]+x));
+        iirHAngleR[count] = (iirHAngleR[count]*x);
+        iirHPositionR[count] = ((iirHPositionR[count]+x));
+    }
+    if (lFreq < 1.0) {
+        iirLAngleL[count] = (iirLAngleL[count]*x);
+        iirLPositionL[count] = ((iirLPositionL[count]+x));
+        iirLAngleR[count] = (iirLAngleR[count]*x);
+        iirLPositionR[count] = ((iirLPositionR[count]+x));
+    }";
     let mut source = paths(name, method, method);
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
@@ -442,6 +503,8 @@ fn filter_reference_requires_both_precision_paths() {
         }
     ));
     apply_corrections(name, &mut source).expect("both paths");
+    assert_eq!(source.matches("AngleDelays delays(").count(), 8);
+    assert_eq!(source.matches("Ramp.follow(hFreq,").count(), 2);
     for band in ['L', 'H'] {
         for channel in ['L', 'R'] {
             for state in ["Position", "Angle"] {
@@ -470,16 +533,31 @@ fn control_startup_requires_every_history_in_each_method() {
     let end = "//end expensive control calculations";
     let left = "bezier[bezierGainL_C] = bezier[bezierGainL_B];";
     let right = "bezier[bezierGainR_C] = bezier[bezierGainR_B];";
-    let method = format!("{cycle}{left}{right}{end}\n}}");
+    let setup = "/overallscale,0.00001) bezierRez = 0.99999999/stepped;";
+    let loss = |lane: &str, ch: &str| {
+        format!(
+        "bip[bip_dv{lane}A] = dry{ch} - inputSample{ch};
+        inputSample{ch} *= (1.0+(fabs(bip[bip_dv{lane}C])*0.0618)+(fabs(bip[bip_dv{lane}D])*-0.05982)+(fabs(bip_dvE)*0.0206));"
+    )
+    };
+    let stereo = [loss("L", "L"), loss("R", "R")].concat();
+    let method = format!(
+        "{setup} while (--sampleFrames >= 0){{{stereo}{cycle}{left}{right}{end}\n}}{stereo}"
+    );
     let mut source = paths(name, &method, &method);
     apply_corrections(name, &mut source).expect("both channels");
     assert_eq!(source.matches("controlsReady = true;").count(), 2);
     assert_eq!(source.matches("bezier_cycle == 2 * 4").count(), 2);
-    let missing = method.replace(right, "");
-    let mut broken = paths(name, &method, &missing);
-    assert!(apply_corrections(name, &mut broken).is_err());
+    assert_eq!(source.matches("lossR.apply").count(), 4);
+    for missing in [method.replace(right, ""), method.replacen(&stereo, "", 1)] {
+        let mut broken = paths(name, &method, &missing);
+        assert!(apply_corrections(name, &mut broken).is_err());
+    }
 
-    let mut mono = missing;
+    let mut mono = method
+        .replace("--sampleFrames >= 0", "nSampleFrames-- > 0")
+        .replace(right, "")
+        .replace(&stereo, &loss("", "L"));
     correct_au("PurestConsole4Mono", &mut mono).expect("one channel");
     assert!(mono.contains("bezier_cycle == 1 * 4"));
 }
@@ -488,22 +566,29 @@ fn control_startup_requires_every_history_in_each_method() {
 fn console_correction_checks_both_sides_of_the_mode_switch() {
     let left = "bip[bip_dvLA] = dryL - inputSampleL;";
     let right = "bip[bip_dvRA] = dryR - inputSampleR;";
-    let mut mono = left.repeat(2);
+    let mut mono = format!("inputSampleL = fpdL * 1.18e-17;{left}{left}");
     limit_console_correction("ConsoleRMono", &mut mono).expect("mono encode and decode");
     assert_eq!(mono.matches("std::clamp").count(), 2);
 
-    let mut stereo = format!("{left}{right}").repeat(2);
+    assert!(mono.contains("highestSample=fabs(inputSampleL)"));
+    let input = "inputSampleR = fpdR * 1.18e-17;";
+    let mut stereo = format!("{input}{left}{right}{left}{right}");
     limit_console_correction("ConsoleR", &mut stereo).expect("stereo encode and decode");
     assert_eq!(stereo.matches("std::clamp").count(), 4);
-    let mut missing = format!("{left}{right}{left}");
+    assert!(stereo.contains("highestSample=fmax(fabs(inputSampleL),fabs(inputSampleR))"));
+    let mut missing = format!("{input}{left}{right}{left}");
+    assert!(
+        limit_console_correction("ConsoleR", &mut format!("{left}{right}{left}{right}")).is_err()
+    );
     assert!(limit_console_correction("ConsoleR", &mut missing).is_err());
 }
 
 #[test]
 fn first_filter_response_checks_each_method_before_editing() {
     let name = "PurestDualPan";
-    let body =
-        "while (--sampleFrames >= 0) { double temp = (double)sampleFrames/inFramesToProcess; }";
+    let body = &format!(
+        "while (--sampleFrames >= 0) {{{INPUT_GUARDS} double temp = (double)sampleFrames/inFramesToProcess; }}"
+    );
     let mut source = paths(name, body, body);
     apply_corrections(name, &mut source).expect("both precision paths");
     assert_eq!(
@@ -514,6 +599,7 @@ fn first_filter_response_checks_each_method_before_editing() {
     );
     for broken in [
         body.replace("while", "if"),
+        body.replace("fpdR * 1.18e-17", "0."),
         body.repeat(2),
         body.replace("sampleFrames/", "other/"),
     ] {
@@ -551,12 +637,20 @@ fn hold_preserves_the_original_ramp_and_requires_both_precisions() {
 fn mono_tape_keeps_the_drive_before_emphasis() {
     let drive = "inputSampleL *= inputGain;";
     let head = "hdbA[hdb_freq] = hz;\nhdbB[hdb_b2] = (1.0 - K / hdbB[hdb_reso] + K * K) * norm;";
-    let original = format!("{head}\n{drive}\n//begin Left\n\t\t{drive}");
+    let windows = ["avg","post"].map(|bank|format!("if (slewsing > 31) {{}} if (slewsing > 15) {{}} if (slewsing > 7) {{}} if (slewsing > 3) {{}} if (slewsing > 1) {{{bank}2L[avgPos%2] = darkSampleL;}}")).join("\n");
+    let emphasis = ["Enc","Dec"].map(|phase|format!(
+        "iir{phase}L = (iir{phase}L * (1.0 - iir{phase}Freq)) + (inputSampleL * iir{phase}Freq);"
+    )).join("\n");
+    let original = format!(
+        "inputSampleL = fpdL * 1.18e-17;\n{emphasis}\n{windows}\nfabs(lastDarkL-inputSampleL)*0.12*overallscale\n{head}\n{drive}\n//begin Left\n\t\t{drive}"
+    );
     let mut corrected = original.clone();
     correct_au("ToTape9Mono", &mut corrected).expect("duplicate gain");
+    assert!(corrected.contains("inputSampleL = fpdL * 1.18e-37;"));
     assert!(corrected.ends_with(&format!("{drive}\n//begin Left")));
     assert_eq!(corrected.matches("moveHead(hdb").count(), 2);
     assert!(!corrected.contains("hdb_sR"));
+    assert_eq!(corrected.matches("PoleDelay signal(").count(), 2);
     assert!(correct_au("ToTape9Mono", &mut corrected).is_err());
     let mut duplicate_drive = format!("{original}\n//begin Left\n\t\t{drive}");
     assert!(correct_au("ToTape9Mono", &mut duplicate_drive).is_err());
@@ -577,10 +671,12 @@ fn mono_ramps_use_the_au_frame_counter() {
 
 #[test]
 fn mono_ring_keeps_its_au_clock_and_zero_input() {
-    let method = "while (nSampleFrames-- > 0) {
+    let method = "incA = incB; incB = pow(GetParameter( kParam_A ),5)/overallscale;
+        while (nSampleFrames-- > 0) {
         if (fabs(inputSample)<1.18e-23) inputSample = fpd * 1.18e-17;
         double temp = (double)nSampleFrames/inFramesToProcess;
         double inc = (incA*temp)+(incB*(1.0-temp));
+        sinePos += inc;
     }";
     let mut source = method.to_owned();
     correct_au("RingModulatorMono", &mut source).expect("mono AU");
@@ -607,6 +703,15 @@ fn chase_correction_checks_both_control_updates_before_the_sample_loop() {
         while (--sampleFrames >= 0) {
             lowpassAmount = (((lowpassAmount*lowpassSpeed)+lowpassChase)/(lowpassSpeed+1.0));
         }";
+    let mut method = method.to_string();
+    for (code, count) in [('A', 6), ('B', 3), ('C', 3), ('D', 2), ('E', 2), ('F', 2)] {
+        let state = format!("iirLowpass{code}");
+        let line = format!(
+            "{state} = ({state} * invLowpass) + (inputSample * lowpassAmount); inputSample = {state};"
+        );
+        method.push_str(&line.repeat(count));
+    }
+    let method = method.as_str();
     let mut source = paths(name, method, method);
     apply_corrections(name, &mut source).expect("both updates");
     assert_eq!(
@@ -630,7 +735,21 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
         airEvenL = (airEvenL - ((airEvenL - airOddL)/256.0)) / 1.0001;
         airOddR = (airOddR - ((airOddR - airEvenR)/256.0)) / 1.0001;
         airEvenR = (airEvenR - ((airEvenR - airOddR)/256.0)) / 1.0001;";
-    let method = format!("{banks}{}", one.repeat(4));
+    let heads = format!(
+        "{one}
+        ((dL[count]-dL[count+1])-(dL[count+1]-dL[count+2]))/50;
+        ((dR[count]-dR[count+1])-(dR[count+1]-dR[count+2]))/50;"
+    )
+    .repeat(4);
+    let method = format!(
+        "speed *= overallscale;
+        int loopLimit = (int)(totalsamples * 0.499);
+        double range = pow(B,3) * loopLimit * 0.12;
+        airFactorL = airPrevL - inputSampleL;
+        airFactorR = airPrevR - inputSampleR;
+        {banks} offset = start[0] + (modulation * sin(sweep));
+        {heads} sweep += speed; if (wet !=1.0) {{}}"
+    );
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
         name,
@@ -642,9 +761,13 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
     let mut source = paths(name, &method, &method);
     apply_corrections(name, &mut source).expect("four taps per method");
     assert_eq!(source.matches("offset = std::max(1.0, offset);").count(), 8);
-    assert_eq!(source.matches("*= 7.0/9.0;").count(), 8);
+    assert_eq!(source.matches("*= decay;").count(), 8);
+    assert_eq!(source.matches("speed /= overallscale;").count(), 2);
+    assert_eq!(source.matches("dR[count+3]").count(), 8);
+    assert_eq!(source.matches("motion.select(").count(), 2);
     for partial in [
-        format!("{banks}{}", one.repeat(3)),
+        method.replacen(one, "", 1),
+        method.replacen("dR[count+2]", "missing", 1),
         method.replacen("airEvenR =", "missing =", 1),
     ] {
         let mut broken = paths(name, &method, &partial);
@@ -659,6 +782,7 @@ fn add_nonlinear_space_markers(method: &mut String) {
 
     method.push_str(
         "drySampleR = inputSampleR;
+                 drySampleL *= dryness; flip = !flip;
                  dpreR[onepre] = inputSampleR;
                  inputSampleL = (dpreL[onepre]);
                  mid -= dMid[allpasstemp]*constallpass;
@@ -685,6 +809,46 @@ fn add_nonlinear_space_markers(method: &mut String) {
             } else {
                 writeln!(method, "inputSample{ch} = {state};").unwrap();
             }
+        }
+    }
+}
+
+fn strip_markers(name: &str, method: &mut String) {
+    use std::fmt::Write as _;
+    method.push_str("if (fabs(inputSampleL)<1.18e-23)");
+    if name == "CStrip" {
+        method.push_str("if (fabs(inputSampleR)<1.18e-23)");
+    }
+    if name == "CStrip2" {
+        method.push_str("if (engageCapacitor) {");
+        for ch in ['L', 'R'] {
+            for (code, count) in [('A', 6), ('B', 3), ('C', 3), ('D', 2), ('E', 2), ('F', 2)] {
+                for (pass, amount, op) in [
+                    ("Highpass", "highpassAmount", "-="),
+                    ("Lowpass", "lowpassAmount", "="),
+                ] {
+                    let state = format!("iir{pass}{code}{ch}");
+                    let line = format!(
+                        "{state} = ({state} * (1.0-{amount})) + (inputSample{ch} * {amount}); inputSample{ch} {op} {state};"
+                    );
+                    method.push_str(&line.repeat(count));
+                }
+            }
+        }
+        method.push('}');
+    } else {
+        method.push_str("(((G*G*1570.0)+30.0)*1.0)/overallscale");
+        for pass in ["Highpass", "Lowpass"] {
+            writeln!(method, "if (engage{pass}) {{").unwrap();
+            for ch in ['L', 'R'] {
+                for code in [
+                    "AA", "BA", "CA", "DA", "AB", "BB", "CB", "DB", "E", "F", "G",
+                ] {
+                    let state = format!("{}Sample{ch}{code}", pass.to_ascii_lowercase());
+                    writeln!(method, "{state} = ({state} * (1 - k));").unwrap();
+                }
+            }
+            method.push('}');
         }
     }
 }
@@ -720,6 +884,57 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             .map(|&(marker, _)| marker)
             .collect::<Vec<_>>()
             .join("\n");
+        if name == "BezEQ2" {
+            method.insert_str(0, "bezA[bez_cycle] += derezA; double midR = CBAR;\nbezB[bez_cycle] += derezB; double bassR = CBAR;\n");
+            for marker in [
+                "bezA[bez_cycle]",
+                "bezB[bez_cycle]",
+                "double midR",
+                "double bassR",
+            ] {
+                let partial = method.replacen(marker, "missing", 1);
+                let mut broken = paths(name, &method, &partial);
+                let original = broken.clone();
+                assert!(apply_corrections(name, &mut broken).is_err());
+                assert_eq!(broken, original);
+            }
+        }
+        if name == "ADClip8" {
+            method.insert_str(0, "double overshootL = 0.0;");
+        }
+        if name == "ADClip9" {
+            method.insert_str(
+                0,
+                "switch (mode)\n//this is our output mode switch\ndouble overshootL = lastDryL;",
+            );
+            method.push_str("switch (mode)\n//this is our output mode switch");
+        }
+        if name == "DigitalBlack" {
+            method.push_str("if (inputSampleL > 0) { } ZeroCrossL += 1; ZeroCrossR += 1;");
+        }
+        if name.starts_with("ButterComp") {
+            method.push_str("if (inputSampleL > 0) if (inputSampleR > 0)");
+        }
+        if name == "ButterComp2" {
+            method.push_str("lastOutputL = inputSampleL; lastOutputR = inputSampleR;");
+        }
+        if name == "Pop2" {
+            use std::fmt::Write as _;
+            method.push_str("attack=()*overallscale; release=()*overallscale;\n//begin ClipOnly2 stereo\n//end ClipOnly2");
+            for ch in ["L", "R"] {
+                for bank in ["A", "B"] {
+                    let speed = format!("muSpeed{bank}{ch}");
+                    writeln!(
+                        method,
+                        "sqrt(fabs({speed})) ({speed} * {speed}) ({speed} * {speed})"
+                    )
+                    .unwrap();
+                    for _ in 0..2 {
+                        writeln!(method, "{speed} = muNewSpeed{ch} / {speed};").unwrap();
+                    }
+                }
+            }
+        }
         if name == "NonlinearSpace" {
             add_nonlinear_space_markers(&mut method);
             for marker in ["treZ--", "allpasstemp", "dpreL[onepre]", "rowpassSampleG ="] {
@@ -730,7 +945,13 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
                 assert_eq!(broken, original);
             }
         }
+        if matches!(name, "CStrip" | "CStrip2") {
+            strip_markers(name, &mut method);
+        }
         if name == "CStrip" {
+            method.push_str(
+                "if (engageTiming)\n\t\t{ pL[count+far]*farLevel pR[count+far]*farLevel }",
+            );
             for suffix in ["L", "R"] {
                 use std::fmt::Write as _;
                 writeln!(
@@ -744,20 +965,50 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             }
         }
         if name == "kCosmos" {
-            method.push_str("\ndouble inputSampleL = *in1;\ncountZ++;");
+            method.push_str(
+                "
+            overallscale *= getSampleRate();
+            double inputSampleL = *in1;
+            double drySampleL = inputSampleL;
+            double drySampleR = inputSampleR;
+            bez[bez_cycle] += derez;
+            countZ++;
+            inputSampleL = (inputSampleL * wet)+(drySampleL * (1.0-wet));",
+            );
         }
         if matches!(name, "PitchDelay" | "TapeDelay2") {
             method.push_str(
-                "while (--sampleFrames >= 0) {
+                "overallscale *= getSampleRate();
+                double K = tan(M_PI * regenFilterR[0]); double vibSpeed = 1.;
+                while (--sampleFrames >= 0) {
+                    double drySampleL = inputSampleL;",
+            );
+            if name == "TapeDelay2" {
+                method.push_str("double drySampleR = inputSampleR;");
+            }
+            if name == "PitchDelay" {
+                method.push_str(
+                    "double speedL = baseSpeed; sweepL*vibDepth sweepOffsetL*vibDepth
+                sweepR*vibDepth sweepOffsetR*vibDepth
+                pos = floor(newTapB); inputSampleL += dL[pos]*tapAmplitudeB;
+                pos = floor(newTapB); inputSampleR += dR[pos]*tapAmplitudeB;",
+                );
+            }
+            method.push_str(
+                "cycle++;
                     double tempSample = (newSample * regenFilterL[2]) + regenFilterL[7];
                     regenFilterL[8] = (newSample * regenFilterL[4]) - (tempSample * regenFilterL[6]);
                     regenFilterR[8] = (newSample * regenFilterR[4]) - (tempSample * regenFilterR[6]);
                     tempSample = (inputSampleL * outFilterL[2]) + outFilterL[7];
                     outFilterL[8] = (inputSampleL * outFilterL[4]) - (tempSample * outFilterL[6]);
                     outFilterR[8] = (inputSampleR * outFilterR[4]) - (tempSample * outFilterR[6]);
+                    if (wet < 1.0) {}
                 }",
             );
             for marker in [
+                "overallscale *= getSampleRate();",
+                "cycle++;",
+                "if (wet < 1.0)",
                 "regenFilterL[7]",
                 "outFilterL[7]",
                 "regenFilterL[6]",
@@ -815,6 +1066,7 @@ fn shelf_correction_checks_every_state_in_each_method() {
     let mut method = String::from(
         "double trebleGain = 1.; double bassGain = 1.;\nwhile (--sampleFrames >= 0) {\n",
     );
+    method.push_str(INPUT_GUARDS);
     for band in ["treble", "bass"] {
         for bank in ['A', 'B'] {
             for ch in ['L', 'R'] {
@@ -953,7 +1205,9 @@ fn both_z_highpass_guards_change_but_only_double_has_duplicate_trim() {
     use std::fmt::Write as _;
     let name = "ZHighpass";
     let mut common = String::from(
-        "while (--sampleFrames >= 0) {\ninputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n",
+        "biquadA[0] = ((pow(B,4)*9500.0)/getSampleRate())+0.00076;\n\
+        double trim = 0.1+(3.712*biquadA[0]);\n\
+        while (--sampleFrames >= 0) {\ninputSampleL = fpdL * 1.18e-17;\ninputSampleR = fpdR * 1.18e-17;\n",
     );
     for bank in 'A'..='D' {
         let f = format!("biquad{bank}");
@@ -993,9 +1247,12 @@ fn bright_ambience_requires_all_bank_conversions_in_both_methods() {
     let name = "BrightAmbience";
     let method = |banks| {
         format!(
-            "int32_t temp; {} {} if (gcount < 0 || gcount > 12680) {{gcount = 12680;}}",
-            "(int32_t)((double)temp/decay)".repeat(banks),
-            "((double)(temp/(8388352.0*scale))*wet)".repeat(2)
+            "int32_t temp; count = gcount; {} //begin L
+            inputSampleL = (inputSampleL*(1-wet))+((double)(temp/(8388352.0*scale))*wet);
+            //begin R
+            inputSampleR = (inputSampleR*(1-wet))+((double)(temp/(8388352.0*scale))*wet);
+            if (gcount < 0 || gcount > 12680) {{gcount = 12680;}}",
+            "(int32_t)((double)temp/decay)".repeat(banks)
         )
     };
     let mut source = paths(name, &method(66), &method(66));
@@ -1068,6 +1325,7 @@ fn acceleration_retunes_both_channels_in_both_precisions() {
     let block = "while (--sampleFrames >= 0) {
         double tempSample = (inputSampleL * biquadA[2]) + biquadA[7];
         tempSample = (inputSampleR * biquadA[2]) + biquadA[9];
+        sL[0] = inputSampleL; sR[0] = inputSampleR;
     }";
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
@@ -1080,6 +1338,33 @@ fn acceleration_retunes_both_channels_in_both_precisions() {
     let mut source = paths(name, block, block);
     apply_corrections(name, &mut source).unwrap();
     assert_eq!(source.matches("retune(0, biquadA[5]").count(), 2);
+    // Clocking Acceleration2 at 44.1 kHz retains its original
+    // two-period spacing without a second fractional history.
+    assert_eq!(
+        source
+            .matches("sL[0] = inputSampleL; sR[0] = inputSampleR;")
+            .count(),
+        2
+    );
+    assert!(!source.contains("flanksL"));
     let mut broken = paths(name, block, &block.replace("biquadA[9]", "biquadA[8]"));
     assert!(apply_corrections(name, &mut broken).is_err());
+}
+
+#[test]
+fn curvature_checks_every_clock_branch_before_replacing_a_method() {
+    let row = |step| {
+        format!("if (cycleEnd == {step}) {{softL[0] = inputSampleL; softR[0] = inputSampleR;}}")
+    };
+    let method = [4, 2, 1].map(row).join("\n");
+    let mut both = paths("Hype", &method, &method);
+    apply_corrections("Hype", &mut both).expect("both methods have all three clocks");
+    assert_eq!(both.matches("curveR.read(").count(), 2);
+    for step in [1, 2, 4] {
+        let incomplete = method.replace(&row(step), "");
+        let original = paths("Hype", &method, &incomplete);
+        let mut edited = original.clone();
+        assert!(apply_corrections("Hype", &mut edited).is_err());
+        assert_eq!(edited, original);
+    }
 }

@@ -6,6 +6,65 @@ use crate::{
 
 pub mod amp;
 
+/// Each partial sum feeds the next nonlinear stage. Replacing just the
+/// residual poles changes the result again at every stage. The detector,
+/// speaker and clip histories all use the same 44.1 kHz design interval.
+pub type Voiced<T> = crate::resample::Serial<T, 10, 44100>;
+
+/// The gate listens to the original input. The loudspeaker and
+/// distortion stages receive the band-limited signal at the same time.
+/// Otherwise the leading edge of an above-threshold attack can fall
+/// below the threshold, changing the hold for the entire first cycle.
+#[derive(Debug, Default)]
+pub struct Gated<T> {
+    voice: T,
+    clock: crate::resample::Parallel<([f32; 10], [f64; 2])>,
+}
+
+pub trait GatedVoice: Default + Send {
+    fn reset(&mut self);
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        controls: &[f32; 10],
+        left: &mut [f64],
+        right: &mut [f64],
+        detector: Option<[f64; 2]>,
+    );
+}
+
+impl<T: GatedVoice> crate::Kernel<10> for Gated<T> {
+    fn reset(&mut self) {
+        self.voice.reset();
+        self.clock.reset();
+    }
+
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        controls: &[f32; 10],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.clock.start_at_zero(rate);
+        if rate == 44_100. {
+            self.voice.render(precision, controls, left, right, None);
+            return;
+        }
+        for (l, r) in left.iter_mut().zip(right) {
+            let raw = [*l, *r];
+            if let Some(([x, y], (p, key))) = self.clock.capture(raw, [0.; 2], (*controls, raw)) {
+                let (mut a, mut b) = ([x], [y]);
+                self.voice
+                    .render(crate::Precision::Double, &p, &mut a, &mut b, Some(key));
+                self.clock.push([a[0], b[0]]);
+            }
+            [*l, *r] = self.clock.frame().0;
+        }
+    }
+}
+
 /// Each stage splits a stereo frame into residual bands. Adjacent poles
 /// use the same tuning with independent signal history.
 #[derive(Debug)]
@@ -32,6 +91,33 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
         self.depth = Depth::default();
         self.silence = Default::default();
         self.skipped.fill([0; 2]);
+    }
+
+    /// The fixed Deluxe2 banks can cancel completely at neutral settings
+    /// while their slowest residual poles still hold signal. Preserve the
+    /// first 2048 design frames, then discharge both pole coordinates per
+    /// silent channel. Ramp in the damping over 64 frames for audible
+    /// tails. A faster release than the bypassed banks is needed because
+    /// these histories keep driving up to 14 active nonlinear stages.
+    /// Both models run on their 44.1 kHz design grid. Call instead of
+    /// [`Self::prepare`] on fixed-depth banks.
+    #[inline]
+    pub fn discharge(&mut self, input: [f64; 2]) {
+        for (ch, x) in input.into_iter().enumerate() {
+            let age = self.silence[ch].advance(x);
+            if (1..=1536).contains(&age) {
+                let gain = if age == 1536 {
+                    0.
+                } else {
+                    1. - age.min(64) as f64 / 2048.
+                };
+                for stage in &mut self.stages {
+                    for band in stage {
+                        band[ch].attenuate(gain);
+                    }
+                }
+            }
+        }
     }
 
     /// Models with variable depth call this once per block,
@@ -194,8 +280,12 @@ pub struct Speaker {
 impl Speaker {
     /// Use the silent-frame count returned for this channel by [`Stack::prepare`].
     pub fn prepare(&mut self, low: f64, high: f64, frames: usize, quiet: usize) {
-        self.low.prepare(low, frames, quiet);
-        self.high.prepare(high, frames, quiet);
+        self.prepare_at(low, high, frames, quiet, 44100.);
+    }
+
+    pub fn prepare_at(&mut self, low: f64, high: f64, frames: usize, quiet: usize, rate: f64) {
+        self.low.prepare_at(low, frames, quiet, rate);
+        self.high.prepare_at(high, frames, quiet, rate);
     }
 
     #[inline]
@@ -281,6 +371,26 @@ mod tests {
         assert_ne!(unchanged, 0.);
         assert_eq!(live, unchanged);
         assert!(quiet.abs() < live.abs() * 1e-8);
+    }
+
+    #[test]
+    fn fixed_stack_preserves_the_attack_and_live_lane_during_discharge() {
+        let mut stack = Stack::<1, 1>::default();
+        let mut comparison = Pole::default();
+        for frame in 0..=3584 {
+            let input = if frame == 0 { 0.25 } else { 0. };
+            stack.discharge([input, 0.25]);
+            let [quiet, live] = stack.equalize(0, [input; 2], &[0., 1.], 0.0005, 1.);
+            let unchanged = comparison.filter(input, 0.0005);
+            assert_eq!(live, unchanged);
+            if frame <= crate::stages::HISTORY_FRAMES {
+                assert_eq!(quiet, unchanged);
+            }
+            if frame == 3584 {
+                assert_ne!(live, 0.);
+                assert_eq!(quiet, 0.);
+            }
+        }
     }
 
     #[test]

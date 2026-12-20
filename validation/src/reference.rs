@@ -1,6 +1,7 @@
 //! Build the original C++ processors in isolated, test-only host processes.
 #![forbid(unsafe_code)]
 
+mod continuous;
 mod corrections;
 
 use corrections::{
@@ -68,6 +69,21 @@ fn amp_blocks(prefix: &str, rate: u32) -> Vec<AmpBlock> {
         ));
     };
     match (rate, prefix) {
+        (_, "monitor" | "ditherbox") => {
+            // Sweep every listening position, including the extremes
+            // that the ordinary parameter cycle never reaches. Reverse
+            // through a partial fade and let all four delays fill.
+            let last = if prefix == "monitor" { 16u16 } else { 24 };
+            let fade = rate.div_ceil(500);
+            for i in 0..=last {
+                let setting = |j| [f32::from(j) / f32::from(last), 0., 0., 0.];
+                hold(1, fade / 3, setting(i), 0.125);
+                hold(1, 1, setting(i.saturating_sub(1)), 0.125);
+                hold(1, fade, setting(i), -0.0625);
+                hold(1, 1, setting(i), 0.1875);
+                hold(1, 1601, setting(i), 0.);
+            }
+        }
         (48_000, "skew_amp" | "valve_amp" | "grind_amp") => {
             hold(1, 132, [0.; 4], 256.);
             hold(1, 1024, [0., 0., 1., 1.], 0.);
@@ -333,7 +349,7 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
             _ => 0.0625 * (phase * 997.).sin(),
         },
         _ if prefix == "headroom" && rate == 96_000 => {
-            f64::from(i == 32_769 && channel == 0) * 0.25
+            f64::from(i == 71_681 && channel == 0) * 0.25
         }
         _ if prefix == "type" && rate == 48_000 => f64::from(i == 2414 && channel == 1) * 0.125,
         _ if prefix == "space" && rate == 48_000 => f64::from(i == 2 && channel == 0),
@@ -477,7 +493,7 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         } else if prefix == "headroom" && rate == 96_000 {
             // Let ADT settle on its last tap before the impulse.
             let mut blocks = vec![1];
-            blocks.extend(std::iter::repeat_n(2048, 16 + 3));
+            blocks.extend(std::iter::repeat_n(2048, 35 + 6));
             blocks
         } else {
             block_sizes(rate, tail_blocks)
@@ -540,7 +556,12 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             for value in params {
                 writer.write_all(&value.to_le_bytes())?;
             }
-            for channel in [level, -level] {
+            let right = if prefix == "monitor" {
+                level * 0.5
+            } else {
+                -level
+            };
+            for channel in [level, right] {
                 for _ in 0..frames {
                     writer.write_all(&channel.to_le_bytes())?;
                 }
@@ -578,6 +599,24 @@ fn mastering_precision(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
+// The corrected host renders two complete C++ responses during a
+// menu transition, including their independent histories.
+fn filter_adapter(name: &str, ty: String, count: &str, profile: Profile) -> String {
+    if profile.upstream {
+        return ty;
+    }
+    let modes = match name {
+        "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadOneHalf" | "BiquadStereo"
+        | "Biquad2" => 4,
+        "BiquadNonLin" => 2,
+        "Channel4" | "Channel5" | "Channel6" | "Channel7" | "Channel8" => 3,
+        "Channel9" | "ChannelX" | "UltrasonX" => 5,
+        "HypersonX" => 7,
+        _ => return ty,
+    };
+    format!("FilterMenu<{ty}, ref_{name}::{count}, {modes}>")
+}
+
 fn write_au(
     code: &mut impl Write,
     calls: &mut impl Write,
@@ -586,6 +625,21 @@ fn write_au(
     profile: Profile,
 ) -> io::Result<()> {
     let corrected = needs_correction(name, profile);
+    // These AU sources declare Float32 only for sample pointers.
+    // Round at the host boundary, not between two conversion filters.
+    let wide = corrected
+        && matches!(
+            name,
+            "ConsoleRMono"
+                | "ConsoleX3Mono"
+                | "OrbitKickMono"
+                | "ToTape7Mono"
+                | "ToTape8Mono"
+                | "ToTape9Mono"
+        );
+    if wide {
+        writeln!(code, "using Float32 = double;")?;
+    }
     if corrected || name == "MasteringMono" {
         // Some AU sources use a legacy encoding in copyright comments.
         let path = src.join(name).join(format!("{name}.cpp"));
@@ -614,8 +668,10 @@ fn write_au(
     let adapter = if matches!(name, "BiquadStereo" | "Gatelinked") {
         format!("Stereo<{ty}>")
     } else {
-        format!("DualMono<{ty}, {ty}::{name}Kernel>")
+        let sample = if wide { "double" } else { "float" };
+        format!("DualMono<{ty}, {ty}::{name}Kernel, {sample}>")
     };
+    let adapter = filter_adapter(name, adapter, "kNumberOfParameters", profile);
     let signal = match name {
         "curvemono" => "curve",
         "DynamicsMono" => "dynamics",
@@ -623,8 +679,9 @@ fn write_au(
     };
     writeln!(
         calls,
-        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\", \"{signal}\", {});",
-        profile.upstream
+        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\", \"{signal}\", {}, {}ULL);",
+        profile.upstream,
+        continuous::control_mask(name)
     )
 }
 
@@ -666,6 +723,8 @@ fn write_vst(
     let signal = match name {
         "kAlienSpaceship" | "kStation" | "kCathedral5" | "VerbSixes" => "tail",
         "NonlinearSpace" => "space",
+        "Monitoring" | "Monitoring2" | "Monitoring3" => "monitor",
+        "Ditherbox" => "ditherbox",
         "XRegion" => "xregion",
         "ZRegion" => "zregion",
         "ZRegion2" => "zregion2",
@@ -713,10 +772,18 @@ fn write_vst(
         "PocketVerbs" => "room",
         _ => "signals",
     };
+    let adapter = filter_adapter(
+        name,
+        format!("ref_{name}::{name}"),
+        "kNumParameters",
+        profile,
+    );
     writeln!(
         calls,
-        "render<ref_{name}::{name}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\", {});",
-        profile.single, profile.upstream
+        "render<{adapter}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\", {}, {}ULL);",
+        profile.single,
+        profile.upstream,
+        continuous::control_mask(name)
     )
 }
 
@@ -858,6 +925,8 @@ fn main() -> io::Result<()> {
         "beyond",
         "hall",
         "cathedral",
+        "monitor",
+        "ditherbox",
         "xregion",
         "zregion",
         "zregion2",

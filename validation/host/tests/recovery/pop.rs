@@ -161,6 +161,11 @@ fn asymmetric_peak(host: &mut Offline<'_>, settings: &[f32]) {
         let mut input = [0.03125; 2];
         input[side] = f64::from(0.0625_f32.next_up());
         host.render(settings, &mut [input[0]], &mut [input[1]]);
+        // Wait for the calibrated low-band crossover to return the driven frame.
+        let lag = host.desc.latency_at(host.rate) as usize;
+        if lag > 0 {
+            host.render(settings, &mut vec![0.03125; lag], &mut vec![0.03125; lag]);
+        }
         for _ in 0..4 {
             let mut left = [0.03125; 1024];
             let mut right = left;
@@ -175,10 +180,17 @@ fn asymmetric_peak(host: &mut Offline<'_>, settings: &[f32]) {
         }
     }
     host.reset();
-    let (mut left, mut right) = ([1.], [-0.03125]);
+    let lag = host.desc.latency_at(host.rate) as usize;
+    let (mut left, mut right) = (vec![1.; lag + 1], vec![-0.03125; lag + 1]);
     host.render(settings, &mut left, &mut right);
-    assert!(left[0] < 0.9999 && left[0] > 0.99, "{name} lost the attack");
-    assert!((left[0] + 32. * right[0]).abs() < 1e-6, "{name} unlinked");
+    assert!(
+        left[lag] < 0.9999 && left[lag] > 0.99,
+        "{name} lost the attack"
+    );
+    assert!(
+        (left[lag] + 32. * right[lag]).abs() < 1e-6,
+        "{name} unlinked"
+    );
 }
 fn compare_band_release(host: &mut Offline<'_>, settings: &[f32]) {
     let mut measure = |first| {
@@ -208,15 +220,32 @@ fn quiet_detector(host: &mut Offline<'_>, settings: &mut [f32], detector: Detect
     let mut measure = |input| {
         host.reset();
         settings[threshold] = 1. / 256.;
-        for _ in 0..8 {
+        let lag = host.desc.latency_at(host.rate) as usize;
+        let driven = if lag == 0 {
+            8
+        } else {
+            (8. * host.rate / 44100.).ceil() as usize
+        };
+        for _ in 0..driven {
             host.render(settings, &mut [input; 1024], &mut [input; 1024]);
         }
         settings[threshold] = 0.5;
-        let mut left = [0.03125; 32];
-        let mut right = left;
+        // Let the gate threshold glide above the probe before its
+        // interpolation window arrives. Otherwise the probe itself (or
+        // its pre-ring) can open the gate even after complete silence.
+        let mut guard = lag / 2;
+        if matches!(detector, Gate(_)) {
+            guard += (host.rate * 0.002).ceil() as usize;
+        }
+        if guard > 0 {
+            host.render(settings, &mut [0.; 1024][..guard], &mut [0.; 1024][..guard]);
+        }
+        let mut left = vec![0.03125; lag + 32];
+        let mut right = left.clone();
         host.render(settings, &mut left, &mut right);
         left.into_iter()
-            .chain(right)
+            .skip(lag)
+            .chain(right.into_iter().skip(lag))
             .map(f64::abs)
             .fold(0., f64::max)
     };

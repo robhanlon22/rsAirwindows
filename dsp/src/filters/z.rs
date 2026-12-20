@@ -1,7 +1,22 @@
 //! Z2 cascades four resonant sections. The first runs continuously and its
 //! mix controls the entire processed path. Short depth changes keep feedback.
 use super::{Coefficients, MovingSection, Response, tune_pair};
-use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp, stages};
+use crate::{Kernel, Precision, biquad::Stereo, math, noise, stages};
+
+/// The first quarter of the squared pole control crossfades between
+/// the direct signal and the entire clipped cascade. The remaining three
+/// quarters engage additional stages inside the wet signal.
+pub type Clocked<T> = crate::resample::Calibrated<T, 4, DepthMix>;
+
+#[derive(Debug, Default)]
+pub struct DepthMix;
+
+impl crate::resample::Direct<4> for DepthMix {
+    fn direct(input: [f64; 2], params: &[f32; 4]) -> [f64; 2] {
+        let [wet, ..] = math::stage_mix::<4>(f64::from(params[3]).powf(2.));
+        input.map(|x| x * (1. - wet))
+    }
+}
 
 pub trait Tuning: Default + Send {
     type Response: Response;
@@ -31,15 +46,6 @@ impl Settings {
             coefficients: Coefficients::tune::<R::Response>(frequency, R::RESONANCE),
         }
     }
-
-    fn interpolate(self, target: Self, ramp: ramp::Ramp) -> Self {
-        Self {
-            input: ramp.between(self.input, target.input),
-            output: ramp.between(self.output, target.output),
-            depth: ramp.between(self.depth, target.depth),
-            coefficients: self.coefficients.interpolate(target.coefficients, ramp),
-        }
-    }
 }
 
 #[derive(Debug, Default)]
@@ -47,7 +53,6 @@ pub struct Filter<R> {
     stages: [MovingSection; 4],
     depth: stages::DampedDepth<4, 2>,
     silence: stages::StereoSilence,
-    previous: Option<Settings>,
     output: Output,
     noise: noise::Stereo,
     response: std::marker::PhantomData<R>,
@@ -127,22 +132,24 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        // All four controls arrive on the same two-ms trajectory. This
+        // keeps trim and clipping in step with the resonant sections,
+        // including when an edit arrives at the end of a callback.
         let control = f64::from(params[1]);
-        let frequency = R::frequency(control, rate);
-        let target = Settings::new::<R>(frequency, params);
-        let previous = self.previous.replace(target).unwrap_or(target);
+        let design = R::frequency(control, 44100.);
+        let frequency = design / math::scale(rate);
+        let settings = Settings::new::<R>(frequency, params);
         let clip = R::clip_factor(control);
-        let trim = 0.1 + 3.712 * frequency;
+        let trim = 0.1 + 3.712 * design;
         self.output.tune(rate);
         let monitor = self.silence.needs_scan([left, right]);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let quiet = if monitor {
                 self.silence.count_frame([*l, *r])
             } else {
                 [0; 2]
             };
             let dry = self.noise.high_gain_input(*l, *r);
-            let settings = previous.interpolate(target, ramp);
             let levels = math::stage_mix(settings.depth);
             let input = dry.map(|x| (x * settings.input).clamp(-1.0, 1.0) * trim);
             let filtered = self.cascade(input, settings.coefficients, levels, clip, quiet);

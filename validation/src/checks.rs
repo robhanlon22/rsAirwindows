@@ -2,6 +2,7 @@
 //! introduce a dependency between processor crates.
 pub mod amps;
 pub mod overload;
+pub mod recovery;
 pub mod tape;
 
 use crate::{
@@ -42,6 +43,100 @@ pub fn check_storage(desc: &Descriptor, measure: impl FnOnce(&mut dyn FnMut())) 
         }
         effect.reset();
     });
+    check_automation_prefix(desc, effect.as_mut(), params);
+}
+
+// An edit at sample four must leave samples zero through three intact.
+// Exercise every automatable control in the plug-in's own test executable.
+fn check_automation_prefix(
+    desc: &Descriptor,
+    effect: &mut dyn airwindows_dsp::Effect,
+    params: &mut [f32],
+) {
+    let setup = desc.setup_parameter();
+    for (i, param) in desc.params.iter().enumerate() {
+        if Some(i) == setup {
+            continue;
+        }
+        let Some(j) = (0..params.len()).find(|&j| j != i && Some(j) != setup) else {
+            return;
+        };
+        let opposite = |x: f32| f32::from(x < 0.5);
+        let mut render = |split: bool| {
+            effect.reset();
+            for (p, d) in params.iter_mut().zip(desc.params) {
+                *p = d.default;
+            }
+            effect.process(48000., params, &mut [0.125; 8], &mut [-0.03; 8]);
+            params[i] = opposite(param.default);
+            let mut left = [0.125; 8];
+            let mut right = [-0.03; 8];
+            if split {
+                effect.set_block_tail(4);
+                effect.process(48000., params, &mut left[..4], &mut right[..4]);
+                params[j] = opposite(params[j]);
+                effect.process(48000., params, &mut left[4..], &mut right[4..]);
+            } else {
+                effect.process(48000., params, &mut left, &mut right);
+            }
+            [left, right]
+        };
+        let whole = render(false);
+        let split = render(true);
+        for (a, b) in whole.iter().zip(split) {
+            for t in 0..4 {
+                assert!(
+                    (a[t] - b[t]).abs() <= 1e-6,
+                    "{} future control {j} changed frame {t} of control {i}",
+                    desc.name
+                );
+            }
+        }
+    }
+}
+
+/// Exercise every input phase on either side of a tank clock change.
+/// Both channels should null at zero distance and zero wet gain.
+///
+/// # Panics
+/// Panics if a frame is lost or delayed.
+pub fn assert_direct_path(desc: &Descriptor) {
+    let mut effect = (desc.create)();
+    let controls = vec![0.; desc.params.len()];
+    for rate in [
+        44100., 44101., 47999., 48000., 48001., 88199., 88200., 88201., 96000., 132300., 192000.,
+    ] {
+        for single in [false, true] {
+            effect.reset();
+            let latency = desc.latency_at(rate) as usize;
+            let mut a: Vec<_> = (0..257 + latency)
+                .map(|i| if i % 2 == 0 { 0.25 } else { -0.25 })
+                .collect();
+            let mut b: Vec<_> = (0..257 + latency)
+                .map(|i| (i as f64 - 128.) / 512.)
+                .collect();
+            let expected = [a.clone(), b.clone()];
+            if single {
+                effect.process_f32(rate, &controls, &mut a, &mut b);
+            } else {
+                effect.process(rate, &controls, &mut a, &mut b);
+            }
+            for (actual, reference) in [a, b].iter().zip(expected) {
+                assert!(
+                    actual[..latency].iter().all(|x| x.abs() < 1e-7),
+                    "{} leaked before its latency",
+                    desc.name
+                );
+                for (i, (&x, y)) in actual[latency..].iter().zip(reference).enumerate() {
+                    assert!(
+                        (x - y).abs() < 1e-7,
+                        "{} {rate} Hz frame {i} returned {x} for {y}",
+                        desc.name
+                    );
+                }
+            }
+        }
+    }
 }
 
 /// Excite the ConsoleX output high-pass, close the fader, and check

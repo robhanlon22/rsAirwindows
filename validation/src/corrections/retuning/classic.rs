@@ -1,5 +1,5 @@
 //! Adjust the original biquad delays once at the start of a block.
-//! Keep the sample loop, including alternating banks, unmodified.
+//! The cascaded responses also ease in the incoming branch during a switch.
 use super::{SOLVE, check_occurrences, phase_guard, unique_offset};
 use std::{fmt::Write as _, io};
 
@@ -19,7 +19,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let mut setup = String::from(SOLVE);
     if interleaved {
         check_occurrences(name, &source[start..], "flip = !flip;", 1)?;
-        setup.push_str("static Shape previousB;\n");
+        setup.push_str("static FilterHistory<Shape> priorB; auto& previousB=priorB.get();\n");
     }
     let first = if interleaved { "AL" } else { banks[0] };
     writeln!(setup, "const Shape next(type, biquad{first});")
@@ -59,6 +59,43 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         if interleaved {
             writeln!(setup, "{previous} = next; }}").expect("writing to a string cannot fail");
         }
+    }
+    if !interleaved && banks.len() > 1 {
+        setup.push_str(
+            r"
+        struct Opening { int frames=44; double amount[2]{}; };
+        static FilterHistory<Opening> onset;
+        auto& gate=onset.get();
+        if(previous.mode && previous.mode!=type) gate={0,{}};
+        ",
+        );
+        let marker = "inputSampleR = sin(inputSampleR);";
+        let pos = unique_offset(name, source, marker)? + marker.len();
+        let code = format!(
+            r"
+        if(gate.frames<44) {{
+            double t=(++gate.frames)/44.;
+            for(int ch : {{0,1}}) {{
+                if(gate.frames<=2) {{
+                    double p=fmin(1.,fabs(ch ? *in2 : *in1)*32768.);
+                    double quiet=1.-p*p*(3.-2.*p);
+                    for(auto* stage : {{{}}}) {{
+                        stage[7+2*ch]*=quiet;
+                        stage[8+2*ch]*=quiet;
+                    }}
+                    gate.amount[ch]=1.-(1.-gate.amount[ch])*quiet;
+                }}
+                auto& signal=ch ? inputSampleR : inputSampleL;
+                signal*=1.-gate.amount[ch]*(1.-t*t*(3.-2.*t));
+            }}
+        }}",
+            banks
+                .iter()
+                .map(|bank| format!("biquad{bank}"))
+                .collect::<Vec<_>>()
+                .join(",")
+        );
+        source.insert_str(pos, &code);
     }
     if !interleaved {
         setup.push_str("previous = next;\n");

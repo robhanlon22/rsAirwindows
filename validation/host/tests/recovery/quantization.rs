@@ -47,12 +47,13 @@ fn slope_dithers_release_the_last_step_without_muting_the_active_channel() {
     for (name, params) in [("Dark", &[0., 0.75][..]), ("Beam", &[0., 0.5, 0.75][..])] {
         check_formats(name, |host| {
             check_coarse_silence(host, params);
-            check_quiet_input(host, params, -1e-6, 2);
+            let hold = (2048. * host.rate / 44100.) as usize;
+            check_quiet_input(host, params, -1e-6, hold.div_ceil(1024));
             resolution_changes(host, params);
             let mut active = Vec::new();
             for impulse_amplitude in [0., 0.125] {
                 host.reset();
-                for block in 0..16 {
+                for block in 0..hold.div_ceil(257) + 8 {
                     let mut l = [0.; 257];
                     let mut r: [f64; 257] =
                         std::array::from_fn(|i| if (block + i) % 2 == 0 { 0.375 } else { -0.25 });
@@ -63,9 +64,8 @@ fn slope_dithers_release_the_last_step_without_muting_the_active_channel() {
                     if block == 0 {
                         assert_eq!(l[0], impulse_amplitude);
                     }
-                    if block >= 8 {
-                        assert_eq!(l, [0.; 257]);
-                    }
+                    let first = (1 + hold).saturating_sub(block * 257).min(l.len());
+                    assert!(l[first..].iter().all(|x| *x == 0.));
                     if impulse_amplitude == 0. {
                         active.push(r);
                     } else {
@@ -154,7 +154,16 @@ fn channel5_cannot_retain_the_previous_rounding_error_when_muted() {
                     &mut r,
                 );
                 if block >= 64 && level == 0. {
-                    assert!(l.into_iter().chain(r).all(|x| x == 0.));
+                    // The output ramp and synthesis filter finish with
+                    // the pre-mute material. A rounding residual must
+                    // never survive beyond that finite interval.
+                    let first = if block == 64 {
+                        2 * host.desc.latency_at(host.rate) as usize + (0.002 * host.rate) as usize
+                    } else {
+                        0
+                    };
+                    assert!(first < l.len());
+                    assert!(l[first..].iter().chain(&r[first..]).all(|&x| x == 0.));
                 } else if block == 127 {
                     assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-7));
                 }
@@ -182,9 +191,12 @@ fn righteous4_discards_clipping_error_during_float_output() {
     check_formats("Righteous4", |host| {
         for (depth, step) in [(0., 1. / 32768.), (0.5, 1. / 8388608.)] {
             host.reset();
-            let mut l = [-0.875, 0.875, 0.875];
-            host.render(&[1., depth], &mut l, &mut [0.; 3]);
-            assert!(l[2] > 0.6);
+            // Excite both sides of the clipper across its physical memory.
+            let width = (host.rate / 44100.).ceil() as usize;
+            let mut l = vec![0.875; 3 * width];
+            l[..width].fill(-0.875);
+            host.render(&[1., depth], &mut l, &mut vec![0.; 3 * width]);
+            assert!(l[2 * width] > 0.6, "{} Hz, {l:?}", host.rate);
             for _ in 0..64 {
                 host.render(&[1., 1.], &mut [0.; 1024], &mut [0.; 1024]);
             }
@@ -200,7 +212,7 @@ fn sustained_tone(host: &mut Offline<'_>, mode: f32, steps: f64) {
     // Exactly repeatable at both host precisions. The asymmetric
     // rounding choices always occur on the same phase of the shaper.
     let wave = [1., 0.5, -0.5, -1., -0.5, 0.5];
-    let limit = (airwindows_dsp::quantize::depth(host.rate) + 1) as f64;
+    let limit = 18.; // 17 reference steps plus one rounding decision at every rate.
     for amplitude in [1. / 32., 1., 2.] {
         host.reset();
         for block in 0..260 {
@@ -243,7 +255,15 @@ fn mastering_releases_its_previous_dither() {
                     // and that NJAD cannot round an idle guard up to DC.
                     let mut l = [0.; 768];
                     if mode == 0.25 && block < 256 {
-                        l = std::array::from_fn(|i| wave[i % 6] / 32.);
+                        l = std::array::from_fn(|i| {
+                            // The original six-frame cosine denotes 7350 Hz.
+                            let t = (block * l.len() + i) as f64 / host.rate;
+                            if host.rate == 44100. {
+                                wave[i % 6] / 32.
+                            } else {
+                                (std::f64::consts::TAU * 7350. * t).cos() / 32.
+                            }
+                        });
                     } else if block == 0 && mode == 0. {
                         l[0] = -0.125;
                     }
@@ -288,7 +308,9 @@ fn check_dark_after_drive(host: &mut Offline<'_>, params: &[f32]) {
     for block in 0..16 {
         let mut l = [0.; 1024];
         if block == 0 {
-            l[0] = -0.125;
+            // A single high-rate sample is attenuated by the input
+            // low-pass. Keep the design impulse duration and level.
+            l[..(host.rate / 44100.).round() as usize].fill(-0.125);
         }
         let mut r = l;
         host.render(&controls, &mut l, &mut r);
@@ -317,12 +339,22 @@ fn rounding_an_exact_code_does_not_add_a_step() {
             }
             if name == "Monitoring2" {
                 for mode in modes {
-                    check_quiet_input(host, &[mode], 5.5e-8, 2);
+                    check_quiet_input(
+                        host,
+                        &[mode],
+                        5.5e-8,
+                        (2. * host.rate / 44100.).ceil() as usize,
+                    );
                 }
             }
             for mode in modes {
                 host.reset();
-                for i in 0..8 {
+                let final_block = if name == "Monitoring2" {
+                    3 + (4. * host.rate / 44100.).ceil() as usize
+                } else {
+                    7
+                };
+                for i in 0..=final_block {
                     let mut l = [0.; 512];
                     let mut r = l;
                     if i == 1 {
@@ -333,7 +365,7 @@ fn rounding_an_exact_code_does_not_add_a_step() {
                     if i == 1 {
                         assert!(l.iter().any(|x| *x < -0.124));
                     }
-                    if i == 0 || i == 7 {
+                    if i == 0 || i == final_block {
                         assert_eq!(l, [0.; 512], "{name}");
                     }
                 }
@@ -369,7 +401,14 @@ fn check_monitor_outputs(host: &mut Offline<'_>) {
         let mut r = l;
         host.render(&[mode], &mut l, &mut r);
         let (muted, active) = if left_muted { (l, r) } else { (r, l) };
-        assert_eq!(muted, [0.; 512]);
+        let stop = (host.rate * 0.002).ceil() as usize;
+        assert!(muted[0] > 0.24);
+        assert!(
+            muted[..=stop]
+                .windows(2)
+                .all(|w| (w[1] - w[0]).abs() < 0.003)
+        );
+        assert!(muted[stop..].iter().all(|&v| v == 0.));
         assert!(active.iter().any(|x| x.abs() > 0.01));
     }
 }
@@ -395,9 +434,11 @@ fn check_coarse_silence(host: &mut Offline<'_>, params: &[f32]) {
                 host.desc.name
             );
         }
-        let mut l = [0.125, 0.125, 0.125];
-        host.render(params, &mut l, &mut [0.; 3]);
-        assert!(l[1] > 0.);
+        let mut l = [0.125; 7];
+        host.render(params, &mut l, &mut [0.; 7]);
+        let delay = host.desc.latency_at(host.rate) as usize;
+        assert!(l[..delay].iter().all(|x| *x == 0.));
+        assert!(l[delay + 1] > 0.);
     }
 }
 

@@ -4,29 +4,37 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise,
-    reverb::ambience::{Cluster, Delay},
+    Kernel, Precision, math, noise, ramp,
+    resample::WetClock,
+    reverb::ambience::{self, Cluster, Delay},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 4, 3, false>,
+    4,
+    0b1000,
+>;
 
 #[derive(Debug, Default)]
 struct State {
     delay: Delay<f32>,
     feedback: [f64; 2],
     return_scale: f64,
+    fade: ramp::Crossfade<Reflections>,
+    feedback_level: ramp::Control,
     noise: noise::Stereo,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Reflections {
     cluster: Cluster,
     normalizer: f64,
     return_scale: f64,
-    amount: f64,
 }
 
 impl Reflections {
-    fn new(start: f32, length: f32, feedback: f32) -> Self {
+    fn new(start: f32, length: f32) -> Self {
         let index = |x: f32| (f64::from(x).powf(2.0) * 480.0) as usize + 1;
         let cluster = Cluster::new(index(start), index(length));
         let count = cluster.count() as f64;
@@ -34,44 +42,43 @@ impl Reflections {
             cluster,
             normalizer: count.sqrt(),
             return_scale: (count + 1.0).sqrt(),
-            amount: 1.0 - (1.0 - f64::from(feedback)).powf(2.0),
         }
     }
 }
 
 impl State {
-    fn reflect(&mut self, source: [f64; 2], settings: &Reflections) -> [f64; 2] {
+    fn reflect(&mut self, source: [f64; 2], settings: Reflections, target: f64) -> [f64; 2] {
+        let (a, b, fraction) = self.fade.advance(settings, WetClock::BASE);
+        let amount = self.feedback_level.at_rate(target, WetClock::BASE);
+        // Match the return divisor to the two normalized sums. Keep
+        // the old divisor while the feedback smoother is discharging.
+        let scale = a.return_scale * (1. - fraction) + b.return_scale * fraction;
+        self.return_scale = self.return_scale.max(scale);
         let input = std::array::from_fn(|ch| {
             // The delay stores floats even on the double path. A value
             // outside that format must not poison later feedback.
-            let sample =
-                (source[ch] + self.feedback[ch].sin() / self.return_scale * settings.amount) as f32;
+            let sample = (source[ch] + self.feedback[ch].sin() / self.return_scale * amount) as f32;
             if sample.is_normal() { sample } else { 0.0 }
         });
-        let sum = settings.cluster.reflect(&mut self.delay, input);
-        let echoes = sum.map(|x| x / settings.normalizer);
+        let echoes = ambience::reflect(
+            &mut self.delay,
+            input,
+            [(a.cluster, a.normalizer), (b.cluster, b.normalizer)],
+            fraction,
+        );
         // Each feedback smoother receives the opposite channel.
         self.feedback = std::array::from_fn(|ch| {
-            noise::flush_tiny(math::one_pole(
-                self.feedback[ch],
-                echoes[1 - ch],
-                settings.amount,
-            ))
+            noise::flush_tiny(math::one_pole(self.feedback[ch], echoes[1 - ch], amount))
         });
         // Let the excess normalisation leave with the old reflections.
         // Scaling the angle before sin can change the return's polarity.
-        if self.return_scale > settings.return_scale {
-            let next = settings.return_scale
-                + math::one_pole(
-                    self.return_scale - settings.return_scale,
-                    0.,
-                    settings.amount,
-                );
+        if self.return_scale > scale {
+            let next = scale + math::one_pole(self.return_scale - scale, 0., amount);
             // The last change can be smaller than half a step at this scale.
             self.return_scale = if next < self.return_scale {
                 next
             } else {
-                settings.return_scale
+                scale
             };
         }
         echoes
@@ -83,6 +90,8 @@ impl Kernel<4> for State {
         self.delay.reset();
         self.feedback = [0.; 2];
         self.return_scale = 0.;
+        self.fade = ramp::Crossfade::default();
+        self.feedback_level = ramp::Control::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -94,20 +103,13 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        if left.is_empty() {
-            return;
-        }
-        let &[start, length, feedback, mix] = params;
-        let settings = Reflections::new(start, length, feedback);
-        // A longer cluster needs its full divisor immediately. After a
-        // shrink the echoes in the smoother still came from the old room.
-        self.return_scale = self.return_scale.max(settings.return_scale);
-        let wet = f64::from(mix);
+        let &[start, length, feedback, _] = params;
+        let settings = Reflections::new(start, length);
+        let target = 1.0 - (1.0 - f64::from(feedback)).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
             // Keep the input noise guard out of the recirculating signal.
-            let echoes = self.reflect([*l, *r], &settings);
-            [*l, *r] = self.noise.output(math::mix(dry, echoes, wet), precision);
+            let wet = self.reflect([*l, *r], settings, target);
+            [*l, *r] = self.noise.output(wet, precision);
         }
     }
 }
@@ -150,23 +152,19 @@ mod tests {
         for (length, channels) in [(0., 1.), (0.18, 16.)] {
             for feedback in [0.1, 1.] {
                 let mut state = State::default();
-                let dry = [0., 0.185, 0., 0.];
+                // The first left tap arrives on tick six. Put the entire
+                // original angle there so no earlier return can pollute it.
+                let mut l = [0.; 6];
+                l[0] = 0.875 * 17.;
                 state.render(
                     Precision::Double,
                     44100.,
-                    &dry,
-                    &mut [0.875; 300],
-                    &mut [0.; 300],
+                    &[0., 0.185, feedback, 1.],
+                    &mut l,
+                    &mut [0.; 6],
                 );
-                state.render(
-                    Precision::Double,
-                    44100.,
-                    &[0., 0.185, feedback, 0.],
-                    &mut [0.],
-                    &mut [0.],
-                );
-                let settings = Reflections::new(0., length, feedback);
-                let angle = 0.875 * 17_f64.sqrt() * settings.amount;
+                let amount = 1. - (1. - f64::from(feedback)).powf(2.);
+                let angle = 0.875 * 17_f64.sqrt() * amount;
                 let mut r = [0.; 8];
                 state.render(
                     Precision::Double,
@@ -175,7 +173,9 @@ mod tests {
                     &mut [0.; 8],
                     &mut r,
                 );
-                let expected = angle.sin() * settings.amount / (18_f64 * channels).sqrt();
+                let mix = 8. * 500. / 44100.;
+                let gain = (1. - mix) / 17_f64.sqrt() + mix / f64::sqrt(channels);
+                let expected = angle.sin() * amount / 18_f64.sqrt() * gain;
                 assert!((r[7] - expected).abs() < 1e-7, "{} vs {expected}", r[7]);
             }
         }

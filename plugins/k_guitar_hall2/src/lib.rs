@@ -4,14 +4,15 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math,
+    Kernel, Precision,
     reverb::{
         Clock, FirstTap, PositionedEarly, Tail,
         render::{Interpolator, PearChain, regeneration},
     },
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = airwindows_dsp::reverb::EarlyReturn<State>;
 
 const LATE: [[usize; 6]; 6] = [
     [1315, 32, 459, 97, 358, 65],
@@ -51,21 +52,20 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         const SENSITIVITY: [f64; 3] = [0.125, 1.0, 1.0];
-        let &[regen, rate, filter, early, position, mix] = params;
+        let &[regen, rate, filter, early, position, _] = params;
         let regen = regeneration(regen);
-        let rate = Clock::new(rate, Some(math::scale(sample_rate)));
+        let rate = Clock::room(rate);
         let frequency = f64::from(filter) + 0.02;
         let early_level = f64::from(early);
         self.early.set_position(position);
-        let wet = f64::from(mix);
         self.interpolator
-            .render(&rate, -0.0625, wet, precision, [left, right], |input| {
+            .render(&rate, -0.0625, precision, [left, right], |input| {
                 let early = self.early.process(input);
                 let filtered = self.filters.process(early, frequency, SENSITIVITY);
                 let tail = self

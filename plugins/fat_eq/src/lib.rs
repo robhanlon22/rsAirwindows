@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Lookahead<State, 5, State>, 5>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::pear::{Pole, frequencies};
 use std::f64::consts::{FRAC_PI_2, PI};
@@ -72,7 +76,7 @@ impl Channel {
     fn process(
         &mut self,
         mut input: f64,
-        frequencies: [f64; 3],
+        frequencies: [airwindows_dsp::pear::Tuning; 3],
         levels: [f64; 4],
         out: f64,
     ) -> f64 {
@@ -81,12 +85,25 @@ impl Channel {
             let mut sum = 0.0;
             for ((pole, freq), level) in stage.iter_mut().zip(frequencies).zip(levels) {
                 let previous = low;
-                low = pole.process(previous, freq);
+                low = freq.apply(pole, previous);
                 sum += shape(previous - low, level);
             }
             input = sum + shape(low, levels[3]);
         }
         self.clip.process(input * out)
+    }
+}
+
+// Keep the unboosted high band at native bandwidth. Overdrive and
+// the interdependent crossover stages share the clipper's clock. Bound
+// interpolation overshoot after restoring the delayed direct signal.
+impl airwindows_dsp::resample::Direct<5> for State {
+    fn direct(input: [f64; 2], params: &[f32; 5]) -> [f64; 2] {
+        let gain = f64::from(params[4]) * (2. * f64::from(params[0])).min(1.);
+        input.map(|x| x * gain)
+    }
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        output.map(|x| x.clamp(-1., 1.))
     }
 }
 
@@ -106,7 +123,7 @@ impl Kernel<5> for State {
         });
         let frequencies = frequencies(sample_rate, [0.85, 4.1, 7.1]);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
+            let input = self.noise.high_gain_input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 self.channels[i].process(input[i], frequencies, levels, out)
             });

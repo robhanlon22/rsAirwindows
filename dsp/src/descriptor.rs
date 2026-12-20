@@ -1,6 +1,6 @@
 //! Static catalog metadata. The array length binds the processor's parameter
 //! count to its controls so a host can never supply a stale declared count.
-use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, make};
+use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, clock_rate, make};
 
 /// Vendor shown in plug-in browsers for all formats.
 pub const VENDOR: &str = "rsAirwindows";
@@ -18,6 +18,7 @@ pub struct Metadata {
     /// Canonical name of the upstream parent for a fork-only variant.
     pub parent: Option<&'static str>,
     latency_source: Latency,
+    tail: Option<fn(f64) -> u32>,
     /// Host controls in the order used by automation and saved sessions.
     pub params: &'static [Parameter],
     /// Whether the processor uses independent mono kernels for each channel.
@@ -147,6 +148,7 @@ pub struct Parameter {
     pub default: f32,
     pub(crate) unit: &'static str,
     pub(crate) scale: Scale,
+    clap_range: Option<(f64, f64)>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -271,6 +273,7 @@ impl Parameter {
             default,
             unit: "",
             scale: Scale::Normalized,
+            clap_range: None,
         }
     }
 
@@ -367,11 +370,25 @@ impl Parameter {
         }
     }
 
-    /// Plain automation value for CLAP and the VST3 controller. Linear
+    /// Preserve the numeric CLAP event range of an existing parameter
+    /// when correcting the physical calibration of its displayed value.
+    ///
+    /// # Panics
+    /// Panics unless the original range has a finite, positive span.
+    pub const fn with_clap_range(mut self, min: f64, max: f64) -> Self {
+        assert!((max - min).is_finite() && max > min);
+        self.clap_range = Some((min, max - min));
+        self
+    }
+
+    /// Plain automation value for CLAP. Linear
     /// ranges and menus have a direct inverse. Keep the full travel for
     /// nonlinear readouts, which may have plateaus or infinite endpoints.
     pub fn host_value(&self, normalized: f64) -> f64 {
         let x = normalized.clamp(0.0, 1.0);
+        if let Some((min, span)) = self.clap_range {
+            return x * span + min;
+        }
         match self.scale {
             Scale::Linear { .. } | Scale::Menu(_) => self.plain(x),
             _ => x,
@@ -379,10 +396,13 @@ impl Parameter {
     }
 
     /// Convert a host value to the processor's normalized control. Menu
-    /// indices truncate as required by CLAP. VST3 rounds before calling.
+    /// indices truncate as required by CLAP.
     pub fn normalize_host_value(&self, value: f64) -> Option<f64> {
         if !value.is_finite() {
             return None;
+        }
+        if let Some((min, span)) = self.clap_range {
+            return Some(((value - min) / span).clamp(0., 1.));
         }
         let x = match self.scale {
             Scale::Linear { min, span } => (value - min) / span,
@@ -432,6 +452,7 @@ impl Metadata {
             key: crate::identity::key(name),
             parent: None,
             latency_source: Latency::Fixed,
+            tail: None,
             params,
             mono: false,
             latency: 0,
@@ -508,7 +529,7 @@ impl Metadata {
                     self.params[index].default
                 })
             }
-            Latency::Rate(samples) => samples(rate),
+            Latency::Rate(samples) => samples(clock_rate(rate)),
             Latency::Fixed => self.latency,
         }
     }
@@ -526,6 +547,19 @@ impl Metadata {
                 .unwrap_or(self.latency);
         }
         self.latency_at(rate)
+    }
+
+    /// Declare a conservative upper bound on the number of output frames
+    /// after input ends, including any delayed dry signal. Use zero for
+    /// memoryless routing. Leave generators and unbounded tails unspecified.
+    pub const fn with_tail(mut self, frames: fn(f64) -> u32) -> Self {
+        self.tail = Some(frames);
+        self
+    }
+
+    /// Bounded tail length at the supplied sample rate, if known.
+    pub fn tail_at(&self, rate: f64) -> Option<u32> {
+        self.tail.map(|frames| frames(clock_rate(rate)))
     }
 
     /// Set the fixed delay in samples, replacing any rate or setup rule.

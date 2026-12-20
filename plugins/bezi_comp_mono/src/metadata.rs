@@ -8,4 +8,4 @@ pub(super) const METADATA: Metadata = Metadata::mono(
         Parameter::percent("Dry/Wet", 0.5),
     ],
 )
-.with_latency(1);
+.with_rate_dependent_latency(airwindows_dsp::bezi::TimedEnvelope::latency, 1);

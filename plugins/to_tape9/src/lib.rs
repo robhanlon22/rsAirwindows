@@ -5,11 +5,15 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, math, tape};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::tape::Master<State, 9, 9>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,9,0b101111111>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     deck: tape::StereoDeck,
+    // Flutter takes an extra random draw on each speed change. Keep
+    // the clip thresholds on their own once-per-frame sequence.
+    clip_noise: airwindows_dsp::noise::Stereo,
     left: Channel,
     right: Channel,
 }
@@ -25,6 +29,7 @@ struct Channel {
 impl Kernel<9> for State {
     fn reset(&mut self) {
         self.deck.reset();
+        self.clip_noise = Default::default();
         self.left = Default::default();
         self.right = Default::default();
     }
@@ -48,7 +53,7 @@ impl Kernel<9> for State {
         self.left.saturation.prepare(scale);
         self.right.saturation.prepare(scale);
         for (left, right) in left.iter_mut().zip(right) {
-            let [l, r] = self.deck.noise.input(*left, *right);
+            let [l, r] = self.deck.noise.high_gain_input(*left, *right);
             let encoded = [
                 eq.encode(l, &mut self.left.encoder),
                 eq.encode(r, &mut self.right.encoder),
@@ -64,8 +69,9 @@ impl Kernel<9> for State {
 
             l = eq.decode(l, &mut self.left.decoder);
             r = eq.decode(r, &mut self.right.decoder);
-            l = self.left.clip.slew_clip(l, self.deck.noise.left, limits);
-            r = self.right.clip.slew_clip(r, self.deck.noise.right, limits);
+            l = self.left.clip.slew_clip(l, self.clip_noise.left, limits);
+            r = self.right.clip.slew_clip(r, self.clip_noise.right, limits);
+            self.clip_noise.advance();
             [*left, *right] = self.deck.noise.output([l, r], precision);
         }
     }

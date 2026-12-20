@@ -7,29 +7,27 @@ use airwindows_dsp::{
     MonoKernel,
     delay::{Line, Tap},
 };
-use metadata::{compensation, milliseconds, samples};
+use metadata::milliseconds;
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::Dual<State>, metadata::METADATA);
 
-fn delay_tap(params: &[f32; 4], rate: f64) -> Tap {
-    // Host compensation subtracts 50 ms, giving the dial its negative range.
-    let [coarse, fine, fraction, mix] = params.map(f64::from);
-    let delayed = metadata::delay_frames(rate, milliseconds(coarse));
-    let wet = f64::from((mix * 2.0 - 1.0) as f32);
-    Tap::new(delayed + samples(fine), fraction, wet).with_dry_delay(compensation(rate))
+struct State {
+    line: Line,
+    tap: Tap,
 }
-
-struct State(Line);
 
 impl Default for State {
     fn default() -> Self {
-        Self(Line::new(123456789))
+        Self {
+            line: Line::new(123456789),
+            tap: Tap::default(),
+        }
     }
 }
 
 impl MonoKernel<4> for State {
     fn reset(&mut self) {
-        self.0.reset(123456789);
+        self.line.reset(123456789);
     }
 
     fn render_mono(
@@ -39,10 +37,17 @@ impl MonoKernel<4> for State {
         params: &[f32; 4],
         samples: &mut [f64],
     ) {
-        let tap = delay_tap(params, rate);
+        // The zero setting corresponds to 50 ms on the design clock.
+        let [coarse, fine, fraction, mix] = params.map(f64::from);
+        let delayed = (50. + milliseconds(coarse)) * airwindows_dsp::delay::ALIGNMENT_HZ / 1000.;
+        let wet = f64::from((mix * 2.0 - 1.0) as f32);
+        self.tap
+            .tune_advance(delayed + metadata::samples(fine), fraction, wet, rate);
         // The original AU dithers to float. Keep that dither in both host formats.
         for x in samples {
-            *x = self.0.process(*x, &tap, airwindows_dsp::Precision::Single);
+            *x = self
+                .line
+                .process_at(*x, &self.tap, rate, airwindows_dsp::Precision::Single);
         }
     }
 }

@@ -119,10 +119,13 @@ pub(super) fn upstream_gain(previous: f64, next: f64, wet: f64) -> f64 {
     ((dry + wet * previous) / (dry + wet * next)).min(1.0)
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub(super) struct History(Option<Tuning>);
 
 impl History {
+    pub(super) fn changes_mode(&self, next: Tuning) -> bool {
+        self.0.is_some_and(|old| old.mode != next.mode)
+    }
     pub(super) fn retune(&mut self, next: Tuning, stages: &mut [Section]) {
         let Some(old) = self.0.replace(next) else {
             return;

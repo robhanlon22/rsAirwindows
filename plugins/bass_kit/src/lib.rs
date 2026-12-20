@@ -9,7 +9,8 @@ use airwindows_dsp::{
     math, noise,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = airwindows_dsp::resample::Divided<State, 4>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 4>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -59,6 +60,12 @@ impl State {
         sub = lowpass(&mut self.output[0], sub, frequency);
         sub = lowpass(&mut self.output[1], sub, cut);
         lowpass(&mut self.output[2], sub, cut)
+    }
+}
+
+impl airwindows_dsp::resample::Direct<4> for State {
+    fn direct(input: [f64; 2], _: &[f32; 4]) -> [f64; 2] {
+        input
     }
 }
 

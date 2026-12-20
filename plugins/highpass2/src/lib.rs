@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, adaptive_cut::Cascade};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 4, airwindows_dsp::resample::Unity, 44100>,
+        4,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State(Cascade);

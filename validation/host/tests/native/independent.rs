@@ -52,7 +52,20 @@ fn independent_channels_ignore_the_other_input_and_its_history() {
 fn sample_undelay_impulse_matches_host_compensation_across_blocks() {
     let d = find("SampleUndelay");
     let controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
-    for rate in [44100., 48000., 96000., 132300., 192000.] {
+    for rate in [
+        44100.,
+        47952.048,
+        48000_f64.next_down(),
+        48000.,
+        48000_f64.next_up(),
+        48001.,
+        69999.5,
+        70000.5,
+        96000.,
+        132300.,
+        191999.999,
+        192000.,
+    ] {
         let latency = d.configured_latency(rate, |i| controls[i]) as usize;
         for single in [false, true] {
             let mut processor = load(d);
@@ -73,6 +86,13 @@ fn sample_undelay_impulse_matches_host_compensation_across_blocks() {
                     Some(latency + offset),
                     "{rate} Hz f32={single}"
                 );
+                for (i, x) in channel.iter().enumerate() {
+                    let expected = if i == latency + offset { 0.5 } else { 0. };
+                    assert!(
+                        (x.abs() - expected).abs() < 1e-6,
+                        "{rate} Hz f32={single} index {i}"
+                    );
+                }
             }
         }
     }

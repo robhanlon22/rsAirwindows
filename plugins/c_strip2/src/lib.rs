@@ -5,7 +5,16 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Tapered<State, 10, 5, 44100, true, State>,
+        10,
+        0b1011011111,
+        airwindows_dsp::ramp::AfterQuiet<0b11000000, 0b1011000000>,
+    >,
+    metadata::METADATA
+);
 
 use airwindows_dsp::{
     capacitor::Bank,
@@ -16,6 +25,7 @@ use airwindows_dsp::{
 #[derive(Default)]
 struct State {
     filters: Bank,
+    cutoff: airwindows_dsp::ramp::Switched<2>,
     silence: StereoSilence,
     after_filters: StereoSilence,
     filters_idle: DampedIdle,
@@ -46,6 +56,14 @@ fn drive_output(input: f64, gain: f64) -> f64 {
     }
 }
 
+impl airwindows_dsp::resample::Direct<10> for State {
+    fn direct(input: [f64; 2], params: &[f32; 10]) -> [f64; 2] {
+        // The high cut subtracts three low passes before the drive.
+        let hp = (1. - f64::from(params[6]).powi(2)).powi(3);
+        input.map(|x| drive_output(x * hp, 3. * f64::from(params[9])))
+    }
+}
+
 impl Kernel<10> for State {
     fn render(
         &mut self,
@@ -72,8 +90,11 @@ impl Kernel<10> for State {
         let lp = f64::from(low_cap).powf(2.0);
         let hp = f64::from(high_cap).powf(2.0);
         let gain = f64::from(output) * 3.0;
-        let filtering = lp < 1. || hp > 0.;
-        let (input_quiet, quiet) = if filtering {
+        let mix =
+            airwindows_dsp::ramp::engagement((1. - f64::from(low_cap)).max(f64::from(high_cap)));
+        let filtering = mix > 0.;
+        let tracking = filtering || self.cutoff.audible();
+        let (input_quiet, quiet) = if tracking {
             (self.silence.count_block([left, right]), [0; 2])
         } else {
             self.silence
@@ -103,18 +124,21 @@ impl Kernel<10> for State {
             .prepare_eq(&mut self.eq, &tone, &compression, self.bank, left.len());
         for (l, r) in left.iter_mut().zip(right) {
             let mut source = [*l, *r];
-            let mut frame = self.noise.input(*l, *r);
-            if filtering {
-                frame = self.filters.process(frame, [lp; 2], [hp; 2]);
+            let mut frame = self.noise.high_gain_input(*l, *r);
+            if let Some(([low, high], wet)) = self.cutoff.engage([lp, hp], mix, rate) {
+                let filtered = self.filters.process_at(frame, [low; 2], [high; 2], rate);
+                frame = airwindows_dsp::math::mix(frame, filtered, wet);
                 // An exact filter null silences a live source. A ringing
                 // filter can also outlast it. Within the guard noise range
                 // use the original input to preserve genuinely quiet audio.
-                let guard = 2. * noise::denormal(0., u32::MAX);
+                let guard = 2. * noise::high_gain_denormal(0., u32::MAX);
                 for ch in 0..2 {
                     if frame[ch] == 0. || frame[ch].abs() > guard {
                         source[ch] = frame[ch];
                     }
                 }
+            }
+            if tracking {
                 let quiet = self.after_filters.count_frame(source);
                 for ch in 0..2 {
                     elapsed[ch] += quiet[ch];

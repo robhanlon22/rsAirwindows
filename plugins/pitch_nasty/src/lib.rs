@@ -3,147 +3,120 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::{DelayGrid, History, TapBank},
+    math, noise, ramp,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 type Frame = [f64; 2];
 
 const MIDDLE_C: f64 = 261.6;
-// At -36 semitones the grain lasts eight middle C cycles. Both
-// heads wrap *after* the last whole sample, even at integer widths.
-const CAPACITY: usize = (192_000.0 / MIDDLE_C * 8.0) as usize + 1;
+// At -36 semitones the grain lasts eight middle C cycles.
+const END: usize = (44_100. / MIDDLE_C * 8.) as usize;
+// Include the next design tap and the filter support at its far edge.
+const CAPACITY: usize = ((END + 1) * 192000).div_ceil(44100) + 3;
 
-#[derive(Clone, Copy, Default)]
-struct Slot {
-    frame: Frame,
-    written: u64,
-}
-
-impl Slot {
-    fn read(&self, now: u64, lifetime: u64) -> Frame {
-        if now.wrapping_sub(self.written) < lifetime {
-            self.frame
-        } else {
-            [0.0; 2]
-        }
-    }
-}
-
+#[derive(Clone, Default)]
 struct Grain {
-    width: f64,
-    speed: f64,
-    lifetime: u64,
+    phase: f64,
+    head: TapBank<1, 2>,
+    overlap: TapBank<1, 2>,
 }
 
-impl Grain {
-    fn new(rate: f64, note: f32, bend: f32, grind: f32) -> Self {
-        // The two stepped controls quantize at host precision.
-        let note = f64::from((note * 24.0) as i32 - 12);
-        let bend = f64::from(bend) * 24.0 - 12.0;
-        let speed = 2.0f64.powf(note / 12.0) * 2.0f64.powf(bend / 12.0);
-        let semitones = f64::from((grind * 72.0) as i32 - 36);
-        let period = 1.0 / MIDDLE_C * rate;
-        let width = period / 2.0f64.powf(semitones / 12.0);
-        let lifetime = (period * 8.0) as u64 + 1;
-        Self {
-            width,
-            speed,
-            lifetime,
-        }
-    }
+#[derive(Default)]
+struct Tape {
+    line: History<Frame, CAPACITY>,
+    valid: usize,
 }
 
-struct Heads {
-    write: usize,
-    read: f64,
-    wrapped: bool,
-    clock: u64,
-    valid: u64,
-    fade: Frame,
-}
-
-impl Default for Heads {
-    fn default() -> Self {
-        Self {
-            write: 1,
-            read: 1.0,
-            wrapped: false,
-            clock: 0,
-            valid: 0,
-            fade: [0.0; 2],
-        }
-    }
-}
-
-impl Heads {
-    fn advance(&mut self, grain: &Grain) {
-        // At a higher rate the grain can hold more frames. Grow its
-        // valid history only as new frames arrive.
-        self.valid = (self.valid + 1).min(grain.lifetime);
-        self.write += 1;
-        self.read += grain.speed;
-        if self.wrapped && self.read > self.write as f64 {
-            self.fade = [1.0; 2];
-            self.wrapped = false;
-        }
-        // Subtract once even after a large width reduction. The heads
-        // traverse pending history before settling into the shorter grain.
-        if self.write as f64 > grain.width {
-            self.write = (self.write as f64 - grain.width) as usize;
-        }
-        if self.read > grain.width {
-            self.read -= grain.width;
-            self.wrapped = true;
-        }
+impl Tape {
+    fn record(&mut self, frame: Frame, rate: f64) {
+        self.line.push(frame);
+        let stored = ((END + 1) as f64 * math::scale(rate)) as usize + 1 + DelayGrid::support(rate);
+        // A higher rate extends the history only with new writes.
+        self.valid = (self.valid + 1).min(stored).min(CAPACITY);
     }
 
-    fn splice(&mut self, line: &[Slot], grain: &Grain) -> Frame {
-        let end = grain.width as usize;
-        let slot = |i: usize| if i > end { i - (end + 1) } else { i };
-        let count = self.read as usize;
-        let fraction = self.read - count as f64;
-        // A short grain can leave scattered slots untouched. Keep
-        // recent splices, but never replay anything older than the
-        // longest grain could have held at this rate.
-        let read = |index: usize| line[index].read(self.clock, self.valid);
-        let a = read(slot(count));
-        let b = read(slot(count + 1));
-        let direct = read(self.write);
-        std::array::from_fn(|ch| {
-            let pitched = a[ch] * (1.0 - fraction) + b[ch] * fraction;
-            let difference = (pitched - direct[ch]).abs();
-            let fade = &mut self.fade[ch];
-            if *fade > difference * 2.0 {
-                *fade = noise::flush_tiny(*fade * 0.5 + difference);
+    fn read(&self, delay: f64, grid: &DelayGrid, taps: &mut TapBank<1, 2>) -> Frame {
+        let at = |age| {
+            if age < self.valid {
+                self.line.at(age)
+            } else {
+                [0.; 2]
             }
-            direct[ch] * *fade + pitched * (1.0 - *fade)
-        })
+        };
+        let index = delay as usize;
+        if let Some([a, b]) = grid.exact_pair(index) {
+            return math::mix(at(a), at(b), delay.fract());
+        }
+        let [a, b] = taps.sequence(grid, index);
+        math::mix(a.stereo(at), b.stereo(at), delay.fract())
+    }
+
+    fn splice(
+        &self,
+        grain: &mut Grain,
+        period: f64,
+        speed: f64,
+        grid: &DelayGrid,
+        rate: f64,
+    ) -> Frame {
+        // The first tap is one *design* tick into the grain. Then
+        // integrate the relative speed on the host timeline.
+        let width = 44100. * period;
+        let advance = if self.valid == 1 {
+            width
+        } else {
+            rate * period
+        };
+        grain.phase += (1. - speed) / advance;
+        grain.phase -= grain.phase.floor();
+        let delay = grain.phase * width - 1.;
+        let overlap = (44100. * 0.0015_f64).min(width * 0.4);
+        let read = |age: f64, taps: &mut TapBank<1, 2>| self.read(age.min(END as f64), grid, taps);
+        if delay <= 0. {
+            return read(delay + width, &mut grain.overlap);
+        }
+        if delay >= overlap {
+            return read(delay, &mut grain.head);
+        }
+        // Both taps travel at the requested pitch. Ease from the previous
+        // grain as the new head clears the write position in either direction.
+        let x = delay / overlap;
+        math::mix(
+            read(delay + width, &mut grain.overlap),
+            read(delay, &mut grain.head),
+            x * x * (3. - 2. * x),
+        )
     }
 }
 
+#[derive(Default)]
 struct State {
-    line: Box<[Slot]>,
-    heads: Heads,
+    grid: DelayGrid,
+    tape: Tape,
+    grind: ramp::Crossfade<f64>,
+    grains: [Grain; 2],
+    speed: ramp::Level,
+    controls: ramp::Controls<3>,
     feedback: Frame,
+    loop_delay: airwindows_dsp::pitch::FeedbackDelay,
     noise: noise::Stereo,
-}
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            line: vec![Slot::default(); CAPACITY].into_boxed_slice(),
-            heads: Heads::default(),
-            feedback: [0.0; 2],
-            noise: noise::Stereo::default(),
-        }
-    }
 }
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
-        self.line.fill(Slot::default());
-        self.heads = Default::default();
+        self.tape.line.reset();
+        self.tape.valid = 0;
+        self.grind = Default::default();
+        self.grains = Default::default();
+        self.speed = Default::default();
+        self.controls = Default::default();
         self.feedback = [0.0; 2];
+        self.loop_delay = Default::default();
         self.noise = Default::default();
     }
 
@@ -156,31 +129,35 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let &[note, bend, grind, feedback, trim, wet] = params;
-        let grain = Grain::new(rate, note, bend, grind);
+        // The stepped controls quantize at host precision.
+        let note = f64::from((note * 24.0) as i32 - 12);
+        let bend = f64::from(bend) * 24.0 - 12.0;
+        let speed = 2.0f64.powf(note / 12.0) * 2.0f64.powf(bend / 12.0);
+        let semitones = f64::from((grind * 72.0) as i32 - 36);
+        let period = (1. / MIDDLE_C) / 2.0f64.powf(semitones / 12.0);
+        let grid = self.grid.retune(rate);
+        let targets = [f64::from(feedback), f64::from(trim), f64::from(wet)];
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            // The dry guard is positive. Adding it to every return at
-            // unity feedback can build a signal out of digital silence.
-            let source = if feedback == 0.0 {
-                dry
-            } else {
-                [*l, *r].map(noise::flush_tiny)
-            };
-            self.heads.clock = self.heads.clock.wrapping_add(1);
+            let speed = self.speed.follow(speed, rate);
+            let [feedback, trim, wet] = self.controls.follow(targets, rate);
+            // A later feedback edit can recirculate any retained sample.
+            // Keep the dry noise guard out of the recording at all times.
+            let source = [*l, *r].map(noise::flush_tiny);
+            let previous = self.loop_delay.read(self.feedback, rate);
             let frame = std::array::from_fn(|ch| {
-                let last = self.feedback[ch];
-                (source[ch] + last * f64::from(feedback)) / last.abs().max(1.0)
+                let last = previous[ch];
+                (source[ch] + last * feedback) / last.abs().max(1.0)
             });
-            self.line[self.heads.write] = Slot {
-                frame,
-                written: self.heads.clock,
-            };
-            self.heads.advance(&grain);
-            self.feedback = self.heads.splice(&self.line, &grain).map(noise::flush_tiny);
-            let pitched = self.feedback.map(|x| x * f64::from(trim));
-            [*l, *r] = self
-                .noise
-                .output(math::mix(dry, pitched, f64::from(wet)), precision);
+            self.tape.record(frame, rate);
+            self.feedback = self
+                .grind
+                .render_with(period, rate, &mut self.grains, |seconds, grain| {
+                    self.tape.splice(grain, seconds, speed, grid, rate)
+                })
+                .map(noise::flush_tiny);
+            let pitched = self.feedback.map(|x| x * trim);
+            [*l, *r] = self.noise.output(math::mix(dry, pitched, wet), precision);
         }
     }
 }
@@ -191,45 +168,56 @@ mod tests {
 
     #[test]
     fn the_longest_grain_fits_at_every_supported_rate() {
-        let longest = Grain::new(192_000., 1., 1., 0.);
-        assert_eq!(longest.lifetime, CAPACITY as u64);
-        // Both heads traverse pending samples after a large reduction.
-        let shortest = Grain::new(44_100., 1., 1., 1.);
-        let line = vec![Slot::default(); CAPACITY];
-        let mut heads = Heads::default();
-        for grain in [&longest, &shortest, &longest] {
-            for _ in 0..CAPACITY * 2 {
-                assert!(heads.write < CAPACITY);
-                heads.advance(grain);
-                assert!(heads.read <= longest.width);
-                heads.splice(&line, grain);
+        let mut tape = Tape::default();
+        let mut grain = Grain::default();
+        for rate in [192_000., 44_100., 48_000., 69_999., 70_000., 192_000.] {
+            let grid = DelayGrid::new(rate);
+            let width = 8. / MIDDLE_C;
+            for i in 0..CAPACITY * 2 {
+                tape.record([0.5, -0.5], rate);
+                for span in [width, width / 64.] {
+                    let sample = tape.splice(&mut grain, span, 4., &grid, rate);
+                    assert!((0.0..1.0).contains(&grain.phase));
+                    // A short, causal interpolation window may ring at
+                    // the first step. It must preserve the plateau exactly.
+                    assert!((-0.15..=0.65).contains(&sample[0]));
+                    if i >= CAPACITY {
+                        assert!((sample[0] - 0.5).abs() < 1e-12);
+                    }
+                    assert_eq!(sample[0], -sample[1]);
+                }
             }
         }
+        assert_eq!(tape.valid, CAPACITY);
     }
 
     #[test]
-    fn the_two_interpolation_taps_and_direct_path_expire_independently() {
-        let grain = Grain::new(44_100., 0.5, 0.5, 0.);
-        let mut heads = Heads {
-            clock: 4,
-            valid: grain.lifetime,
-            write: 8,
-            read: 3.25,
-            ..Heads::default()
-        };
-        let mut line = vec![Slot::default(); CAPACITY];
-        let recent = heads.clock.wrapping_sub(grain.lifetime - 1);
-        let expired = recent.wrapping_sub(1);
-        for (index, weight) in [(3, 0.75), (4, 0.25), (8, 1.0)] {
-            for i in [3, 4, 8] {
-                line[i] = Slot {
-                    frame: [0.5, -0.5],
-                    written: if i == index { recent } else { expired },
-                };
-            }
-            heads.fade = if index == 8 { [1.; 2] } else { [0.; 2] };
-            assert_eq!(heads.splice(&line, &grain), [0.5 * weight, -0.5 * weight]);
+    fn both_interpolation_taps_and_the_previous_grain_expire_independently() {
+        let mut tape = Tape::default();
+        for _ in 0..CAPACITY {
+            tape.record([0.5, -0.5], 192000.);
         }
+        tape.record([0.5, -0.5], 44100.);
+        tape.record([0.5, -0.5], 192000.);
+        let grid = DelayGrid::new(44100.);
+        let age = tape.valid as f64;
+        let mut taps = TapBank::default();
+        assert_eq!(tape.read(age - 1., &grid, &mut taps), [0.5, -0.5]);
+        assert_eq!(tape.read(age - 0.25, &grid, &mut taps), [0.125, -0.125]);
+        assert_eq!(tape.read(age, &grid, &mut taps), [0.; 2]);
+        // At the overlap midpoint only the newer grain is populated.
+        let mut grain = Grain {
+            phase: (1. + 44100. * 0.0015 * 0.5) / 200.,
+            ..Default::default()
+        };
+        assert_eq!(
+            tape.splice(&mut grain, 200. / 44100., 1., &grid, 44100.),
+            [0.5, -0.5]
+        );
+        tape.valid = 150;
+        assert!(
+            (tape.splice(&mut grain, 200. / 44100., 1., &grid, 44100.)[0] - 0.25).abs() < 1e-12
+        );
     }
 
     #[test]

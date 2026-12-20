@@ -4,12 +4,14 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, noise,
+    Kernel, Precision, math, noise,
     reverb::{ReverseAllpass, STAGE_DELAYS},
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<State, 4, 0b1010, airwindows_dsp::ramp::Reversible<0b10>>;
 
 const STAGES: usize = STAGE_DELAYS.len();
 const Z: usize = STAGES - 1;
@@ -48,8 +50,41 @@ fn delay_length(limit: usize, size: f64) -> usize {
 // stereo frame per slot, with independent histories and one shared cursor.
 type Frame = [f64; 2];
 
-struct Allpass {
-    line: ReverseAllpass,
+const COEFFICIENT: f64 = 0.6180339887498949;
+
+trait Line {
+    fn scatter(&mut self, input: Frame) -> Frame;
+}
+
+impl Line for ReverseAllpass {
+    #[inline]
+    fn scatter(&mut self, input: Frame) -> Frame {
+        self.process(input, COEFFICIENT)
+    }
+}
+
+// Only a single read point and a proposed send per line are needed
+// to evaluate a second routing. The delay storage is never copied.
+#[derive(Clone)]
+struct Trial {
+    returning: Frame,
+    input: Frame,
+}
+
+impl Line for Trial {
+    #[inline]
+    fn scatter(&mut self, input: Frame) -> Frame {
+        self.input = input;
+        std::array::from_fn(|i| {
+            let old = self.returning[i];
+            (input[i] - old * COEFFICIENT) * COEFFICIENT + old
+        })
+    }
+}
+
+#[derive(Clone)]
+struct Allpass<L = ReverseAllpass> {
+    line: L,
     history: [Frame; 2],
 }
 
@@ -66,11 +101,22 @@ impl Allpass {
         self.history = [[0.0; 2]; 2];
     }
 
+    fn trial(&self) -> Allpass<Trial> {
+        Allpass {
+            line: Trial {
+                returning: self.line.peek(),
+                input: [0.; 2],
+            },
+            history: self.history,
+        }
+    }
+}
+
+impl<L: Line> Allpass<L> {
     /// The three-tap modes use the new output and both saved samples.
     #[inline]
     fn process<const N: usize>(&mut self, input: Frame) -> [Frame; N] {
-        const COEFFICIENT: f64 = 0.6180339887498949;
-        let current = self.line.process(input, COEFFICIENT);
+        let current = self.line.scatter(input);
         let saved = [current, self.history[0]];
         let previous = std::mem::replace(&mut self.history, saved);
         std::array::from_fn(|i| if i == 0 { current } else { previous[i - 1] })
@@ -91,14 +137,14 @@ fn average<const N: usize>(taps: [Frame; N]) -> Frame {
     sum(taps).map(|x| x / N as f64)
 }
 
-fn cascade<const N: usize>(stages: &mut [Allpass], mut input: Frame) -> Frame {
+fn cascade<const N: usize>(stages: &mut [Allpass<impl Line>], mut input: Frame) -> Frame {
     for stage in stages {
         input = average(stage.process::<N>(input));
     }
     input
 }
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Mode {
     Chamber,
     Spring,
@@ -108,16 +154,17 @@ enum Mode {
     Zarathustra,
 }
 
+#[derive(Clone, Copy)]
 struct Controls {
     mode: Mode,
-    release: f64,
     mix: f64,
     gain: f64,
 }
 
-struct Network {
-    first: [Allpass; STAGES],
-    second: [Allpass; STAGES],
+#[derive(Clone)]
+struct Network<L = ReverseAllpass> {
+    first: [Allpass<L>; STAGES],
+    second: [Allpass<L>; STAGES],
     z_feedback: Frame,
 }
 
@@ -143,6 +190,48 @@ impl Network {
         }
     }
 
+    // Only on a Type change, evaluate both routings from one history.
+    // Blend the sends as well as the return so today's transition
+    // cannot introduce a second edge when the recording comes back.
+    #[inline(never)]
+    fn transition(
+        &mut self,
+        input: Frame,
+        dry: Frame,
+        controls: Controls,
+        target: Mode,
+        mix: f64,
+    ) -> Frame {
+        let mut a = Network {
+            first: self.first.each_ref().map(Allpass::trial),
+            second: self.second.each_ref().map(Allpass::trial),
+            z_feedback: self.z_feedback,
+        };
+        let mut b = a.clone();
+        let first = a.process(input, dry, &controls);
+        let second = b.process(
+            input,
+            dry,
+            &Controls {
+                mode: target,
+                ..controls
+            },
+        );
+        self.z_feedback = a.z_feedback;
+        for (bank, from, to) in [
+            (&mut self.first, &a.first, &b.first),
+            (&mut self.second, &a.second, &b.second),
+        ] {
+            for i in 0..STAGES {
+                let send = math::mix(from[i].line.input, to[i].line.input, mix);
+                bank[i].process::<2>(send);
+            }
+        }
+        math::mix(first, second, mix)
+    }
+}
+
+impl<L: Line> Network<L> {
     // Chamber and Tiled share the same feed-forward routing. Selected
     // stages use A's current output in place of their own newest tap.
     fn chamber<const N: usize>(&mut self, input: Frame) -> Frame {
@@ -279,20 +368,20 @@ impl Tuning {
     }
 }
 
-struct State {
+struct Tank {
     network: Network,
-    peak: Frame,
     noise: noise::Stereo,
     tuning: Tuning,
+    mode: airwindows_dsp::ramp::Crossfade<Mode>,
 }
 
-impl Default for State {
+impl Default for Tank {
     fn default() -> Self {
         Self {
             network: Network::new(),
-            peak: [1.0; 2],
             noise: noise::Stereo::default(),
             tuning: Tuning::default(),
+            mode: Default::default(),
         }
     }
 }
@@ -309,7 +398,6 @@ impl Controls {
                 4 => Mode::Stretch,
                 _ => Mode::Zarathustra,
             },
-            release: 8e-5 * f64::from(params[2]).powf(3.0),
             mix,
             gain: 0.5 + mix * 0.5,
         }
@@ -323,7 +411,7 @@ impl Controls {
         })
     }
 
-    fn gate(&self, wet: Frame, dry: Frame, peak: &mut Frame) -> Frame {
+    fn decode(&self, wet: Frame) -> Frame {
         std::array::from_fn(|ch| {
             let mut output = wet[ch];
             let correction = 1.0 - output.abs().cos();
@@ -332,22 +420,17 @@ impl Controls {
             } else {
                 output += correction;
             }
-            output /= self.gain;
-            peak[ch] = (peak[ch] - self.release)
-                .max((dry[ch] * 2.0).abs())
-                .min(1.0);
-            let amount = self.mix * peak[ch];
-            output * amount + dry[ch] * (1.0 - amount)
+            output / self.gain
         })
     }
 }
 
-impl Kernel<4> for State {
+impl Kernel<4> for Tank {
     fn reset(&mut self) {
         self.network.reset();
-        self.peak = [1.0; 2];
         self.noise = noise::Stereo::default();
         self.tuning = Tuning::default();
+        self.mode = Default::default();
     }
 
     fn render(
@@ -359,9 +442,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let controls = Controls::new(params);
-        if controls.release == 0.0 {
-            self.peak = [1.0; 2];
-        }
         self.tuning.set_size(&mut self.network, params[1]);
 
         for (l, r) in left.iter_mut().zip(right) {
@@ -370,9 +450,90 @@ impl Kernel<4> for State {
             }
             let dry = self.noise.input(*l, *r);
             let input = controls.drive(dry);
-            let wet = self.network.process(input, dry, &controls);
-            let mixed = controls.gate(wet, dry, &mut self.peak);
+            let (mode, target, mix) = self.mode.advance(controls.mode, 44100.);
+            let wet = if target == mode {
+                self.network
+                    .process(input, dry, &Controls { mode, ..controls })
+            } else {
+                self.network
+                    .transition(input, dry, Controls { mode, ..controls }, target, mix)
+            };
+            let mixed = controls.decode(wet);
             [*l, *r] = self.noise.output(mixed, precision);
+        }
+    }
+}
+
+// Gating follows each channel's original level. Keep the attack at
+// host bandwidth and move the dry/wet balance after reconstruction.
+struct State {
+    tank: airwindows_dsp::resample::Serial<Tank, 4, 44100>,
+    gate: airwindows_dsp::delay::History<(Frame, Frame), 256>,
+    peak: Frame,
+    gating: airwindows_dsp::ramp::Switch,
+    rate: f64,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            tank: Default::default(),
+            gate: Default::default(),
+            peak: [1.; 2],
+            gating: Default::default(),
+            rate: 0.,
+        }
+    }
+}
+impl Kernel<4> for State {
+    fn reset(&mut self) {
+        self.tank.reset();
+        self.gate.reset();
+        self.peak = [1.; 2];
+        self.gating = Default::default();
+        self.rate = 0.;
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        const BLOCK: usize = 32;
+        let release = 8e-5 * f64::from(params[2]).powf(3.) * (44100. / rate);
+        let mix = f64::from(params[3]);
+        let lag = airwindows_dsp::resample::latency::<44100>(rate) as usize;
+        if rate != self.rate {
+            self.gate.reset();
+            self.rate = rate;
+        }
+        for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+            let mut dry = [([0.; 2], [0.; 2]); BLOCK];
+            for (out, (&x, &y)) in dry.iter_mut().zip(l.iter().zip(r.iter())) {
+                let frame = [x, y];
+                // Gating zero bypasses the envelope. Preserve its
+                // attack on a quick return and release only after
+                // the ungated signal is fully audible.
+                let level = self.gating.advance(release > 0., rate);
+                if level == 0. {
+                    self.peak = [1.; 2];
+                }
+                let amount = std::array::from_fn(|ch| {
+                    self.peak[ch] = (self.peak[ch] - release)
+                        .max((frame[ch] * 2.).abs())
+                        .min(1.);
+                    mix * (self.peak[ch] * level + (1. - level))
+                });
+                self.gate.push((frame, amount));
+                *out = self.gate.at(lag);
+            }
+            self.tank.render(precision, rate, params, l, r);
+            for ((x, y), (frame, amount)) in l.iter_mut().zip(r).zip(dry) {
+                let wet = [*x, *y];
+                [*x, *y] =
+                    std::array::from_fn(|ch| wet[ch] * amount[ch] + frame[ch] * (1. - amount[ch]));
+            }
         }
     }
 }
@@ -476,7 +637,7 @@ mod tests {
 
     #[test]
     fn rapid_size_changes_cannot_starve_later_stages() {
-        let mut state = State::default();
+        let mut state = super::Tank::default();
         state.tuning.set_size(&mut state.network, 1.);
         assert_eq!(state.tuning.next_stage(), None);
         for n in 0..super::STAGES {

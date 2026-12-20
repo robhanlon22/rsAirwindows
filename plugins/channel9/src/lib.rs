@@ -6,13 +6,24 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     console::{self, channel},
-    math, noise, stages,
+    noise, stages,
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+impl airwindows_dsp::resample::Direct<3> for State {
+    fn direct(input: [f64; 2], p: &[f32; 3]) -> [f64; 2] {
+        // TEAC and Mackie filter the whole signal below the design Nyquist.
+        if MODES.index(p[0]) >= 3 {
+            [0.; 2]
+        } else {
+            channel::Through::scaled(input, p[2])
+        }
+    }
+}
+type Clocked = airwindows_dsp::filters::menu::Split<State, 3>;
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,3,0b110>,metadata::METADATA);
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State {
     noise: noise::Stereo,
     bank: usize,
@@ -22,6 +33,10 @@ struct State {
     filter_idle: stages::DampedIdle,
     pre: console::Lowpass,
     post: console::Lowpass,
+}
+
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = metadata::MODES;
 }
 
 impl Kernel<3> for State {
@@ -35,8 +50,7 @@ impl Kernel<3> for State {
     ) {
         let &[desk, drive, output] = params;
         let trim = f64::from(output);
-        let scale = math::scale(rate);
-        let model = channel::Model::new(MODES.index(desk), scale);
+        let model = channel::Model::new(MODES.index(desk));
         let drive = channel::Drive::new(drive);
         let cutoff = model.cutoff / rate;
         let filter = cutoff < 0.49999;

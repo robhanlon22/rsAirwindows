@@ -13,7 +13,7 @@ struct State {
     gain: purest::Fader,
     trim: purest::Fader,
     blend: purest::Fader,
-    compensation: [purest::Compensation; 2],
+    compensation: [airwindows_dsp::clip::TimedCompensation; 2],
 }
 
 impl Kernel<4> for State {
@@ -27,6 +27,9 @@ impl Kernel<4> for State {
     ) {
         let &[gain, trim, smooth, blend] = params;
         let timing = purest::timing(rate, smooth);
+        for stage in &mut self.compensation {
+            stage.prepare(rate, 44100.);
+        }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let drive = self.gain.gain(&timing, f64::from(gain) * 10.0) * 0.5;

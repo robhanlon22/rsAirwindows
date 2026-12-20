@@ -8,4 +8,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
             .curve(fatness::tap_count)
             .unit("taps"),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::latency::<44100>, 0);

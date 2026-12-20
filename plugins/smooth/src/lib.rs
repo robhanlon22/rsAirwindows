@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 3, State, 44100>,
+        3,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug)]
 struct Stage {
@@ -16,7 +23,7 @@ struct Stage {
 impl Default for Stage {
     fn default() -> Self {
         Self {
-            previous: 0.0,
+            previous: 0.,
             gain: 1.0,
         }
     }
@@ -26,7 +33,7 @@ impl Stage {
     fn process(&mut self, x: f64, ratio: f64, chase: f64) -> f64 {
         let slew = (x - std::mem::replace(&mut self.previous, x)).abs();
         // Update the previous sample even with the detector disabled
-        // so the first slew on reactivation spans just one sample.
+        // so the first slew on reactivation spans just one design period.
         if chase == 0.0 {
             self.gain = math::release_to_unity(self.gain);
             return x * self.gain;
@@ -48,11 +55,20 @@ struct State {
     noise: noise::Stereo,
 }
 
+impl airwindows_dsp::resample::Direct<3> for State {
+    fn direct(input: [f64; 2], params: &[f32; 3]) -> [f64; 2] {
+        let gain = 1.
+            + f64::from(params[2])
+                * ((1. + f64::from(params[0]).powi(2) * 1.6) * f64::from(params[1]) - 1.);
+        input.map(|x| x * gain)
+    }
+}
+
 impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
@@ -61,7 +77,7 @@ impl Kernel<3> for State {
         let amount = smooth.powf(2.0);
         let makeup = (1.0 + amount * 1.6) * output;
         let ratio = amount * 24.0;
-        let chase = amount / math::scale(rate) * 0.083;
+        let chase = amount * 0.083;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let mut frame = dry;
@@ -81,13 +97,16 @@ mod tests {
 
     #[test]
     fn zero_smooth_releases_all_five_gains_without_forgetting_the_input() {
-        for rate in [44100., 192000.] {
+        let rate = 44100.;
+        {
             for amount in [0., 0.001] {
                 let mut state = State::default();
-                let mut live =
-                    std::array::from_fn::<_, 1024, _>(
-                        |i| if i % 2 == 0 { 0.03125 } else { -0.03125 },
-                    );
+                let mut live = std::array::from_fn::<_, 1024, _>(|i| {
+                    // Drive the first stage into its deepest reduction: a
+                    // measured difference near pi/48 per design tick.
+                    let level = 0.03125;
+                    if i % 2 == 0 { level } else { -level }
+                });
                 state.render(
                     Precision::Double,
                     rate,
@@ -106,8 +125,8 @@ mod tests {
                 );
                 assert!((tail[32767] - 0.125).abs() < 1e-6);
                 if amount == 0. {
-                    for stages in &state.stages {
-                        for (stage, level) in stages.iter().zip([0.125, -0.125]) {
+                    for stages in &mut state.stages {
+                        for (stage, level) in stages.iter_mut().zip([0.125, -0.125]) {
                             assert_eq!(stage.previous, level);
                             assert_eq!(stage.gain, 1.);
                         }

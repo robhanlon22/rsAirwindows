@@ -6,8 +6,8 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::new("Drive", 0.5).linear(-12.0, 12.0).unit("dB"),
         Parameter::percent("Clamp", 0.5),
         Parameter::new("Expand", 0.5)
-            .curve(|x| expansion_samples(x as f32) as f64)
-            .unit("samples"),
+            .curve(|x| expansion_samples(x as f32) as f64 / 44.1)
+            .unit("ms"),
         Parameter::new("Output", 1.0).decibels(),
         Parameter::percent("Dry/Wet", 1.0),
     ],

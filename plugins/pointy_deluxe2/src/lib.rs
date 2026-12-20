@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::purest, guitar, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Retraced<guitar::Voiced<State>, 10>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -38,6 +42,7 @@ impl Kernel<10> for State {
             guitar::Deluxe::tilted(params, f64::from(params[0]) * 2.0);
         let poles = 14;
         for (l, r) in left.iter_mut().zip(right) {
+            self.eq.discharge([*l, *r]);
             let mut frame = self.noise.high_gain_input(*l, *r);
             for stage in 0..poles {
                 for (ch, x) in frame.iter_mut().enumerate() {

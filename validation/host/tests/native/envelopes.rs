@@ -61,17 +61,26 @@ fn range_changes_read_the_actual_recent_levels_even_after_overload() {
         let mut left = vec![0.5; 16_384];
         let mut right = vec![-0.25; 16_384];
         render(&mut effect, single, &[0., 1.], &mut left, &mut right);
-        // Each range takes effect on the first new frame.
+        // Both reads use the exact new history immediately. Their sag
+        // transfers fade for two milliseconds rather than jumping by
+        // nearly half scale between the shortest and longest windows.
+        let mut previous = 1.;
         for range in [0.8f32, 1.0, 0.125, 0., 0.5, 0.99999, 1.] {
             let length = (f64::from(range).powf(4.) * 16383.).floor() + 1.;
             let gain = 1. / length.sqrt();
-            let mut l = [0.5];
-            let mut r = [-0.25];
+            let mut l = [0.5; 90];
+            let mut r = [-0.25; 90];
             render(&mut effect, single, &[range, 1.], &mut l, &mut r);
-            assert!(
-                (l[0] - gain.min(0.5)).abs() < 1e-6 && (r[0] + gain.min(0.25)).abs() < 1e-6,
-                "{range}: {l:?} {r:?}"
-            );
+            for (i, (left, right)) in l.into_iter().zip(r).enumerate() {
+                let u = ((i + 1) as f64 / 88.2).min(1.);
+                let mix = u * u * (3. - 2. * u);
+                let expected = |x: f64| x.min(previous) * (1. - mix) + x.min(gain) * mix;
+                assert!(
+                    (left - expected(0.5)).abs() < 1e-6 && (right + expected(0.25)).abs() < 1e-6,
+                    "{range} frame {i}: {left} {right}"
+                );
+            }
+            previous = gain;
         }
         left.fill(f64::from(f32::MAX));
         right.fill(-16.0);
@@ -118,30 +127,73 @@ fn brass_rider_releases_after_dry_playback_without_reversing_polarity() {
 #[test]
 fn lr_convolve3_follows_the_decaying_trigger_in_either_direction() {
     for render in [Vst3::process, Vst3::process_f32] {
-        for rate in [44_100., 96_000., 192_000.] {
-            for channel in [0., 0.5, 1.] {
-                let mut p = load_small(find("LRConvolve3"));
-                let mut carrier = [0.5, -0.5, 0.5];
-                let mut trigger = [1., -0.125, 0.125];
-                let (left, right) = if channel > 0.5 {
-                    (&mut trigger, &mut carrier)
-                } else {
-                    (&mut carrier, &mut trigger)
-                };
-                let controls = [1., channel];
-                // Cross the host buffer boundary just after the peak.
-                render(&mut p, rate, &controls, &mut left[..1], &mut right[..1]);
-                render(&mut p, rate, &controls, &mut left[1..], &mut right[1..]);
-                let release = 0.5 * 44100. / rate;
-                let next = 0.125 + (1. - 0.125) * release;
-                let last = 0.125 + (next - 0.125) * release;
-                for channel in [carrier, trigger] {
-                    for (actual, power) in channel.into_iter().zip([1., -next, last]) {
-                        let expected = (0.5 * power.abs()).sqrt().copysign(power);
-                        assert!(
-                            (actual - expected).abs() < 1e-6,
-                            "{rate} {actual} vs {expected}"
-                        );
+        // Keep the original three-frame recurrence exact at unity.
+        let rate = 44100.;
+        for channel in [0., 0.5, 1.] {
+            let mut p = load_small(find("LRConvolve3"));
+            let mut carrier = [0.5, -0.5, 0.5];
+            let mut trigger = [1., -0.125, 0.125];
+            let (left, right) = if channel > 0.5 {
+                (&mut trigger, &mut carrier)
+            } else {
+                (&mut carrier, &mut trigger)
+            };
+            let controls = [1., channel];
+            // Cross the host buffer boundary just after the peak.
+            render(&mut p, rate, &controls, &mut left[..1], &mut right[..1]);
+            render(&mut p, rate, &controls, &mut left[1..], &mut right[1..]);
+            let release = 0.5;
+            let next: f64 = 0.125 + (1. - 0.125) * release;
+            let last = 0.125 + (next - 0.125) * release;
+            for channel in [carrier, trigger] {
+                for (actual, power) in channel.into_iter().zip([1., -next, last]) {
+                    let expected = (0.5 * power.abs()).sqrt().copysign(power);
+                    assert!(
+                        (actual - expected).abs() < 1e-6,
+                        "{rate} {actual} vs {expected}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn trigger_decay_tracks_the_same_physical_instants_with_either_carrier() {
+    let d = find("LRConvolve3");
+    // At every 1/300 s both clocks land on a sample, including at 48
+    // and 192 kHz. Use a band-limited trigger so that reconstruction
+    // does not change the level supplied to the envelope detector.
+    let trigger = |i: usize, rate: usize| {
+        0.55 + 0.375 * (std::f64::consts::TAU * 1670. * i as f64 / rate as f64).sin()
+    };
+    let mut envelope: f64 = 0.;
+    let expected: Vec<_> = (0..4410)
+        .map(|i| {
+            let level = trigger(i, 44100);
+            envelope = 0.5 * (envelope.max(level) + level);
+            (0.5 * envelope).sqrt()
+        })
+        .collect();
+    for rate in [44100, 48000, 88200, 96000, 176400, 192000] {
+        for render in [Vst3::process, Vst3::process_f32] {
+            for side in [0., 0.5, 1.] {
+                let mut fx = load_small(d);
+                let lag = d.latency_at(rate as f64) as usize;
+                let len = rate / 10 + lag;
+                let mut a = vec![0.5; len];
+                let mut b: Vec<_> = (0..len).map(|i| trigger(i, rate)).collect();
+                if side > 0.5 {
+                    std::mem::swap(&mut a, &mut b);
+                }
+                for (l, r) in a.chunks_mut(137).zip(b.chunks_mut(137)) {
+                    render(&mut fx, rate as f64, &[1., side], l, r);
+                }
+                for k in 4..29 {
+                    for observed in [&a, &b] {
+                        let x = observed[lag + k * rate / 300];
+                        let y = expected[k * 147];
+                        assert!((x - y).abs() < 0.00008, "{rate} Hz at {k}: {x} vs {y}");
                     }
                 }
             }
@@ -330,10 +382,15 @@ fn cabs_size_automation_between_updates_does_not_touch_the_envelope() {
             p.reset();
             let mut input = [0., 1., 0.33, 0., 0., 1.];
             let mut out = Vec::new();
-            for i in 0..512 {
-                // Four host frames per cabinet update. A size change on
-                // any of the first three should not rebalance the history.
-                input[3] = if change && i % 4 != 3 { 1. } else { 0. };
+            for i in 0_usize..512 {
+                // Cabinet controls belong to the frame at or immediately
+                // before the center of the input window. A 192 kHz host
+                // alternates between four and five frames per update.
+                let half = 105; // ceil(24 * 192000 / 44100)
+                let age = i + half;
+                let center = (age * 44100).div_ceil(192000) * 192000 / 44100;
+                let captured = i == 0 || center == age;
+                input[3] = if change && !captured { 1. } else { 0. };
                 let mut l = [if i % 7 == 0 { 0.125 } else { -0.375 }];
                 let mut r = [0.125];
                 process(&mut p, 192_000., &input, &mut l, &mut r);

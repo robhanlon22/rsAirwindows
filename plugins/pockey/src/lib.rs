@@ -3,13 +3,14 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, de_rez, math, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, de_rez, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 3, 2>, 3, 0b111>;
 
 #[derive(Debug, Default)]
 struct State {
-    controls: ramp::Targets<2>,
     position: f64,
     channels: [Channel; 2],
     noise: noise::Stereo,
@@ -67,19 +68,17 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [speed, bits, wet] = params.map(f64::from);
-        let floor = 0.08 / math::scale(sample_rate);
+        let [speed, bits, _] = params.map(f64::from);
+        let floor = 0.08;
         let frequency = (1.0 - speed).powf(3.0) * (0.6180339887498949 - floor) + floor;
         let resolution = (bits * 0.6180339887498949).powf(3.0) + MIN_STEP;
-        let controls = self.controls.update([frequency, resolution]);
-        for (l, r, ramp) in ramp::frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r].map(noise::flush_tiny);
-            let [frequency, resolution] = controls.at_or_hold(ramp);
             self.position += frequency;
             let advance = self.position > 1.0;
             if advance {
@@ -88,7 +87,7 @@ impl Kernel<3> for State {
             let output = std::array::from_fn(|i| {
                 self.channels[i].process(input[i], advance, self.position, frequency, resolution)
             });
-            [*l, *r] = self.noise.output(math::mix(input, output, wet), precision);
+            [*l, *r] = self.noise.output(output, precision);
         }
     }
 }
