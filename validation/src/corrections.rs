@@ -339,6 +339,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     if matches!(name, "Chorus" | "ChorusEnsemble" | "Ensemble") {
         modulation::chorus(name, source)?;
     }
+    if name == "PitchNasty" {
+        shift::grain(source)?;
+    }
     rooms::apply(name, source)?;
     quantization::apply(name, source)
 }

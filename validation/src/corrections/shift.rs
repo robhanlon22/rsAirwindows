@@ -110,3 +110,69 @@ const READER: &str = r"
             else if (since>=0 && ++since>=width) since=-1;
         }
         ";
+
+// Keep the upstream feedback limiter and writes. Use the timestamps
+// on the original array to look up the age of each moving read head.
+pub(super) fn grain(source: &mut String) -> io::Result<()> {
+    const NAME: &str = "PitchNasty";
+    super::automation::smooth(
+        NAME,
+        source,
+        "double drySampleL = inputSampleL;",
+        &["speed", "feedback", "trim", "wet"],
+    )?;
+    let start = unique_offset(NAME, source, "inCount++;")?;
+    let end = unique_offset(
+        NAME,
+        source,
+        "if (fabs(inputSampleL) < 1.18e-23) inputSampleL = 0.0;",
+    )?;
+    for step in [
+        "outCount += speed;",
+        "if (inCount > width) inCount -= width;",
+        "int arrayWidth = floor(width);",
+        "inputSampleR = (dR[inCount] * switchAmountR)",
+    ] {
+        check_occurrences(NAME, &source[start..end], step, 1)?;
+    }
+    source.replace_range(
+        start..end,
+        r"
+        static TapFade grains;
+        static double cycle[2]={};
+        const double rate=getSampleRate();
+        grains.select((1./261.6)/grindNote,0.,rate);
+        if (grains.start) cycle[grains.b]=cycle[grains.a];
+        auto splice=[&](int head) {
+            double span=grains.x[head]*rate;
+            double &position=cycle[head];
+            position+=(1.-speed)/span;
+            position-=floor(position);
+            const double distance=position*span-1.;
+            const double length=fmin(0.0015*rate,0.4*span);
+            const double x=fmax(0.,fmin(distance/length,1.));
+            const double w=x*x*(3.-2.*x);
+            auto read=[&](double *tape,double lag) {
+                lag=fmax(0.,fmin(lag,floor(grindRef*8.)));
+                int age=int(lag),slot=(inCount+10000-age)%10000;
+                auto sample=[&](int i){return clock-written[i]<valid ? tape[i] : 0.;};
+                return sample(slot)*(1.-(lag-age))+sample((slot+9999)%10000)*(lag-age);
+            };
+            auto output=[&](double *tape) {
+                return read(tape,distance)*w+read(tape,distance+span)*(1.-w);
+            };
+            return std::make_pair(output(dL),output(dR));
+        };
+        auto frame=splice(grains.a);
+        if (grains.a!=grains.b) {
+            auto other=splice(grains.b);
+            frame.first=frame.first*(1.-grains.mix)+other.first*grains.mix;
+            frame.second=frame.second*(1.-grains.mix)+other.second*grains.mix;
+        }
+        inputSampleL=frame.first;
+        inputSampleR=frame.second;
+        inCount=(inCount+1)%10000;
+        ",
+    );
+    Ok(())
+}

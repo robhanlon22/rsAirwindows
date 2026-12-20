@@ -525,17 +525,9 @@ fn delays(name: &str) -> &'static [Edit] {
         "PitchNasty" => &[
             (
                 "inputSampleL += (feedbackSampleL * feedback);",
-                "if (feedback != 0.0) {
-                 if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
+                "if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
                  if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;
-             }
              inputSampleL += (feedbackSampleL * feedback);",
-            ),
-            (
-                "inputSampleL = (dL[inCount] * switchAmountL)",
-                "if (fabs(switchAmountL) < 1.18e-23) switchAmountL = 0.0;
-             if (fabs(switchAmountR) < 1.18e-23) switchAmountR = 0.0;
-             inputSampleL = (dL[inCount] * switchAmountL)",
             ),
             (
                 "feedbackSampleL = inputSampleL;",
@@ -548,16 +540,6 @@ fn delays(name: &str) -> &'static [Edit] {
                 "written[inCount] = ++clock;
              valid = std::min(valid + 1, uint64_t(grindRef * 8.0) + 1);
              dL[inCount] = inputSampleL;",
-            ),
-            (
-                "int arrayWidth = floor(width);",
-                "int arrayWidth = floor(width);
-             auto expire = [&](int index) {
-                 if (clock - written[index] >= valid) dL[index] = dR[index] = 0.0;
-             };
-             expire(inCount);
-             expire(count > arrayWidth ? count - arrayWidth - 1 : count);
-             expire(count + 1 > arrayWidth ? count - arrayWidth : count + 1);",
             ),
         ],
         "PhaseNudge" => &[(

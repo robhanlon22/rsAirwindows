@@ -497,3 +497,8 @@ fn a_fractional_capture_can_move_across_a_host_frame() {
         adjacent(name, 0, 32, 543, 0.49218747, 1e-5);
     }
 }
+
+#[test]
+fn pitch_nasty_overlaps_adjacent_grain_lengths() {
+    adjacent("PitchNasty", 2, 32, 2483, 0.40277776, 0.025);
+}

@@ -405,3 +405,43 @@ fn a_reducer_captures_the_ramp_at_the_clock_crossing() {
         }
     }
 }
+
+#[test]
+fn pitch_nasty_keeps_the_selected_pitch_through_grain_wraps() {
+    // A grain exactly one cycle long has no seam. The pitched result
+    // should follow the requested speed without beating against a
+    // write head rounded to a whole number of frames.
+    let mut fx = load(find("PitchNasty"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in RATES {
+            let tone = |t: f64| 0.25 * (TAU * 261.6 * t / rate as f64).sin();
+            for (note, bend, speed) in [
+                (0., 0., 0.25),
+                (0., 0.5, 0.5),
+                (0.5, 0.5, 1.),
+                (1., 0.5, 2.),
+                (1., 1., 4.),
+            ] {
+                fx.reset();
+                let mut l: Vec<_> = (0..rate / 10).map(|i| tone(i as f64)).collect();
+                let mut r: Vec<_> = l.iter().map(|x| -x).collect();
+                process(
+                    &mut fx,
+                    rate as f64,
+                    &[note, bend, 0.5, 0., 1., 1.],
+                    &mut l,
+                    &mut r,
+                );
+                for i in rate / 100..l.len() {
+                    let expected = tone((i + 1) as f64 * speed);
+                    for actual in [l[i], -r[i]] {
+                        assert!(
+                            (actual - expected).abs() < 5e-5,
+                            "{rate} Hz {speed}x at {i}, got {actual} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
