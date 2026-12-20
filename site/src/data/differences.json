@@ -6496,5 +6496,37 @@
       "Balanced"
     ],
     "note": "Extreme boosts start their transition more gently."
+  },
+  {
+    "records": [
+      "U246"
+    ],
+    "effects": [
+      "CStrip",
+      "PurestEcho",
+      "ADT"
+    ],
+    "note": "These delays now show milliseconds and keep the same duration at higher rates. Original knob positions and 44.1 kHz timing are preserved."
+  },
+  {
+    "records": [
+      "U247"
+    ],
+    "effects": [
+      "Vibrato"
+    ],
+    "note": "Moving a project to a higher rate preserves the speed, depth and direction changes of the pitch sweep."
+  },
+  {
+    "records": [
+      "U193"
+    ],
+    "effects": [
+      "CStrip",
+      "PurestEcho",
+      "ADT",
+      "Vibrato"
+    ],
+    "note": "Large delay edits fade between positions. Moving one doubling voice leaves the other voice in place."
   }
 ]

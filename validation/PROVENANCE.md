@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 419 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 421 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 245 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 247 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 68 | Intermediate revisions introduced 54 processor errors, 3 API errors, 3 host errors and 8 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **399 defect families**. The 154 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **401 defect families**. The 154 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -160,6 +160,9 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | RATE-42 | [U244](https://github.com/robhanlon22/rsAirwindows/blob/8cde66a7709463e29ca862dd56016e6f3a798a06/validation/host/tests/native/rates.rs#L730) | ToneSlant | The tilt averaged a fixed number of host samples. A higher project rate shortened the window and changed its corner. The five-tone level varied by 0.71 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ToneSlant/ToneSlantProc.cpp) |
 | POP-28 | [U245](https://github.com/robhanlon22/rsAirwindows/blob/8cde66a7709463e29ca862dd56016e6f3a798a06/validation/host/tests/native/sweep_steps.rs#L605) | ResEQ2, ConsoleMCChannel, ConsoleMDChannel, ToneSlant | Changing tuning or window length replaced the full impulse response at once. ToneSlant also erased the unused input history. Its 32-frame sweep produced a 0.176 step. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ResEQ2/ResEQ2Proc.cpp) |
 | POP-09 | [U194](https://github.com/robhanlon22/rsAirwindows/blob/8cde66a7709463e29ca862dd56016e6f3a798a06/validation/host/tests/native/sweep_steps.rs#L331) | BitShiftGain, Balanced | The final bit of BitShiftGain was particularly sensitive. Adjacent float positions at the top of the range could differ by over 8,000 on the recorded input. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BitShiftGain/BitShiftGainProc.cpp) |
+| RATE-43 | [U246](https://github.com/robhanlon22/rsAirwindows/blob/d85ba7657eeac1d8c623cd7af4f0b19dde6928e6/validation/host/tests/native/rates.rs#L238) | CStrip, PurestEcho, ADT | Time Shift, the four echoes and the doubling voices used a fixed number of host frames. At 192 kHz the same settings played 4.35 times faster. PurestEcho moved 7.67 dB on the five-tone probe. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CStrip/CStripProc.cpp) |
+| RATE-44 | [U247](https://github.com/robhanlon22/rsAirwindows/blob/d85ba7657eeac1d8c623cd7af4f0b19dde6928e6/validation/host/tests/native/rates.rs#L238) | Vibrato | Both the pitch oscillator and its frequency modulation ran faster with the session rate. Depth, the three read points and the emphasis filter also changed in time or frequency. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Vibrato/VibratoProc.cpp) |
+| POP-29 | [U193](https://github.com/robhanlon22/rsAirwindows/blob/d85ba7657eeac1d8c623cd7af4f0b19dde6928e6/validation/host/tests/native/sweep_steps.rs#L215) | CStrip, PurestEcho, ADT, Vibrato | The time and depth knobs could jump directly to unrelated audio. ADT skipped its glide completely for moves over 1,000 samples. The measured 32-frame steps reached 0.412 in CStrip and 0.249 in PurestEcho. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CStrip/CStripProc.cpp) |
 
 ### Regressions caught during development of 0.2.0
 
@@ -213,7 +216,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 245 upstream findings, 223 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 247 upstream findings, 225 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
