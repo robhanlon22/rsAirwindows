@@ -9728,5 +9728,96 @@
       "PocketVerbs"
     ],
     "note": "Changing the room while it rings blends the old and new routings."
+  },
+  {
+    "records": [
+      "U431"
+    ],
+    "effects": [
+      "Apicolypse",
+      "Calibre",
+      "Elation",
+      "Cider",
+      "Crystal",
+      "Luxor",
+      "Neverland",
+      "Precious"
+    ],
+    "note": "Quick drive moves no longer leave an extra surge behind the knob."
+  },
+  {
+    "records": [
+      "U432"
+    ],
+    "effects": [
+      "BussColors4"
+    ],
+    "note": "Changing console keeps the previous model’s dynamics alive during the fade."
+  },
+  {
+    "records": [
+      "U433"
+    ],
+    "effects": [
+      "PurestGain",
+      "PurestFade"
+    ],
+    "note": "An extreme upward gain edit rises gradually from the old level."
+  },
+  {
+    "records": [
+      "U434"
+    ],
+    "effects": [
+      "BitGlitter"
+    ],
+    "note": "Short Glitter changes preserve the old capture phase on the way back."
+  },
+  {
+    "records": [
+      "U435"
+    ],
+    "effects": [
+      "ElectroHat"
+    ],
+    "note": "Voice and Trim changes blend the old and new patterns without stepping through unrelated rhythms."
+  },
+  {
+    "records": [
+      "U436"
+    ],
+    "effects": [
+      "Distortion"
+    ],
+    "note": "Changing Mode keeps the old curve audible through a short fade."
+  },
+  {
+    "records": [
+      "U437"
+    ],
+    "effects": [
+      "OneCornerClip"
+    ],
+    "note": "Very small edits keep the live corner and avoid a jump near maximum Voicing."
+  },
+  {
+    "records": [
+      "U438"
+    ],
+    "effects": [
+      "CStrip",
+      "CStrip2",
+      "EQ"
+    ],
+    "note": "A tiny movement at the end of a filter’s range no longer switches the whole strip."
+  },
+  {
+    "records": [
+      "U439"
+    ],
+    "effects": [
+      "Cabs"
+    ],
+    "note": "Size glides while playing and the next isolated attack uses the selected cabinet size."
   }
 ]
