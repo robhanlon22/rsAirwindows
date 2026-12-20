@@ -9389,5 +9389,344 @@
       "DeRez5"
     ],
     "note": "Shortening the capture clock no longer cuts off the current ramp. Bass Cut changes gain smoothly."
+  },
+  {
+    "records": [
+      "U405"
+    ],
+    "effects": [
+      "Aura",
+      "Bite",
+      "Coils2",
+      "Console6Buss",
+      "EdIsDim",
+      "Floor",
+      "HipCrush",
+      "Mackity",
+      "Pafnuty2",
+      "Remap",
+      "StereoFX",
+      "Trianglizer",
+      "UnBox"
+    ],
+    "note": "Voicing, gain and mix changes ease into place even if a knob comes straight back."
+  },
+  {
+    "records": [
+      "U406"
+    ],
+    "effects": [
+      "BassAmp",
+      "Exciter"
+    ],
+    "note": "Flicking a boost up and back no longer sends the bands through a delayed peak."
+  },
+  {
+    "records": [
+      "U407"
+    ],
+    "effects": [
+      "DarkNoise",
+      "RetroBass",
+      "Righteous4",
+      "Silken",
+      "BezEQ2"
+    ],
+    "note": "Short level and tone edits start from the current sound."
+  },
+  {
+    "records": [
+      "U408"
+    ],
+    "effects": [
+      "ConsoleR",
+      "ConsoleRMono",
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "Mode and input changes move smoothly. The existing control smoothing still sets the pace of the other strip controls."
+  },
+  {
+    "records": [
+      "U409"
+    ],
+    "effects": [
+      "ConsoleHChannel",
+      "ConsoleHBuss",
+      "ConsoleHPre",
+      "ConsoleXChannel",
+      "ConsoleXBuss",
+      "ConsoleXPre",
+      "ConsoleX2Channel",
+      "ConsoleX2Buss",
+      "ConsoleX2Pre"
+    ],
+    "note": "A short trim or threshold move no longer leaves a delayed gain jump."
+  },
+  {
+    "records": [
+      "U410"
+    ],
+    "effects": [
+      "Beam",
+      "Dark",
+      "NotJustAnotherDither",
+      "PaulDither",
+      "PaulWide",
+      "RawGlitters",
+      "RawTimbers",
+      "SpatializeDither",
+      "TPDFDither",
+      "TPDFWide",
+      "TapeDither",
+      "VinylDither"
+    ],
+    "note": "Bit depth changes with resolution loss engaged no longer switch the entire scale at once. The coarsest settings still produce audible individual steps."
+  },
+  {
+    "records": [
+      "U411"
+    ],
+    "effects": [
+      "Baxandall",
+      "Baxandall2",
+      "Baxandall3"
+    ],
+    "note": "A fast turn of a shelf or the output control avoids a sudden jump on either alternating bank."
+  },
+  {
+    "records": [
+      "U412"
+    ],
+    "effects": [
+      "Air",
+      "Energy",
+      "Highpass",
+      "Highpass2",
+      "Lowpass",
+      "Lowpass2",
+      "Kalman",
+      "MidBump",
+      "Preponderant",
+      "SideDull",
+      "Sidepass",
+      "Weight"
+    ],
+    "note": "Fast tone and blend changes keep the preceding filter response audible as they start."
+  },
+  {
+    "records": [
+      "U413"
+    ],
+    "effects": [
+      "Holt",
+      "Holt2"
+    ],
+    "note": "Cutoff and depth changes are gentler on live material while isolated notes retain their tails."
+  },
+  {
+    "records": [
+      "U414"
+    ],
+    "effects": [
+      "SmoothEQ",
+      "SmoothEQ2",
+      "Stonefire",
+      "DubPlate2"
+    ],
+    "note": "When a boost is quickly undone, the control starts back without continuing toward the earlier peak."
+  },
+  {
+    "records": [
+      "U415"
+    ],
+    "effects": [
+      "Biquad",
+      "Biquad2",
+      "BiquadDouble",
+      "BiquadTriple",
+      "BiquadOneHalf",
+      "BiquadStereo",
+      "BiquadNonLin",
+      "HypersonX",
+      "UltrasonX",
+      "Channel9"
+    ],
+    "note": "Switching responses blends the two sounds without a hard splice or a burst from the new filter."
+  },
+  {
+    "records": [
+      "U416"
+    ],
+    "effects": [
+      "Biquad",
+      "BiquadDouble",
+      "BiquadTriple",
+      "BiquadStereo",
+      "BiquadOneHalf",
+      "BiquadNonLin",
+      "Biquad2"
+    ],
+    "note": "The top of a cutoff sweep is less abrupt, especially when a high boost is quickly reversed."
+  },
+  {
+    "records": [
+      "U417"
+    ],
+    "effects": [
+      "ADClip7"
+    ],
+    "note": "Turning Enhance all the way off no longer drops the low-frequency tail in one step."
+  },
+  {
+    "records": [
+      "U418"
+    ],
+    "effects": [
+      "AQuickVoiceClip",
+      "BeziComp",
+      "BeziCompMono",
+      "BlockParty",
+      "ButterComp",
+      "ButterComp2",
+      "DeEss",
+      "Dynamics",
+      "DynamicsMono",
+      "Dynamics3",
+      "Dynamics3Mono",
+      "EverySlew",
+      "Hypersoft",
+      "Logical4",
+      "PlatinumSlew",
+      "Podcast",
+      "PodcastDeluxe",
+      "Pop3",
+      "Pop3Mono",
+      "Slew2",
+      "Slew3",
+      "Slew4",
+      "SoftGate",
+      "SoftGateMono",
+      "StoneFireComp",
+      "Swell"
+    ],
+    "note": "Short threshold, drive and output changes no longer step the whole detector or level at once."
+  },
+  {
+    "records": [
+      "U419"
+    ],
+    "effects": [
+      "BrassRider",
+      "Compresaturator",
+      "Desk4",
+      "PowerSag"
+    ],
+    "note": "Edits on a playing signal are smoother and a note after silence starts with the new setting."
+  },
+  {
+    "records": [
+      "U420"
+    ],
+    "effects": [
+      "PowerSag2"
+    ],
+    "note": "Changing Range blends the old and new supply responses without resetting the detector."
+  },
+  {
+    "records": [
+      "U421"
+    ],
+    "effects": [
+      "DeBess"
+    ],
+    "note": "Monitor blends between the processed audio and what was removed."
+  },
+  {
+    "records": [
+      "U422"
+    ],
+    "effects": [
+      "Fracture2"
+    ],
+    "note": "Drive changes blend the two waves. Nearby held settings can still sound very different at high Fracture values."
+  },
+  {
+    "records": [
+      "U423"
+    ],
+    "effects": [
+      "Point"
+    ],
+    "note": "Moving through center preserves the immediate dry response without retaining the previous expansion."
+  },
+  {
+    "records": [
+      "U424"
+    ],
+    "effects": [
+      "Gatelope",
+      "Gatelinked"
+    ],
+    "note": "A short threshold reversal can cancel a new opening without cutting off the preceding release."
+  },
+  {
+    "records": [
+      "U425"
+    ],
+    "effects": [
+      "Distance2",
+      "Distance3",
+      "FromTape",
+      "Cans",
+      "Verbity2"
+    ],
+    "note": "Quick damping, tone and balance changes begin at the existing sound."
+  },
+  {
+    "records": [
+      "U426"
+    ],
+    "effects": [
+      "CrunchCoat",
+      "CloudCoat"
+    ],
+    "note": "The first response to a control edit is gentler. At high Sustain small changes can still lead to different later echoes."
+  },
+  {
+    "records": [
+      "U427"
+    ],
+    "effects": [
+      "Melt"
+    ],
+    "note": "Short timing edits avoid a delayed lurch in the tap pattern."
+  },
+  {
+    "records": [
+      "U428"
+    ],
+    "effects": [
+      "PhaseNudge"
+    ],
+    "note": "Moving through zero no longer swaps the running allpass out in a single sample."
+  },
+  {
+    "records": [
+      "U429"
+    ],
+    "effects": [
+      "Tremolo"
+    ],
+    "note": "Fast Depth edits keep their rate of movement with a gentler leading edge."
+  },
+  {
+    "records": [
+      "U430"
+    ],
+    "effects": [
+      "PocketVerbs"
+    ],
+    "note": "Changing the room while it rings blends the old and new routings."
   }
 ]
