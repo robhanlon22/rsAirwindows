@@ -316,7 +316,9 @@ fn edits_round_trip_at_adjacent_processor_positions_and_keep_stored_clap_ranges(
 
 #[test]
 fn routing_and_delay_tail_bounds_follow_the_rate() {
-    for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+    for rate in [
+        44100., 48000., 69999., 70000., 70001., 88200., 96000., 176400., 191999., 192000.,
+    ] {
         for name in [
             "BitDualPan",
             "BitShiftPan",
@@ -327,14 +329,22 @@ fn routing_and_delay_tail_bounds_follow_the_rate() {
         ] {
             assert_eq!(lookup(name).tail_at(rate), Some(0), "{name}");
         }
-        assert_eq!(
-            lookup("SampleDelay").tail_at(rate),
-            Some((4421. * rate / 44100.) as u32 + if rate % 44100. == 0. { 0 } else { 2 })
-        );
-        assert_eq!(
-            lookup("SampleUndelay").tail_at(rate),
-            Some((4511. * rate / 44100.) as u32 + if rate % 44100. == 0. { 0 } else { 2 })
-        );
+        // Integer multiples use exact taps. For fractional positions
+        // include the far side of each centered interpolation kernel.
+        let support = if rate % 44100. == 0. {
+            0
+        } else if rate < 70000. {
+            12
+        } else {
+            3
+        };
+        for (name, frames) in [("SampleDelay", 4421.), ("SampleUndelay", 4511.)] {
+            let tail = (frames * rate / 44100.) as u32 + support;
+            assert_eq!(lookup(name).tail_at(rate), Some(tail), "{name} at {rate}");
+        }
+        let window = (256. * rate / 44100.).ceil() as u32;
+        assert_eq!(lookup("Meltdown").latency_at(rate), window);
+        assert_eq!(lookup("Meltdown").tail_at(rate), Some(window));
         assert_eq!(lookup("SoftClock3").tail_at(rate), None);
     }
 }
