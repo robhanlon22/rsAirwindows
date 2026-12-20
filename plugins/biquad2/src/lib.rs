@@ -35,6 +35,14 @@ impl airwindows_dsp::filters::menu::Select for State {
 }
 
 impl Kernel<5> for Output {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            state: Default::default(),
+
+            clock: airwindows_dsp::resample::Parallel::prepared(c),
+            wet: 1.,
+        }
+    }
     fn reset(&mut self) {
         self.state.reset();
         self.clock.reset();

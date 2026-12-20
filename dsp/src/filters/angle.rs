@@ -67,14 +67,6 @@ impl Tuning {
     }
 
     #[inline]
-    // Near zero the double-rate exponent pushes even the 1% control
-    // below 1 Hz. Release trapped offsets up to a coefficient of 0.001.
-    fn console_cut(self, pole: &mut Pole, input: f64) -> f64 {
-        pole.release_near_dc(self.frequency * 0.02);
-        self.apply(pole, input)
-    }
-
-    #[inline]
     fn cut(self, pole: &mut Pole, input: f64) -> f64 {
         pole.release_near_dc(self.frequency);
         self.apply(pole, input)
@@ -147,6 +139,20 @@ impl<const N: usize> Default for Cut<N> {
     }
 }
 
+// The console extends the release up to a cutoff coefficient of 0.001.
+// It depends only on the old state, so release the active span before
+// filtering to test the cutoff once per cascade.
+#[inline]
+fn release_console(poles: &mut [Pole], frequency: f64) {
+    let coefficient = frequency * 0.02;
+    if coefficient >= math::NEAR_DC {
+        return;
+    }
+    for pole in poles {
+        pole.release_near_dc(coefficient);
+    }
+}
+
 impl<const N: usize> Cut<N> {
     #[inline]
     fn process<const CONSOLE: bool>(
@@ -162,6 +168,18 @@ impl<const N: usize> Cut<N> {
         // Follow the cutoff to the endpoint through the outgoing
         // fade. Freezing one frame earlier depends on host rounding.
         let step = self.cutoff.weighted(Some([target]), mix, rate);
+        self.apply::<CONSOLE>(dry, highpass, warp, audible, step)
+    }
+
+    #[inline]
+    fn apply<const CONSOLE: bool>(
+        &mut self,
+        dry: [f64; 2],
+        highpass: bool,
+        warp: f64,
+        audible: bool,
+        step: Option<([f64; 1], f64)>,
+    ) -> [f64; 2] {
         let Some(([frequency], wet)) = step else {
             if audible {
                 self.poles.fill([Pole::default(); 2]);
@@ -169,12 +187,15 @@ impl<const N: usize> Cut<N> {
             return dry;
         };
         let tuning = Tuning::with_warp(frequency, 1., warp);
+        if CONSOLE {
+            release_console(self.poles.as_flattened_mut(), frequency);
+        }
         let mut low = dry;
         let mut residual = dry;
         for [left, right] in &mut self.poles {
             if CONSOLE {
-                low[0] = tuning.console_cut(left, low[0]);
-                low[1] = tuning.console_cut(right, low[1]);
+                low[0] = left.filter(low[0], frequency);
+                low[1] = right.filter(low[1], frequency);
             } else {
                 low[0] = tuning.cut(left, low[0]);
                 low[1] = tuning.cut(right, low[1]);
@@ -185,6 +206,47 @@ impl<const N: usize> Cut<N> {
             }
         }
         math::mix(dry, if highpass { residual } else { low }, wet)
+    }
+    // Traverse the pole bank once for consecutive design samples.
+    // Each pole still receives the first sample and then the second.
+    #[inline]
+    fn console_pair<const HIGH: bool>(
+        &mut self,
+        dry: [[f64; 2]; 2],
+        targets: [f64; 2],
+        rate: f64,
+        mix: f64,
+    ) -> [[f64; 2]; 2] {
+        let audible = self.cutoff.audible();
+        let [a, b] = targets.map(|target| self.cutoff.weighted(Some([target]), mix, rate));
+        // A closing filter can retire its poles between these samples.
+        // Use the ordinary path through a bypass or near DC.
+        if let [Some(([f], x)), Some(([g], y))] = [a, b]
+            && f * 0.02 >= math::NEAR_DC
+            && g * 0.02 >= math::NEAR_DC
+        {
+            let mut low = dry;
+            let mut residual = dry;
+            for [left, right] in &mut self.poles {
+                low[0][0] = left.filter(low[0][0], f);
+                low[0][1] = right.filter(low[0][1], f);
+                low[1][0] = left.filter(low[1][0], g);
+                low[1][1] = right.filter(low[1][1], g);
+                if HIGH {
+                    for i in 0..2 {
+                        for ch in 0..2 {
+                            residual[i][ch] -= low[i][ch] * (1. / N as f64);
+                        }
+                    }
+                }
+            }
+            let [first, second] = if HIGH { residual } else { low };
+            return [math::mix(dry[0], first, x), math::mix(dry[1], second, y)];
+        }
+        [
+            self.apply::<true>(dry[0], HIGH, 0., audible, a),
+            self.apply::<true>(dry[1], HIGH, 0., a.is_some(), b),
+        ]
     }
 }
 
@@ -226,6 +288,20 @@ impl StereoCuts {
             .process::<false>(frame, low, false, rate, warp, mix[0])
     }
 
+    pub(crate) fn console_pair(
+        &mut self,
+        dry: [[f64; 2]; 2],
+        cutoffs: [[f64; 2]; 2],
+        mix: [f64; 2],
+        rate: f64,
+    ) -> [[f64; 2]; 2] {
+        let frame = self
+            .high
+            .console_pair::<true>(dry, cutoffs.map(|f| f[1]), rate, mix[1]);
+        self.low
+            .console_pair::<false>(frame, cutoffs.map(|f| f[0]), rate, mix[0])
+    }
+
     pub(crate) fn console(
         &mut self,
         frame: [f64; 2],
@@ -241,82 +317,114 @@ impl StereoCuts {
     }
 }
 
-/// The two ConsoleX3 filter banks have independent depth controls.
 #[derive(Debug, Default)]
-pub(crate) struct VariableCut {
+struct BankHistory {
     poles: [Pole; 28],
     depth: DampedDepth<28, 1>,
+}
+
+/// ConsoleX3 has one selected depth per cut. Both sides see the same
+/// cutoff, transition and tick rate. Quiet history is channel-specific.
+#[derive(Debug)]
+pub(crate) struct VariableCut<const C: usize> {
+    channels: [BankHistory; C],
     requested: f64,
     selection: crate::stages::Selection<28>,
     active: bool,
 }
-impl VariableCut {
-    pub(crate) fn prepare(&mut self, depth: f64, frames: usize, quiet: usize) {
+
+impl<const C: usize> Default for VariableCut<C> {
+    fn default() -> Self {
+        Self {
+            channels: std::array::from_fn(|_| BankHistory::default()),
+            requested: 0.,
+            selection: Default::default(),
+            active: false,
+        }
+    }
+}
+
+impl<const C: usize> VariableCut<C> {
+    pub(crate) fn prepare(&mut self, depth: f64, spans: [(usize, usize); C]) {
         // ConsoleX3 casts its depth to an integer before looping,
         // so the transition is immediately *below* each integer.
         self.requested = crate::stages::floor_depth(depth);
-        self.depth.prepare(
-            &mut self.poles,
-            self.requested.ceil() as usize,
-            frames,
-            [quiet],
-            |pole, _, gain| {
-                pole.attenuate(gain);
-            },
-        );
+        for (bank, (frames, quiet)) in self.channels.iter_mut().zip(spans) {
+            bank.depth.prepare(
+                &mut bank.poles,
+                self.requested.ceil() as usize,
+                frames,
+                [quiet],
+                |pole, _, gain| pole.attenuate(gain),
+            );
+        }
     }
-
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
     }
-
     fn bypass(&mut self) {
         if self.active {
             // The cutoff can move back into range in this block.
             // Keep the depth selected at the block boundary.
-            self.poles.fill(Pole::default());
+            for bank in &mut self.channels {
+                bank.poles.fill(Pole::default());
+            }
             self.selection = Default::default();
             self.active = false;
         }
     }
 
     #[inline]
-    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, rate: f64) -> f64 {
-        if frequency <= 0.0 {
-            self.bypass();
-            return sample;
-        }
+    fn advance(&mut self, frequency: f64, rate: f64) -> usize {
         self.active = true;
         let count = self.selection.fractional(self.requested, rate);
-        let weight = 1. / self.selection.total();
-        let mut low = sample;
-        let tuning = Tuning::with_warp(frequency, 1., 0.);
-        for (i, pole) in self.poles[..count].iter_mut().enumerate() {
-            low = tuning.console_cut(pole, low);
-            sample -= low * weight * self.selection.through(i);
+        for channel in &mut self.channels {
+            release_console(&mut channel.poles[..count], frequency);
         }
-        sample
+        count
     }
 
     #[inline]
-    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64, rate: f64) -> f64 {
-        if frequency >= 1.0 {
+    pub(crate) fn highpass(&mut self, mut input: [f64; C], frequency: f64, rate: f64) -> [f64; C] {
+        if frequency <= 0. {
             self.bypass();
-            return sample;
+            return input;
         }
-        self.active = true;
-        let count = self.selection.fractional(self.requested, rate);
-        let tuning = Tuning::with_warp(frequency, 1., 0.);
-        if self.selection.settled() {
-            for pole in &mut self.poles[..count] {
-                sample = tuning.console_cut(pole, sample);
+        let count = self.advance(frequency, rate);
+        let weight = 1. / self.selection.total();
+        let mut low = input;
+        for i in 0..count {
+            let through = self.selection.through(i);
+            for ch in 0..C {
+                low[ch] = self.channels[ch].poles[i].filter(low[ch], frequency);
+                input[ch] -= low[ch] * weight * through;
             }
-            return sample;
         }
-        let mut output = 0.;
-        for (i, pole) in self.poles[..count].iter_mut().enumerate() {
-            sample = tuning.console_cut(pole, sample);
-            output += sample * self.selection.weight(i + 1);
+        input
+    }
+
+    #[inline]
+    pub(crate) fn lowpass(&mut self, mut input: [f64; C], frequency: f64, rate: f64) -> [f64; C] {
+        if frequency >= 1. {
+            self.bypass();
+            return input;
+        }
+        let count = self.advance(frequency, rate);
+        if self.selection.settled() {
+            for i in 0..count {
+                for (ch, value) in input.iter_mut().enumerate() {
+                    *value = self.channels[ch].poles[i].filter(*value, frequency);
+                }
+            }
+            return input;
+        }
+        let mut output = [0.; C];
+        for i in 0..count {
+            let weight = self.selection.weight(i + 1);
+            for ch in 0..C {
+                input[ch] = self.channels[ch].poles[i].filter(input[ch], frequency);
+                output[ch] += input[ch] * weight;
+            }
         }
         output
     }
@@ -454,6 +562,63 @@ mod tests {
     }
 
     #[test]
+    fn paired_output_cuts_match_each_tick_through_bypass_and_near_dc() {
+        let mut paired = StereoCuts::default();
+        let mut separate = StereoCuts::default();
+        for pair in 0..1600 {
+            let dry = match pair % 127 {
+                0 => [[0.9, 0.], [0., -0.8]],
+                1 => [[1e-31, -0.], [-0., 1e-28]],
+                _ => [[0., -0.]; 2],
+            };
+            let mix = match pair % 500 {
+                0..=169 => [1.; 2],
+                170..=275 => [0.; 2],
+                276..=362 => [0., 1.],
+                _ => [1., 0.],
+            };
+            let rate = if pair % 200 < 123 { 96000. } else { 44100. };
+            let cutoffs = if pair % 211 > 108 {
+                [[0.72, 0.04], [0.58, 0.15]]
+            } else {
+                [[0., 1e-10], [0.0006, 0.]]
+            };
+            let result = paired.console_pair(dry, cutoffs, mix, rate);
+            for i in 0..2 {
+                let want = separate.console(dry[i], cutoffs[i], mix, rate);
+                assert_eq!(result[i].map(f64::to_bits), want.map(f64::to_bits));
+            }
+        }
+    }
+
+    #[test]
+    fn releasing_console_poles_before_the_cascade_preserves_their_state() {
+        let mut actual = [Pole::default(); 21];
+        let mut reference = actual;
+        for i in 0..3200 {
+            let frequency = [1., 0.002, 0.001, 0.0009, 0., 1e-12, 0.7][(i / 111) % 7];
+            let dry = match i % 401 {
+                0 => -0.,
+                1 => 1.,
+                2 => -0.6,
+                3..=23 => 1e-31,
+                _ => 0.,
+            };
+            release_console(&mut actual, frequency);
+            let mut a = dry;
+            let mut b = dry;
+            for (x, y) in actual.iter_mut().zip(&mut reference) {
+                a = x.filter(a, frequency);
+                y.release_near_dc(frequency * 0.02);
+                b = y.resonant(b, frequency, 1.);
+                assert_eq!(a.to_bits(), b.to_bits());
+                assert_eq!(x.position.to_bits(), y.position.to_bits());
+                assert_eq!(x.angle.to_bits(), y.angle.to_bits());
+            }
+        }
+    }
+
+    #[test]
     fn ordinary_cutoffs_follow_the_original_position_and_angle() {
         let mut plain = Pole::default();
         let mut cut = Pole::default();
@@ -492,17 +657,56 @@ mod tests {
     }
 
     #[test]
+    fn stereo_cut_depth_and_silence_match_two_independent_banks() {
+        for high in [true, false] {
+            let mut stereo = VariableCut::<2>::default();
+            let mut separate = [VariableCut::<1>::default(), VariableCut::default()];
+            for block in 0..180 {
+                let depth = [27.95, 1., 2.999, 4.2, 23., 1.5][block % 6];
+                let count = if block % 39 == 1 { 2049 } else { 17 };
+                let quiet = if block % 2 == 0 {
+                    [count, 0]
+                } else {
+                    [0, count]
+                };
+                stereo.prepare(depth, quiet.map(|q| (count, q)));
+                for (channel, q) in separate.iter_mut().zip(quiet) {
+                    channel.prepare(depth, [(count, q)]);
+                }
+                for tick in 0..count {
+                    let f = [1., 0., 0.9, 0.0008, 0.15, 1e-9][(block + tick / 41) % 6];
+                    let input = quiet.map(|q| if q > 0 { -0. } else { 0.42 });
+                    let rate = [96_000., 44_100., 48_000.][block % 3];
+                    let actual = if high {
+                        stereo.highpass(input, f, rate)
+                    } else {
+                        stereo.lowpass(input, f, rate)
+                    };
+                    for ((channel, x), out) in separate.iter_mut().zip(input).zip(actual) {
+                        let [expected] = if high {
+                            channel.highpass([x], f, rate)
+                        } else {
+                            channel.lowpass([x], f, rate)
+                        };
+                        assert_eq!(out.to_bits(), expected.to_bits());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn variable_cut_keeps_a_briefly_idle_stage_until_the_timeout() {
         for idle in [1, 2047, 2048] {
             let mut filter = VariableCut::default();
-            filter.prepare(2., 1, 0);
-            filter.lowpass(0.25, 0.5, 96_000.);
-            filter.prepare(1., idle, 0);
+            filter.prepare(2., [(1, 0)]);
+            filter.lowpass([0.25], 0.5, 96_000.);
+            filter.prepare(1., [(idle, 0)]);
             for _ in 0..idle {
-                filter.lowpass(0., 0.5, 96_000.);
+                filter.lowpass([0.], 0.5, 96_000.);
             }
-            filter.prepare(2., 1, 0);
-            let stage = &filter.poles[1];
+            filter.prepare(2., [(1, 0)]);
+            let stage = &filter.channels[0].poles[1];
             assert_eq!(stage.position == 0., idle == 2048);
             assert_eq!(stage.angle == 0., idle == 2048);
         }

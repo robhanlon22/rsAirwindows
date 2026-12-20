@@ -11,7 +11,7 @@ use crate::{
     stages::SilentFrames,
 };
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Compression {
     response: Response,
     compress: bool,
@@ -28,7 +28,7 @@ impl Compression {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 struct Levels {
     gain: [f64; 4],
     width: [f64; 3],
@@ -90,15 +90,67 @@ impl Levels {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Settings {
-    targets: Levels,
+    controls: [f32; 20],
+    output: [f64; 2],
+    mono: bool,
     smoothing: Timing,
     crossovers: [Timing; 3],
     compression: Compression,
     input: f64,
     mode: f64,
     tape: bool,
+}
+
+impl Settings {
+    // The slow gain smoother samples a new control frame only at the
+    // end of each interpolation cycle. Compute the nonlinear endpoints
+    // on that tick. The detector and EQ timing still run every frame.
+    fn targets(&self) -> Levels {
+        let [
+            high,
+            upper,
+            lower,
+            low,
+            treble,
+            high_mid,
+            low_mid,
+            bass,
+            threshold,
+            _,
+            _,
+            mix,
+            _,
+            _,
+            _,
+            tape,
+            lowpass,
+            _,
+            highpass,
+            _,
+        ] = self.controls.map(f64::from);
+        let [a, b, c, d] = [treble - 0.3, high_mid - 0.5, low_mid - 0.7, bass - 0.9];
+        let scale = crate::math::scale(self.compression.response.rate);
+        let [lowpass, highpass] = cutoffs(lowpass, highpass, scale);
+        Levels {
+            gain: [high, upper, lower, low].map(|x| {
+                let gain = (x + 0.5).powf(3.0);
+                if self.mono {
+                    (gain + 2.0) * 0.3333333
+                } else {
+                    (gain + 3.0) * 0.25
+                }
+            }),
+            width: [b - a, c - b, d - c].map(|width| 0.84 + width * 0.1666666),
+            threshold: compressor::threshold(threshold),
+            dry: compressor::dry_mix(mix),
+            tape: tape * 3.0 + 1.0,
+            lowpass,
+            highpass,
+            output: self.output,
+        }
+    }
 }
 
 #[derive(Debug)]
@@ -126,7 +178,7 @@ impl Smoother {
         if settings.smoothing.tick(&mut self.phase) {
             self.oldest = self.previous;
             self.previous = self.target;
-            self.target = settings.targets.values();
+            self.target = settings.targets().values();
             self.steady = self.oldest == self.previous && self.previous == self.target;
         }
         if self.steady {
@@ -145,21 +197,42 @@ impl Smoother {
     }
 }
 
+// All three EQ passes on both sides advance the same three clocks.
+// Only the sums and interpolation points depend on the audio path.
+#[derive(Debug, Clone, Copy)]
+struct Tick {
+    phase: f64,
+    step: f64,
+    sample: bool,
+}
+
+impl Tick {
+    #[inline]
+    fn advance(phase: &mut f64, timing: Timing) -> Self {
+        let sample = timing.tick(phase);
+        Self {
+            phase: *phase,
+            step: timing.step,
+            sample,
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Crossover {
-    phase: f64,
     sum: f64,
     points: [f64; 3],
 }
 impl Crossover {
-    fn lowpass(&mut self, input: f64, timing: Timing, width: f64) -> f64 {
-        self.sum += input * timing.step;
-        if timing.tick(&mut self.phase) {
+    #[inline]
+    fn lowpass(&mut self, input: f64, tick: Tick, width: f64) -> f64 {
+        self.sum += input * tick.step;
+        if tick.sample {
             self.points.rotate_left(1);
-            self.points[2] = self.sum * (0.5 - timing.step * 0.082);
+            self.points[2] = self.sum * (0.5 - tick.step * 0.082);
             self.sum = 0.0;
         }
-        let t = self.phase;
+        let t = tick.phase;
         let [old, mid, new] = self.points;
         let mut low = mid + old * (1.0 - t) * (1.0 - t);
         low += mid * 2.0 * (1.0 - t) * t + new * t * t;
@@ -170,7 +243,8 @@ impl Crossover {
 #[derive(Debug, Default)]
 struct Equalizer([Crossover; 3]);
 impl Equalizer {
-    fn process(&mut self, input: f64, timing: [Timing; 3], levels: &Levels) -> f64 {
+    #[inline]
+    fn process(&mut self, input: f64, timing: &[Tick; 3], levels: &Levels) -> f64 {
         let upper = self.0[0].lowpass(input, timing[0], levels.width[0]);
         let lower = self.0[1].lowpass(upper, timing[1], levels.width[1]);
         let bass = self.0[2].lowpass(lower, timing[2], levels.width[2]);
@@ -184,26 +258,23 @@ struct Channel {
     transfer: Transfer,
     eq: [Equalizer; 3],
     silence: SilentFrames,
-    highpass: VariableCut,
-    lowpass: VariableCut,
 }
 impl Channel {
-    fn input(&mut self, mut sample: f64, levels: &Levels, settings: &Settings) -> f64 {
+    fn input(
+        &mut self,
+        mut sample: f64,
+        levels: &Levels,
+        settings: &Settings,
+        ticks: &[Tick; 3],
+    ) -> f64 {
         if settings.mode > 0.5 {
             sample = self.transfer.decode(sample, settings.mode, Correction::Raw);
         }
-        self.eq[0].process(sample * settings.input, settings.crossovers, levels)
+        self.eq[0].process(sample * settings.input, ticks, levels)
     }
 
-    fn output(
-        &mut self,
-        input: f64,
-        levels: &Levels,
-        settings: &Settings,
-        gain: f64,
-        amount: f64,
-    ) -> f64 {
-        let mut x = self.eq[1].process(input, settings.crossovers, levels);
+    fn drive(&mut self, input: f64, levels: &Levels, amount: f64, ticks: &[Tick; 3]) -> f64 {
+        let mut x = self.eq[1].process(input, ticks, levels);
         if amount > 0. {
             let tape = self.transfer.tape(x * levels.tape);
             x = if amount == 1. {
@@ -216,11 +287,10 @@ impl Channel {
             // encoder and decoder still share their own live history.
             self.transfer.reset_tape();
         }
-        x = self.eq[2].process(x, settings.crossovers, levels);
-        let rate = settings.compression.response.rate;
-        x = self.highpass.highpass(x, levels.highpass, rate);
-        x = self.lowpass.lowpass(x, levels.lowpass, rate);
-        x *= gain;
+        self.eq[2].process(x, ticks, levels)
+    }
+
+    fn output(&mut self, mut x: f64, settings: &Settings) -> f64 {
         if settings.mode <= 0.5 {
             x = self.transfer.encode(x, settings.mode, Correction::Raw);
         }
@@ -229,36 +299,43 @@ impl Channel {
 }
 
 #[derive(Debug)]
-pub struct Strip<const N: usize> {
+pub struct Strip<const N: usize, const DETECTORS: usize = 1> {
     smoother: Option<Smoother>,
-    compressor: Detector,
+    phases: [f64; 3],
+    compressors: [Detector; DETECTORS],
     tape_mix: crate::ramp::Switch,
     channels: [Channel; N],
+    highpass: VariableCut<N>,
+    lowpass: VariableCut<N>,
 }
 
-impl<const N: usize> Default for Strip<N> {
+impl<const N: usize, const DETECTORS: usize> Default for Strip<N, DETECTORS> {
     fn default() -> Self {
         Self {
             smoother: None,
-            compressor: Detector::default(),
+            phases: [0.; 3],
+            compressors: std::array::from_fn(|_| Detector::default()),
             tape_mix: Default::default(),
             channels: std::array::from_fn(|_| Channel::default()),
+            highpass: Default::default(),
+            lowpass: Default::default(),
         }
     }
 }
 
-impl<const N: usize> Strip<N> {
+impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
     pub fn reset(&mut self) {
         self.smoother = None;
-        self.compressor = Detector::default();
+        self.phases = [0.; 3];
+        self.compressors = std::array::from_fn(|_| Detector::default());
         self.tape_mix = Default::default();
         for channel in &mut self.channels {
             channel.transfer = Transfer::default();
             channel.eq = Default::default();
             channel.silence = Default::default();
-            channel.highpass.reset();
-            channel.lowpass.reset();
         }
+        self.highpass.reset();
+        self.lowpass.reset();
     }
 
     /// Pole count is constant for this block, while the cutoffs follow
@@ -270,17 +347,20 @@ impl<const N: usize> Strip<N> {
         output: [f64; 2],
         audio: [&[f64]; N],
     ) -> Settings {
-        let [
-            high,
-            upper,
-            lower,
-            low,
-            treble,
-            high_mid,
-            low_mid,
-            bass,
-            rest @ ..,
-        ] = controls.map(f64::from);
+        let (settings, [low_poles, high_poles]) = Self::map_controls(rate, controls, output);
+        let spans = std::array::from_fn(|i| {
+            (
+                audio[i].len(),
+                self.channels[i].silence.count_block(audio[i]),
+            )
+        });
+        self.lowpass.prepare(low_poles, spans);
+        self.highpass.prepare(high_poles, spans);
+        settings
+    }
+
+    fn map_controls(rate: f64, controls: &[f32; 20], output: [f64; 2]) -> (Settings, [f64; 2]) {
+        let [_, _, _, _, treble, high_mid, low_mid, bass, rest @ ..] = controls.map(f64::from);
         let [
             threshold,
             attack,
@@ -292,71 +372,75 @@ impl<const N: usize> Strip<N> {
             tape,
             filters @ ..,
         ] = rest;
-        let [lowpass, low_q, highpass, high_q] = filters;
+        let [_, low_q, _, high_q] = filters;
         let scale = crate::math::scale(rate);
         let [a, b, c, d] = [treble - 0.3, high_mid - 0.5, low_mid - 0.7, bass - 0.9];
         let top = 0.75 + a * 0.25;
         let bottom = 0.25 + d * 0.25;
         let middle = (top + bottom + b + c) * 0.25;
-        let [lowpass, highpass] = cutoffs(lowpass, highpass, scale);
-        let targets = Levels {
-            gain: [high, upper, lower, low].map(|x| {
-                let gain = (x + 0.5).powf(3.0);
-                if N == 1 {
-                    (gain + 2.0) * 0.3333333
-                } else {
-                    (gain + 3.0) * 0.25
-                }
-            }),
-            width: [b - a, c - b, d - c].map(|width| 0.84 + width * 0.1666666),
-            threshold: compressor::threshold(threshold),
-            dry: compressor::dry_mix(mix),
-            tape: tape * 3.0 + 1.0,
-            lowpass,
-            highpass,
-            output,
-        };
         let poles = |q: f64| (q * 3.0).powf(3.0) + 1.0;
         let low_poles = poles(low_q);
         let high_poles = poles(high_q);
-        for (channel, samples) in self.channels.iter_mut().zip(audio) {
-            let quiet = channel.silence.count_block(samples);
-            channel.lowpass.prepare(low_poles, samples.len(), quiet);
-            channel.highpass.prepare(high_poles, samples.len(), quiet);
-        }
-        Settings {
-            targets,
+        let settings = Settings {
+            controls: *controls,
+            output,
+            mono: N == DETECTORS,
             smoothing: Timing::smoothing(scale, smooth),
             crossovers: [top, middle, bottom].map(|x| Timing::new(x / scale)),
             compression: Compression::new(rate, scale, [threshold, attack, release, mix]),
             input: input * 2.0,
             mode,
             tape: tape >= 0.0001,
-        }
+        };
+        (settings, [low_poles, high_poles])
     }
 
     pub fn process(&mut self, frame: [f64; N], settings: &Settings) -> [f64; N] {
         let smoother = self
             .smoother
-            .get_or_insert_with(|| Smoother::new(&settings.targets));
+            .get_or_insert_with(|| Smoother::new(&settings.targets()));
         let levels = smoother.advance(settings);
+        let ticks =
+            std::array::from_fn(|i| Tick::advance(&mut self.phases[i], settings.crossovers[i]));
         let input: [f64; N] =
-            std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
+            std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings, &ticks));
         let comp = &settings.compression;
-        let processed = self.compressor.process_frame_peak(
-            input,
-            &comp.response,
-            levels.threshold,
-            levels.dry,
-            comp.compress,
-            comp.bypass,
-        );
+        const { assert!(DETECTORS == 1 || DETECTORS == N) }
+        // ConsoleX3Mono has identical controls on both sides, but the
+        // detector listens only to the channel whose gain it adjusts.
+        let processed: [f64; N] = if DETECTORS == 1 {
+            self.compressors[0].process_frame_peak(
+                input,
+                &comp.response,
+                levels.threshold,
+                levels.dry,
+                comp.compress,
+                comp.bypass,
+            )
+        } else {
+            std::array::from_fn(|i| {
+                self.compressors[i].process_frame_peak(
+                    [input[i]],
+                    &comp.response,
+                    levels.threshold,
+                    levels.dry,
+                    comp.compress,
+                    comp.bypass,
+                )[0]
+            })
+        };
         // Smooth the participation separately from drive. The tri-point
         // gain smoother can be several hundred frames between ticks.
         let tape = self.tape_mix.advance(settings.tape, comp.response.rate);
-        std::array::from_fn(|i| {
-            self.channels[i].output(processed[i], &levels, settings, levels.output[i], tape)
-        })
+        let driven =
+            std::array::from_fn(|i| self.channels[i].drive(processed[i], &levels, tape, &ticks));
+        let high = self
+            .highpass
+            .highpass(driven, levels.highpass, comp.response.rate);
+        let low = self
+            .lowpass
+            .lowpass(high, levels.lowpass, comp.response.rate);
+        std::array::from_fn(|i| self.channels[i].output(low[i] * levels.output[i], settings))
     }
 }
 
@@ -384,11 +468,11 @@ mod tests {
             step: 0.5,
             end: 0.75,
         };
-        let mut smoother = Smoother::new(&settings.targets);
-        settings.targets.output[0] = 1.;
+        let mut smoother = Smoother::new(&settings.targets());
+        settings.output[0] = 1.;
         smoother.advance(&settings);
         assert_eq!(smoother.advance(&settings).output[0], 0.5);
-        settings.targets.output[0] = 0.5;
+        settings.output[0] = 0.5;
         smoother.advance(&settings);
         assert_eq!(smoother.advance(&settings).output[0], 0.75);
         let levels = smoother.advance(&settings);

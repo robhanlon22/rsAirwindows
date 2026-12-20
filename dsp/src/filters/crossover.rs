@@ -14,7 +14,7 @@ pub fn pole(hz: f64, rate: f64) -> crate::math::Lowpass {
     let angle = std::f64::consts::PI * hz;
     let k = 2. - (2. * angle / 96_000.).cos();
     let pole = k - (k * k - 1.).sqrt();
-    let ratio = if hz == 0. {
+    let ratio = if hz == 0. || rate == 96_000. {
         1.
     } else {
         (angle / 96_000.).tan() / (angle / rate).tan()
@@ -25,6 +25,17 @@ pub fn pole(hz: f64, rate: f64) -> crate::math::Lowpass {
 #[derive(Debug)]
 pub struct Tuning<const N: usize>([Coefficients; N]);
 impl<const N: usize> Tuning<N> {
+    /// All passes in SmoothEQ2 share the same crossover frequencies.
+    /// Prewarp once per band, retaining each pass's own resonance.
+    pub fn passes<const P: usize>(frequencies: [f64; N], resonances: [[f64; N]; P]) -> [Self; P] {
+        let warped = frequencies.map(|f| (std::f64::consts::PI * f).tan());
+        resonances.map(|q| {
+            Self(std::array::from_fn(|i| {
+                Coefficients::from_warped::<Lowpass>(warped[i], q[i])
+            }))
+        })
+    }
+
     pub fn new(frequencies: [f64; N], resonances: [f64; N]) -> Self {
         Self(std::array::from_fn(|i| {
             Coefficients::tune::<Lowpass>(frequencies[i], resonances[i])
@@ -54,6 +65,7 @@ impl<const N: usize> Crossover<N> {
 
     /// Moving crossovers can accumulate excess energy at a cutoff jump.
     /// Bound each pair of integrators after computing this frame's bands.
+    #[inline]
     pub fn split_bounded(&mut self, frame: [f64; 2], tuning: &Tuning<N>) -> Bands<N> {
         let bands = self.split(frame, tuning);
         for section in &mut self.filters {
@@ -118,6 +130,7 @@ pub struct Bands<const N: usize> {
     bass: [f64; 2],
 }
 
+#[inline]
 fn separate<const N: usize>(
     mut signal: [f64; 2],
     mut lowpass: impl FnMut(usize, [f64; 2]) -> [f64; 2],
@@ -135,6 +148,7 @@ fn separate<const N: usize>(
 }
 
 impl<const N: usize> Bands<N> {
+    #[inline]
     pub fn mix(self, levels: [f64; N], bass: f64) -> [f64; 2] {
         let mut sum = self.bass.map(|x| x * bass);
         for (band, gain) in self.upper.into_iter().zip(levels).rev() {

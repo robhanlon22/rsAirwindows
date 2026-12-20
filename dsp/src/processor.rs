@@ -1,5 +1,25 @@
 //! Host-independent lifecycle and in-place block processing.
 
+/// A host activation fixes the sample rate until deactivation. The direct
+/// constructor uses the default when no rate was specified.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct Preparation(pub(crate) f64);
+
+impl Preparation {
+    pub(crate) fn new(rate: f64) -> Self {
+        if (44_100.0..=192_000.0).contains(&rate) {
+            Self(clock_rate(rate))
+        } else {
+            Self::default()
+        }
+    }
+
+    /// Exact host rate in Hz, or `None` for an unspecified rate.
+    pub fn rate(self) -> Option<f64> {
+        (self.0 != 0.).then_some(self.0)
+    }
+}
+
 /// A stateful processor that replaces both channels of a stereo block in place.
 ///
 /// Pass equal-length slices and a sample rate in Hz from 44,100 through 192,000.
@@ -70,6 +90,56 @@ impl Precision {
 /// The [descriptor](crate::Descriptor) binds `N` to the control array length.
 /// Allocate delay lines in [`Default`] so rendering can run without allocation.
 pub trait Kernel<const N: usize>: Default + Send {
+    /// Allocate the histories needed by one activation, before the first callback.
+    fn prepared(_clock: Preparation) -> Self {
+        Self::default()
+    }
+    /// Allow the converter to group equal controls across host frames.
+    /// Only opt in when this preserves per-tick state and ramp boundaries.
+    #[doc(hidden)]
+    const GROUP_TICKS: bool = false;
+
+    /// Separate an edit from its held tail by default. Grouped kernels
+    /// update controls inside the sample loop or override this method
+    /// to consume the first tick at the original ramp endpoint.
+    #[doc(hidden)]
+    #[inline]
+    fn render_ticks(
+        &mut self,
+        rate: f64,
+        params: &[f32; N],
+        a: &mut [f64],
+        b: &mut [f64],
+        changed: bool,
+    ) {
+        let start = usize::from(!Self::GROUP_TICKS && changed && a.len() > 1);
+        if start > 0 {
+            self.render(Precision::Double, rate, params, &mut a[..1], &mut b[..1]);
+        }
+        self.render(
+            Precision::Double,
+            rate,
+            params,
+            &mut a[start..],
+            &mut b[start..],
+        );
+    }
+
+    #[doc(hidden)]
+    fn accepts_curve(_rate: f64) -> bool {
+        false
+    }
+    #[doc(hidden)]
+    fn render_curve(
+        &mut self,
+        _rate: f64,
+        _curve: &[[f32; N]],
+        _left: &mut [f64],
+        _right: &mut [f64],
+    ) {
+        unreachable!("opt-in only")
+    }
+
     /// Before rendering a partial block, supply the number of samples that
     /// follow this segment in the same host callback. Block ramps use this
     /// to retain their time base across unrelated automation boundaries.
@@ -96,6 +166,37 @@ pub trait Kernel<const N: usize>: Default + Send {
 /// A single channel of audio with its own history and random generator.
 /// The host supplies the same controls to both instances of a stereo pair.
 pub trait MonoKernel<const N: usize>: Default + Send {
+    /// Allocate the histories needed by one activation, before the first callback.
+    fn prepared(_clock: Preparation) -> Self {
+        Self::default()
+    }
+    /// Allow the converter to group equal controls across host frames.
+    /// Only opt in when this preserves per-tick state and ramp boundaries.
+    #[doc(hidden)]
+    const GROUP_TICKS: bool = false;
+
+    /// Separate an edit from its held tail by default. Grouped kernels
+    /// update controls inside the sample loop or override this method
+    /// to consume the first tick at the original ramp endpoint.
+    #[doc(hidden)]
+    #[inline]
+    fn render_ticks(&mut self, rate: f64, params: &[f32; N], a: &mut [f64], changed: bool) {
+        let start = usize::from(!Self::GROUP_TICKS && changed && a.len() > 1);
+        if start > 0 {
+            self.render_mono(Precision::Double, rate, params, &mut a[..1]);
+        }
+        self.render_mono(Precision::Double, rate, params, &mut a[start..]);
+    }
+
+    #[doc(hidden)]
+    fn accepts_curve(_rate: f64) -> bool {
+        false
+    }
+    #[doc(hidden)]
+    fn render_curve(&mut self, _rate: f64, _curve: &[[f32; N]], _samples: &mut [f64]) {
+        unreachable!("opt-in only")
+    }
+
     /// Before rendering a partial block, supply the number of samples that
     /// follow this segment in the same host callback. Block ramps use this
     /// to retain their time base across unrelated automation boundaries.
@@ -121,6 +222,9 @@ pub trait MonoKernel<const N: usize>: Default + Send {
 pub(crate) struct Single<T>(T);
 
 impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Single<T> {
+    fn prepared(c: Preparation) -> Self {
+        Self(T::prepared(c))
+    }
     fn set_block_tail(&mut self, frames: usize) {
         self.0.set_block_tail(frames);
     }
@@ -147,6 +251,9 @@ impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Single<T> {
 pub struct Dual<T>(T, T);
 
 impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Dual<T> {
+    fn prepared(c: Preparation) -> Self {
+        Self(T::prepared(c), T::prepared(c))
+    }
     fn set_block_tail(&mut self, frames: usize) {
         self.0.set_block_tail(frames);
         self.1.set_block_tail(frames);
@@ -169,10 +276,15 @@ impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Dual<T> {
     }
 }
 
-struct Processor<T, const N: usize>(T);
+struct Processor<T, const N: usize>(T, f64);
+
+pub(crate) fn activate<T: Kernel<N> + 'static, const N: usize>(rate: f64) -> Box<dyn Effect> {
+    let c = Preparation::new(rate);
+    Box::new(Processor::<T, N>(T::prepared(c), c.0))
+}
 
 pub(crate) fn make<T: Kernel<N> + 'static, const N: usize>() -> Box<dyn Effect> {
-    Box::new(Processor::<T, N>(T::default()))
+    Box::new(Processor::<T, N>(T::default(), 0.))
 }
 
 impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
@@ -200,6 +312,9 @@ impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
         let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
             return;
         };
+        if self.1 != 0. && rate != self.1 {
+            return;
+        }
         self.0
             .render(Precision::Single, rate, &controls, left, right);
     }
@@ -217,6 +332,9 @@ impl<T: Kernel<N>, const N: usize> Processor<T, N> {
         let Some((rate, controls)) = block_controls::<N>(rate, params, left, right) else {
             return;
         };
+        if self.1 != 0. && rate != self.1 {
+            return;
+        }
         prepare(left, precision);
         prepare(right, precision);
         self.0.render(precision, rate, &controls, left, right);
@@ -299,6 +417,28 @@ fn round_to_float(samples: &mut [f64]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_new_clock_requires_reactivation_before_any_state_changes() {
+        #[derive(Default)]
+        struct Counter(u32);
+        impl Kernel<0> for Counter {
+            fn render(&mut self, _: Precision, _: f64, _: &[f32; 0], l: &mut [f64], _: &mut [f64]) {
+                self.0 += 1;
+                l.fill(f64::from(self.0));
+            }
+        }
+        for rate in [47952.048_f64, 48000.] {
+            let mut effect = activate::<Counter, 0>(rate);
+            let mut sample = [0.5];
+            effect.process(96000., &[], &mut sample, &mut [0.]);
+            effect.process_f32(96000., &[], &mut sample, &mut [0.]);
+            effect.process_widened_f32(96000., &[], &mut sample, &mut [0.]);
+            assert_eq!(sample, [0.5]);
+            effect.process(rate.next_up(), &[], &mut sample, &mut [0.]);
+            assert_eq!(sample, [1.]);
+        }
+    }
 
     #[test]
     fn clock_roundoff_does_not_change_render_latency_or_tail() {

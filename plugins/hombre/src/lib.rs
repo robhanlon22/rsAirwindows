@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, clock::Interval, delay::Recording, math, noise, ramp::Crossfade,
+    Kernel, Precision, clock::Interval, delay::PreparedHistory, math, noise, ramp::Crossfade,
 };
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,2,0b10>, metadata::METADATA);
@@ -14,7 +14,7 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,2,0b10>, 
 #[derive(Debug)]
 struct State {
     grid: airwindows_dsp::delay::DelayGrid,
-    history: Recording<[f64; 2], 1600>,
+    history: PreparedHistory<[f64; 2], 1600>,
     motion: Interval,
     taps: Crossfade<[usize; 2]>,
     banks: [airwindows_dsp::delay::TapBank<2, 3, [usize; 2]>; 2],
@@ -23,9 +23,15 @@ struct State {
 }
 impl Default for State {
     fn default() -> Self {
+        Self::prepared(airwindows_dsp::Preparation::default())
+    }
+}
+
+impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
         Self {
             grid: Default::default(),
-            history: Default::default(),
+            history: PreparedHistory::prepared(c),
             motion: Default::default(),
             taps: Default::default(),
             banks: Default::default(),
@@ -33,9 +39,7 @@ impl Default for State {
             noise: Default::default(),
         }
     }
-}
 
-impl Kernel<2> for State {
     fn reset(&mut self) {
         self.history.reset();
         self.motion = Default::default();
@@ -64,6 +68,7 @@ impl Kernel<2> for State {
             let b = 3.85 * a + 41.;
             // Quantize the original spacings once, before converting the
             // three taps independently. Width does not follow host samples.
+            let frames = self.history.recorded();
             let tilted = self.taps.render_with(
                 [a as usize, b as usize],
                 rate,
@@ -72,7 +77,7 @@ impl Kernel<2> for State {
                     let [near, far] =
                         bank.tune(grid, [a, b], || [[a, a + 1, a + 2], [b, b + 7, b + 14]]);
                     let read = |row: &[airwindows_dsp::delay::DelayTap; 3]| {
-                        std::array::from_fn::<_, 3, _>(|i| row[i].stereo(|j| self.history.at(j)))
+                        std::array::from_fn::<_, 3, _>(|i| frames.stereo(&row[i]))
                     };
                     let near = read(near);
                     let far = read(far);

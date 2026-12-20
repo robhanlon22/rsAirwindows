@@ -104,6 +104,92 @@ fn bypass_and_redundant_events_leave_the_wet_ramp_intact() {
 }
 
 #[test]
+fn delayed_bypass_keeps_each_channel_and_wet_history_across_blocks() {
+    struct Delayed;
+    impl EffectBinding for Delayed {
+        const DESCRIPTOR: &'static Descriptor = &airwindows_validation::fixtures::DELAY;
+        fn holder() -> &'static Holder<Self> {
+            static HOLDER: Holder<Delayed> = Holder::new();
+            &HOLDER
+        }
+    }
+    let entry =
+        PluginEntry::load_from_clack::<SinglePluginEntry<Adapter<Delayed>>>(c"rsDelay.clap")
+            .unwrap();
+    let info = HostInfo::new("validation", "rsAirwindows", "", "1").unwrap();
+    let mut instance =
+        PluginInstance::<()>::new(|()| (), |()| (), &entry, c"rsAirwindows.Delay", &info).unwrap();
+    let mut processor = instance
+        .activate(
+            |(), ()| (),
+            PluginAudioConfiguration {
+                sample_rate: 48_000.,
+                min_frames_count: 1,
+                max_frames_count: 64,
+            },
+        )
+        .unwrap()
+        .start_processing()
+        .unwrap();
+    let mut inputs = AudioPorts::with_capacity(2, 1);
+    let mut outputs = AudioPorts::with_capacity(2, 1);
+    let wave = [0.125f32, 0.25, 0.375, 0.5, 0.625, 0.75, 0.875, 1.];
+    let mut source = [wave, wave.map(|x| -x)];
+    let input = inputs.with_input_buffers([AudioPortBuffer {
+        latency: 0,
+        channels: AudioPortBufferType::f32_input_only(
+            source.iter_mut().map(InputChannel::variable),
+        ),
+    }]);
+    let mut render = |events: &InputEvents<'_>| {
+        let mut result = [[f32::NAN; 8]; 2];
+        let mut output = outputs.with_output_buffers([AudioPortBuffer {
+            latency: 0,
+            channels: AudioPortBufferType::f32_output_only(
+                result.iter_mut().map(<[_; 8]>::as_mut_slice),
+            ),
+        }]);
+        let activity = allocation_counter::measure(|| {
+            processor
+                .process(
+                    &input,
+                    &mut output,
+                    events,
+                    &mut OutputEvents::void(),
+                    None,
+                    None,
+                )
+                .unwrap();
+        });
+        assert_eq!(activity, allocation_counter::AllocationInfo::default());
+        result
+    };
+    let bypass = 0x7fff_ffff;
+    let edits = [
+        point(0, bypass, 1.),
+        point(1, bypass, 0.),
+        point(2, 0, 0.25),
+        point(3, bypass, 1.),
+        point(5, bypass, 0.),
+        point(7, bypass, 1.),
+    ];
+    render(&InputEvents::empty());
+    let mixed = [0.875, 0.5, 0.03125, 0.25, 0.375, 0.125, 0.15625, 0.75];
+    assert_eq!(
+        render(&InputEvents::from_buffer(&edits)),
+        [mixed, mixed.map(|x| -x)]
+    );
+    let dry = [0.875, 1., 0.125, 0.25, 0.375, 0.5, 0.625, 0.75];
+    assert_eq!(render(&InputEvents::empty()), [dry, dry.map(|x| -x)]);
+    let wet = dry.map(|x| x * 0.25);
+    assert_eq!(
+        render(&InputEvents::from_buffer(&[point(0, bypass, 0.)])),
+        [wet, wet.map(|x| -x)]
+    );
+    instance.deactivate(processor.stop_processing());
+}
+
+#[test]
 fn invalid_presets_never_publish_a_partial_edit() {
     use clack_extensions::state::PluginState;
     let mut instance = instance();

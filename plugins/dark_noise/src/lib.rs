@@ -164,6 +164,15 @@ struct State {
 }
 
 impl Kernel<4> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            generator: airwindows_dsp::resample::Generator::prepared(c),
+            seeds: Default::default(),
+            reservoir: Default::default(),
+            smoother: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.generator.reset();
         self.seeds = Default::default();

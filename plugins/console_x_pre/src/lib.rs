@@ -11,8 +11,26 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 37, { (1 <
 struct State(x::Strip, usize);
 
 impl Kernel<37> for State {
+    const GROUP_TICKS: bool = true;
+
     fn set_block_tail(&mut self, frames: usize) {
         self.1 = frames;
+    }
+
+    fn render_ticks(
+        &mut self,
+        rate: f64,
+        params: &[f32; 37],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
+        if changed && left.len() > 1 {
+            self.0
+                .render_edit(rate, params, left, right, std::convert::identity);
+        } else {
+            self.render(Precision::Double, rate, params, left, right);
+        }
     }
 
     fn render(

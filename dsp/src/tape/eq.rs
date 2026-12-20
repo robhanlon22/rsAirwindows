@@ -18,6 +18,7 @@ pub struct LogCurve {
 }
 
 impl LogCurve {
+    #[inline]
     pub fn new(
         enc_amount: f32,
         enc_freq: f32,
@@ -35,6 +36,7 @@ impl LogCurve {
         }
     }
 
+    #[inline]
     pub fn encode(&self, mut input: f64, low: &mut f64) -> f64 {
         if self.encode > 0.0 {
             input += log_highs(input, low, self.encode_freq) * self.encode;
@@ -44,6 +46,7 @@ impl LogCurve {
         input * self.drive
     }
 
+    #[inline]
     pub fn decode(&self, mut input: f64, low: &mut f64) -> f64 {
         if self.decode > 0.0 {
             input -= log_highs(input, low, self.decode_freq) * self.decode;
@@ -61,6 +64,7 @@ struct EmphasisBand {
 }
 
 impl EmphasisBand {
+    #[inline]
     fn new(frequency: f64, amount: f64, rate: f64) -> Self {
         Self {
             pole: crate::math::Lowpass::new(frequency, rate),
@@ -79,6 +83,7 @@ pub struct Tilt {
 }
 
 impl Tilt {
+    #[inline]
     pub fn new(drive: f32, tilt: f32, shape: f32, output: f32, scale: f64) -> Self {
         let rate = scale * 44100.;
         let tilt = f64::from(tilt);
@@ -92,6 +97,7 @@ impl Tilt {
         }
     }
 
+    #[inline]
     pub fn encode(&self, input: f64, state: &mut Emphasis) -> f64 {
         state.process(
             input * self.drive,
@@ -101,12 +107,14 @@ impl Tilt {
         )
     }
 
+    #[inline]
     pub fn decode(&self, input: f64, state: &mut Emphasis) -> f64 {
         state.process(input, &self.decode, &self.previous, [2.628, 1.372]) * self.output_gain
     }
 }
 
 /// ToTape7 uses a static logarithmic curve on the isolated high band.
+#[inline]
 pub fn log_highs(input: f64, low: &mut f64, frequency: f64) -> f64 {
     *low = low_pass(*low, input, frequency);
     let high = (input - *low).clamp(-1.0, 1.0);
@@ -136,6 +144,7 @@ impl Default for Emphasis {
 }
 
 impl Emphasis {
+    #[inline]
     fn process(
         &mut self,
         input: f64,

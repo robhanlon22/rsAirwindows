@@ -140,6 +140,17 @@ pub struct Stereo {
 }
 
 impl Stereo {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            analog: Analog {
+                clock: Parallel::prepared(c),
+                tone: Default::default(),
+            },
+            left: Default::default(),
+            right: Default::default(),
+            noise: Default::default(),
+        }
+    }
     pub fn reset(&mut self) {
         self.analog.reset();
         self.left = Default::default();
@@ -199,6 +210,15 @@ pub struct Mono {
 }
 
 impl Mono {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            analog: Analog {
+                clock: Parallel::prepared(c),
+                tone: Default::default(),
+            },
+            channel: Default::default(),
+        }
+    }
     pub fn reset(&mut self) {
         self.analog.reset();
         self.channel = Default::default();

@@ -66,16 +66,15 @@ pub const PARAMETERS: [Parameter; 37] = [
 
 #[derive(Debug, Default)]
 struct Cuts {
-    high: Cut<1>,
-    low: Cut<1>,
-    q: f64,
+    high: Cut<3>,
+    low: Cut<3>,
+    mix: [f64; 2],
 }
 
 impl Cuts {
-    fn tune(&mut self, high: f64, low: f64, q: f64, rate: f64) {
+    fn tune(&mut self, high: f64, low: f64, rate: f64) {
         let upper = (high * 330.0 + 20.0) / rate;
         let lower = ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / rate;
-        self.q = q;
         self.high
             .target_weighted(upper, super::engagement(high), rate);
         self.low
@@ -84,28 +83,42 @@ impl Cuts {
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        let high = self.high.process_swept::<Highpass>(input, [self.q]);
-        self.low.process_swept::<Lowpass>(high, [self.q])
+        self.mix = [
+            self.high.advance_sections::<Highpass>(THREE),
+            self.low.advance_sections::<Lowpass>(THREE),
+        ];
+        self.stage(0, input)
+    }
+
+    #[inline]
+    fn stage(&mut self, index: usize, input: [f64; 2]) -> [f64; 2] {
+        let high = self.high.section(index, input, self.mix[0]);
+        self.low.section(index, high, self.mix[1])
     }
 }
 
 #[derive(Debug, Default)]
 struct EqBand {
     band: parametric::Band,
-    settings: Option<[f64; 3]>,
+    settings: Option<([f32; 3], f64)>,
     driven: bool,
     tuning: parametric::Tuning,
 }
 
 impl EqBand {
-    fn tune(&mut self, frequency: f64, drive: f64, resonance: f64) {
-        // Several internal ticks share a host frame. A pan or
-        // compressor sweep need not redesign all twelve sections.
-        let settings = [frequency, drive, resonance];
-        if self.settings == Some(settings) {
+    #[inline]
+    fn prepare(&mut self, controls: [f32; 3], span: f64, base: f64, rate: f64) {
+        // A second design tick often shares this host frame's settings.
+        // Compare the controls before the frequency law and prewarp.
+        if self.settings == Some((controls, rate)) {
             return;
         }
-        self.settings = Some(settings);
+        self.settings = Some((controls, rate));
+        let [frequency, drive, resonance] = controls.map(f64::from);
+        self.tune((frequency.powf(3.) * span + base) / rate, drive, resonance);
+    }
+
+    fn tune(&mut self, frequency: f64, drive: f64, resonance: f64) {
         // A neutral band with empty history produces zero. Once driven,
         // keep ticking it even after the control returns to neutral.
         self.driven |= drive != 0.5;
@@ -118,9 +131,8 @@ impl EqBand {
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         if self.driven {
-            let frame = self.band.process(input, &self.tuning);
-            self.band.bound::<{ u16::MAX }>();
-            frame
+            self.band
+                .process_bounded::<{ u16::MAX }>(input, &self.tuning)
         } else {
             [0.0; 2]
         }
@@ -170,9 +182,7 @@ pub struct Block {
 #[derive(Debug, Default)]
 pub struct Strip {
     noise: noise::Stereo,
-    input: Cuts,
-    middle: Cuts,
-    output: Cuts,
+    cuts: Cuts,
     mixer: Mixer,
 }
 
@@ -187,55 +197,23 @@ pub struct Mixer {
     fire: pop::Band,
     stone: pop::Band,
     faders: Faders,
-    top_db: [Discontinuity; 2],
+    // Drive runs at unity scale after the strip converts to 96 kHz.
+    top_db: [Discontinuity<90, 1>; 2],
     level: crate::ramp::Control,
     dynamics: Option<([f32; 16], f64, [pop::Settings; 2])>,
+    drive: Option<(f32, f64, Drive)>,
 }
 
 impl Mixer {
     pub fn prepare(&mut self, rate: f64, params: &[f32; 37]) -> Block {
-        let [
-            _,
-            _,
-            air,
-            fire,
-            stone,
-            range,
-            ..,
-            tr_freq,
-            treble,
-            tr_reso,
-            hm_freq,
-            high_mid,
-            hm_reso,
-            lm_freq,
-            low_mid,
-            lm_reso,
-            bs_freq,
-            bass,
-            bs_reso,
-            top_db,
-            pan,
-            fader,
-        ] = params.map(f64::from);
         let scale = math::scale(rate);
-        self.treble.tune(
-            (tr_freq.powf(3.0) * 14500.0 + 1500.0) / rate,
-            treble,
-            tr_reso,
-        );
-        self.high_mid.tune(
-            (hm_freq.powf(3.0) * 6400.0 + 600.0) / rate,
-            high_mid,
-            hm_reso,
-        );
-        self.low_mid.tune(
-            (lm_freq.powf(3.0) * 2200.0 + 200.0) / rate,
-            low_mid,
-            lm_reso,
-        );
-        self.bass
-            .tune((bs_freq.powf(3.0) * 570.0 + 30.0) / rate, bass, bs_reso);
+        let [air, fire, stone, range] = [params[2], params[3], params[4], params[5]].map(f64::from);
+        let [pan, fader] = [params[35], params[36]].map(f64::from);
+        let eq = |i: usize| [params[i], params[i + 1], params[i + 2]];
+        self.treble.prepare(eq(22), 14500., 1500., rate);
+        self.high_mid.prepare(eq(25), 6400., 600., rate);
+        self.low_mid.prepare(eq(28), 2200., 200., rate);
+        self.bass.prepare(eq(31), 570., 30., rate);
 
         self.faders.air.set(air * 2.0);
         self.faders.fire.set(fire * 2.0);
@@ -248,16 +226,34 @@ impl Mixer {
         let [fire, stone] = match self.dynamics {
             Some((prior, hz, settings)) if hz == rate && prior == keys => settings,
             _ => {
-                let values = keys.map(f64::from);
-                let settings = std::array::from_fn(|i| {
+                // Linked controls may have identical timing, but their
+                // detectors and their gate histories always stay separate.
+                let design = |i: usize| {
                     pop::Settings::new(
-                        std::array::from_fn(|j| values[i + j * 2]),
-                        std::array::from_fn(|j| values[i + 8 + j * 2]),
+                        std::array::from_fn(|j| f64::from(keys[i + j * 2])),
+                        std::array::from_fn(|j| f64::from(keys[i + 8 + j * 2])),
                         scale,
                     )
-                });
+                };
+                let fire = design(0);
+                let stone = if keys.as_chunks::<2>().0.iter().all(|[a, b]| a == b) {
+                    fire
+                } else {
+                    design(1)
+                };
+                let settings = [fire, stone];
                 self.dynamics = Some((keys, rate, settings));
                 settings
+            }
+        };
+        let top_db = match self.drive {
+            Some((value, hz, drive)) if value == params[34] && hz == rate => drive,
+            _ => {
+                // Retain the high-rate gain without expanding the head
+                // delay a second time inside the 96 kHz console.
+                let drive = Drive::new(Drive::top(params[34], rate).gain * scale, 1.);
+                self.drive = Some((params[34], rate, drive));
+                drive
             }
         };
         Block {
@@ -265,9 +261,7 @@ impl Mixer {
             range: 1.0 - range.powf(2.0) / scale,
             fire,
             stone,
-            // Retain the high-rate gain, not a second expansion of the
-            // head delay, inside the 96 kHz console.
-            top_db: Drive::new(Drive::top(top_db, rate).gain * scale, 1.),
+            top_db,
             rate,
         }
     }
@@ -335,33 +329,53 @@ impl Mixer {
 }
 
 impl Strip {
+    /// An edited target already reached the end of its fader ramp
+    /// on the first design tick. Keep clocking the filters and signal
+    /// histories across the held tail without redesigning the mixer.
+    #[inline]
+    pub fn render_edit(
+        &mut self,
+        rate: f64,
+        params: &[f32; 37],
+        left: &mut [f64],
+        right: &mut [f64],
+        encode: impl Fn([f64; 2]) -> [f64; 2],
+    ) {
+        let block = self.prepare(rate, params);
+        for (index, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            if index == 1 {
+                self.cuts.high.settle();
+                self.cuts.low.settle();
+            }
+            let frame = self.process([*l, *r], Ramp::END, &block);
+            [*l, *r] = self.output(encode(frame), Precision::Double);
+        }
+    }
+
     pub fn prepare(&mut self, rate: f64, params: &[f32; 37]) -> Block {
         let [highpass, lowpass] = [params[0], params[1]].map(f64::from);
-        self.input.tune(highpass, lowpass, THREE[0], rate);
-        self.middle.tune(highpass, lowpass, THREE[1], rate);
-        self.output.tune(highpass, lowpass, THREE[2], rate);
+        self.cuts.tune(highpass, lowpass, rate);
         self.mixer.prepare(rate, params)
     }
 
     #[inline(always)]
     pub fn process(&mut self, [left, right]: [f64; 2], ramp: Ramp, block: &Block) -> [f64; 2] {
-        let input = self.input.process(self.noise.high_gain_input(left, right));
+        let input = self.cuts.process(self.noise.high_gain_input(left, right));
         let mix = self
             .mixer
-            .mix(input, ramp, block, |bands| self.middle.process(bands));
+            .mix(input, ramp, block, |bands| self.cuts.stage(1, bands));
         self.mixer.finish(mix, ramp, block, 0.763932022500211)
     }
 
     #[inline(always)]
     pub fn output(&mut self, frame: [f64; 2], precision: Precision) -> [f64; 2] {
-        self.noise
-            .dither_both(self.output.process(frame), precision)
+        self.noise.dither_both(self.cuts.stage(2, frame), precision)
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{Cuts, THREE};
+    use super::Cuts;
 
     #[test]
     fn asymmetric_cutoff_automation_keeps_the_parallel_returns_finite() {
@@ -389,6 +403,7 @@ mod tests {
                 params[i] = if rate == 96000. { 0.13 } else { 0.71 };
                 for _ in 0..3 {
                     full.dynamics = None;
+                    full.drive = None;
                     for eq in [
                         &mut full.treble,
                         &mut full.high_mid,
@@ -408,6 +423,35 @@ mod tests {
     }
 
     #[test]
+    fn edited_ticks_match_a_single_target_followed_by_a_held_tail() {
+        let mut combined = super::Strip::default();
+        let mut split = super::Strip::default();
+        for i in 0..120 {
+            let p = std::array::from_fn(|j| match i % 8 {
+                0 => 0.,
+                1 => 1.,
+                2 => 0.5,
+                _ => ((i * 19 + j * 37) % 251) as f32 / 250.,
+            });
+            let mut a = [0.41, -0.35, 0., 0., 0.5, 0.75, 0., -0.21];
+            let mut b = a.map(|x| x * -0.73);
+            let mut c = a;
+            let mut d = b;
+            let n = 2 + i % 7;
+            combined.render_edit(96000., &p, &mut a[..n], &mut b[..n], std::convert::identity);
+            for span in [0..1, 1..n] {
+                let block = split.prepare(96000., &p);
+                for (l, r, ramp) in crate::ramp::frames(&mut c[span.clone()], &mut d[span]) {
+                    let y = split.process([*l, *r], ramp, &block);
+                    [*l, *r] = split.output(y, crate::Precision::Double);
+                }
+            }
+            assert_eq!(a.map(f64::to_bits), c.map(f64::to_bits));
+            assert_eq!(b.map(f64::to_bits), d.map(f64::to_bits));
+        }
+    }
+
+    #[test]
     fn returning_to_neutral_keeps_clocking_the_eq_history() {
         let mut band = super::EqBand::default();
         let mut reference = super::parametric::Band::default();
@@ -421,11 +465,60 @@ mod tests {
     }
 
     #[test]
+    fn separated_cuts_follow_three_independent_sweeps_and_fades() {
+        use super::{Cut, Highpass, Lowpass, THREE};
+        let mut cuts = Cuts::default();
+        let mut reference: [(Cut<1>, Cut<1>); 3] = Default::default();
+        for rate in [44100., 96000., 48000.] {
+            for (hi, lo, len) in [
+                (0., 0., 6),
+                (0.81, 0.075, 193),
+                (0., 0., 27),
+                (0.003, 0.999, 57),
+                (0.65, 0.3, 16),
+                (0., 0., 220),
+                (0.7, 0.56, 23),
+            ] {
+                cuts.tune(hi, lo, rate);
+                for (high, low) in &mut reference {
+                    high.target_weighted(
+                        (hi * 330. + 20.) / rate,
+                        crate::ramp::engagement(hi),
+                        rate,
+                    );
+                    low.target_weighted(
+                        ((1. - lo).powf(2.) * 17000. + 3000.) / rate,
+                        crate::ramp::engagement(lo),
+                        rate,
+                    );
+                }
+                for tick in 0..len {
+                    let mut x = [
+                        (f64::from(tick) * 0.31).sin(),
+                        (f64::from(tick) * 0.67).cos(),
+                    ];
+                    for (i, (high, low)) in reference.iter_mut().enumerate() {
+                        let hp = high.process_swept::<Highpass>(x, [THREE[i]]);
+                        let expected = low.process_swept::<Lowpass>(hp, [THREE[i]]);
+                        let actual = if i == 0 {
+                            cuts.process(x)
+                        } else {
+                            cuts.stage(i, x)
+                        };
+                        assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+                        x = actual.map(|v| (v * 1.25).tanh());
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn bypass_flushes_cut_histories_only_after_the_fade() {
         let mut cuts = Cuts::default();
-        cuts.tune(0.4, 0.6, THREE[0], 48000.0);
+        cuts.tune(0.4, 0.6, 48000.0);
         cuts.process([1.0, -1.0]);
-        cuts.tune(0.0, 0.0, THREE[0], 48000.0);
+        cuts.tune(0.0, 0.0, 48000.0);
         // An empty bypass block cannot discard this tail.
         let dry = [0.3, -0.2];
         assert_ne!(cuts.process(dry), dry);
@@ -433,7 +526,7 @@ mod tests {
             cuts.process(dry);
         }
         assert_eq!(cuts.process(dry), dry);
-        cuts.tune(0.4, 0.6, THREE[0], 48000.0);
+        cuts.tune(0.4, 0.6, 48000.0);
         assert_eq!(cuts.process([0.0, 0.0]), [0.0, 0.0]);
     }
 }

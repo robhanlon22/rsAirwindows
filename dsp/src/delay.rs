@@ -251,3 +251,67 @@ mod tests {
         assert_eq!(position, 4.75);
     }
 }
+
+/// A recording sized for a fixed host rate. MAX covers the longest tap
+/// and filter support at 192 kHz. A fixed activation reserves a proportional
+/// duration plus interpolation support. A changing-rate host retains MAX.
+#[derive(Debug)]
+pub struct PreparedHistory<T, const MAX: usize> {
+    data: Box<[T]>,
+    index: usize,
+    filled: usize,
+}
+impl<T: Copy + Default, const MAX: usize> Default for PreparedHistory<T, MAX> {
+    fn default() -> Self {
+        Self::prepared(Default::default())
+    }
+}
+impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
+    pub fn prepared(clock: crate::Preparation) -> Self {
+        let hz = clock.rate().map_or(0, |rate| rate.ceil() as usize);
+        let capacity = if hz == 0 {
+            MAX
+        } else {
+            MAX.min((MAX as u64 * hz as u64).div_ceil(192000) as usize + 64)
+        };
+        Self {
+            data: vec![T::default(); capacity].into_boxed_slice(),
+            index: 0,
+            filled: 0,
+        }
+    }
+}
+impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
+    #[cfg(test)]
+    pub(crate) fn allocation(&self) -> *const T {
+        self.data.as_ptr()
+    }
+
+    pub fn reset(&mut self) {
+        self.filled = 0;
+    }
+    #[inline]
+    pub fn push(&mut self, v: T) {
+        self.index = self.index.checked_sub(1).unwrap_or(self.data.len() - 1);
+        self.data[self.index] = v;
+        self.filled = (self.filled + 1).min(self.data.len());
+    }
+    #[inline]
+    pub fn at(&self, delay: usize) -> T {
+        assert!(
+            delay < self.data.len(),
+            "tap {} exceeds prepared history {}",
+            delay,
+            self.data.len()
+        );
+        if delay >= self.filled {
+            return T::default();
+        }
+        let index = self.index + delay;
+        self.data[if index >= self.data.len() {
+            index - self.data.len()
+        } else {
+            index
+        }]
+    }
+}

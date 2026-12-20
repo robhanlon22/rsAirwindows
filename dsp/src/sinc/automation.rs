@@ -11,6 +11,8 @@ const CAPACITY: usize = WIDTH * 2;
 const CENTER: usize = UNPRIME[WIDTH / 2] as usize;
 const LAST: usize = CENTER + UNPRIME[WIDTH - 1] as usize;
 
+const HISTORY: usize = (((LAST + 1) * 192000).div_ceil(44100) + 3).next_power_of_two();
+
 pub const fn silken_latency(rate: f64) -> u32 {
     (CENTER as f64 * (rate / 44100.) + 0.5) as u32
 }
@@ -132,6 +134,63 @@ impl Moving<false> {
 }
 
 impl Moving<true> {
+    /// Advance four consecutive Silken frames in tap order during a coefficient
+    /// transition. On the final tick the support can change, so let the
+    /// ordinary scalar path settle the filter there.
+    pub fn process_four(&mut self, input: [Frame; 4]) -> [(Frame, Frame); 4] {
+        const N: usize = 4;
+        const { assert!(((LAST + 1) * 192000).div_ceil(44100) + 3 + N <= HISTORY) }
+        if self.left <= N {
+            return input.map(|x| self.process(x));
+        }
+        // The spare space beyond the longest 192 kHz tap lets us write
+        // the entire group without overwriting any required history.
+        let history = &mut self.filter.history;
+        let Ok(frames): Result<&mut [Frame; HISTORY], _> = (&mut *history.frames).try_into() else {
+            return input.map(|x| self.process(x));
+        };
+        let write = history.write;
+        let mask = HISTORY - 1;
+        for (i, frame) in input.into_iter().enumerate() {
+            frames[write.wrapping_sub(i) & mask] = frame;
+        }
+        history.write = write.wrapping_sub(N) & mask;
+        let steps: [f64; N] = std::array::from_fn(|k| 1. / (self.left - k) as f64);
+        self.left -= N;
+        let live = self.live[0].clone();
+        let positions = &self.positions[live.clone()];
+        let current = &mut self.current[live.clone()];
+        let target = &self.target[live];
+        // Preserve the four original sums, including their restart at
+        // the first live tap. Independent output frames share tap reads.
+        let mut partial = [[[0.; 2]; N]; 4];
+        for (lane, sum) in partial.iter_mut().enumerate() {
+            let mut row = [[0.; 2]; N];
+            for i in (lane..positions.len()).step_by(4) {
+                let x: [Frame; N] =
+                    positions[i].consecutive(|age, k| frames[(write + age).wrapping_sub(k) & mask]);
+                let mut gain = current[i];
+                let goal = target[i];
+                for k in 0..N {
+                    gain += (goal - gain) * steps[k];
+                    if gain.abs() < 1e-30 {
+                        gain = 0.;
+                    }
+                    row[k][0] += x[k][0] * gain;
+                    row[k][1] += x[k][1] * gain;
+                }
+                current[i] = gain;
+            }
+            *sum = row;
+        }
+        std::array::from_fn(|k| {
+            let sum = std::array::from_fn(|ch| {
+                (partial[0][k][ch] + partial[1][k][ch]) + (partial[2][k][ch] + partial[3][k][ch])
+            });
+            (sum, frames[(write + self.latency).wrapping_sub(k) & mask])
+        })
+    }
+
     pub fn tune_silken(&mut self, length: f64, freq: f32, rate: f64) {
         self.tune(length.clamp(2., WIDTH as f64), freq, Spacing::Sparse, rate);
     }
@@ -329,9 +388,47 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
                 (&history.frames[start..], &weights[..count]),
                 (&history.frames[..], &weights[count..]),
             ] {
-                for (i, (pair, &gain)) in frames.iter().zip(w).enumerate() {
-                    partial[i & 3][0] += pair[0] * gain;
-                    partial[i & 3][1] += pair[1] * gain;
+                // Each of the four independent stereo sums stays in the same
+                // lane, including the restart when the span wraps.
+                let (samples, tail) = frames[..w.len()].as_chunks::<4>();
+                let (gains, last) = w.as_chunks::<4>();
+                for (x, g) in samples.iter().zip(gains) {
+                    for lane in 0..4 {
+                        partial[lane][0] += x[lane][0] * g[lane];
+                        partial[lane][1] += x[lane][1] * g[lane];
+                    }
+                }
+                for ((sum, pair), &gain) in partial.iter_mut().zip(tail).zip(last) {
+                    sum[0] += pair[0] * gain;
+                    sum[1] += pair[1] * gain;
+                }
+            }
+        } else if !ALIGNED && self.rate == 44100. {
+            // At the design clock each interpolation kernel selects its
+            // center sample exactly. PrimeFIR always runs on this clock.
+            for (bank, live) in self.live.iter().enumerate() {
+                let (weights, tail) = self.current[live.clone()].as_chunks::<4>();
+                let mut start = live.start;
+                let sample = |index: usize| {
+                    let age = if bank == 0 {
+                        index
+                    } else {
+                        usize::from(PRIME[index - WIDTH])
+                    };
+                    history.frames[(write + age) & mask]
+                };
+                for w in weights {
+                    for lane in 0..4 {
+                        let [l, r] = sample(start + lane);
+                        partial[lane][0] += l * w[lane];
+                        partial[lane][1] += r * w[lane];
+                    }
+                    start += 4;
+                }
+                for (lane, &gain) in tail.iter().enumerate() {
+                    let [l, r] = sample(start + lane);
+                    partial[lane][0] += l * gain;
+                    partial[lane][1] += r * gain;
                 }
             }
         } else {
@@ -430,6 +527,45 @@ mod tests {
                 assert!(
                     (result[ch] - expected).abs() < 1e-12,
                     "frame {i} channel {ch}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn grouped_silken_keeps_each_partial_sum_and_coefficient_step() {
+        let mut scalar = Moving::<true>::default();
+        let mut grouped = Moving::<true>::default();
+        for rate in [44100., 48000., 47952.048, 96000., 192000.] {
+            scalar.reset();
+            grouped.reset();
+            for first in (0..2 * HISTORY + 128).step_by(4) {
+                if first < 2048 || first % 512 == 0 {
+                    let length = if first % 64 == 0 {
+                        258.
+                    } else {
+                        (first % 239) as f64 + 2.99
+                    };
+                    let frequency = (first % 127) as f32 / 127.;
+                    scalar.tune_silken(length, frequency, rate);
+                    grouped.tune_silken(length, frequency, rate);
+                }
+                let input: [Frame; 4] = std::array::from_fn(|i| {
+                    let time = (first + i) as f64;
+                    if first % 96 == 0 {
+                        [0., -0.]
+                    } else {
+                        [(time * 0.34).sin(), (time * 0.376).cos()]
+                    }
+                });
+                let expected = input.map(|x| scalar.process(x));
+                let actual = grouped.process_four(input);
+                let bits =
+                    |(wet, dry): (Frame, Frame)| [wet.map(f64::to_bits), dry.map(f64::to_bits)];
+                assert_eq!(
+                    actual.map(bits),
+                    expected.map(bits),
+                    "rate {rate} frame {first}"
                 );
             }
         }

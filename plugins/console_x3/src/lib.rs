@@ -25,6 +25,8 @@ struct State {
     noise: noise::Stereo,
 }
 impl Kernel<22> for State {
+    const GROUP_TICKS: bool = true;
+
     fn reset(&mut self) {
         self.strip.reset();
         self.noise = noise::Stereo::default();

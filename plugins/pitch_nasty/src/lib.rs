@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{DelayGrid, History, TapBank},
+    delay::{DelayGrid, PreparedHistory, TapBank},
     math, noise, ramp,
 };
 
@@ -28,7 +28,7 @@ struct Grain {
 
 #[derive(Default)]
 struct Tape {
-    line: History<Frame, CAPACITY>,
+    line: PreparedHistory<Frame, CAPACITY>,
     valid: usize,
 }
 
@@ -53,7 +53,8 @@ impl Tape {
             return math::mix(at(a), at(b), delay.fract());
         }
         let [a, b] = taps.sequence(grid, index);
-        math::mix(a.stereo(at), b.stereo(at), delay.fract())
+        let frames = self.line.recorded_limit(self.valid);
+        math::mix(frames.stereo(a), frames.stereo(b), delay.fract())
     }
 
     fn splice(
@@ -108,6 +109,23 @@ struct State {
 }
 
 impl Kernel<6> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            grid: Default::default(),
+            tape: Tape {
+                line: PreparedHistory::prepared(c),
+                valid: 0,
+            },
+            grind: Default::default(),
+            grains: Default::default(),
+            speed: Default::default(),
+            controls: Default::default(),
+            feedback: Default::default(),
+            loop_delay: Default::default(),
+            noise: Default::default(),
+        }
+    }
+
     fn reset(&mut self) {
         self.tape.line.reset();
         self.tape.valid = 0;

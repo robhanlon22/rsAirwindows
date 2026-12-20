@@ -45,6 +45,18 @@ fn detect(mut gain: f64, input: [f64; 2], delayed: [f64; 2], trim: f64) -> f64 {
 }
 
 impl Kernel<3> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            noise: noise::Stereo::default(),
+            history: History::default(),
+            gain: 1.0,
+            levels: Default::default(),
+            offset: Default::default(),
+
+            clock: airwindows_dsp::resample::Parallel::prepared(c),
+            silence: SilentFrames::default(),
+        }
+    }
     fn reset(&mut self) {
         self.history.reset();
         self.noise = noise::Stereo::default();

@@ -208,7 +208,7 @@ fn manifest(executable: &str, identifier: &str, component: &str) -> String {
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>{version}</string>
-    <key>CFBundleVersion</key><string>2</string>
+    <key>CFBundleVersion</key><string>3</string>
 {component}</dict>
 </plist>
 "#
@@ -226,8 +226,10 @@ mod tests {
         let au = au_entry(&desc, "rsPurestGain");
         let [hi, lo, minor, patch] = Metadata::AU_VERSION.to_be_bytes();
         let major = u16::from_be_bytes([hi, lo]);
-        let release = format!("{major}.{minor}.{patch}");
+        // Advance the Mac build number on every release, including patches.
+        let (release, build) = ("0.3.0", "3");
         assert_eq!(release, env!("CARGO_PKG_VERSION"));
+        assert_eq!(release, format!("{major}.{minor}.{patch}"));
         assert!(au.contains(&format!(
             "<key>version</key><integer>{}</integer>",
             Metadata::AU_VERSION
@@ -235,6 +237,9 @@ mod tests {
         let plist = manifest("rsPurestGain", "rsAirwindows.PurestGain.au", &au);
         assert!(plist.contains(&format!(
             "<key>CFBundleShortVersionString</key><string>{release}</string>"
+        )));
+        assert!(plist.contains(&format!(
+            "<key>CFBundleVersion</key><string>{build}</string>"
         )));
         assert!(
             include_str!("../../INSTALL.txt").starts_with(&format!("rsAirwindows {release}\n"))

@@ -82,9 +82,9 @@ impl<T: Copy + Default, const N: usize> Default for Recording<T, N> {
 }
 
 impl<T: Copy + Default, const N: usize> Recording<T, N> {
-    #[cfg(test)]
-    pub(crate) fn allocation(&self) -> *const T {
-        self.history.frames.as_ptr()
+    #[inline]
+    pub fn recorded(&self) -> super::window::Recorded<'_, T> {
+        self.history.recorded(self.written)
     }
 
     pub fn reset(&mut self) {

@@ -27,6 +27,12 @@ impl Default for State {
 }
 
 impl MonoKernel<6> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            channel: Mono::prepared(c),
+            seed: airwindows_dsp::noise::Stereo::default().left,
+        }
+    }
     fn reset(&mut self) {
         self.channel.reset();
         self.seed = airwindows_dsp::noise::Stereo::default().left;

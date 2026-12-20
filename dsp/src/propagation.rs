@@ -153,7 +153,11 @@ impl<const LENGTH: usize, const BANKS: usize> Discontinuity<LENGTH, BANKS> {
         // two end points stay one design sample apart, even at 192 kHz.
         let at = |age| history[(self.write + age) % history.len()];
         let sample = |lag: usize| {
-            if lag == 0 {
+            // A single bank can run directly at its design clock.
+            // Integer cubic taps have weights [0, 1, 0, 0].
+            if BANKS == 1 && drive.scale == 1. {
+                at(lag)
+            } else if lag == 0 {
                 at(0)
             } else {
                 crate::delay::FractionalTap::new(lag as f64 * drive.scale).read(at)

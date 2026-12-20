@@ -379,6 +379,9 @@ pub struct IsolatorControls<T, const N: usize>(
 impl<T: crate::Kernel<N> + crate::resample::Direct<N>, const N: usize> crate::Kernel<N>
     for IsolatorControls<T, N>
 {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self(crate::Kernel::prepared(c))
+    }
     fn reset(&mut self) {
         self.0.reset();
     }

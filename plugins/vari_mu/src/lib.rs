@@ -104,6 +104,16 @@ impl Default for State {
 }
 
 impl Kernel<4> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        let [left, right] = Channel::stereo();
+        Self {
+            left,
+            right,
+            lane: 0,
+
+            detector: airwindows_dsp::resample::Parallel::prepared(c),
+        }
+    }
     fn reset(&mut self) {
         [self.left, self.right] = Channel::stereo();
         self.lane = 0;

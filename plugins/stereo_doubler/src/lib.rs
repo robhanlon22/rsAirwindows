@@ -23,6 +23,16 @@ struct State {
 }
 
 impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            timing: Default::default(),
+            emphasis: Default::default(),
+            voices: std::array::from_fn(|_| Voice::prepared(c)),
+            mix: Default::default(),
+            noise: Default::default(),
+        }
+    }
+
     fn reset(&mut self) {
         for voice in &mut self.voices {
             voice.reset();

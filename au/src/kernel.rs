@@ -268,7 +268,7 @@ impl Kernel {
         let channel_frames = |ch| if desc.mono && ch == 1 { 0 } else { frames };
         Self {
             desc,
-            effect: (desc.create)(),
+            effect: (desc.activate)(rate),
             failed: false,
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
             next_params: vec![0.0; desc.params.len()].into_boxed_slice(),

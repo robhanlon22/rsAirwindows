@@ -245,7 +245,22 @@ impl SlewLimits {
 
 impl Lookahead {
     #[inline]
-    pub fn slew_clip(&mut self, mut input: f64, seed: u32, limits: SlewLimits) -> f64 {
+    pub fn slew_clip(&mut self, input: f64, seed: u32, limits: SlewLimits) -> f64 {
+        let (output, input) = self.slew_pair(input, seed, limits);
+        let slew = (output - input).abs().max(0.0);
+        let ceiling = limits.ceiling / (1.0 + slew * 1.3986013);
+        output.clamp(-ceiling, ceiling)
+    }
+
+    /// Advance one intersample visit. Its edge decisions feed the next
+    /// visit, but its output-only slew ceiling never reaches the host.
+    #[inline]
+    pub fn advance_slew(&mut self, input: f64, seed: u32, limits: SlewLimits) {
+        self.slew_pair(input, seed, limits);
+    }
+
+    #[inline]
+    fn slew_pair(&mut self, mut input: f64, seed: u32, limits: SlewLimits) -> (f64, f64) {
         let noise = 1.0 - f64::from(seed) / crate::noise::UINT_MAX * limits.variation;
         if self.clipped_high {
             self.pending = if input < self.pending {
@@ -271,9 +286,8 @@ impl Lookahead {
             input = -limits.threshold * noise + self.pending * (1.0 - noise);
         }
 
-        // The descending copy also fills the entire slew window with this
-        // difference. Measure it before applying the clipped-sample gain.
-        let slew = (self.pending - input).abs().max(0.0);
+        // Return both ends of the slew interval before applying
+        // the clipped-sample gain to the next visit's pending value.
         let output = std::mem::replace(&mut self.pending, input);
         if self.clipped_high || self.clipped_low {
             // The original sums spacing + 1 copies, then divides by spacing.
@@ -283,8 +297,7 @@ impl Lookahead {
             }
             self.pending /= f64::from(limits.spacing);
         }
-        let ceiling = limits.ceiling / (1.0 + slew * 1.3986013);
-        output.clamp(-ceiling, ceiling)
+        (output, input)
     }
 }
 

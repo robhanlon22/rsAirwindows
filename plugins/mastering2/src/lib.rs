@@ -19,6 +19,12 @@ struct State {
 }
 
 impl Kernel<7> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            side: Default::default(),
+            stereo: Stereo::prepared(c),
+        }
+    }
     fn reset(&mut self) {
         self.side = Default::default();
         self.stereo.reset();

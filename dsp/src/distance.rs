@@ -55,6 +55,15 @@ impl<T: Default, const N: usize, const WET: usize> Default for RoomOutput<T, N, 
 }
 
 impl<T: Kernel<N>, const N: usize, const WET: usize> Kernel<N> for RoomOutput<T, N, WET> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            room: crate::Kernel::prepared(c),
+            distance: Distance::default(),
+            controls: [0.; 256],
+            index: 0,
+            rate: 0.,
+        }
+    }
     fn reset(&mut self) {
         self.room.reset();
         self.distance = Distance::default();

@@ -132,6 +132,15 @@ struct Color {
     setting: (f64, f32),
 }
 impl Kernel<6> for Color {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            source: airwindows_dsp::Kernel::prepared(c),
+            distance: Default::default(),
+            fir: Default::default(),
+            weights: Default::default(),
+            setting: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.source.reset();
         self.distance.reset();

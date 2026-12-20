@@ -59,6 +59,12 @@ pub struct Reverb {
 }
 
 impl Kernel<5> for Reverb {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            started: Default::default(),
+            output: crate::Kernel::prepared(c),
+        }
+    }
     fn reset(&mut self) {
         self.started = false;
         self.output.reset();

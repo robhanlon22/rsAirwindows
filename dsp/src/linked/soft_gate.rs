@@ -42,6 +42,15 @@ fn lowpass(previous: &mut f64, x: f64, gate: f64, rate: f64) -> f64 {
     x * gate + filtered * (1. - gate)
 }
 impl Dynamics<3> for SoftGate {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            previous: [0.0; 2],
+
+            clock: Aligned::prepared(c),
+            memory: [0.; 2],
+            gate: OPEN,
+        }
+    }
     type Settings = Settings;
     fn reset(&mut self) {
         self.clock.reset();

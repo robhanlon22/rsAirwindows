@@ -5,11 +5,12 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, sinc::Moving};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b1>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     filter: Moving<true>,
+    wet: airwindows_dsp::ramp::Gains<1>,
     noise: noise::Stereo,
     previous: [f64; 2],
 }
@@ -25,6 +26,7 @@ fn soften(previous: &mut f64, input: f64) -> f64 {
 impl Kernel<3> for State {
     fn reset(&mut self) {
         self.filter.reset();
+        self.wet = Default::default();
         self.noise = noise::Stereo::default();
         self.previous = [0.0; 2];
     }
@@ -38,15 +40,29 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[silken, control, window] = params;
-        let wet = f64::from(silken);
+        let target = [f64::from(silken)];
         let length = f64::from(window * window) * 256.0 + 2.0;
         self.filter.tune_silken(length, control, sample_rate);
-        for (l, r) in left.iter_mut().zip(right) {
-            let (sum, aligned) = self.filter.process([*l, *r]);
+        // Only the wet mix uses the continuous ramp. Keep its two stages and the
+        // original f32 rounding, while tuning Frequency and Window once.
+        let mut finish = |(sum, aligned): ([f64; 2], [f64; 2])| {
+            let wet = f64::from(self.wet.follow(target, sample_rate)[0] as f32);
             let frame = std::array::from_fn(|i| {
                 aligned[i] * (wet + 1.0) - soften(&mut self.previous[i], sum[i]) * wet
             });
-            [*l, *r] = self.noise.output(frame, precision);
+            self.noise.output(frame, precision)
+        };
+        let (l, lt) = left.as_chunks_mut::<4>();
+        let (r, rt) = right.as_chunks_mut::<4>();
+        for (left, right) in l.iter_mut().zip(r) {
+            let frames = std::array::from_fn(|i| [left[i], right[i]]);
+            let aligned = self.filter.process_four(frames);
+            for (i, pair) in aligned.into_iter().enumerate() {
+                [left[i], right[i]] = finish(pair);
+            }
+        }
+        for (l, r) in lt.iter_mut().zip(rt) {
+            [*l, *r] = finish(self.filter.process([*l, *r]));
         }
     }
 }

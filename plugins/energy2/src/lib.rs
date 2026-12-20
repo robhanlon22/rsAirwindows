@@ -114,6 +114,15 @@ struct State {
 }
 
 impl Kernel<9> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            gains: Default::default(),
+            mix: Default::default(),
+            bands: Default::default(),
+            converter: airwindows_dsp::resample::Parallel::prepared(c),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.gains = Default::default();
         self.mix = Default::default();

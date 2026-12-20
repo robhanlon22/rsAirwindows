@@ -14,6 +14,9 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Voice, 1>, meta
 struct Voice(airwindows_dsp::resample::Serial<State, 1, 44100>);
 
 impl Kernel<1> for Voice {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self(airwindows_dsp::Kernel::prepared(c))
+    }
     fn reset(&mut self) {
         self.0.reset();
     }

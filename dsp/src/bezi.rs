@@ -43,6 +43,13 @@ pub struct TimedEnvelope {
     program: crate::resample::GainReturn,
 }
 impl TimedEnvelope {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            envelope: Default::default(),
+            clock: crate::resample::Parallel::prepared(c),
+            program: Default::default(),
+        }
+    }
     /// Retain the converter's initialized tables when the host stops.
     pub fn reset(&mut self) {
         self.clock.reset();

@@ -16,6 +16,14 @@ struct State {
 }
 
 impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            noise: Default::default(),
+            random: Default::default(),
+            positive: Default::default(),
+            draws: std::array::from_fn(|_| airwindows_dsp::resample::Generator::prepared(c)),
+        }
+    }
     fn reset(&mut self) {
         self.noise = Default::default();
         self.random = Default::default();

@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, noise, ramp,
     reverb::{
-        Banks, Clock, PhaseReset, delay_banks, diffuse_five,
+        Banks, Clock, EarlyLines, PhaseReset, delay_banks, diffuse_five,
         render::{Accumulator, Predelay},
         reset_banks,
     },
@@ -139,13 +139,25 @@ impl Feedback {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct Room {
     predelay: Predelay,
-    early: Reflections,
+    early: EarlyLines<5, 4>,
     filter: EarlyFilter,
     tail: Reflections,
     feedback: Feedback,
+}
+
+impl Default for Room {
+    fn default() -> Self {
+        Self {
+            predelay: Predelay::default(),
+            early: EarlyLines::new(LENGTHS),
+            filter: EarlyFilter::default(),
+            tail: Reflections::default(),
+            feedback: Feedback::default(),
+        }
+    }
 }
 
 struct Block {
@@ -159,7 +171,7 @@ struct Block {
 impl Room {
     fn reset(&mut self) {
         self.predelay.reset();
-        reset_banks(&mut self.early.0);
+        self.early.reset();
         reset_banks(&mut self.tail.0);
         self.filter = EarlyFilter::default();
         self.feedback = Feedback::default();
@@ -167,7 +179,7 @@ impl Room {
 
     fn reflect(&mut self, input: Frame, block: &Block, frame: usize) -> Frame {
         let delayed = self.predelay.process_at(input, block.predelay, frame);
-        let early = self.early.process(delayed.map(|x| [x; 5])).map(sum);
+        let early = self.early.process(delayed, diffuse_five).map(sum);
         let [l, r] = self.filter.process(early, &block.filter);
         let attenuation = (self.feedback.level * 1e-5 + l.abs() + r.abs()) * 3e-5;
         let regen = (block.regen_max - attenuation).max(0.0);

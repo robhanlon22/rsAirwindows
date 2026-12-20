@@ -74,6 +74,16 @@ pub struct Tide {
     level: f64,
 }
 impl Dynamics<3> for Tide {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            chase: Chase {
+                clock: Sidechain::prepared(c),
+                acceleration: Default::default(),
+                velocity: Default::default(),
+            },
+            level: Default::default(),
+        }
+    }
     type Settings = Settings;
     fn reset(&mut self) {
         self.chase.reset();
@@ -101,6 +111,18 @@ pub struct Surge {
     maximum: f64,
 }
 impl Dynamics<2> for Surge {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            chase: Chase {
+                clock: Sidechain::prepared(c),
+                acceleration: Default::default(),
+                velocity: Default::default(),
+            },
+            slope: Default::default(),
+            level: Default::default(),
+            maximum: Default::default(),
+        }
+    }
     type Settings = Settings;
     fn reset(&mut self) {
         self.chase.reset();

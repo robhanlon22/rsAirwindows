@@ -23,6 +23,9 @@ airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 #[derive(Default)]
 struct Limiter(Clocked);
 impl Kernel<2> for Limiter {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self(airwindows_dsp::Kernel::prepared(c))
+    }
     fn reset(&mut self) {
         self.0.reset();
     }

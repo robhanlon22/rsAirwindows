@@ -23,6 +23,10 @@ A shared stage should own the history it updates and make its timing clear. For 
 
 Keep [direct-form filters](dsp/src/filters/direct.rs) distinct from [transposed sections](dsp/src/biquad.rs). Specify whether a bypassed stage keeps running, freezes or clears its history. For a [delay](dsp/src/reverb/delay.rs), test the first impulse, wrap, retuning and reset. The processor decides when to advance noise, apply dither and interpolate controls.
 
+Use `Descriptor::activate` to create an effect for a fixed host rate. Reactivate when the project clock changes. The [activation checks](validation/src/checks.rs) use `Descriptor::create` as an independent reference. With no rate supplied, it reads a continuous window and computes each phase as needed. Only activation builds a table of phases for the project rate. A wrapper that owns a rate-dependent history should forward `Preparation` to that history. A nested kernel running on a different design clock must use its own clock bounds.
+
+By default the converter renders the first changed design tick separately. Set `GROUP_TICKS` only if rendering the edit with subsequent identical controls preserves the ramp endpoint, state updates and noise sequence. A kernel with a local ramp may need to implement `render_ticks` to consume the changed tick explicitly. Compare grouped and single ticks with uneven block lengths, signed zero and both precisions.
+
 Allocate long histories when the effect is created and clear them in place in `reset`. Keep the cursor with the history unless several stages share a clock. [PowerSag](plugins/power_sag/src/lib.rs) advances its clock after each frame. [Logical4](plugins/logical4/src/lib.rs) advances before the frame, even when a stage is inactive. Both use the same [supply model](dsp/src/sag.rs).
 
 When testing moving poles, alternate short blocks of unequal length as well as full parameter sweeps. Listen for ringing after the control stops and check the tail numerically on silence. See [the retuning regressions](validation/host/tests/native/retuning.rs). Avoid changing the output gain to hide a growing feedback term.

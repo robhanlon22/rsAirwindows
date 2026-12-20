@@ -15,6 +15,9 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State(Stereo);
 
 impl Kernel<6> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self(Stereo::prepared(c))
+    }
     fn reset(&mut self) {
         self.0.reset();
     }

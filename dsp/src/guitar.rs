@@ -34,6 +34,12 @@ pub trait GatedVoice: Default + Send {
 }
 
 impl<T: GatedVoice> crate::Kernel<10> for Gated<T> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            voice: Default::default(),
+            clock: crate::resample::Parallel::prepared(c),
+        }
+    }
     fn reset(&mut self) {
         self.voice.reset();
         self.clock.reset();
@@ -117,6 +123,125 @@ impl<const N: usize, const STAGES: usize> Stack<N, STAGES> {
                     }
                 }
             }
+        }
+    }
+
+    /// Stagger successive frames by a stage so their pole recurrences
+    /// can run independently. Each stage still sees both frames in order.
+    /// The two Deluxe2 models shape before the split and use decorrelated
+    /// guards. ChimeyDeluxe compresses after each split.
+    /// A discharge affects all stages at a particular frame, so use the
+    /// original sample order whenever a channel may be decaying.
+    #[inline]
+    pub fn cascade<
+        const DELUXE2: bool,
+        const DECORRELATED: bool,
+        F: FnMut(usize, [f64; 2]) -> [f64; 2],
+    >(
+        &mut self,
+        noise: &crate::noise::Stereo,
+        left: &mut [f64],
+        right: &mut [f64],
+        count: usize,
+        (gains, frequency, tuning): (&[f64], f64, f64),
+        mut shape: F,
+    ) {
+        // Preview the same guards used on input. The output pass below
+        // advances the original generators exactly once for each frame.
+        let mut seeds = noise.clone();
+        if count == 0
+            || left.len() == 1
+            || (DELUXE2
+                && left
+                    .iter()
+                    .chain(right.iter())
+                    .any(|x| x.abs() < crate::noise::DENORMAL_THRESHOLD))
+        {
+            for (l, r) in left.iter_mut().zip(right) {
+                if DELUXE2 {
+                    self.discharge([*l, *r]);
+                }
+                let mut frame = seeds.high_gain_input(*l, *r);
+                for stage in 0..count {
+                    if DELUXE2 {
+                        frame = shape(stage, frame);
+                    }
+                    frame = self.equalize(stage, frame, gains, frequency, tuning);
+                    if !DELUXE2 {
+                        frame = shape(stage, frame);
+                    }
+                }
+                [*l, *r] = frame;
+                if DECORRELATED {
+                    seeds.advance_decorrelated();
+                } else {
+                    seeds.advance();
+                }
+            }
+            return;
+        }
+        if DELUXE2 {
+            self.silence = Default::default();
+        }
+        for (l, r) in left.iter_mut().zip(right.iter_mut()) {
+            [*l, *r] = seeds.high_gain_input(*l, *r);
+            if DECORRELATED {
+                seeds.advance_decorrelated();
+            } else {
+                seeds.advance();
+            }
+        }
+        let step = |eq: &mut Self, stage: usize, mut frame, shape: &mut F| {
+            if DELUXE2 {
+                frame = shape(stage, frame);
+            }
+            frame = eq.equalize(stage, frame, gains, frequency, tuning);
+            if !DELUXE2 {
+                frame = shape(stage, frame);
+            }
+            frame
+        };
+        for (l, r) in left.chunks_mut(2).zip(right.chunks_mut(2)) {
+            let mut x = step(self, 0, [l[0], r[0]], &mut shape);
+            if l.len() == 1 {
+                for stage in 1..count {
+                    x = step(self, stage, x, &mut shape);
+                }
+                [l[0], r[0]] = x;
+                continue;
+            }
+            let mut y = [l[1], r[1]];
+            for stage in 1..count {
+                if DELUXE2 {
+                    x = shape(stage, x);
+                    y = shape(stage - 1, y);
+                }
+                let mut sum_x = [0.; 2];
+                let mut sum_y = [0.; 2];
+                let mut f = frequency;
+                let (previous, current) = self.stages.split_at_mut(stage);
+                let earlier = &mut current[0];
+                let later = &mut previous[stage - 1];
+                for i in 0..N {
+                    for ch in 0..2 {
+                        let a = earlier[i][ch].filter(x[ch], f);
+                        let b = later[i][ch].filter(y[ch], f);
+                        sum_x[ch] += (x[ch] - a) * gains[i];
+                        sum_y[ch] += (y[ch] - b) * gains[i];
+                        x[ch] = a;
+                        y[ch] = b;
+                    }
+                    f *= tuning;
+                }
+                x = std::array::from_fn(|ch| sum_x[ch] + x[ch] * gains[N]);
+                y = std::array::from_fn(|ch| sum_y[ch] + y[ch] * gains[N]);
+                if !DELUXE2 {
+                    x = shape(stage, x);
+                    y = shape(stage - 1, y);
+                }
+            }
+            [l[0], r[0]] = x;
+            [l[1], r[1]] = step(self, count - 1, y, &mut shape);
         }
     }
 
@@ -371,6 +496,71 @@ mod tests {
         assert_ne!(unchanged, 0.);
         assert_eq!(live, unchanged);
         assert!(quiet.abs() < live.abs() * 1e-8);
+    }
+
+    #[test]
+    fn fixed_cascades_preserve_stage_history_and_release_on_odd_blocks() {
+        fn compare<const DELUXE2: bool>() {
+            const STAGES: usize = 5;
+            let mut serial = Stack::<3, STAGES>::default();
+            let mut batched = Stack::<3, STAGES>::default();
+            let mut expected = [[0.; 2]; STAGES];
+            let mut actual = expected;
+            let mut seeds = crate::noise::Stereo { left: 1, right: 1 };
+            let gains = [1.2, 0.75, 1.1, 0.5];
+            let shape = |last: &mut [f64; 2], input: [f64; 2]| {
+                let prior = std::mem::replace(last, input);
+                std::array::from_fn(|ch| input[ch] * 0.75 - prior[ch] * 0.25)
+            };
+            for (len, quiet) in [
+                (17, false),
+                (1, false),
+                (32, false),
+                (3639, true),
+                (11, false),
+            ] {
+                let mut left: Vec<f64> = (0..len)
+                    .map(|i| if quiet { 0. } else { (i as f64 + 0.25).sin() })
+                    .collect();
+                let mut right: Vec<f64> = (0..len).map(|i| (i as f64).cos()).collect();
+                let raw = (left.clone(), right.clone());
+                batched.cascade::<DELUXE2, DELUXE2, _>(
+                    &seeds,
+                    &mut left,
+                    &mut right,
+                    STAGES,
+                    (&gains, 0.91, 0.62),
+                    |stage, frame| shape(&mut actual[stage], frame),
+                );
+                for i in 0..len {
+                    let input = [raw.0[i], raw.1[i]];
+                    if DELUXE2 {
+                        serial.discharge(input);
+                    }
+                    let mut frame = seeds.high_gain_input(input[0], input[1]);
+                    for (stage, history) in expected.iter_mut().enumerate() {
+                        if DELUXE2 {
+                            frame = shape(history, frame);
+                        }
+                        frame = serial.equalize(stage, frame, &gains, 0.91, 0.62);
+                        if !DELUXE2 {
+                            frame = shape(history, frame);
+                        }
+                    }
+                    assert_eq!(
+                        frame.map(f64::to_bits),
+                        [left[i], right[i]].map(f64::to_bits)
+                    );
+                    if DELUXE2 {
+                        seeds.advance_decorrelated();
+                    } else {
+                        seeds.advance();
+                    }
+                }
+            }
+        }
+        compare::<true>();
+        compare::<false>();
     }
 
     #[test]

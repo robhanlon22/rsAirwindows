@@ -17,6 +17,12 @@ impl<const N: usize, const M: usize, const TRIGGER: bool> Default for Aligned<N,
     }
 }
 impl<const N: usize, const M: usize, const TRIGGER: bool> Aligned<N, M, TRIGGER> {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            sidechain: Sidechain::prepared(c),
+            values: [[0.; M]; 3],
+        }
+    }
     pub fn reset(&mut self) {
         self.sidechain.reset();
         self.values.fill([0.; M]);

@@ -168,9 +168,13 @@ impl<const N: usize> Default for Bank<N> {
 
 impl<const N: usize> Bank<N> {
     pub(crate) fn tune(&mut self, cutoff: f64, q: [f64; N], pass: Pass) {
+        self.retune::<true>(cutoff, q, pass);
+    }
+
+    pub(crate) fn retune<const RAMP: bool>(&mut self, cutoff: f64, q: [f64; N], pass: Pass) {
         let g = (std::f64::consts::PI * cutoff).tan();
         let target = q.map(|q| Tuning::from_warped(g, q, pass));
-        self.delta = (self.initialized && target != self.end)
+        self.delta = (RAMP && self.initialized && target != self.end)
             .then(|| std::array::from_fn(|i| self.end[i].combine(target[i], |a, b| a - b)));
         self.end = target;
         self.initialized = true;

@@ -283,6 +283,22 @@ impl Oversampler {
         x: f64,
         mut transform: impl FnMut(usize, f64) -> f64,
     ) -> f64 {
+        self.process_phases(stages, x, |samples| {
+            for (phase, sample) in samples.iter_mut().enumerate() {
+                *sample = transform(phase, *sample);
+            }
+        })
+    }
+
+    /// Process the synchronous phases together when each one has
+    /// independent state but all use the same filter coefficients.
+    #[inline]
+    pub fn process_phases(
+        &mut self,
+        stages: usize,
+        x: f64,
+        transform: impl FnOnce(&mut [f64]),
+    ) -> f64 {
         let mut samples = [0.0; 8];
         samples[0] = x;
         let filters = &self.filters[..stages];
@@ -294,9 +310,7 @@ impl Oversampler {
                 samples[2 * i + 1] = b;
             }
         }
-        for (phase, sample) in samples[..1 << stages].iter_mut().enumerate() {
-            *sample = transform(phase, *sample);
-        }
+        transform(&mut samples[..1 << stages]);
         for (level, filter) in filters.iter().enumerate().rev() {
             for i in 0..1 << level {
                 let pair = [samples[2 * i], samples[2 * i + 1]];

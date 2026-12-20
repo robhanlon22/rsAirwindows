@@ -46,6 +46,34 @@ impl Kernel<26> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.process(precision, sample_rate, params, left, right, false);
+    }
+
+    const GROUP_TICKS: bool = true;
+
+    fn render_ticks(
+        &mut self,
+        rate: f64,
+        params: &[f32; 26],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
+        self.process(Precision::Double, rate, params, left, right, changed);
+    }
+}
+
+impl State {
+    #[inline]
+    fn process(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        params: &[f32; 26],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [
             trim,
@@ -67,19 +95,21 @@ impl Kernel<26> for State {
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);
-        for (l, r, ramp) in span.frames(left, right) {
-            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
-            let frame = self.eq.process(input, [*l, *r], &dynamics);
-            // ConsoleH keeps the detector running on the tape signal even at bypass.
-            let peak = input[0].abs().max(input[1].abs());
-            let gain = self.detector.gain(peak, &dynamics);
-            let filtered = self.output.filter(frame.map(|x| x * gain), ramp);
-            let output = self
-                .pan
-                .apply(filtered, self.output.gain(ramp), ramp)
-                .map(curve::power_encode);
-            [*l, *r] = self.noise.output(output, precision);
-        }
+        self.output.render(
+            span.frames(left, right),
+            changed,
+            precision,
+            &mut self.noise,
+            |guarded, dry| {
+                let input = self.tape.process(guarded, &tape);
+                let frame = self.eq.process(input, dry, &dynamics);
+                // ConsoleH keeps the detector running on the tape signal even at bypass.
+                let peak = input[0].abs().max(input[1].abs());
+                let gain = self.detector.gain(peak, &dynamics);
+                frame.map(|x| x * gain)
+            },
+            |frame, gain, ramp| self.pan.apply(frame, gain, ramp).map(curve::power_encode),
+        );
     }
 }
 

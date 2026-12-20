@@ -1,6 +1,6 @@
 //! Static catalog metadata. The array length binds the processor's parameter
 //! count to its controls so a host can never supply a stale declared count.
-use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, clock_rate, make};
+use crate::processor::{Dual, Effect, Kernel, MonoKernel, Single, activate, clock_rate, make};
 
 /// Vendor shown in plug-in browsers for all formats.
 pub const VENDOR: &str = "rsAirwindows";
@@ -34,24 +34,31 @@ pub struct Metadata {
 pub struct Descriptor {
     /// The same definition compiled into the catalog and the plug-in.
     pub metadata: Metadata,
-    /// Allocate one fresh processor. Call before entering the audio callback.
+    /// Construct a processor without specifying a rate. The reference path
+    /// evaluates conversion phases on demand. Prefer [Self::activate] when
+    /// the sample rate is known. Construct either before the first callback.
     pub create: fn() -> Box<dyn Effect>,
+    /// Allocate for a fixed host sample rate. Recreate on a rate change.
+    /// Blocks supplied at another clock leave the input and state untouched.
+    pub activate: fn(f64) -> Box<dyn Effect>,
 }
 
 /// Declare a plug-in's [`Descriptor`], enabled host entry points and processor tests.
 ///
 /// Call once in the effect crate, for example
 /// `airwindows_dsp::plugin!(stereo, State, metadata::METADATA);`.
-/// Use `stereo` for [`Kernel`] or `mono` for [`MonoKernel`]. The descriptor checks
+/// Use `stereo` for [`Kernel`] or `mono` for [`MonoKernel`]. For `paired`, supply
+/// the single-channel kernel first, then metadata and an independent
+/// two-channel kernel sharing only controls and timing. The descriptor checks
 /// the channel layout and parameter count at compile time. Each host feature
 /// selects its own adapter. A mono AU processes one channel. VST3, CLAP and
 /// the direct processor used by tests keep two independent channel histories.
 #[macro_export]
 macro_rules! plugin {
-    ($layout:ident, $kernel:ty, $metadata:expr $(,)?) => {
+    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(,)?) => {
         /// Host metadata and constructor for this processor.
         pub const DESCRIPTOR: $crate::Descriptor =
-            $crate::Descriptor::$layout::<$kernel, _>($metadata);
+            $crate::Descriptor::$layout::<$kernel, $($pair,)? _>($metadata);
 
         #[cfg(all(not(test), feature = "au", target_os = "macos"))]
         $crate::plugin!(@au $layout, $kernel, $metadata);
@@ -67,6 +74,9 @@ macro_rules! plugin {
     };
     (@au stereo, $kernel:ty, $metadata:expr) => {
         ::airwindows_au::export!(DESCRIPTOR);
+    };
+    (@au paired, $kernel:ty, $metadata:expr) => {
+        $crate::plugin!(@au mono, $kernel, $metadata);
     };
     (@au mono, $kernel:ty, $metadata:expr) => {
         const AU_DESCRIPTOR: $crate::Descriptor =
@@ -97,6 +107,7 @@ impl Descriptor {
         Self {
             metadata,
             create: make::<K, N>,
+            activate: activate::<K, N>,
         }
     }
 
@@ -113,7 +124,22 @@ impl Descriptor {
         Self {
             metadata,
             create: make::<Dual<K>, N>,
+            activate: activate::<Dual<K>, N>,
         }
+    }
+
+    /// Use the same controls and clock for two independent mono channels.
+    /// Audio Units retain the original single-channel kernel.
+    ///
+    /// # Panics
+    /// Panics if the channel layout or parameter count disagrees.
+    pub const fn paired<K: MonoKernel<N> + 'static, P: Kernel<N> + 'static, const N: usize>(
+        metadata: Metadata,
+    ) -> Self {
+        let mut unit = Self::mono::<K, N>(metadata);
+        unit.create = make::<P, N>;
+        unit.activate = activate::<P, N>;
+        unit
     }
 
     /// A mono Audio Unit has a single channel. Keep the two independent
@@ -122,6 +148,7 @@ impl Descriptor {
     pub const fn mono_unit<K: MonoKernel<N> + 'static, const N: usize>(metadata: Metadata) -> Self {
         let mut unit = Self::mono::<K, N>(metadata);
         unit.create = make::<Single<K>, N>;
+        unit.activate = activate::<Single<K>, N>;
         unit
     }
 }

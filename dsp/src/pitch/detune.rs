@@ -1,5 +1,5 @@
 //! The eight moving read heads used by StereoDoubler and Doublelay.
-use crate::delay::{DelayGrid, Recording, TapBank, modulation::curved_tap};
+use crate::delay::{DelayGrid, PreparedHistory, TapBank, modulation::curved_tap};
 
 const WIDTH: usize = 2300;
 const WINDOW: usize = 1100;
@@ -181,7 +181,7 @@ impl Default for Cursors {
 // A 32-frame fade fits within one position on either side of the writer.
 const FADE_STEP: f64 = 1.0 / 32.0;
 // 2301 design ticks at 192 kHz plus causal interpolation support.
-type Samples = Recording<f64, 10024>;
+type Samples = PreparedHistory<f64, 10024>;
 
 fn tap(
     history: &Samples,
@@ -195,7 +195,7 @@ fn tap(
     // Positions just below 1 share their first slot with WIDTH.
     let base = position as usize;
     let age = (write + WIDTH - base) % WIDTH;
-    let at = |i| history.at(i);
+    let frames = history.recorded();
     let fraction = position - base as f64;
     let mut read = |age: usize| {
         // Increasing positions read towards the writer. At age two
@@ -207,7 +207,11 @@ fn tap(
         } else {
             ([z, y, x], Some(w))
         };
-        curved_tap(fraction, taps.map(|k| k.read(at)), next.map(|k| k.read(at))) * 0.5
+        curved_tap(
+            fraction,
+            taps.map(|k| frames.mono(k)),
+            next.map(|k| frames.mono(k)),
+        ) * 0.5
     };
     if age >= 2 {
         *previous_lap = None;
@@ -232,11 +236,11 @@ fn tap(
         return read(WIDTH + age);
     }
     let [a, b, c, _] = bank.sequence(&timing.grid, 0);
-    let recent = curved_tap(0., [a, b, c].map(|k| k.read(at)), None) * 0.5;
+    let recent = curved_tap(0., [a, b, c].map(|k| frames.mono(k)), None) * 0.5;
     if *mix == 0.0 {
         return recent;
     }
-    let [a, b, c, d] = std::array::from_fn(|i| timing.grid.tap(WIDTH + age - i).read(at));
+    let [a, b, c, d] = std::array::from_fn(|i| frames.mono(&timing.grid.tap(WIDTH + age - i)));
     recent * (1. - *mix) + curved_tap(fraction, [a, b, c], Some(d)) * 0.5 * *mix
 }
 
@@ -248,6 +252,15 @@ pub struct Voice {
 }
 
 impl Voice {
+    /// Reserve the full detune lap and interpolation support for this host.
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            history: Samples::prepared(c),
+            bank: Default::default(),
+            cursors: Default::default(),
+        }
+    }
+
     pub fn reset(&mut self) {
         self.history.reset();
         self.cursors = Cursors::default();

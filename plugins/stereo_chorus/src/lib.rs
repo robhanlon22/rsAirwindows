@@ -69,6 +69,18 @@ impl State {
 }
 
 impl Kernel<2> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            line: Line::default(),
+            sweep: START,
+            emphasis: Emphasis::default(),
+
+            converter: airwindows_dsp::resample::Parallel::prepared(c),
+            voices: Default::default(),
+            speed: Default::default(),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.line.reset();
         self.sweep = START;

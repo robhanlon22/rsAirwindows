@@ -21,6 +21,8 @@ struct Clipper {
     phases: [Stereo; PHASES],
     tick: usize,
     pending: Option<Output>,
+    source: [Option<([f64; 2], f64)>; 5],
+    cursor: usize,
 }
 
 impl Default for Clipper {
@@ -29,6 +31,8 @@ impl Default for Clipper {
             phases: [Stereo::default(); PHASES],
             tick: 0,
             pending: None,
+            source: [None; 5],
+            cursor: 0,
         }
     }
 }
@@ -58,18 +62,7 @@ struct State {
     noise: noise::Stereo,
 }
 
-#[derive(Debug, Default, Clone, Copy)]
-struct Stereo {
-    left: Channel,
-    right: Channel,
-    previous_gain: Option<f64>,
-}
-
-#[derive(Debug, Default, Clone, Copy)]
-struct Channel {
-    clipper: Lookahead,
-    dry: f64,
-}
+type Stereo = [Lookahead; 2];
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 enum Mode {
@@ -102,23 +95,6 @@ impl Settings {
     }
 }
 
-impl Channel {
-    fn process(&mut self, input: f64, seed: u32, gain: f64, limits: SlewLimits) -> (f64, f64) {
-        // Preserve ClipOnly3's threshold-to-ceiling transition. Even
-        // at zero Noise, limit that lift relative to the driven sample.
-        const EDGE: SlewLimits = SlewLimits::clip_only3(1);
-        const MAX_LIFT: f64 = EDGE.ceiling / EDGE.threshold;
-        let driven = input * gain;
-        let previous_dry = std::mem::replace(&mut self.dry, driven);
-        let peak = previous_dry.abs() * MAX_LIFT;
-        let wet = self
-            .clipper
-            .slew_clip(driven, seed, limits)
-            .clamp(-peak, peak);
-        (wet, previous_dry)
-    }
-}
-
 impl State {
     fn clear_clips(&mut self) {
         // Only the selected phases can run. A change of spacing clears
@@ -127,6 +103,8 @@ impl State {
             clip.phases[..self.clock.phases()].fill(Stereo::default());
             clip.tick = 0;
             clip.pending = None;
+            clip.source.fill(None);
+            clip.cursor = 0;
         }
     }
 }
@@ -147,6 +125,9 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        // Match ClipOnly3's lift without exceeding it at zero Noise.
+        const EDGE: SlewLimits = SlewLimits::clip_only3(1);
+        const MAX_LIFT: f64 = EDGE.ceiling / EDGE.threshold;
         if self.clock.prepare(sample_rate) {
             self.clear_clips();
         }
@@ -159,6 +140,7 @@ impl Kernel<5> for State {
         let receive = self.clock.receive();
         let pad = self.clock.pad();
         let phases = self.clock.phases();
+        let interval = phases.div_ceil(self.clock.steps());
         let mut frames = [[0.; 2]; STEPS];
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r].map(noise::flush_tiny);
@@ -171,6 +153,17 @@ impl Kernel<5> for State {
                         } else {
                             settings.gain
                         };
+                        // Only the exact host sample is returned on a
+                        // future visit. Keep its drive and gain once per
+                        // frame, independently for each side of the fade.
+                        let dry = input.map(|x| x * gain);
+                        let (previous_dry, previous_gain) = clips.source[clips.cursor]
+                            .replace((dry, gain))
+                            .unwrap_or(([0.; 2], gain));
+                        clips.cursor += 1;
+                        if clips.cursor == interval {
+                            clips.cursor = 0;
+                        }
                         let mut result = None;
                         for (k, x) in visits.iter().enumerate() {
                             let stereo = &mut clips.phases[clips.tick];
@@ -178,24 +171,28 @@ impl Kernel<5> for State {
                             if clips.tick == phases {
                                 clips.tick = 0;
                             }
-                            // Match and Clip Only must use the gain that drove
-                            // the sample leaving this particular phase.
-                            let previous = stereo.previous_gain.replace(gain).unwrap_or(gain);
-                            let (l, dry_l) =
-                                stereo
-                                    .left
-                                    .process(x[0], self.noise.left, gain, settings.limits);
-                            let (r, dry_r) =
-                                stereo
-                                    .right
-                                    .process(x[1], self.noise.right, gain, settings.limits);
-                            if k == receive {
-                                result = Some(Output {
-                                    wet: [l, r],
-                                    dry: [dry_l, dry_r],
-                                    gain: previous,
-                                });
+                            let driven = x.map(|v| v * gain);
+                            if k != receive {
+                                stereo[0].advance_slew(driven[0], self.noise.left, settings.limits);
+                                stereo[1].advance_slew(
+                                    driven[1],
+                                    self.noise.right,
+                                    settings.limits,
+                                );
+                                continue;
                             }
+                            let seeds = [self.noise.left, self.noise.right];
+                            let wet = std::array::from_fn(|ch| {
+                                let peak = previous_dry[ch].abs() * MAX_LIFT;
+                                stereo[ch]
+                                    .slew_clip(driven[ch], seeds[ch], settings.limits)
+                                    .clamp(-peak, peak)
+                            });
+                            result = Some(Output {
+                                wet,
+                                dry: previous_dry,
+                                gain: previous_gain,
+                            });
                         }
                         // Pad audio, never the live monitor switch, at
                         // rates just above a whole lookahead period.
@@ -205,6 +202,30 @@ impl Kernel<5> for State {
                         result.map_or([0.; 2], |frame| frame.monitor(choice))
                     });
             self.noise.advance_decorrelated();
+        }
+    }
+}
+
+#[test]
+fn gain_match_uses_the_exact_host_sample_and_its_drive() {
+    for rate in [
+        44_100., 44_100.1, 47_952.048, 48_000., 88_200., 96_000., 192_000.,
+    ] {
+        let mut state = State::default();
+        let delay = airwindows_dsp::clip::lookahead_latency(rate) as usize;
+        for _ in 0..2 {
+            state.reset();
+            let mut due = [[0.; 2]; 6];
+            for i in 0..256usize {
+                let x = ((i % 29) as f64 - 14.) * 0.0001;
+                let mut left = [x];
+                let mut right = [-0.7 * x];
+                let params = [0., (i % 23) as f32 / 22., 1., 1., 0.5];
+                let gain = Settings::new(params).matched;
+                due[(i + delay) % 6] = [left[0], right[0]].map(|v| v * gain / gain);
+                state.render(Precision::Double, rate, &params, &mut left, &mut right);
+                assert_eq!([left[0], right[0]], due[i % 6], "rate {rate}, frame {i}");
+            }
         }
     }
 }

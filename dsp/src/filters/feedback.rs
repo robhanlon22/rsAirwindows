@@ -30,6 +30,7 @@ impl Feedback {
 
     /// Re-express both delays in the new pole coordinates without
     /// increasing the remaining energy of a silent response.
+    #[inline]
     pub fn transfer(previous: [f64; 2], next: [f64; 2], lanes: &mut [TransposedState]) {
         // Mixing equal endpoints in an ordinary ramp can move the result
         // by one or two rounding units. Leave the fixed response intact.

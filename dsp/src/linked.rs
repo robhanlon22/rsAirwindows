@@ -71,6 +71,13 @@ impl<const N: usize> Default for Sidechain<N> {
     }
 }
 impl<const N: usize> Sidechain<N> {
+    pub fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            clock: crate::resample::Detector::prepared(c),
+            settings: [[0.; N]; 128],
+            write: 0,
+        }
+    }
     /// Clear signal and control histories without acquiring another converter.
     pub fn reset(&mut self) {
         self.clock.reset();
@@ -99,6 +106,9 @@ impl<const N: usize> Sidechain<N> {
 }
 
 pub trait Dynamics<const P: usize>: Default + Send {
+    fn prepared(_c: crate::Preparation) -> Self {
+        Self::default()
+    }
     type Settings;
     const DECORRELATE: bool = false;
     const HIGH_GAIN: bool = false;
@@ -129,6 +139,12 @@ pub struct Stereo<T> {
 }
 
 impl<T: Dynamics<P>, const P: usize> Kernel<P> for Stereo<T> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            processor: T::prepared(c),
+            noise: Default::default(),
+        }
+    }
     fn reset(&mut self) {
         self.processor.reset();
         self.noise = Default::default();
@@ -176,6 +192,12 @@ impl<T: Default> Default for Mono<T> {
     }
 }
 impl<T: Dynamics<P>, const P: usize> MonoKernel<P> for Mono<T> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self {
+            processor: T::prepared(c),
+            seed: MONO_SEED,
+        }
+    }
     fn reset(&mut self) {
         self.processor.reset();
         self.seed = MONO_SEED;
