@@ -33,6 +33,7 @@ mod modulation;
 mod overload;
 mod pitch;
 mod precision;
+mod rates;
 mod resonators;
 mod retuning;
 mod silent_filters;

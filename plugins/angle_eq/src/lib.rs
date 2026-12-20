@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::angle::Bank, math, noise, stages::SilentFrames};
+use airwindows_dsp::{Kernel, Precision, filters::angle::Bank, noise, stages::SilentFrames};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -49,13 +49,7 @@ impl Kernel<8> for State {
         right: &mut [f64],
     ) {
         let [high, mid, low, hi, upper, lower, lo, mix] = params.map(f64::from);
-        let scale = math::scale(rate);
-        let cutoffs = [
-            hi.powf(scale),
-            upper.powf(scale),
-            lower.powf(scale + 3.0),
-            lo.powf(scale + 3.0),
-        ];
+        let cutoffs = [hi, upper, lower.powf(4.), lo.powf(4.)];
         self.channels[0].prepare(left, cutoffs, rate);
         self.channels[1].prepare(right, cutoffs, rate);
         let [high, mid, low] = [high, mid, low].map(|x| (x * 2.0).powf(2.0));

@@ -29,6 +29,30 @@ namespace reference_random {
 
 // Reversible 2 ms transitions. Render the initially loaded setting
 // immediately, even for the first sample of a non-default preset.
+// Solve for the inputs to the two original C++ delay elements after
+// substituting a first-order all-pass for each one. The original statements
+// still compute the two outputs. Convert them back to delay memory on exit.
+struct AngleDelays {
+    double &slope, &position;
+    const double previousSlope, previousPosition, q;
+    AngleDelays(double& a, double& p, double x, double f, double resonance, double rate)
+        : slope(a), position(p), previousSlope(a), previousPosition(p),
+          q((44100.-rate)/(44100.+rate)) {
+        if (q == 0.) return;
+        double k = (1.-f*f)*f*resonance;
+        double aa = 1.-q*(1.-f), ab = q*f, ba = -k, bb = 1.-q*(1.-f*f);
+        double u = f*(x-p-a), v = f*f*(x-p)+k*a;
+        double det = aa*bb - ab*ba;
+        slope += q*(bb*u-ab*v)/det;
+        position += q*(aa*v-ba*u)/det;
+    }
+    ~AngleDelays() {
+        if (q == 0.) return;
+        slope += q*(slope-previousSlope);
+        position += q*(position-previousPosition);
+    }
+};
+
 struct BypassFade {
     double value = -1.;
     double follow(bool on, double rate) {

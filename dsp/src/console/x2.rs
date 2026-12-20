@@ -466,6 +466,7 @@ impl Detector {
 #[derive(Debug, Default)]
 pub struct Output {
     cuts: angle::StereoCuts,
+    rate: f64,
     high_freq: LinearControl,
     low_freq: LinearControl,
     fader: LinearControl,
@@ -473,6 +474,7 @@ pub struct Output {
 
 impl Output {
     pub fn prepare(&mut self, lowpass: f64, highpass: f64, fader: f64, scale: f64) {
+        self.rate = scale * 44100.;
         let [low, high] = angle::cutoffs(lowpass, highpass, scale);
         self.low_freq.set(low);
         self.high_freq.set(high);
@@ -481,8 +483,11 @@ impl Output {
 
     #[inline]
     pub fn filter(&mut self, frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
-        self.cuts
-            .process(frame, [self.low_freq.at(ramp), self.high_freq.at(ramp)])
+        self.cuts.process_at(
+            frame,
+            [self.low_freq.at(ramp), self.high_freq.at(ramp)],
+            self.rate,
+        )
     }
 
     /// Standalone preamps keep up to 8x clean trim. Several EQ boosts,

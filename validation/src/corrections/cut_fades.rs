@@ -11,6 +11,9 @@ pub(super) fn applies(name: &str) -> bool {
 }
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
+    if matches!(super::cuts::filter(name), Some(super::cuts::Filter::Fixed)) {
+        return speaker(name, source);
+    }
     if !applies(name) {
         return Ok(());
     }
@@ -84,6 +87,29 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let sample = "double inputSampleR = *in2;";
     let offset = unique_offset(name, source, sample)? + sample.len();
     source.insert_str(offset, &setup);
+    Ok(())
+}
+
+fn speaker(name: &str, source: &mut String) -> io::Result<()> {
+    for (target, test) in [("hFreq", "> 0.0"), ("lFreq", "< 1.0")] {
+        let guard = format!("if ({target} {test}) {{");
+        blocks(name, source, &guard, 1, |_, body| {
+            Ok(format!(
+                "static BypassFade {target}Fade;
+            static ControlRamp {target}Ramp;
+            double {target}Mix = {target}Fade.follow({target} {test},getSampleRate());
+            if ({target}Mix == 0.) {target}Ramp.loaded=false;
+            if ({target} {test}) {target}Ramp.follow({target},int(getSampleRate()*0.002));
+            if ({target}Mix > 0.) {{
+                double {target} = {target}Ramp.current;
+                double dryL = inputSampleL, dryR = inputSampleR;
+                {body}
+                inputSampleL = dryL*(1.-{target}Mix)+inputSampleL*{target}Mix;
+                inputSampleR = dryR*(1.-{target}Mix)+inputSampleR*{target}Mix;
+            }}"
+            ))
+        })?;
+    }
     Ok(())
 }
 

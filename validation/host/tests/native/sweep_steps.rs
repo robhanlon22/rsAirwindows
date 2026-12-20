@@ -172,3 +172,20 @@ fn distributed_biquad_cuts_fade_their_own_dry_input() {
         }
     }
 }
+
+#[test]
+fn speaker_cuts_leave_bypass_continuously() {
+    for (name, high) in [
+        ("Cabs2", 1),
+        ("ConsoleX2Channel", 15),
+        ("ConsoleX2Pre", 15),
+        ("ConsoleHChannel", 23),
+        ("ConsoleHPre", 23),
+    ] {
+        for stride in [1, 32] {
+            compare(name, high, stride, 2048, [0., 1. / 1024.], 0, 0.01);
+            adjacent(name, high, stride, 2048, 0., 0.01);
+            compare(name, high - 1, stride, 1024, [1023. / 1024., 1.], 0, 0.01);
+        }
+    }
+}

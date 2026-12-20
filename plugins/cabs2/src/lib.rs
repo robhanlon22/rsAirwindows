@@ -27,7 +27,7 @@ impl Kernel<2> for State {
         let cutoffs = angle::cutoffs(low, high, scale);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let frame = self.cuts.process(dry, cutoffs);
+            let frame = self.cuts.process_at(dry, cutoffs, sample_rate);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

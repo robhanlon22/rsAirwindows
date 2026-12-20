@@ -431,7 +431,20 @@ fn pocket_verbs_advances_the_oldest_feedback_tap_in_all_six_modes() {
 #[test]
 fn filter_reference_requires_both_precision_paths() {
     let name = "Cabs2";
-    let method = "iirHAngleL[count] = (x); iirLAngleL[count] = (x);";
+    let method = "pow(fmax(A,0.002),overallscale);
+    pow(B,overallscale+2.0); //the highpass
+    if (hFreq > 0.0) {
+        iirHAngleL[count] = (iirHAngleL[count]*x);
+        iirHPositionL[count] = ((iirHPositionL[count]+x));
+        iirHAngleR[count] = (iirHAngleR[count]*x);
+        iirHPositionR[count] = ((iirHPositionR[count]+x));
+    }
+    if (lFreq < 1.0) {
+        iirLAngleL[count] = (iirLAngleL[count]*x);
+        iirLPositionL[count] = ((iirLPositionL[count]+x));
+        iirLAngleR[count] = (iirLAngleR[count]*x);
+        iirLPositionR[count] = ((iirLPositionR[count]+x));
+    }";
     let mut source = paths(name, method, method);
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
@@ -442,6 +455,8 @@ fn filter_reference_requires_both_precision_paths() {
         }
     ));
     apply_corrections(name, &mut source).expect("both paths");
+    assert_eq!(source.matches("AngleDelays delays(").count(), 8);
+    assert_eq!(source.matches("Ramp.follow(hFreq,").count(), 2);
     for band in ['L', 'H'] {
         for channel in ['L', 'R'] {
             for state in ["Position", "Angle"] {

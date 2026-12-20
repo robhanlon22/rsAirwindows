@@ -41,8 +41,8 @@ impl Kernel<10> for State {
     ) {
         let scale = math::scale(rate);
         let gains = guitar::voicing(params);
-        let high = f64::from(params[6]).powf(scale);
-        let low = f64::from(params[7]).powf(scale + 3.0);
+        let high = f64::from(params[6]);
+        let low = f64::from(params[7]).powf(4.);
         let trim = f64::from(params[9]);
         let drive = f64::from(params[0]) + 0.618033988749894;
         let poles = (drive * 10.0) as usize;

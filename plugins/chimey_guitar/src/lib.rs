@@ -102,8 +102,8 @@ impl Kernel<10> for State {
                 }
             }
         });
-        let high = f64::from(params[6]).powf(scale);
-        let low = f64::from(params[7]).powf(scale + 3.);
+        let high = f64::from(params[6]);
+        let low = f64::from(params[7]).powf(4.);
         for (channel, silent) in self.channels.iter_mut().zip(quiet) {
             channel
                 .speaker

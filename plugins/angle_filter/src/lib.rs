@@ -4,7 +4,10 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, filters::angle::Pole, math, noise, ramp, stages::StereoDepth,
+    Kernel, Precision,
+    filters::angle::{Pole, Tuning},
+    math, noise, ramp,
+    stages::StereoDepth,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -34,7 +37,7 @@ impl Kernel<4> for State {
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [frequency, hardness, resonance, poles] = params.map(f64::from);
-        let cutoff = frequency.powf(math::scale(rate) + 2.0);
+        let cutoff = frequency.powf(3.);
         let controls = self
             .controls
             .update_in(span, [cutoff, hardness, (cutoff + resonance).min(1.0)]);
@@ -60,7 +63,7 @@ impl Kernel<4> for State {
                         if base < math::NEAR_DC {
                             pole.release_near_dc(base.max(frequency));
                         }
-                        *sample = pole.resonant(*sample, frequency, feedback);
+                        *sample = Tuning::new(frequency, feedback, rate).apply(pole, *sample);
                     }
                     frame
                 },

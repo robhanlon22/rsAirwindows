@@ -1,6 +1,7 @@
 //! Validate and apply the fork's corrections to generated comparison hosts.
 //! The original checkout is always read-only.
 mod amps;
+mod angle;
 mod automation;
 mod chase;
 mod crush;
@@ -329,6 +330,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     automation::apply(name, source)?;
     stages::apply(name, source)?;
+    angle::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
     quantization::apply(name, source)

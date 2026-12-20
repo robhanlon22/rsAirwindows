@@ -1,5 +1,65 @@
 //! Position and slope filters shared by the consoles and guitar processors.
-use crate::{math, stages::DampedDepth};
+use crate::{math, ramp, stages::DampedDepth};
+
+/// Retune both feedback delays of the 44.1 kHz filter by the same
+/// bilinear transform. Raising a knob to a sample-rate-dependent power
+/// changes both the damping and (in the split filters) the pole count.
+#[derive(Debug, Clone, Copy)]
+pub struct Tuning {
+    frequency: f64,
+    resonance: f64,
+    warp: f64,
+    slope: f64,
+    memory: f64,
+    position: f64,
+}
+
+impl Tuning {
+    #[inline]
+    pub fn new(frequency: f64, resonance: f64, rate: f64) -> Self {
+        let f = frequency;
+        let warp = (44100. - rate) / (44100. + rate);
+        let a = 1. - f;
+        let b = 1. - f * f;
+        let feedback = f * resonance;
+        let position = 1. - warp * b;
+        let determinant = (1. - warp * a) * position + warp * f * b * feedback;
+        let gain = (1. - warp) / determinant;
+        Self {
+            frequency,
+            resonance,
+            warp,
+            slope: f * gain,
+            memory: a * position * gain,
+            position: position.recip(),
+        }
+    }
+
+    #[inline]
+    pub fn apply(self, pole: &mut Pole, input: f64) -> f64 {
+        let f = self.frequency;
+        if self.warp == 0. {
+            return pole.resonant(input, f, self.resonance);
+        }
+        // Replace z^-1 with (q + z^-1) / (1 + q*z^-1). Solve the two
+        // coupled updates before advancing either delay. Store coordinates
+        // normalized by 1-q to keep a DC input steady through rate changes.
+        let error = input - pole.position;
+        let angle = self.memory * pole.angle + self.slope * error;
+        let correction = angle * f * self.resonance;
+        let step = (f * f * error + (1. - f * f) * correction) * self.position;
+        let predicted = pole.position + self.warp * step + correction;
+        pole.angle += (1. + self.warp) * (angle - pole.angle);
+        pole.position += (1. + self.warp) * step;
+        predicted * (1. - f) + input * f
+    }
+
+    #[inline]
+    fn cut(self, pole: &mut Pole, input: f64) -> f64 {
+        pole.release_near_dc(self.frequency);
+        self.apply(pole, input)
+    }
+}
 
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Pole {
@@ -32,12 +92,6 @@ impl Pole {
         self.angle = math::release_near_dc(self.angle, frequency);
     }
 
-    #[inline]
-    fn cut(&mut self, input: f64, frequency: f64) -> f64 {
-        self.release_near_dc(frequency);
-        self.filter(input, frequency)
-    }
-
     /// Scale position and angle together so a dormant pole keeps its phase.
     pub fn attenuate(&mut self, gain: f64) {
         self.position = crate::noise::flush_tiny(self.position * gain);
@@ -52,48 +106,77 @@ impl Pole {
     }
 }
 
-/// Map the two cutoff controls in Cabs2 and the console strips.
-/// Keep the low-pass minimum before applying the rate exponent.
-pub fn cutoffs(lowpass: f64, highpass: f64, scale: f64) -> [f64; 2] {
-    [lowpass.max(0.002).powf(scale), highpass.powf(scale + 2.0)]
+/// Reference-rate cutoff controls for Cabs2 and the console strips.
+pub fn cutoffs(lowpass: f64, highpass: f64, _scale: f64) -> [f64; 2] {
+    [lowpass.max(0.002), highpass.powf(3.)]
+}
+
+#[derive(Debug)]
+struct Cut<const N: usize> {
+    poles: [[Pole; 2]; N],
+    sweep: ramp::Control,
+    fade: ramp::Switch,
+}
+
+impl<const N: usize> Default for Cut<N> {
+    fn default() -> Self {
+        Self {
+            poles: [[Pole::default(); 2]; N],
+            sweep: Default::default(),
+            fade: Default::default(),
+        }
+    }
+}
+
+impl<const N: usize> Cut<N> {
+    #[inline]
+    fn process(&mut self, dry: [f64; 2], target: f64, highpass: bool, rate: f64) -> [f64; 2] {
+        let active = if highpass { target > 0. } else { target < 1. };
+        let wet = self.fade.advance(active, rate);
+        if wet == 0. {
+            if self.sweep.current().is_some() {
+                self.poles.fill([Pole::default(); 2]);
+                self.sweep = ramp::Control::default();
+            }
+            return dry;
+        }
+        // Continue the outgoing bank at its last audible frequency.
+        let frequency = if active {
+            self.sweep.at_rate(target, rate)
+        } else {
+            self.sweep.current().unwrap_or(target)
+        };
+        let tuning = Tuning::new(frequency, 1., rate);
+        let mut low = dry;
+        let mut residual = dry;
+        for [left, right] in &mut self.poles {
+            low[0] = tuning.cut(left, low[0]);
+            low[1] = tuning.cut(right, low[1]);
+            if highpass {
+                residual[0] -= low[0] * (1. / N as f64);
+                residual[1] -= low[1] * (1. / N as f64);
+            }
+        }
+        math::mix(dry, if highpass { residual } else { low }, wet)
+    }
 }
 
 /// The fixed stereo cascade shared by Cabs2, ConsoleH and ConsoleX2.
 #[derive(Debug, Default)]
 pub struct StereoCuts {
-    high: [[Pole; 2]; 21],
-    low: [[Pole; 2]; 13],
-    high_active: bool,
-    low_active: bool,
+    high: Cut<21>,
+    low: Cut<13>,
 }
 
 impl StereoCuts {
-    /// Discard a bypassed section once, leaving the other history intact.
+    pub fn process(&mut self, frame: [f64; 2], cutoffs: [f64; 2]) -> [f64; 2] {
+        self.process_at(frame, cutoffs, 44100.)
+    }
+
     #[inline]
-    pub fn process(&mut self, mut frame: [f64; 2], [low, high]: [f64; 2]) -> [f64; 2] {
-        // Both channels can advance together within each stage.
-        if high > 0.0 {
-            let mut bass = frame;
-            for [left, right] in &mut self.high {
-                bass[0] = left.cut(bass[0], high);
-                bass[1] = right.cut(bass[1], high);
-                frame[0] -= bass[0] * (1.0 / 21.0);
-                frame[1] -= bass[1] * (1.0 / 21.0);
-            }
-        } else if self.high_active {
-            self.high = Default::default();
-        }
-        self.high_active = high > 0.0;
-        if low < 1.0 {
-            for [left, right] in &mut self.low {
-                frame[0] = left.cut(frame[0], low);
-                frame[1] = right.cut(frame[1], low);
-            }
-        } else if self.low_active {
-            self.low = Default::default();
-        }
-        self.low_active = low < 1.0;
-        frame
+    pub fn process_at(&mut self, frame: [f64; 2], [low, high]: [f64; 2], rate: f64) -> [f64; 2] {
+        let frame = self.high.process(frame, high, true, rate);
+        self.low.process(frame, low, false, rate)
     }
 }
 
@@ -133,27 +216,35 @@ impl VariableCut {
     }
 
     #[inline]
-    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, weight: f64) -> f64 {
+    pub(crate) fn highpass(
+        &mut self,
+        mut sample: f64,
+        frequency: f64,
+        weight: f64,
+        rate: f64,
+    ) -> f64 {
         if frequency <= 0.0 {
             self.bypass();
             return sample;
         }
         let mut low = sample;
+        let tuning = Tuning::new(frequency, 1., rate);
         for pole in self.stages() {
-            low = pole.cut(low, frequency);
+            low = tuning.cut(pole, low);
             sample -= low * weight;
         }
         sample
     }
 
     #[inline]
-    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64) -> f64 {
+    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64, rate: f64) -> f64 {
         if frequency >= 1.0 {
             self.bypass();
             return sample;
         }
+        let tuning = Tuning::new(frequency, 1., rate);
         for pole in self.stages() {
-            sample = pole.cut(sample, frequency);
+            sample = tuning.cut(pole, sample);
         }
         sample
     }
@@ -214,6 +305,7 @@ impl Bank {
     pub fn split(&mut self, mut sample: f64) -> (f64, f64) {
         let frequency = self.sweep.at_rate(self.frequency, self.rate);
         let mut high = sample;
+        let tuning = Tuning::new(frequency, 1., self.rate);
         let requested = self.depth.active_count();
         let count = self.selection.advance(requested, self.rate);
         // Keep the residual normalized even on a jump from 3 to 35
@@ -236,7 +328,7 @@ impl Bank {
                 *pole = Pole::default();
                 0.
             } else {
-                pole.cut(sample, frequency)
+                tuning.cut(pole, sample)
             };
             high -= sample * weight * self.selection.through(i);
             low += sample * self.selection.weight(i + 1);
@@ -256,7 +348,10 @@ mod tests {
         for frequency in [0.8, 0.00002, 0.001, 0.1, 1.0] {
             for i in 0..512 {
                 let sample = (0.11 * f64::from(i)).sin();
-                assert_eq!(plain.filter(sample, frequency), cut.cut(sample, frequency));
+                assert_eq!(
+                    plain.filter(sample, frequency),
+                    Tuning::new(frequency, 1., 44100.).cut(&mut cut, sample)
+                );
             }
         }
     }
@@ -275,13 +370,13 @@ mod tests {
             position: 1.0,
             angle: -0.25,
         };
-        assert!((0.99..1.).contains(&pole.cut(0., 1e-12)));
+        assert!((0.99..1.).contains(&Tuning::new(1e-12, 1., 44100.).cut(&mut pole, 0.)));
         for _ in 0..10_000 {
-            pole.cut(0., 1e-12);
+            Tuning::new(1e-12, 1., 44100.).cut(&mut pole, 0.);
         }
         assert_eq!(pole.position, 0.);
         assert_eq!(pole.angle, 0.);
-        assert_eq!(pole.cut(0., 0.5), 0.);
+        assert_eq!(Tuning::new(0.5, 1., 44100.).cut(&mut pole, 0.), 0.);
     }
 
     #[test]
@@ -289,10 +384,10 @@ mod tests {
         for idle in [1, 2047, 2048] {
             let mut filter = VariableCut::default();
             filter.prepare(2, 1, 0);
-            filter.lowpass(0.25, 0.5);
+            filter.lowpass(0.25, 0.5, 44100.);
             filter.prepare(1, idle, 0);
             for _ in 0..idle {
-                filter.lowpass(0., 0.5);
+                filter.lowpass(0., 0.5, 44100.);
             }
             filter.prepare(2, 1, 0);
             let stage = &filter.stages()[1];

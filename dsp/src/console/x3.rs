@@ -218,10 +218,15 @@ impl Channel {
             self.transfer.reset_tape();
         }
         x = self.eq[2].process(x, settings.crossovers, levels);
+        x = self.highpass.highpass(
+            x,
+            levels.highpass,
+            settings.high_weight,
+            settings.compression.response.rate,
+        );
         x = self
-            .highpass
-            .highpass(x, levels.highpass, settings.high_weight);
-        x = self.lowpass.lowpass(x, levels.lowpass);
+            .lowpass
+            .lowpass(x, levels.lowpass, settings.compression.response.rate);
         x *= gain;
         if settings.mode <= 0.5 {
             x = self.transfer.encode(x, settings.mode, Correction::Raw);
