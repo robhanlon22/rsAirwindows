@@ -6752,5 +6752,275 @@
       "ConsoleXPre"
     ],
     "note": "Continuous controls follow short turns smoothly, including when the host sends one frame at a time."
+  },
+  {
+    "records": [
+      "I024"
+    ],
+    "effects": [
+      "Console0Buss",
+      "Console0Channel"
+    ],
+    "note": "The top end stays open at lower rates without moving the averaging notch."
+  },
+  {
+    "records": [
+      "U258"
+    ],
+    "effects": [
+      "Console7Buss",
+      "Console7Cascade",
+      "Console7Channel",
+      "Console7Crunch"
+    ],
+    "note": "The fader reacts consistently even with short automation intervals."
+  },
+  {
+    "records": [
+      "U259"
+    ],
+    "effects": [
+      "Console8BussHype",
+      "Console8BussIn",
+      "Console8ChannelHype",
+      "Console8ChannelIn",
+      "Console8SubHype",
+      "Console8SubIn",
+      "Console8ChannelOut",
+      "Console8LiteChannel",
+      "Console8SubOut",
+      "Console8BussOut",
+      "Console8LiteBuss",
+      "PurestConsole2Buss",
+      "PurestConsole2Channel"
+    ],
+    "note": "Listen for consistent brightness when moving sessions between 48 and 96 kHz."
+  },
+  {
+    "records": [
+      "U260"
+    ],
+    "effects": [
+      "UltrasonX",
+      "Ultrasonic",
+      "UltrasonicLite",
+      "UltrasonicMed",
+      "HypersonX",
+      "Hypersonic"
+    ],
+    "note": "The filters keep their original corner and steepness across session rates."
+  },
+  {
+    "records": [
+      "U261"
+    ],
+    "effects": [
+      "Distortion",
+      "Nikola",
+      "Shape",
+      "PurestWarm2",
+      "Tube",
+      "Tube2",
+      "SlewSonic"
+    ],
+    "note": "Treble and drive stay consistent at the same settings."
+  },
+  {
+    "records": [
+      "U262"
+    ],
+    "effects": [
+      "Hull"
+    ],
+    "note": "The low-pass slope and high shelf keep their shape at the same setting."
+  },
+  {
+    "records": [
+      "U204"
+    ],
+    "effects": [
+      "Cabs2"
+    ],
+    "note": "The filter keeps its cutoff and depth at higher sample rates."
+  },
+  {
+    "records": [
+      "U111"
+    ],
+    "effects": [
+      "Hype"
+    ],
+    "note": "The treble emphasis follows the same transients at intermediate rates."
+  },
+  {
+    "records": [
+      "U263"
+    ],
+    "effects": [
+      "AutoPan",
+      "RingModulator",
+      "RingModulatorMono",
+      "SoftClock",
+      "SoftClock2",
+      "SoftClock3",
+      "TremoSquare"
+    ],
+    "note": "Compare pan turns, pitch, subdivision and swing over several bars."
+  },
+  {
+    "records": [
+      "U264"
+    ],
+    "effects": [
+      "FastDistance",
+      "Ultralight",
+      "Ultralight2"
+    ],
+    "note": "The sense of depth stays consistent. At zero depth the direct signal keeps its full bandwidth."
+  },
+  {
+    "records": [
+      "U265"
+    ],
+    "effects": [
+      "FastDistance2",
+      "Ultralight3"
+    ],
+    "note": "Move a far source back to the nearest setting without recalling an old velocity."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "kCyberCity",
+      "kRockstar",
+      "kRockstar2",
+      "VerbSevens"
+    ],
+    "note": "The first full-resolution reflections arrive near 4.98 ms in kRockstar, 5.27 ms in kRockstar2 and 26.56 ms in VerbSevens."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "Chamber",
+      "Chamber2",
+      "Verbity",
+      "Verbity2",
+      "kChamberAR",
+      "CrunchCoat"
+    ],
+    "note": "Listen for the same initial reflection and coloration through a half-wet mix."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "BrightAmbience2",
+      "BrightAmbience3",
+      "StarChild",
+      "StarChild2"
+    ],
+    "note": "Compare the motion and brightness of early echoes at intermediate mix settings."
+  },
+  {
+    "records": [
+      "I025"
+    ],
+    "effects": [
+      "TapeDelay",
+      "PhaseNudge",
+      "Melt"
+    ],
+    "note": "The comb, allpass and tape echoes keep the same spacing in time."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "TapeDelay2"
+    ],
+    "note": "Listen for steady repeat level as the tape speed changes."
+  },
+  {
+    "records": [
+      "U266"
+    ],
+    "effects": [
+      "Chorus",
+      "ChorusEnsemble",
+      "Ensemble"
+    ],
+    "note": "High-frequency cancellation follows the same part of a slow sweep."
+  },
+  {
+    "records": [
+      "I026"
+    ],
+    "effects": [
+      "PocketVerbs"
+    ],
+    "note": "Check the end of a gated tail with the attack panned hard to one side."
+  },
+  {
+    "records": [
+      "U267"
+    ],
+    "effects": [
+      "Flutter",
+      "Flutter2",
+      "Hombre"
+    ],
+    "note": "Listen for repeatable turning points and unchanged dry treble at zero flutter."
+  },
+  {
+    "records": [
+      "U268"
+    ],
+    "effects": [
+      "GalacticVibe",
+      "Galactic",
+      "Galactic3"
+    ],
+    "note": "The first drift cycle after reset now moves at a normal speed."
+  },
+  {
+    "records": [
+      "U269"
+    ],
+    "effects": [
+      "DeRez",
+      "DeRez2",
+      "DeRez3",
+      "Pockey",
+      "BitGlitter"
+    ],
+    "note": "Listen to the pitch of the alias tones as a high sine crosses a capture boundary."
+  },
+  {
+    "records": [
+      "I027"
+    ],
+    "effects": [
+      "DeBez",
+      "Pockey2"
+    ],
+    "note": "A chosen reduction ratio produces the same sequence of pitches at higher session rates."
+  },
+  {
+    "records": [
+      "I028"
+    ],
+    "effects": [
+      "Average",
+      "AverMatrix",
+      "GrooveWear",
+      "CrunchyGrooveWear"
+    ],
+    "note": "Comb notches, phase and the top-end lift stay in place with no added latency."
   }
 ]
