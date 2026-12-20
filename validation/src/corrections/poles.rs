@@ -6,7 +6,14 @@ use std::{fmt::Write as _, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "EQ" | "CStrip" | "CStrip2" | "Density3" | "Capacitor" | "Capacitor2" | "VoiceTrick"
+        "EQ" | "CStrip"
+            | "CStrip2"
+            | "Density3"
+            | "Capacitor"
+            | "Capacitor2"
+            | "VoiceTrick"
+            | "Gatelinked"
+            | "Gatelope"
     )
 }
 
@@ -15,6 +22,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         return Ok(());
     }
     match name {
+        "Gatelinked" | "Gatelope" => return gate(name, source),
         "Density3" => return density(name, source),
         "EQ" | "CStrip" => {
             replace(
@@ -187,6 +195,95 @@ fn density(name: &str, source: &mut String) -> io::Result<()> {
              inputSampleL=l-iirSampleL*mix;
              inputSampleR=r-iirSampleR*mix;
          }} else {{ iirSampleL=iirSampleR=0.; frequency.loaded=false; }}"
+        ),
+    );
+    Ok(())
+}
+
+// Run the original release branch on a snapshot when the gate opens.
+// The two envelopes use the same lane and input, but only the incoming
+// envelope can see the new attack.
+fn gate(name: &str, source: &mut String) -> io::Result<()> {
+    let rate = if name == "Gatelinked" {
+        "GetSampleRate()"
+    } else {
+        "getSampleRate()"
+    };
+    let start = unique_offset(name, source, "if (flip)")?;
+    let end = unique_offset(name, source, "//done full gated envelope")?;
+    let mut body = source[start..end].to_owned();
+    replace(
+        name,
+        &mut body,
+        "if (highestSample > threshold)",
+        2,
+        "if (open)",
+    )?;
+    let mut fields = vec![String::from("treblefreq"), String::from("bassfreq")];
+    for lane in ["A", "B"] {
+        let mut tune = String::new();
+        for side in ["L", "R"] {
+            for (pass, frequency, condition) in [
+                ("Low", "treblefreq", "treblefreq < 1."),
+                ("High", "bassfreq", "bassfreq > 0."),
+            ] {
+                let field = format!("iir{pass}pass{lane}{side}");
+                writeln!(tune,"PoleDelay tune{pass}{side}({field},inputSample{side},{frequency},{condition} ? hz : 44100.);").expect("write to string");
+                fields.push(field);
+            }
+        }
+        let i = body
+            .find("if (treblefreq >= 1.0)")
+            .ok_or_else(|| source_changed(name, "gate tuning"))?;
+        body.replace_range(
+            i..i + "if (treblefreq >= 1.0)".len(),
+            &format!("{tune} if (treblefreq>=1.)"),
+        );
+    }
+    let args = fields
+        .iter()
+        .map(|x| format!("double &{x}"))
+        .collect::<Vec<_>>()
+        .join(",");
+    let mut copy = String::new();
+    let saved = fields
+        .iter()
+        .enumerate()
+        .map(|(i, x)| {
+            write!(copy, "saved[{i}]={x};").expect("write to string");
+            format!("saved[{i}]")
+        })
+        .collect::<Vec<_>>()
+        .join(",");
+    let current = fields.join(",");
+    source.replace_range(
+        start..end,
+        &format!(
+            r"
+        const double hz={rate};
+        static bool previous=false;
+        static double opening=1., saved[10]={{}};
+        bool triggered = highestSample>threshold;
+        if (triggered && !previous && opening>=1.) {{
+            {copy}
+            opening=0.;
+        }}
+        previous=triggered;
+        auto runGate=[&](bool open,double &inputSampleL,double &inputSampleR,{args}) {{
+            {body}
+        }};
+        runGate(triggered,inputSampleL,inputSampleR,{current});
+        if (opening<1.) {{
+            double oldL=drySampleL,oldR=drySampleR;
+            runGate(false,oldL,oldR,{saved});
+            opening=fmin(1.,opening+2000./hz);
+            inputSampleL=inputSampleL*opening+oldL*(1.-opening);
+            inputSampleR=inputSampleR*opening+oldR*(1.-opening);
+        }}
+        static ControlRamp wetRamp;
+        const double targetWet=wet;
+        double wet=wetRamp.follow(targetWet,int(hz*0.002));
+        "
         ),
     );
     Ok(())

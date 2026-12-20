@@ -454,3 +454,37 @@ fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
         }
     }
 }
+
+#[test]
+fn frequency_gates_open_on_the_trigger_frame_without_erasing_the_tail() {
+    for name in ["Gatelope", "Gatelinked"] {
+        adjacent(name, 0, 1, 1539, 0.4974061, 0.012);
+        adjacent(name, 0, 32, 1568, 0.48212457, 0.012);
+        let mut fx = load(find(name));
+        for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let len = (rate * 0.2) as usize;
+                let mut l = vec![0.25; len];
+                let mut r = vec![-0.125; len];
+                process(&mut fx, rate, &[1., 0., 0., 1., 1.], &mut l, &mut r);
+                assert!(l[len - 1].abs() < 1e-5);
+                l.fill(0.25);
+                r.fill(-0.125);
+                let transition = (rate * 0.0005).ceil() as usize;
+                for i in 0..=transition {
+                    process(
+                        &mut fx,
+                        rate,
+                        &[0.4, 0., 0., 1., 1.],
+                        &mut l[i..=i],
+                        &mut r[i..=i],
+                    );
+                    let gain = ((i + 1) as f64 * 2000. / rate).min(1.);
+                    assert!((l[i] - 0.25 * gain).abs() < 1e-5);
+                    assert!((r[i] + 0.125 * gain).abs() < 1e-5);
+                }
+            }
+        }
+    }
+}

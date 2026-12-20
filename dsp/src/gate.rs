@@ -1,5 +1,5 @@
 //! Zero-crossing gates and the frequency-selective Gatelope and Gatelinked.
-use crate::{Kernel, Precision, noise};
+use crate::{Kernel, Precision, math, noise, ramp};
 
 /// Track a dry signal and apply the resulting hold to a processed sample.
 /// Dynamics listens before compression. The guitar processors listen before
@@ -79,41 +79,61 @@ struct Band {
     high: f64,
 }
 impl Band {
-    fn process(&mut self, x: f64, treble: f64, bass: f64) -> f64 {
-        self.low = if treble >= 1.0 {
+    fn process(&mut self, x: f64, treble: f64, bass: f64, rate: f64) -> f64 {
+        let low = if treble >= 1.0 {
+            self.low = x;
             x
         } else {
-            self.low * (1.0 - treble) + x * treble
+            math::Lowpass::new(treble, rate).process(&mut self.low, x)
         };
-        self.high = if bass > 0.0 {
-            self.high * (1.0 - bass) + x * bass
+        let high = if bass > 0.0 {
+            math::Lowpass::new(bass, rate).process(&mut self.high, x)
         } else {
-            0.0
+            self.high = 0.0;
+            0.
         };
-        if treble > bass {
-            self.low - self.high
-        } else {
-            0.0
+        if treble > bass { low - high } else { 0. }
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Envelope {
+    filters: [[Band; 2]; 2],
+    treble: f64,
+    bass: f64,
+}
+
+impl Default for Envelope {
+    fn default() -> Self {
+        Self {
+            filters: Default::default(),
+            treble: 1.,
+            bass: 0.,
         }
     }
 }
+
 pub type Gatelope = Gate<false>;
 pub type Linked = Gate<true>;
 #[derive(Debug)]
 pub struct Gate<const ALWAYS_DITHER: bool> {
-    filters: [[Band; 2]; 2],
+    current: Envelope,
+    release: Envelope,
+    opening: f64,
+    triggered: bool,
     lane: usize,
-    treble: f64,
-    bass: f64,
+    mix: ramp::Control,
     noise: noise::Stereo,
 }
 impl<const ALWAYS_DITHER: bool> Default for Gate<ALWAYS_DITHER> {
     fn default() -> Self {
         Self {
-            filters: Default::default(),
+            current: Default::default(),
+            release: Default::default(),
+            opening: 1.,
+            triggered: false,
             lane: 0,
-            treble: 1.0,
-            bass: 0.0,
+            mix: Default::default(),
             noise: Default::default(),
         }
     }
@@ -138,10 +158,16 @@ impl Settings {
         }
     }
 }
-impl<const ALWAYS_DITHER: bool> Gate<ALWAYS_DITHER> {
-    fn follow(&mut self, dry: [f64; 2], s: &Settings) {
-        let peak = dry[0].abs().max(dry[1].abs());
-        if peak > s.threshold {
+impl Envelope {
+    fn advance(
+        &mut self,
+        dry: [f64; 2],
+        s: &Settings,
+        lane: usize,
+        rate: f64,
+        trigger: Option<f64>,
+    ) -> [f64; 2] {
+        if let Some(peak) = trigger {
             let attack = (s.attack - peak * s.attack * 0.5).max(0.0);
             self.treble = (self.treble + attack).min(2.0);
             self.bass = (self.bass - attack - attack).max(0.0);
@@ -151,6 +177,9 @@ impl<const ALWAYS_DITHER: bool> Gate<ALWAYS_DITHER> {
             self.bass = (self.bass - self.treble) / s.bass_decay + self.treble;
         }
         self.bass = self.bass.min(1.0);
+        std::array::from_fn(|ch| {
+            self.filters[lane][ch].process(dry[ch], self.treble, self.bass, rate)
+        })
     }
 }
 impl<const ALWAYS_DITHER: bool> Kernel<5> for Gate<ALWAYS_DITHER> {
@@ -170,13 +199,27 @@ impl<const ALWAYS_DITHER: bool> Kernel<5> for Gate<ALWAYS_DITHER> {
         };
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            self.follow(dry, &s);
-            let lane = &mut self.filters[self.lane];
+            let peak = math::peak(dry);
+            let trigger = peak > s.threshold;
+            // Resetting both interleaved lanes discards the entire bass
+            // estimate on the trigger frame. Let the old passband finish
+            // half a millisecond of release under the new attack. Brief
+            // dips below threshold must not restart an unfinished fade.
+            if trigger && !self.triggered && self.opening >= 1. {
+                self.release = self.current;
+                self.opening = 0.;
+            }
+            self.triggered = trigger;
+            let mut gated = self
+                .current
+                .advance(dry, &s, self.lane, rate, trigger.then_some(peak));
+            if self.opening < 1. {
+                self.opening = (self.opening + 2000. / rate).min(1.);
+                let tail = self.release.advance(dry, &s, self.lane, rate, None);
+                gated = math::mix(tail, gated, self.opening);
+            }
             self.lane ^= 1;
-            let wet = std::array::from_fn(|i| {
-                let gated = lane[i].process(dry[i], self.treble, self.bass);
-                (1.0 - s.wet) * dry[i] + s.wet * gated
-            });
+            let wet = math::mix(dry, gated, self.mix.at_rate(s.wet, rate));
             [*l, *r] = self.noise.output(wet, precision);
         }
     }
