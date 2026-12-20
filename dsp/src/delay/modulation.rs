@@ -1,5 +1,6 @@
 //! Delay taps, pre-emphasis and sweep phases for chorus and pitch modulation.
 use super::History;
+use crate::{math, noise, ramp};
 use std::f64::consts::TAU;
 
 /// Advance a forward sweep at less than one turn per tick.
@@ -63,17 +64,20 @@ pub struct Emphasis {
 
 impl Emphasis {
     pub fn process(&mut self, dry: [f64; 2]) -> [f64; 2] {
-        self.apply(dry, 1.0)
+        self.apply(dry, 1.0, 1.0)
     }
 
-    fn apply(&mut self, dry: [f64; 2], brightness: f64) -> [f64; 2] {
+    fn apply(&mut self, dry: [f64; 2], brightness: f64, scale: f64) -> [f64; 2] {
         // At full brightness, gain ranges from 1 at DC to (1+a)/(1-a)
         // at Nyquist. Limit the signal entering the delay line to 8x.
-        const DECAY: f64 = 7.0 / 9.0;
+        // Bilinear rate conversion of (z^-1 - 1) / (1 + 7/9 z^-1).
+        // The zero stays at DC and the Nyquist gain remains bounded.
+        let gain = 9. * scale / (8. + scale);
+        let decay = (8. - scale) / (8. + scale);
         std::array::from_fn(|ch| {
-            let change = self.previous[ch] - dry[ch];
+            let change = (self.previous[ch] - dry[ch]) * gain;
             self.previous[ch] = dry[ch];
-            self.correction[ch] = crate::noise::flush_tiny(change - self.correction[ch] * DECAY);
+            self.correction[ch] = crate::noise::flush_tiny(change - self.correction[ch] * decay);
             dry[ch] + self.correction[ch] * brightness
         })
     }
@@ -92,11 +96,17 @@ impl<const SPAN: usize> ChorusLine<SPAN> {
         self.line.reset();
         self.emphasis = Emphasis::default();
     }
-    pub fn record(&mut self, dry: [f64; 2], brightness: f64) -> [f64; 2] {
-        let input = self.emphasis.apply(dry, brightness);
+    pub fn record(&mut self, dry: [f64; 2], brightness: f64, scale: f64) -> [f64; 2] {
+        let input = self.emphasis.apply(dry, brightness, scale);
         self.line.push(input.map(|x| x as f32));
         input
     }
+    /// The first moment of the three interpolation weights is offset
+    /// plus half a sample. Scale that whole time, including the half.
+    pub fn tap(&self, sum: &mut [f64; 2], offset: f64, scale: f64) {
+        self.add(sum, offset * scale + (scale - 1.) * 0.5);
+    }
+
     /// Accumulate the weighted terms separately in double precision.
     /// The curvature correction is rounded to single precision first.
     #[inline]
@@ -110,6 +120,78 @@ impl<const SPAN: usize> ChorusLine<SPAN> {
             *value += f64::from(b);
             *value += f64::from(c) * fraction;
             *value -= f64::from((a - b - (b - c)) / 50.0);
+        }
+    }
+}
+
+/// Chorus and ChorusEnsemble share the same pitch sweep. At 192 kHz
+/// even the longest single-voice tap needs fewer than 36,000 frames
+/// (8176 * 0.499 * 2 * 192000 / 44100 plus the interpolation wings).
+#[derive(Debug)]
+pub struct Chorus<const MULTI: bool> {
+    delay: ChorusLine<36_000>,
+    phase: f64,
+    taps: ramp::Crossfade<[f64; 2]>,
+    controls: ramp::Controls<2>,
+    noise: noise::Stereo,
+}
+
+impl<const MULTI: bool> Default for Chorus<MULTI> {
+    fn default() -> Self {
+        Self {
+            delay: Default::default(),
+            phase: std::f64::consts::FRAC_PI_2,
+            taps: Default::default(),
+            controls: Default::default(),
+            noise: Default::default(),
+        }
+    }
+}
+
+impl<const MULTI: bool> crate::Kernel<3> for Chorus<MULTI> {
+    fn reset(&mut self) {
+        self.delay.reset();
+        self.phase = std::f64::consts::FRAC_PI_2;
+        self.taps = Default::default();
+        self.controls = Default::default();
+        self.noise = Default::default();
+    }
+
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        params: &[f32; 3],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let [speed, range, wet] = params.map(f64::from);
+        let scale = math::scale(rate.clamp(44100., 192000.));
+        let power = if MULTI { 3. } else { 4. };
+        let speed = speed.powf(power) * 0.001 / scale;
+        let range = range.powf(power) * 8176. * if MULTI { 0.12 } else { 0.499 };
+        let taps = [range, range * wet];
+        for (l, r) in left.iter_mut().zip(right) {
+            let [step, mix] = self.controls.follow([speed, wet], rate);
+            let dry = self.noise.float_history_input(*l, *r);
+            self.delay.record(dry, mix, scale);
+            let echo = self.taps.render(taps, rate, |[range, depth]| {
+                let mut sum = [0.; 2];
+                if MULTI {
+                    for phase in [0., 1., 2., 3.] {
+                        let offset = range * (phase + 1.) + depth * (self.phase + phase).sin();
+                        // The four taps start one slot ahead of the write.
+                        self.delay.tap(&mut sum, (offset - 1.).max(0.), scale);
+                    }
+                    sum.map(|x| x * 0.125)
+                } else {
+                    self.delay
+                        .tap(&mut sum, range + depth * self.phase.sin(), scale);
+                    sum.map(|x| x * 0.5)
+                }
+            });
+            advance_phase(&mut self.phase, step);
+            [*l, *r] = self.noise.output(math::mix(dry, echo, mix), precision);
         }
     }
 }
@@ -142,9 +224,9 @@ mod tests {
             let mut filter = Emphasis::default();
             let input = [0.25, -0.125];
             for _ in 0..256 {
-                filter.apply(input, weight);
+                filter.apply(input, weight, 1.);
             }
-            assert_eq!(filter.apply(input, weight), input);
+            assert_eq!(filter.apply(input, weight, 1.), input);
             assert_eq!(filter.correction, [0.0; 2]);
         }
     }
@@ -168,7 +250,7 @@ mod tests {
             line.add(&mut fresh, 0.);
             assert_eq!(fresh, [0.; 2]);
             for value in [1., 2., 3., 4., 5.] {
-                line.record([value, -value], 0.);
+                line.record([value, -value], 0., 1.);
             }
             let mut current = [0.; 2];
             line.add(&mut current, 0.);

@@ -120,6 +120,18 @@ struct SettingFade {
     }
 };
 
+// Select one of two complete sets of delay heads. Advance a pitch
+// oscillator once for a shared sweep or once per independent voice.
+struct TapFade : SettingFade {
+    double x[2]={},y[2]={};
+    void select(double u,double v,double rate) {
+        if (a<0) { x[0]=u; y[0]=v; }
+        int slot=a<0?0:a;
+        follow(x[slot]==u && y[slot]==v ? slot:1-slot,rate);
+        if (start) { x[b]=u; y[b]=v; }
+    }
+};
+
 // A moving target starts its next ramp at the last rendered value.
 struct ControlRamp {
     double current = 0., target = 0., increment = 0.;

@@ -183,3 +183,167 @@ const SPLICE: &str = r"
                 else if (tick) ++tick;
                 if (side) inputSampleR = y; else inputSampleL = y;
             }";
+
+pub(super) fn chorus(name: &str, source: &mut String) -> io::Result<()> {
+    let ensemble = name == "Ensemble";
+    let mut ramp = String::from(
+        "static TapFade motion;
+         static ControlRamp first,second;
+         int span=int(0.002*getSampleRate());
+         double tone=first.follow(",
+    );
+    ramp.push_str(if ensemble {
+        "brighten,span),level=second.follow(wet,span); double brighten=tone,wet=level;"
+    } else {
+        "speed,span),level=second.follow(wet,span); double speed=tone,wet=level;"
+    });
+    ramp.push_str(
+        "double gain=(9.*overallscale)/(8.+overallscale);
+                   double decay=(8.-overallscale)/(8.+overallscale);",
+    );
+    for ch in ['L', 'R'] {
+        let old = format!("airFactor{ch} = airPrev{ch} - inputSample{ch};");
+        let begin = if ch == 'L' { ramp.as_str() } else { "" };
+        replace(
+            name,
+            source,
+            &old,
+            1,
+            &format!("{begin} airFactor{ch} = (airPrev{ch}-inputSample{ch})*gain;"),
+        )?;
+    }
+    replace(name, source, "*= 7.0/9.0;", 4, "*= decay;")?;
+    if ensemble {
+        return voices(name, source);
+    }
+    replace(
+        name,
+        source,
+        "speed *= overallscale;",
+        1,
+        "speed /= overallscale;",
+    )?;
+    replace(
+        name,
+        source,
+        "int loopLimit = (int)(totalsamples * 0.499);",
+        1,
+        "int loopLimit = 36000;",
+    )?;
+    replace(name, source, " * loopLimit * ", 1, " * 8176. * ")?;
+    let start = unique_offset(
+        name,
+        source,
+        if name == "Chorus" {
+            "offset = range +"
+        } else {
+            "offset = start[0] +"
+        },
+    )?;
+    let end = unique_offset(name, source, "sweep += speed;")?;
+    let mut body = source[start..end].to_owned();
+    if name == "Chorus" {
+        replace(
+            name,
+            &mut body,
+            "count += (int)floor(offset);",
+            1,
+            "offset=offset*overallscale+(overallscale-1.)*0.5;
+             count=gcount+1+(int)floor(offset);",
+        )?;
+    } else {
+        replace(
+            name,
+            &mut body,
+            "offset = std::max(1.0, offset);",
+            4,
+            "offset = std::max(1.0, offset);
+             offset=(offset-1.)*overallscale+(overallscale-1.)*0.5+1.;",
+        )?;
+    }
+    blend(
+        source,
+        start,
+        end,
+        &format!(
+            "motion.select(range,modulation,getSampleRate());
+         auto render = [&](int i) {{
+             double range=motion.x[i],modulation=motion.y[i];
+             double start[]={{range,range*2,range*3,range*4}};
+             {body}
+         }};"
+        ),
+        "",
+    );
+    Ok(())
+}
+
+fn voices(name: &str, source: &mut String) -> io::Result<()> {
+    replace(name, source, "spd *= overallscale;", 1, "")?;
+    let setup = unique_offset(name, source, "for(count = 1; count <= taps; count++)")?;
+    let end = unique_offset(name, source, "while (--sampleFrames")?;
+    let mut init = source[setup..end].to_owned();
+    replace(
+        name,
+        &mut init,
+        "spd / (1 + (count/taps))",
+        1,
+        "(spd/overallscale) / (1 + (count/taps))",
+    )?;
+    source.replace_range(setup..end, "");
+    let start = unique_offset(
+        name,
+        source,
+        "for(ensemble = 1; ensemble <= taps; ensemble++)",
+    )?;
+    let stop = unique_offset(name, source, "if (wet !=1.0) {")?;
+    let mut body = source[start..stop].to_owned();
+    replace(
+        name,
+        &mut body,
+        "floffset = offset-floor(offset);",
+        1,
+        "offset=offset*overallscale+(overallscale-1.)*0.5; floffset=offset-floor(offset);",
+    )?;
+    replace(name, &mut body, "gcount--;", 1, "")?;
+    blend(
+        source,
+        start,
+        stop,
+        &format!(
+            "const double directL=tempL,directR=tempR;
+         static double phase[2][49];
+         if (motion.a<0) for(int j=1;j<=48;++j) phase[0][j]=sweep[j];
+         motion.select(taps,spd,getSampleRate());
+         if (motion.start) for(int j=1;j<=48;++j) phase[motion.b][j]=phase[motion.a][j];
+         auto render = [&](int i) {{
+             double taps=motion.x[i],spd=motion.y[i];
+             double hapi=M_PI/taps,depth=0.002/spd;
+             double tempL=directL,tempR=directR;
+             auto& sweep=phase[i];
+             {init}
+             {body}
+         }};"
+        ),
+        "gcount--;",
+    );
+    Ok(())
+}
+
+fn blend(source: &mut String, start: usize, end: usize, render: &str, after: &str) {
+    source.replace_range(
+        start..end,
+        &format!(
+            "{render}
+         render(motion.a);
+         if (motion.mix>0.) {{
+             double a=inputSampleL,b=inputSampleR;
+             render(motion.b);
+             inputSampleL=inputSampleL*motion.mix+a*(1.-motion.mix);
+             inputSampleR=inputSampleR*motion.mix+b*(1.-motion.mix);
+         }}
+         {after}
+        "
+        ),
+    );
+}

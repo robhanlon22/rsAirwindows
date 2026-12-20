@@ -1,7 +1,7 @@
-//! StarChild's moving delay taps. The original runs at host rate, while
-//! StarChild2 interpolates the same reflections between lower-rate updates.
+//! StarChild's moving taps. Clock the original motion in real time and
+//! keep each edition's original rounding in the wear filter.
 
-use crate::{Kernel, Precision, delay::History, noise, resample::Interpolator};
+use crate::{Kernel, Precision, delay::History, noise, ramp, resample::WetClock};
 
 // At maximum spacing the 163rd active tap starts at 21,923 samples.
 // Its upward sweep can add another 1,002 before the first tap turns.
@@ -9,7 +9,7 @@ const HISTORY: usize = 32_768;
 const MAX_TAPS: usize = 163;
 const WEAR: usize = 10;
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Grain {
     count: usize,
     spacing: f32,
@@ -18,18 +18,14 @@ struct Grain {
 }
 
 impl Grain {
-    fn new(sustain: f32, grain: f32, interpolate: bool) -> Self {
+    fn new(sustain: f32, grain: f32, second: bool) -> Self {
         let count = (f64::from(grain).powf(2.0) * 156.0 + 7.0) as usize;
         let spacing = (f64::from(sustain).powf(2.0) * (3280.0 / count as f64) + 2.0) as f32;
         let level = ((4 * count) as f64 * (count as f64).sqrt()) as f32;
         let width = (1.0 - f64::from(grain)) * 9.0 + 1.0;
         let mut remaining = width as f32;
         // Only the original rounds the normalizer to float.
-        let normalizer = if interpolate {
-            width
-        } else {
-            f64::from(remaining)
-        };
+        let normalizer = if second { width } else { f64::from(remaining) };
         let weights = std::array::from_fn(|_| {
             let amount = remaining.min(1.0);
             remaining -= amount;
@@ -44,7 +40,7 @@ impl Grain {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Wear {
     differences: [f64; WEAR],
     previous: f64,
@@ -65,7 +61,7 @@ impl Wear {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 struct Sweep {
     offsets: [usize; MAX_TAPS],
     tuning: Option<(usize, f32)>,
@@ -137,24 +133,21 @@ impl Sweep {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct Reflections<const INTERPOLATE: bool> {
-    noise: noise::Stereo,
-    delay: History<f64, HISTORY>,
+#[derive(Debug, Default, Clone)]
+struct Voice {
     sweep: Sweep,
     wear: [Wear; 2],
-    interpolation: Interpolator,
 }
 
-impl<const INTERPOLATE: bool> Reflections<INTERPOLATE> {
-    fn reflections(&mut self, input: [f64; 2], grain: &Grain) -> [f64; 2] {
-        self.delay.push(input[0] + input[1]);
+impl Voice {
+    fn read(&mut self, delay: &History<f64, HISTORY>, grain: &Grain, ahead: usize) -> [f64; 2] {
+        self.sweep.configure(grain);
         self.sweep.advance(grain);
 
         // The original decrements the cursor before reading the taps.
         let mut sum = [0_i32; 2];
         for (&offset, gains) in self.sweep.offsets[..grain.count].iter().zip(&PAN).rev() {
-            let sample = self.delay.at(offset - 1);
+            let sample = delay.at(offset - 1 - ahead);
             for (lane, gain) in sum.iter_mut().zip(gains) {
                 *lane = lane.wrapping_add((sample * gain) as i32);
             }
@@ -163,13 +156,24 @@ impl<const INTERPOLATE: bool> Reflections<INTERPOLATE> {
     }
 }
 
-impl<const INTERPOLATE: bool> Kernel<3> for Reflections<INTERPOLATE> {
+#[derive(Debug, Default)]
+pub struct Reflections<const SECOND: bool> {
+    noise: noise::Stereo,
+    delay: History<f64, HISTORY>,
+    clock: WetClock,
+    voices: [Voice; 2],
+    fade: ramp::Crossfade<Grain>,
+    mix: ramp::Control,
+}
+
+impl<const SECOND: bool> Kernel<3> for Reflections<SECOND> {
     fn reset(&mut self) {
         self.delay.reset();
-        self.sweep = Sweep::default();
-        self.wear = Default::default();
+        self.voices = Default::default();
         self.noise = noise::Stereo::default();
-        self.interpolation = Interpolator::default();
+        self.clock = WetClock::default();
+        self.fade = ramp::Crossfade::default();
+        self.mix = ramp::Control::default();
     }
 
     fn render(
@@ -181,24 +185,25 @@ impl<const INTERPOLATE: bool> Kernel<3> for Reflections<INTERPOLATE> {
         right: &mut [f64],
     ) {
         let &[sustain, grain, mix] = params;
-        let grain = Grain::new(sustain, grain, INTERPOLATE);
-        self.sweep.configure(&grain);
-        if INTERPOLATE {
-            self.interpolation.configure(crate::math::scale(rate));
-        }
-        let dry_gain = f64::from((1.0 - f64::from(mix)) as f32);
+        let grain = Grain::new(sustain, grain, SECOND);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let wet = if INTERPOLATE {
-                if self.interpolation.advance() {
-                    let echoes = self.reflections(dry, &grain);
-                    self.interpolation.push(echoes);
-                }
-                self.interpolation.frame()
-            } else {
-                self.reflections(dry, &grain)
-            };
-            let frame = std::array::from_fn(|i| wet[i] * f64::from(mix) + dry[i] * dry_gain);
+            if let Some([left, right]) = self.clock.input(dry, rate) {
+                self.delay.push(left + right);
+                let ahead = self.clock.lookahead();
+                // Retuning changes the prime spacings, pitch sweep and
+                // wear history together. Share only the source recording.
+                let echo =
+                    self.fade
+                        .render_with(grain, WetClock::BASE, &mut self.voices, |g, voice| {
+                            voice.read(&self.delay, &g, ahead)
+                        });
+                self.clock.push(echo);
+            }
+            let wet = self.clock.aligned();
+            let gain = self.mix.at_rate(f64::from(mix), rate);
+            let dry_gain = f64::from((1.0 - gain) as f32);
+            let frame = std::array::from_fn(|i| wet[i] * gain + dry[i] * dry_gain);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

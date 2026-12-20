@@ -654,7 +654,16 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
         airEvenL = (airEvenL - ((airEvenL - airOddL)/256.0)) / 1.0001;
         airOddR = (airOddR - ((airOddR - airEvenR)/256.0)) / 1.0001;
         airEvenR = (airEvenR - ((airEvenR - airOddR)/256.0)) / 1.0001;";
-    let method = format!("{banks}{}", one.repeat(4));
+    let heads = one.repeat(4);
+    let method = format!(
+        "speed *= overallscale;
+        int loopLimit = (int)(totalsamples * 0.499);
+        double range = pow(B,3) * loopLimit * 0.12;
+        airFactorL = airPrevL - inputSampleL;
+        airFactorR = airPrevR - inputSampleR;
+        {banks} offset = start[0] + (modulation * sin(sweep));
+        {heads} sweep += speed;"
+    );
     assert!(needs_correction(name, Profile::default()));
     assert!(!needs_correction(
         name,
@@ -666,9 +675,11 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
     let mut source = paths(name, &method, &method);
     apply_corrections(name, &mut source).expect("four taps per method");
     assert_eq!(source.matches("offset = std::max(1.0, offset);").count(), 8);
-    assert_eq!(source.matches("*= 7.0/9.0;").count(), 8);
+    assert_eq!(source.matches("*= decay;").count(), 8);
+    assert_eq!(source.matches("speed /= overallscale;").count(), 2);
+    assert_eq!(source.matches("motion.select(").count(), 2);
     for partial in [
-        format!("{banks}{}", one.repeat(3)),
+        method.replacen(one, "", 1),
         method.replacen("airEvenR =", "missing =", 1),
     ] {
         let mut broken = paths(name, &method, &partial);

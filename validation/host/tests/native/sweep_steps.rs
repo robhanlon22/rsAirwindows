@@ -375,3 +375,20 @@ fn bright_ambience_edits_blend_the_complete_cluster() {
         }
     }
 }
+
+#[test]
+fn retuned_prime_taps_and_moving_heads_overlap() {
+    for name in ["StarChild", "StarChild2"] {
+        for lag in 0..=5 {
+            let low = 1.3867505e-1_f32;
+            compare(name, 1, 32, 3968, [low, low.next_up()], lag, 0.012);
+            compare(name, 0, 32, 3904, [0.21875, 0.1875], lag, 0.012);
+        }
+    }
+    adjacent("Ensemble", 0, 1, 1913, 1.3260868e-1, 0.012);
+    adjacent("Ensemble", 0, 32, 1920, 1.3260868e-1, 0.012);
+    for name in ["Chorus", "ChorusEnsemble"] {
+        compare(name, 1, 32, 2784, [0.6875, 0.71875], 0, 0.012);
+        compare(name, 1, 1, 1037, [0.98828125, 0.9873047], 0, 0.012);
+    }
+}

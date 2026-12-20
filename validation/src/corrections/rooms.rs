@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "StarChild" | "StarChild2" => grain(name, source),
         "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
     }
@@ -200,5 +201,95 @@ fn ambience(name: &str, source: &mut String) -> io::Result<()> {
         "
         ),
     );
+    Ok(())
+}
+
+// Keep the original prime table, tap accumulation order and two wear
+// filters. A new spacing starts a second sweep at the current phase.
+fn grain(name: &str, source: &mut String) -> io::Result<()> {
+    let start = unique_offset(name, source, "int count;")?;
+    let end = unique_offset(name, source, "while (--sampleFrames")?;
+    let tune = &source[start + "int count;".len()..end];
+    let setup = format!(
+        "struct Grain {{
+            int taps;
+            float scale,pad;
+            double weights[10];
+            bool same(const Grain& b) const {{
+                if (taps!=b.taps || scale!=b.scale) return false;
+                for (int i=0;i<10;++i) if (weights[i]!=b.weights[i]) return false;
+                return true;
+            }}
+        }} target{{rangeDirect,scaleDirect,outputPad}};
+        for (int i=0;i<10;++i) target.weights[i]=factor[i];
+        struct Voice {{
+            Grain g{{}};
+            int t[171]={{}},pitchCounter=2,increment=1,dutyCycle=1;
+            double wearL[11]={{}},wearR[11]={{}},wearLPrev=0.,wearRPrev=0.;
+        }};
+        static Voice voices[2];
+        static SettingFade fade;
+        static WetClock clock;
+        static ControlRamp mix;
+        auto configure = [&](Voice& v) {{
+            bool retune=v.g.taps!=rangeDirect || v.g.scale!=scaleDirect;
+            v.g=target;
+            if (retune) {{
+                int count;
+                auto& t=v.t;
+                {tune}
+            }}
+        }};
+        "
+    );
+    source.replace_range(start..end, &setup);
+    let write = unique_offset(name, source, "if (dCount < 0")?;
+    let begin = if name == "StarChild2" {
+        unique_offset(name, source, "cycle++;")?
+    } else {
+        write
+    };
+    let motion = unique_offset(name, source, "dutyCycle += 1;")?;
+    let last = "inputSampleR /= outputPad;";
+    let stop = unique_offset(name, source, last)? + last.len();
+    let end = unique_offset(name, source, "drySampleL *= dryness;")?;
+    let record = &source[write..motion];
+    let taps = &source[motion..stop];
+    let next = format!(
+        "if (clock.tick(inputSampleL,inputSampleR,getSampleRate())) {{
+            {record}
+            if (fade.a<0) configure(voices[0]);
+            int active=fade.a<0 ? 0 : fade.a;
+            fade.follow(voices[active].g.same(target)?active:1-active,44100.);
+            if (fade.start) {{
+                voices[fade.b]=voices[fade.a];
+                configure(voices[fade.b]);
+            }}
+            const int read=dCount-(getSampleRate()==44100. ? 0 : 4);
+            auto render = [&](Voice& v) {{
+                int count,dCount=read,rangeDirect=v.g.taps;
+                float scaleDirect=v.g.scale,outputPad=v.g.pad;
+                auto& t=v.t; auto& factor=v.g.weights;
+                auto& pitchCounter=v.pitchCounter; auto& increment=v.increment;
+                auto& dutyCycle=v.dutyCycle;
+                auto& wearL=v.wearL; auto& wearR=v.wearR;
+                auto& wearLPrev=v.wearLPrev; auto& wearRPrev=v.wearRPrev;
+                {taps}
+            }};
+            render(voices[fade.a]);
+            if (fade.mix>0.) {{
+                double a=inputSampleL,b=inputSampleR;
+                render(voices[fade.b]);
+                inputSampleL=inputSampleL*fade.mix+a*(1.-fade.mix);
+                inputSampleR=inputSampleR*fade.mix+b*(1.-fade.mix);
+            }}
+            clock.push(inputSampleL,inputSampleR);
+        }}
+        clock.aligned(inputSampleL,inputSampleR);
+        double wetness=mix.follow(C,int(getSampleRate()*0.002));
+        float dryness=1.-wetness;
+        "
+    );
+    source.replace_range(begin..end, &next);
     Ok(())
 }

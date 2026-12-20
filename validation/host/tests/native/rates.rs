@@ -260,3 +260,71 @@ fn bright_ambience_keeps_the_mixed_treble_response() {
         }
     }
 }
+
+#[test]
+fn prime_and_chorus_heads_keep_their_movement_in_seconds() {
+    // 13 is the first prime panned to the left. At the slowest setting
+    // it has advanced once by the time its first echo plays.
+    for name in ["StarChild", "StarChild2"] {
+        let mut fx = load(find(name));
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut left = vec![0.; rate / 6];
+                let mut right = left.clone();
+                left[..rate / 44100].fill(2.);
+                for (l, r) in left.chunks_mut(511).zip(right.chunks_mut(511)) {
+                    process(&mut fx, rate as f64, &[1., 0., 1.], l, r);
+                }
+                let t = left
+                    .iter()
+                    .position(|x| x.abs() > 0.005)
+                    .expect("prime echo");
+                let ticks = t as f64 * 44100. / rate as f64;
+                assert!((ticks - 6118.).abs() < 5., "{name} at {rate}, tap {ticks}");
+            }
+        }
+    }
+    check_tap(
+        "Chorus",
+        &[0., 1., 1.],
+        (2. * 8176. * 0.499 + 0.5) / 44100.,
+        2. / 44100.,
+    );
+}
+
+#[test]
+fn chorus_modulation_agrees_at_common_wall_clock_positions() {
+    for (name, params) in [
+        ("Chorus", &[1., 0.7, 1.][..]),
+        ("ChorusEnsemble", &[1., 0.7, 1.]),
+        ("Ensemble", &[0.32, 0.9, 0.75, 1.]),
+    ] {
+        let mut fx = load(find(name));
+        let mut reference = Vec::new();
+        for rate in RATES {
+            let hz = rate as f64;
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut left: Vec<_> = (0..2 * rate)
+                    .map(|i| 0.25 * (TAU * 173. * i as f64 / hz).sin())
+                    .collect();
+                let mut right = vec![0.; left.len()];
+                for (l, r) in left.chunks_mut(509).zip(right.chunks_mut(509)) {
+                    process(&mut fx, hz, params, l, r);
+                }
+                let points: Vec<_> = left.into_iter().step_by(rate / 100).skip(20).collect();
+                if reference.is_empty() {
+                    reference = points;
+                } else {
+                    let peak = points
+                        .iter()
+                        .zip(&reference)
+                        .map(|(x, y)| (x - y).abs())
+                        .fold(0., f64::max);
+                    assert!(peak < 0.0001, "{name} at {rate}, peak deviation {peak}");
+                }
+            }
+        }
+    }
+}

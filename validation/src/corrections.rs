@@ -336,6 +336,9 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     poles::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;
+    if matches!(name, "Chorus" | "ChorusEnsemble" | "Ensemble") {
+        modulation::chorus(name, source)?;
+    }
     rooms::apply(name, source)?;
     quantization::apply(name, source)
 }
@@ -539,6 +542,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "MasteringMono" => Some(("long double lastSinewL;", "double lastSinewL;")),
         _ if profile.upstream => None,
+        "Chorus" | "ChorusEnsemble" => Some((
+            "const static int totalsamples = 16386;",
+            "const static int totalsamples = 72004;",
+        )),
         "kRockstar" | "kRockstar2" | "kCyberCity" => Some((
             "double roomNoiseL;",
             "double roomNoiseL; double roomLevel = 0.;",

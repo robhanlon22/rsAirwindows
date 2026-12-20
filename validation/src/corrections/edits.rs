@@ -592,18 +592,6 @@ fn delays(name: &str) -> &'static [Edit] {
                 "if (dCount < 0 || dCount >= 32768) {dCount = 32767;}",
             ),
             ("d[dCount + 22050]", "d[dCount + 32768]"),
-            // Each test process renders one instance at one precision.
-            // Leave the second tuning loop at the low endpoint alone.
-            (
-                "int count;\n\tfor(count = 1; count < 165; count++)",
-                r"int count;
-    static float previousScale = 0.0;
-    static int previousRange = 0;
-    const bool retune = previousScale != scaleDirect || previousRange != rangeDirect;
-    previousScale = scaleDirect;
-    previousRange = rangeDirect;
-    if (retune) for(count = 1; count < 165; count++)",
-            ),
         ],
         "TapeFat" | "TapeDelay" => &[
             ("int sumtotalL = 0;", "long long sumtotalL = 0;"),
