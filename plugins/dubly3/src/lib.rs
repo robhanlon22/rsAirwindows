@@ -8,7 +8,7 @@ use airwindows_dsp::{
     tape::{Emphasis, Tilt},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

@@ -3,7 +3,7 @@
 
 mod metadata;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 12, 0b100000000000>, metadata::METADATA);
 
 use airwindows_dsp::{
     Kernel, Precision,

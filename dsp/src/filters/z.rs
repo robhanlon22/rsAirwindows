@@ -1,7 +1,7 @@
 //! Z2 cascades four resonant sections. The first runs continuously and its
 //! mix controls the entire processed path. Short depth changes keep feedback.
 use super::{Coefficients, MovingSection, Response, tune_pair};
-use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp, stages};
+use crate::{Kernel, Precision, biquad::Stereo, math, noise, stages};
 
 pub trait Tuning: Default + Send {
     type Response: Response;
@@ -31,24 +31,13 @@ impl Settings {
             coefficients: Coefficients::tune::<R::Response>(frequency, R::RESONANCE),
         }
     }
-
-    fn interpolate(self, target: Self, ramp: ramp::Ramp) -> Self {
-        Self {
-            input: ramp.between(self.input, target.input),
-            output: ramp.between(self.output, target.output),
-            depth: ramp.between(self.depth, target.depth),
-            coefficients: self.coefficients.interpolate(target.coefficients, ramp),
-        }
-    }
 }
 
 #[derive(Debug, Default)]
 pub struct Filter<R> {
-    block_tail: usize,
     stages: [MovingSection; 4],
     depth: stages::DampedDepth<4, 2>,
     silence: stages::StereoSilence,
-    previous: Option<Settings>,
     output: Output,
     noise: noise::Stereo,
     response: std::marker::PhantomData<R>,
@@ -120,10 +109,6 @@ impl Output {
 }
 
 impl<R: Tuning> Kernel<4> for Filter<R> {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -132,23 +117,23 @@ impl<R: Tuning> Kernel<4> for Filter<R> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
+        // All four controls arrive on the same two-ms trajectory. This
+        // keeps trim and clipping in step with the resonant sections,
+        // including when an edit arrives at the end of a callback.
         let control = f64::from(params[1]);
         let frequency = R::frequency(control, rate);
-        let target = Settings::new::<R>(frequency, params);
-        let previous = span.retarget(&mut self.previous, target, Settings::interpolate);
+        let settings = Settings::new::<R>(frequency, params);
         let clip = R::clip_factor(control);
         let trim = 0.1 + 3.712 * frequency;
         self.output.tune(rate);
         let monitor = self.silence.needs_scan([left, right]);
-        for (l, r, ramp) in span.frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let quiet = if monitor {
                 self.silence.count_frame([*l, *r])
             } else {
                 [0; 2]
             };
             let dry = self.noise.high_gain_input(*l, *r);
-            let settings = previous.interpolate(target, ramp);
             let levels = math::stage_mix(settings.depth);
             let input = dry.map(|x| (x * settings.input).clamp(-1.0, 1.0) * trim);
             let filtered = self.cascade(input, settings.coefficients, levels, clip, quiet);

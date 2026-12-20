@@ -1,6 +1,7 @@
 //! Build the original C++ processors in isolated, test-only host processes.
 #![forbid(unsafe_code)]
 
+mod continuous;
 mod corrections;
 
 use corrections::{
@@ -623,8 +624,9 @@ fn write_au(
     };
     writeln!(
         calls,
-        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\", \"{signal}\", {});",
-        profile.upstream
+        "render<{adapter}, ref_{name}::kNumberOfParameters>(\"{name}\", \"{signal}\", {}, {}ULL);",
+        profile.upstream,
+        continuous::control_mask(name)
     )
 }
 
@@ -715,8 +717,10 @@ fn write_vst(
     };
     writeln!(
         calls,
-        "render<ref_{name}::{name}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\", {});",
-        profile.single, profile.upstream
+        "render<ref_{name}::{name}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\", {}, {}ULL);",
+        profile.single,
+        profile.upstream,
+        continuous::control_mask(name)
     )
 }
 

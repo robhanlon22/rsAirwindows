@@ -5,4 +5,8 @@ mod metadata;
 
 use airwindows_dsp::linked::{Mono, pressure::Pressure6};
 
-airwindows_dsp::plugin!(mono, Mono<Pressure6>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    mono,
+    airwindows_dsp::ramp::Continuous<Mono<Pressure6>, 2>,
+    metadata::METADATA
+);

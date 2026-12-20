@@ -1,5 +1,7 @@
 //! Parameter ramps over a host block or a specified number of samples.
 //! The first sample takes one step and the last reaches the target.
+mod continuous;
+pub use continuous::Continuous;
 
 #[derive(Debug, Clone, Copy)]
 pub struct Ramp {
@@ -341,6 +343,10 @@ impl<T: PartialEq + Copy> Crossfade<T> {
 pub struct Control(Option<Smoother>);
 
 impl Control {
+    fn moving(&self) -> bool {
+        self.0.as_ref().is_some_and(|ramp| ramp.remaining != 0)
+    }
+
     /// Last rendered value, or `None` before the first sample.
     pub fn current(&self) -> Option<f64> {
         self.0.as_ref().map(|ramp| ramp.current)
@@ -393,6 +399,12 @@ pub struct Gains<const N: usize> {
 }
 
 impl<const N: usize> Gains<N> {
+    fn moving(&self, mask: u64) -> bool {
+        (0..N).any(|i| {
+            mask & (1 << i) != 0 && (self.first.0[i].moving() || self.second.0[i].moving())
+        })
+    }
+
     #[inline]
     pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
         let frames = (rate * 0.001) as usize;

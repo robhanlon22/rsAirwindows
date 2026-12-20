@@ -7,7 +7,7 @@
 
 mod metadata;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b1101>, metadata::METADATA);
 
 use airwindows_dsp::filters::{
     classic::Mode,

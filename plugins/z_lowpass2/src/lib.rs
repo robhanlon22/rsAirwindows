@@ -12,7 +12,11 @@ use airwindows_dsp::filters::{
     z::{Filter, Tuning},
 };
 
-airwindows_dsp::plugin!(stereo, Filter<Profile>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Filter<Profile>, 4>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct Profile;

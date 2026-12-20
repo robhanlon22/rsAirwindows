@@ -5,4 +5,8 @@ mod metadata;
 
 use airwindows_dsp::linked::{Mono, dynamics::Dynamics2};
 
-airwindows_dsp::plugin!(mono, Mono<Dynamics2>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    mono,
+    airwindows_dsp::ramp::Continuous<Mono<Dynamics2>, 4>,
+    metadata::METADATA
+);

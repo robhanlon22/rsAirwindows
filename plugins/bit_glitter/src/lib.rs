@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, console::channel::spiral, de_rez, math, noise};
 use std::array;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b1101>, metadata::METADATA);
 
 type Frame = [f64; 2];
 

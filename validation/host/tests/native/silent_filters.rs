@@ -197,6 +197,8 @@ fn moving_driven_bands_cannot_feed_a_silent_channel() {
 fn moving_driven_bands_follow_each_effects_ramp() {
     // Independent angle reconstruction from the two C++ feedback terms.
     // BiquadStack ramps its poles and level but drive changes immediately.
+    // Parametric ramps the normalized controls before tuning the section.
+    // Check the first three frames against an independent C++ render.
     for (name, expected) in [
         (
             "BiquadStack",
@@ -204,7 +206,7 @@ fn moving_driven_bands_follow_each_effects_ramp() {
         ),
         (
             "Parametric",
-            [-0.077_565_478, -0.040_020_487, -0.047_537_522],
+            [-0.007_618_323, -0.018_446_084, -0.040_015_918],
         ),
     ] {
         let d = find(name);

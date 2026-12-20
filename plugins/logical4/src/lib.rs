@@ -10,7 +10,7 @@ use airwindows_dsp::{
     stages::{Depth, StereoSilence},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5, 0b01000>, metadata::METADATA);
 
 // The longest supply window is floor(2.42 * 192000 / 44100).
 const SPAN: usize = 10;

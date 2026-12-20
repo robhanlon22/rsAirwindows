@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 8, 0b00001111>, metadata::METADATA);
 
 use airwindows_dsp::bez_eq::{Crossover, Equalizer};
 

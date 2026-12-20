@@ -5,4 +5,8 @@ mod metadata;
 
 use airwindows_dsp::filters;
 
-airwindows_dsp::plugin!(stereo, filters::classic::Cascade<1>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<filters::classic::Cascade<1>, 4, 0b1000>,
+    metadata::METADATA
+);

@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, math, noise};
 use std::f64::consts::{PI, TAU};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b1100>, metadata::METADATA);
 
 // Start the first half-cycle at the same lower bound used by
 // every subsequent cycle. The random speed changes only on wrap.

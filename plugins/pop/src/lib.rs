@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, delay::History, linked::pressure::Envelope, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3>, metadata::METADATA);
 
 const DELAY_AT_44100: usize = 1450;
 const MAX_DELAY: usize = DELAY_AT_44100 * 192_000 / 44_100;

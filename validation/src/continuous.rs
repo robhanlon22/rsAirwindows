@@ -1,0 +1,114 @@
+//! Controls interpolated in normalized space before entering the original
+//! C++ processor. Bit zero selects the first parameter. Unselected controls
+//! and the unmodified reference retain the original callback timing.
+pub(super) fn control_mask(name: &str) -> u64 {
+    match name {
+        "Fracture"
+        | "BassDrive"
+        | "ZOutputStage"
+        | "HardVacuum"
+        | "NCSeventeen"
+        | "Drive"
+        | "DrumSlam"
+        | "Dyno"
+        | "Loud"
+        | "Spiral2"
+        | "SquareRoot"
+        | "Facet"
+        | "Mojo"
+        | "PurestSaturation"
+        | "OneCornerClip"
+        | "Coils"
+        | "Longhand"
+        | "TapeHack"
+        | "TapeHack2"
+        | "uLawEncode"
+        | "uLawDecode"
+        | "MultiBandDistortion"
+        | "Pafnuty"
+        | "PearEQ"
+        | "PearLiteEQ"
+        | "FatEQ"
+        | "SmoothEQ3"
+        | "PunchyDeluxe2"
+        | "PointyDeluxe2"
+        | "ChimeyDeluxe"
+        | "Srsly2"
+        | "Srsly3"
+        | "MackEQ"
+        | "Parametric"
+        | "Pressure4"
+        | "Pressure4Mono"
+        | "Pressure5"
+        | "Pressure6"
+        | "Pressure6Mono"
+        | "Pyewacket"
+        | "PyewacketMono"
+        | "Dynamics2"
+        | "Dynamics2Mono"
+        | "VariMu"
+        | "PurestSquish"
+        | "Thunder"
+        | "Pop"
+        | "Pop2"
+        | "Surge"
+        | "SurgeTide"
+        | "SurgeTideMono"
+        | "Dirt"
+        | "Edge"
+        | "ZLowpass2"
+        | "ZHighpass2"
+        | "ZBandpass2"
+        | "ZNotch2"
+        | "YNotBandpass"
+        | "YNotLowpass"
+        | "YNotHighpass"
+        | "YNotNotch"
+        | "CrickBass"
+        | "Dubly"
+        | "Dubly3"
+        | "MidSide"
+        | "TapeBias"
+        | "Tape"
+        | "BassKit"
+        | "DubCenter"
+        | "DubSub"
+        | "FathomFive" => u64::MAX,
+        "Distortion" | "XHighpass" | "XLowpass" | "XBandpass" | "ZLowpass" | "ZHighpass"
+        | "ZNotch" | "ZBandpass" | "BitGlitter" => 0b1101,
+        "SmoothEQ" => 0b111,
+        "SmoothEQ2" | "BezEQ3" | "BezEQ4" => 0b1111,
+        "BezEQ" => 0b10101,
+        "EQ" => 0b10000000,
+        "CStrip" => 0b100000000000,
+        "Logical4" | "Biquad" | "BiquadOneHalf" | "BiquadDouble" | "BiquadTriple"
+        | "BiquadStereo" => 0b1000,
+        "BeziComp" | "BeziCompMono" => 0b101,
+        "StoneFireComp" => 0b10001000,
+        "Point" => 0b1,
+        "Isolator" => 0b110,
+        "BigAmp" | "MidAmp" | "LilAmp" | "FireAmp" | "LeadAmp" | "GrindAmp" => 0b11,
+        "Texturize" => 0b100,
+        "TexturizeMS" => 0b100100,
+        "AutoPan" => 0b1100,
+        "OrbitKick" | "OrbitKickMono" => 0b100000,
+        "Preponderant" => 0b10000,
+        "ADT" => 0b110101,
+        _ => 0,
+    }
+}
+
+#[test]
+fn continuous_control_selection_excludes_menus() {
+    let mut selected = 0;
+    for d in airwindows_catalog::CATALOG {
+        let bits = control_mask(d.name);
+        for (index, knob) in d.params.iter().enumerate() {
+            if bits & (1 << index) != 0 {
+                assert_eq!(d.menu_steps(index), 0, "{} {}", d.name, knob.name);
+                selected += 1;
+            }
+        }
+    }
+    assert_eq!(selected, 393);
+}

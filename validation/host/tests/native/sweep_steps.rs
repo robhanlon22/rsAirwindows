@@ -267,6 +267,43 @@ fn gain_edits_have_a_bounded_contribution_at_the_block_edge() {
 }
 
 #[test]
+fn continuous_knobs_do_not_step_through_the_transfer_curve() {
+    // These 1/32 moves produced 0.05 to 1.00 of additional output
+    // on the first frame, relative to withholding just that edit.
+    for (name, control, frame) in [
+        ("Fracture", 0, 1600),
+        ("HardVacuum", 0, 1056),
+        ("uLawEncode", 0, 2080),
+        ("PointyDeluxe2", 0, 2816),
+        ("SmoothEQ2", 3, 3104),
+        ("Srsly2", 1, 960),
+        ("Logical4", 3, 1056),
+        ("Pressure4Mono", 0, 1024),
+        ("StoneFireComp", 7, 1056),
+        ("Dirt", 1, 2048),
+        ("YNotNotch", 2, 2048),
+        ("ZLowpass", 3, 1600),
+        ("BitGlitter", 2, 1024),
+        ("Texturize", 2, 1056),
+        ("ADT", 0, 3936),
+    ] {
+        let step = |i: usize| {
+            let t = i % 2048;
+            t.min(2048 - t) as f32 / 1024.
+        };
+        compare(
+            name,
+            control,
+            32,
+            frame,
+            [step(frame - 32), step(frame)],
+            0,
+            0.003,
+        );
+    }
+}
+
+#[test]
 fn pan_and_drive_steps_keep_a_continuous_output() {
     for (name, id, frame, lower) in [
         ("BitShiftPan", 0, 2970, 0.9),

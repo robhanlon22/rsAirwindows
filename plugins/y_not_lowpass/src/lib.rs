@@ -5,4 +5,8 @@ mod metadata;
 
 use airwindows_dsp::filters::{Lowpass, y::Filter};
 
-airwindows_dsp::plugin!(stereo, Filter<Lowpass, false>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Filter<Lowpass, false>, 6>,
+    metadata::METADATA
+);

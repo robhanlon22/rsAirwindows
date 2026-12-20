@@ -836,13 +836,42 @@ fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
 
 #[test]
 fn brief_pole_changes_release_the_idle_z_sections() {
-    for (name, third) in [
-        ("ZBandpass2", 0.0015..0.003),
-        ("ZLowpass2", 0.0002..0.0005),
-        ("ZHighpass2", 0.00002..0.00005),
-        ("ZNotch2", 0.0002..0.0006),
+    // At 44.1 kHz the third one-frame pulse is now only 1/1936
+    // of the depth command. Check its first sample and then hold the
+    // control for 32 frames to expose the surviving first-stage tail.
+    // The C++ comparison ends before the dormant stages return. Those
+    // histories expire in the port after 2,048 idle frames.
+    for (name, third, peak) in [
+        ("ZBandpass2", 3.62e-10..3.63e-10, 6.392_27e-5),
+        ("ZLowpass2", 2.89e-10..2.90e-10, 5.054_81e-5),
+        ("ZHighpass2", 1.50e-10..1.51e-10, 2.642_71e-5),
+        ("ZNotch2", 3.75e-10..3.76e-10, 6.560_74e-5),
     ] {
-        pulsed_filter(name, 44_100., &[0.1, 0., 0.1, 1.], 3, third);
+        let active = [0.1, 0., 0.1, 1.];
+        pulsed_filter(name, 44_100., &active, 3, third);
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            let mut block = |controls: &[f32], x, n| {
+                let mut l = [x; 1024];
+                render(
+                    &mut p,
+                    44100.,
+                    controls,
+                    &mut l[..n],
+                    &mut [-0.125; 1024][..n],
+                );
+                l[..n].iter().map(|v| v.abs()).fold(0., f64::max)
+            };
+            block(&active, 0.125, 256);
+            for pulse in 1..=3 {
+                block(&[0.1, 0., 0.1, 0.], 0., 1024);
+                let value = block(&active, 0., if pulse == 3 { 32 } else { 1 });
+                if pulse == 3 {
+                    assert!((value - peak).abs() < 1e-9, "{name}: {value}");
+                }
+            }
+        }
     }
     let region = [0.1, 0., 0., 1., 1.];
     pulsed_filter("ZRegion2", 44_100., &region, 3, 0.02..0.03);

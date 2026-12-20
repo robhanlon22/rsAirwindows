@@ -9,7 +9,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, antialias, console, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 9>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

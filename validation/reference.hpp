@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdint>
+#include <type_traits>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -794,7 +795,7 @@ std::string referenceHeader(const char *name, bool upstream) {
 }
 
 template <class T, uint32_t count, bool single = false>
-void render(const char *name, const char *signal, bool upstream) {
+void render(const char *name, const char *signal, bool upstream, uint64_t mask = 0) {
     std::fprintf(stderr, "%s\n", name);
     auto input = std::fopen((std::string(signal) + "_" + testCase + ".dat").c_str(), "rb");
     bool first = testCase == "0";
@@ -821,6 +822,9 @@ void render(const char *name, const char *signal, bool upstream) {
     auto plugin = std::make_unique<Fixture<T>>();
     reference_random::reset(); // Make TapeDust independent of constructor calls.
     plugin->sampleRate = rate;
+    if (upstream) mask = 0;
+    std::array<GainRamp, count> ramps{};
+    std::array<float, count> targets{};
     for (uint32_t b = 0; b < blocks; b++) {
         uint32_t frames;
         std::array<float, 64> params;
@@ -831,6 +835,7 @@ void render(const char *name, const char *signal, bool upstream) {
             for (uint32_t j = 0; j < count; j++) {
                 if (params[j] >= 0) plugin->setParameter(j, params[j]);
                 float value = params[j] >= 0 ? params[j] : plugin->getParameter(j);
+                targets[j] = value;
                 write(output, &value);
             }
         }
@@ -838,6 +843,27 @@ void render(const char *name, const char *signal, bool upstream) {
         double *in[] = {left.data(), right.data()};
         double *out[] = {outL.data(), outR.data()};
         for (auto p : in) read(input, p, frames);
+        // Only the corrected profile opts in. Drive each original processor
+        // with independent control ramps. Returning to the requested settings
+        // after each block preserves the values read by the fixture writer.
+        auto process = [&](auto src, auto dst, auto run) {
+            using Sample = std::remove_pointer_t<std::remove_pointer_t<decltype(src)>>;
+            if (!mask) {
+                run(src, dst, frames);
+                return;
+            }
+            for (uint32_t i = 0; i < frames; ++i) {
+                for (uint32_t j = 0; j < count; ++j) {
+                    if (mask & (uint64_t(1) << j))
+                        plugin->setParameter(j, float(ramps[j].follow(targets[j], 2 * int(rate * 0.001))));
+                }
+                Sample *a[] = {src[0] + i, src[1] + i};
+                Sample *b[] = {dst[0] + i, dst[1] + i};
+                run(a, b, 1);
+            }
+            for (uint32_t j = 0; j < count; ++j)
+                if (mask & (uint64_t(1) << j)) plugin->setParameter(j, targets[j]);
+        };
         if constexpr (single) {
             std::vector<float> a(left.begin(), left.end()), b(right.begin(), right.end());
             std::vector<float> c(frames), d(frames);
@@ -847,12 +873,12 @@ void render(const char *name, const char *signal, bool upstream) {
                 std::copy_n(src[ch], frames, in[ch]);
                 write(output, in[ch], frames);
             }
-            plugin->processReplacing(src, dst, frames);
+            process(src, dst, [&](auto x, auto y, int n) { plugin->processReplacing(x, y, n); });
             for (int ch = 0; ch < 2; ch++) std::copy_n(dst[ch], frames, out[ch]);
         } else {
             if constexpr (isAudioUnit<T>) T::roundInputs(in, frames);
             for (auto p : in) write(output, p, frames);
-            plugin->processDoubleReplacing(in, out, frames);
+            process(in, out, [&](auto x, auto y, int n) { plugin->processDoubleReplacing(x, y, n); });
         }
         for (auto p : out) write(output, p, frames);
     }

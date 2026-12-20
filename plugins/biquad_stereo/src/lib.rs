@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, filters};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b1000>, metadata::METADATA);
 
 #[derive(Default)]
 struct State(filters::classic::Cascade<1>);

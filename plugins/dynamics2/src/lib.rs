@@ -5,4 +5,8 @@ mod metadata;
 
 use airwindows_dsp::linked::{Stereo, dynamics::Dynamics2};
 
-airwindows_dsp::plugin!(stereo, Stereo<Dynamics2>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Stereo<Dynamics2>, 4>,
+    metadata::METADATA
+);
