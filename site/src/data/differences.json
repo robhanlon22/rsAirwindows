@@ -5842,5 +5842,32 @@
       "kWoodRoom"
     ],
     "note": "Moving the listener blends the early reflections at the old and new positions."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD",
+      "kChamberAR",
+      "kCathedral",
+      "kCathedral2"
+    ],
+    "note": "The first reflection keeps its timing. An isolated click reaches the room even between internal updates."
+  },
+  {
+    "records": [
+      "U211"
+    ],
+    "effects": [
+      "kPlateA",
+      "kPlateB",
+      "kPlateC",
+      "kPlateD"
+    ],
+    "note": "Moving Predelay blends the old and new arrival times without cutting the recording."
   }
 ]
