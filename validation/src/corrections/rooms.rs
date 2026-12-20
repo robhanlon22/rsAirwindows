@@ -10,9 +10,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Infinity" | "Infinity2" | "MatrixVerb" | "Reverb" => matrix(name, source),
         "VerbThic" | "VerbTiny" => wide(name, source),
         "kCathedral5" | "kStation" | "kAlienSpaceship" | "kGuitarHall2" | "kWoodRoom"
-        | "kBeyond" | "kCathedral4" | "VerbSixes" | "TakeCare" | "kPlate140" | "kPlate240" => {
-            subdivision(name, source)
-        }
+        | "kBeyond" | "kCathedral4" | "VerbSixes" | "TakeCare" | "kPlate140" | "kPlate240"
+        | "CreamCoat" | "kGuitarHall" | "kCathedral3" | "kCosmos" => subdivision(name, source),
         "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
             tank(name, source)
         }
@@ -648,21 +647,6 @@ fn subdivision(name: &str, source: &mut String) -> io::Result<()> {
         "overallscale=1.;",
     )?;
     if matches!(name, "kBeyond" | "kCathedral4" | "kPlate140" | "kPlate240") {
-        // Age inactive slots on the calibrated input grid too.
-        replace(
-            name,
-            source,
-            "static size_t hostFrame = 0; ++hostFrame;",
-            1,
-            "",
-        )?;
-        replace(
-            name,
-            source,
-            "bez[bez_cycle] += derez;",
-            1,
-            "static size_t hostFrame=0; ++hostFrame; bez[bez_cycle] += derez;",
-        )?;
         // A zero rate selects the slowest valid subdivision. Avoid
         // converting an infinite reciprocal to an integer.
         replace(
@@ -682,7 +666,9 @@ fn subdivision(name: &str, source: &mut String) -> io::Result<()> {
         ),
         "VerbSixes" => on_clock(name, source, "inputSampleR = fpdR * 1.18e-17;", "//begin "),
         _ => {
-            let (controls, end) = if name.starts_with("kPlate") {
+            let (controls, end) = if matches!(name, "kGuitarHall" | "kCathedral3") {
+                (&["wet", "dry"][..], "if (wet < 1.0) {")
+            } else if name.starts_with("kPlate") || name == "CreamCoat" {
                 (
                     &["wet", "dry"][..],
                     "if (inputSampleL > 1.0) inputSampleL = 1.0;",
@@ -694,7 +680,12 @@ fn subdivision(name: &str, source: &mut String) -> io::Result<()> {
                 )
             };
             super::automation::smooth(name, source, "double drySampleL = inputSampleL;", controls)?;
-            on_clock(name, source, "double drySampleR = inputSampleR;", end)
+            let start = if name == "CreamCoat" {
+                "if (fabs(*in2)<1.18e-23) inputSampleR = 0.;"
+            } else {
+                "double drySampleR = inputSampleR;"
+            };
+            on_clock(name, source, start, end)
         }
     }
 }

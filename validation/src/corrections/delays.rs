@@ -131,10 +131,10 @@ fn predelay(source: &mut String, name: &str) -> io::Result<()> {
     replace(
         name,
         source,
-        "double inputSampleL = *in1;",
+        "bez[bez_cycle] += derez;",
         1,
-        "static size_t hostFrame = 0; ++hostFrame;
-         double inputSampleL = *in1;",
+        "static size_t roomFrame = 0; ++roomFrame;
+         bez[bez_cycle] += derez;",
     )?;
     record_delay(
         source,
@@ -142,7 +142,7 @@ fn predelay(source: &mut String, name: &str) -> io::Result<()> {
         "Z",
         "adjPredelay",
         "predelay",
-        DelayClock::HostFrames,
+        DelayClock::RoomFrames,
     )
 }
 
@@ -208,14 +208,14 @@ fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {
         "VLF",
         "adjSubDelay",
         "vlfpredelay",
-        DelayClock::HostFrames,
+        DelayClock::RoomFrames,
     )
 }
 
 #[derive(Clone, Copy)]
 enum DelayClock {
     Writes,
-    HostFrames,
+    RoomFrames,
 }
 
 fn record_delay(
@@ -228,7 +228,7 @@ fn record_delay(
 ) -> io::Result<()> {
     let (history, frame) = match clock {
         DelayClock::Writes => ("DelayHistory", ""),
-        DelayClock::HostFrames => ("CompensatedHistory", "hostFrame, "),
+        DelayClock::RoomFrames => ("CompensatedHistory", "roomFrame, "),
     };
     let marker = format!("count{line}++;");
     let record = format!(

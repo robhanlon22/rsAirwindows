@@ -820,7 +820,16 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             }
         }
         if name == "kCosmos" {
-            method.push_str("\ndouble inputSampleL = *in1;\ncountZ++;");
+            method.push_str(
+                "
+            overallscale *= getSampleRate();
+            double inputSampleL = *in1;
+            double drySampleL = inputSampleL;
+            double drySampleR = inputSampleR;
+            bez[bez_cycle] += derez;
+            countZ++;
+            inputSampleL = (inputSampleL * wet)+(drySampleL * (1.0-wet));",
+            );
         }
         if matches!(name, "PitchDelay" | "TapeDelay2") {
             method.push_str(

@@ -155,6 +155,9 @@ pub struct Hall<P> {
     banks: Banks<5>,
     channels: [Channel; 2],
     sampler: Resampler,
+    monitor: crate::resample::WetClock,
+    mix: crate::ramp::Controls<2>,
+    random: noise::Stereo,
     frames: usize,
     damping: Option<f64>,
     noise: noise::Stereo,
@@ -169,6 +172,9 @@ impl<P: Profile> Default for Hall<P> {
             banks: delay_banks(P::LENGTHS),
             channels: [Channel::new(0.0), Channel::new(std::f64::consts::FRAC_PI_4)],
             sampler: Default::default(),
+            monitor: Default::default(),
+            mix: Default::default(),
+            random: Default::default(),
             frames: 0,
             damping: None,
             noise: Default::default(),
@@ -192,7 +198,7 @@ impl<P: Profile> Hall<P> {
 
     fn reflect(&mut self, input: Frame, tuning: &Tuning, frame: usize) -> Frame {
         let send = self.excite(input, tuning, frame);
-        let seeds = [self.noise.left, self.noise.right];
+        let seeds = [self.random.left, self.random.right];
         let taps: [Row; 2] = array::from_fn(|ch| {
             let channel = &mut self.channels[ch];
             let mut row = channel
@@ -237,6 +243,9 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         self.channels[0].reset(0.0);
         self.channels[1].reset(std::f64::consts::FRAC_PI_4);
         self.sampler = Default::default();
+        self.monitor = Default::default();
+        self.mix = Default::default();
+        self.random = Default::default();
         self.frames = 0;
         self.damping = None;
         self.noise = Default::default();
@@ -251,44 +260,47 @@ impl<P: Profile> Kernel<5> for Hall<P> {
         right: &mut [f64],
     ) {
         let &[top, regen, derez, predelay, mix] = params;
-        let scale = crate::math::scale(sample_rate);
-        let desired = (f64::from(derez) / scale).clamp(0.0005, 1.0);
-        let step = 1.0 / (1.0 / desired).floor();
-        let clock = Clock::legacy(step);
+        let clock = Clock::fixed(derez, sample_rate);
+        let step = clock.step;
         let target = (P::FEEDBACK_FILTER / step).min(1.0);
         let mut tuning = Tuning {
             predelay: (f64::from(PREDELAY as f32 * predelay) * step) as usize,
             bass_delay: (BASS_DELAY as f64 * step) as usize,
-            gain: Discontinuity::gain(top, sample_rate) * 2.5e-05,
+            gain: Discontinuity::gain(top, crate::resample::WetClock::BASE) * 2.5e-05,
             damping: self.damping.unwrap_or(target),
             regen: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.00029,
         };
-        let frequency = P::OUTPUT_FILTER / scale;
+        let frequency = P::OUTPUT_FILTER;
         let mix = f64::from(mix) * 2.0;
         let dry = (2.0 - mix).clamp(0.0, 1.0);
         let wet = if mix > 1.0 { 1.0 } else { mix * mix };
-        let start = self.frames;
-        self.frames = self.frames.wrapping_add(left.len());
-        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+        for (l, r) in left.iter_mut().zip(right) {
             let original = self.noise.input(*l, *r);
-            if let Some(input) = self.sampler.accumulate(original, &clock) {
-                // Switching the predictor between tracking and smoothing
-                // can pump its stored slope around the feedback loop.
-                // Advance once per tank tick, even across short host blocks.
-                if tuning.damping != target {
-                    tuning.damping = target.clamp(tuning.damping - 0.005, tuning.damping + 0.005);
+            if let Some(sample) = self.monitor.input(original, sample_rate) {
+                self.frames = self.frames.wrapping_add(1);
+                if let Some(input) = self.sampler.accumulate(sample, &clock) {
+                    // Switching the predictor between tracking and smoothing
+                    // can pump its stored slope around the feedback loop.
+                    // Advance once per tank tick, even across short host blocks.
+                    if tuning.damping != target {
+                        tuning.damping =
+                            target.clamp(tuning.damping - 0.005, tuning.damping + 0.005);
+                    }
+                    self.damping = Some(tuning.damping);
+                    let response = self.reflect(input, &tuning, self.frames);
+                    self.sampler.push(response);
                 }
-                self.damping = Some(tuning.damping);
-                let response = self.reflect(input, &tuning, start.wrapping_add(i + 1));
-                self.sampler.push(response);
+                let output = self.sampler.interpolate(&clock, 0.125);
+                self.monitor.push(array::from_fn(|ch| {
+                    self.channels[ch]
+                        .output
+                        .process(output[ch].clamp(-1., 1.), frequency)
+                }));
+                self.random.advance();
             }
-            let output = self.sampler.interpolate(&clock, 0.125);
-            let frame = array::from_fn(|ch| {
-                let filtered = self.channels[ch]
-                    .output
-                    .process(output[ch].clamp(-1.0, 1.0), frequency);
-                filtered * wet + original[ch] * dry
-            });
+            let [wet, dry] = self.mix.follow([wet, dry], sample_rate);
+            let output = self.monitor.smooth();
+            let frame = array::from_fn(|ch| output[ch] * wet + original[ch] * dry);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

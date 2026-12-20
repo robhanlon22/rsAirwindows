@@ -560,3 +560,20 @@ fn subdivided_room_clocks_preserve_the_first_arrival() {
     check_onset("kBeyond", &[0.5, 1., 0.5, 1., 0., 1.], 96.689, threshold);
     check_onset("VerbSixes", &[], 399.274, threshold);
 }
+
+#[test]
+fn room_subdivisions_preserve_level_and_predelay_in_seconds() {
+    for (name, p, ms, db) in [
+        ("CreamCoat", &[0.5, 0.3, 1., 0., 1.][..], 17.506, 0.876),
+        ("CreamCoat", &[0.5, 0.3, 0.43, 0., 1.], 26.213, -2.363),
+        ("kCathedral3", &[1., 0.25, 1., 0., 1.], 23.492, -0.618),
+        ("kCathedral3", &[1., 0.25, 0.43, 0., 1.], 35.193, -7.061),
+        ("kCosmos", &[0.5, 1., 0.5, 1., 0., 1.], 77.460, 1.780),
+        ("kCosmos", &[0.5, 1., 0.5, 1., 0.1, 1.], 145.488, -2.184),
+        ("kGuitarHall", &[1., 0.25, 1., 0., 1.], 16.735, -0.395),
+        ("kGuitarHall", &[1., 0.25, 0.43, 0., 1.], 25.057, -12.100),
+    ] {
+        check_first_reflection(name, p, ms);
+        check_response(name, p, db, 0.15);
+    }
+}
