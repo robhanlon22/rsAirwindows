@@ -8684,5 +8684,92 @@
       "Discontapeity"
     ],
     "note": "Compare the pressure and treble on loud bursts followed by silence."
+  },
+  {
+    "records": [
+      "U364"
+    ],
+    "effects": [
+      "LRFlipTimer",
+      "MSFlipTimer"
+    ],
+    "note": "Shorten a long interval halfway through one side. Check both directions and the first 100 ms after insertion."
+  },
+  {
+    "records": [
+      "I043"
+    ],
+    "effects": [
+      "Meltdown"
+    ],
+    "note": "Check a short peak between two quieter notes while changing host buffers. Expect a fixed scan of about 5.8 ms with matching reported latency, including at full dry."
+  },
+  {
+    "records": [
+      "U365"
+    ],
+    "effects": [
+      "Golem"
+    ],
+    "note": "Cross through zero offset while inverting a microphone. Listen for an old polarity returning at the delayed tap."
+  },
+  {
+    "records": [
+      "U366"
+    ],
+    "effects": [
+      "Channel4",
+      "Channel5",
+      "Channel6",
+      "Channel7",
+      "Channel8",
+      "Channel9",
+      "ChannelX",
+      "AtmosphereBuss",
+      "AtmosphereChannel",
+      "Desk4",
+      "Huge"
+    ],
+    "note": "Compare a driven brass chord at low and high session rates. Include the filtered Channel9 models, an output mute and a sudden drive change."
+  },
+  {
+    "records": [
+      "U293"
+    ],
+    "effects": [
+      "Dynamics4",
+      "Dynamics4Mono"
+    ],
+    "note": "Sweep Drive on an exposed sustain. Compare the onset at each session rate."
+  },
+  {
+    "records": [
+      "U367"
+    ],
+    "effects": [
+      "Acceleration",
+      "Acceleration2",
+      "ToVinyl4",
+      "Air3",
+      "Air4",
+      "Smooth",
+      "DubPlate"
+    ],
+    "note": "Compare the amount of edge on a bright vocal while sweeping the active control. Allow the host to compensate the added conversion delay."
+  },
+  {
+    "records": [
+      "U368"
+    ],
+    "effects": [
+      "Console0Buss",
+      "Console0Channel",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "ResEQ2",
+      "ConsoleMCBuss",
+      "ConsoleMDBuss"
+    ],
+    "note": "Compare the treble on a driven insert, then its master. Recheck polarity, phase and latency when switching from 48 to 96 kHz."
   }
 ]
