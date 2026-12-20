@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 391 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 392 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 219 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 220 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 66 | Intermediate revisions introduced 53 processor errors, 3 API errors, 3 host errors and 7 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **371 defect families**. The 152 port findings span 64 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **372 defect families**. The 152 port findings span 64 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -130,6 +130,9 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | RATE-22 | [U207](https://github.com/robhanlon22/rsAirwindows/blob/afa5d03a8b534b2012ae53170e0a4943d0d130a9/validation/host/tests/native/rates.rs#L647) | kCyberCity, kRockstar, kRockstar2, VerbSevens | Whole-frame subdivisions changed the duration and gain of these tanks. The first kCyberCity return varied between 7.73 and 15.46 ms. The same VerbSevens return ranged from 26.56 to 28.92 ms. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/kCyberCity/kCyberCityProc.cpp) |
 | POP-20 | [U219](https://github.com/robhanlon22/rsAirwindows/blob/afa5d03a8b534b2012ae53170e0a4943d0d130a9/validation/host/tests/native/sweep_steps.rs#L421) | kCyberCity, kRockstar, kRockstar2 | With stereo sine and cosine inputs at level 0.25, Position could stay at its previous setting forever. The detector required both inputs and the current pair of reflections to fall below a combined level of 0.06125. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/kCyberCity/kCyberCityProc.cpp) |
 | POP-20 | [U191](https://github.com/robhanlon22/rsAirwindows/blob/afa5d03a8b534b2012ae53170e0a4943d0d130a9/validation/host/tests/native/sweep_steps.rs#L461) | kRockstar2 | The fractional distance stage and the next integer stage carried different input histories. Reversing a distance sweep repeatedly could restore an older response. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/kRockstar2/kRockstar2Proc.cpp) |
+| RATE-23 | [U207](https://github.com/robhanlon22/rsAirwindows/blob/a92b0e8f8e518812914d287c45bc5176632f98b8/validation/host/tests/native/rates.rs#L647) | Galactic2 | At 88,199 Hz the first undamped reflection took 23.016 ms. At 88,200 Hz the network could miss the transient entirely. The last filtering stages also ran at the host rate. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Galactic2/Galactic2Proc.cpp) |
+| POP-21 | [U220](https://github.com/robhanlon22/rsAirwindows/blob/a92b0e8f8e518812914d287c45bc5176632f98b8/validation/host/tests/native/sweep_steps.rs#L421) | Galactic2 | A large Darken move could enable ten averaging stages on the return at once. With two sustained treble tones the first changed sample differed from the held setting by 0.17974. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Galactic2/Galactic2Proc.cpp) |
+| POP-21 | [U180](https://github.com/robhanlon22/rsAirwindows/blob/a92b0e8f8e518812914d287c45bc5176632f98b8/validation/host/tests/native/sweep_steps.rs#L421) | Galactic2 | A one-frame host call collapsed a complete Drive or Wetness move to one sample. Wetness produced an immediate 0.19310 difference from the unedited return at 44.1 kHz. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Galactic2/Galactic2Proc.cpp) |
 
 ### Regressions caught during development of 0.2.0
 
@@ -168,7 +171,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 219 upstream findings, 195 map to a C++ correction. The other 24 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 220 upstream findings, 197 map to a C++ correction. The other 23 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

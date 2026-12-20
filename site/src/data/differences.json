@@ -5969,5 +5969,32 @@
       "kRockstar2"
     ],
     "note": "Distance follows the current sound as you change direction. The inner and outer filters each use their own update rate."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "Galactic2"
+    ],
+    "note": "Reverb timing and damping stay consistent at different sample rates. Short transients reach the tank between updates."
+  },
+  {
+    "records": [
+      "U220"
+    ],
+    "effects": [
+      "Galactic2"
+    ],
+    "note": "Darken fades the averaging stages independently as each threshold is crossed."
+  },
+  {
+    "records": [
+      "U180"
+    ],
+    "effects": [
+      "Galactic2"
+    ],
+    "note": "Drive, Sustain and Wetness now respond over two milliseconds even on very short automation segments."
   }
 ]
