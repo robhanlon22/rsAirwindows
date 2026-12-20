@@ -223,10 +223,13 @@ fn one_frame_personality_pulses_allow_the_quiet_channel_to_decay() {
             off[1] = 0.;
             quiet_side(host, &mut live, &on, 0.25, 1);
             for pulse in 1..=16 {
-                quiet_side(host, &mut live, &off, 0., 1024);
+                let release = quiet_side(host, &mut live, &off, 0., 1024);
                 let peak = quiet_side(host, &mut live, &on, 0., if pulse == 16 { 1024 } else { 1 });
                 if pulse == 1 {
-                    assert!(peak > 1e-6, "{name} lost the short tail {peak}");
+                    // Finish the response during bypass and never
+                    // repeat the attack on return.
+                    assert!(release > 0.01, "{name} lost the short tail {release}");
+                    assert!(peak < 1e-5, "{name} replayed the short tail {peak}");
                 }
                 if pulse == 16 {
                     assert!(peak < 1e-5, "{name} returned {peak}");
@@ -360,7 +363,12 @@ fn creature_stays_quiet_after_full_depth_resumes() {
                 "Creature at {} Hz after {cycles} cycles returned {peak}",
                 host.rate
             );
-            assert!(right.iter().all(|sample| sample.abs() > 0.9));
+            // A one-frame return has just started the transition from
+            // one pole to the fully driven stack. The live channel must
+            // remain audible throughout and reach full level on time.
+            let fade = (host.rate * 0.002).ceil() as usize;
+            assert!(right[..fade].iter().all(|sample| sample.abs() > 0.1));
+            assert!(right[fade..].iter().all(|sample| sample.abs() > 0.9));
         }
     });
 }

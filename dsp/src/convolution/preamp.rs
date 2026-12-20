@@ -1,6 +1,6 @@
 //! Shared personality, saturation and output stages of the four-control preamps.
 use super::{History, Tap};
-use crate::{Kernel, Precision, noise, stages};
+use crate::{Kernel, Precision, noise, ramp};
 
 pub trait Model: Default + Send {
     const RESPONSE: &'static [Tap];
@@ -14,6 +14,28 @@ pub trait Model: Default + Send {
     fn compensate(gain: f64, personality: f64) -> f64;
 }
 
+/// Drive is recorded into the taps, so after a change to zero the
+/// impulse response must finish before the convolution may be skipped.
+#[derive(Debug, Default)]
+pub struct Personality {
+    drive: ramp::Control,
+    tail: usize,
+}
+
+impl Personality {
+    #[inline]
+    pub fn follow(&mut self, target: f64, rate: f64, taps: usize) -> (f64, bool) {
+        let drive = self.drive.at_rate(target, rate);
+        let active = drive > 0. || self.tail > 0;
+        self.tail = if drive > 0. {
+            taps
+        } else {
+            self.tail.saturating_sub(1)
+        };
+        (drive, active)
+    }
+}
+
 #[derive(Debug, Default)]
 struct Channel {
     history: History<33>,
@@ -24,8 +46,8 @@ struct Channel {
 pub struct Preamp<M> {
     channels: [Channel; 2],
     noise: noise::Stereo,
-    idle: stages::TapIdle,
-    silence: stages::StereoSilence,
+    levels: ramp::Controls<2>,
+    color: Personality,
     model: std::marker::PhantomData<M>,
 }
 
@@ -35,6 +57,7 @@ struct Settings {
     hardness: f64,
     breakup: f64,
     personality: f64,
+    active: bool,
     drive: f64,
     output: f64,
 }
@@ -60,6 +83,7 @@ impl Settings {
             },
             breakup: (1.0 - threshold / 2.0) * 3.14159265358979,
             personality,
+            active: personality > 0.,
             drive: M::compensate(boost(drive * 3.0), personality),
             output,
         }
@@ -75,9 +99,9 @@ impl Settings {
 }
 
 impl Channel {
-    fn color<M: Model>(&mut self, input: f64, personality: f64) -> f64 {
-        if personality > 0.0 {
-            self.history.color(input, personality, M::RESPONSE)
+    fn color<M: Model>(&mut self, input: f64, settings: &Settings) -> f64 {
+        if settings.active {
+            self.history.color(input, settings.personality, M::RESPONSE)
         } else {
             input
         }
@@ -86,9 +110,9 @@ impl Channel {
     fn process<M: Model>(&mut self, input: f64, settings: &Settings, random: u32) -> f64 {
         let driven = input * settings.drive;
         let shaped = if M::SATURATE_FIRST {
-            self.color::<M>(settings.saturate(driven), settings.personality)
+            self.color::<M>(settings.saturate(driven), settings)
         } else {
-            settings.saturate(self.color::<M>(driven, settings.personality))
+            settings.saturate(self.color::<M>(driven, settings))
         };
         let smear = f64::from(random) / noise::UINT_MAX * M::SMEAR;
         let output = (shaped * (1.0 - smear) + self.previous * smear) * settings.output;
@@ -102,24 +126,18 @@ impl<M: Model> Kernel<4> for Preamp<M> {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new::<M>(params);
-        // Zero personality bypasses the response. Keep the output smoother
-        // running, and preserve the taps across brief changes.
-        let quiet = self.silence.count_block([left, right]);
-        let expired = self
-            .idle
-            .retire(settings.personality > 0.0, left.len(), quiet);
-        for (channel, clear) in self.channels.iter_mut().zip(expired) {
-            if clear {
-                channel.history = History::default();
-            }
-        }
+        let mut settings = Settings::new::<M>(params);
+        let color = settings.personality;
+        let levels = [settings.drive, settings.output];
         for (l, r) in left.iter_mut().zip(right) {
+            (settings.personality, settings.active) =
+                self.color.follow(color, rate, M::RESPONSE.len());
+            [settings.drive, settings.output] = self.levels.follow(levels, rate);
             let [a, b] = self.noise.input(*l, *r);
             let processed = [
                 self.channels[0].process::<M>(a, &settings, self.noise.left),

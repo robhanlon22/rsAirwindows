@@ -116,6 +116,8 @@ impl Settings {
 
 #[derive(Default)]
 struct State {
+    monitor: airwindows_dsp::ramp::Switch,
+    mix: airwindows_dsp::ramp::Control,
     channels: [Channel; 2],
     reference: [f64; 6],
     history: History<Frame, HISTORY>,
@@ -132,7 +134,14 @@ impl State {
         level
     }
 
-    fn process(&mut self, raw: [f64; 2], settings: &Settings) -> [f64; 2] {
+    fn process(&mut self, raw: [f64; 2], settings: &Settings, rate: f64) -> [f64; 2] {
+        // The normal Surface path follows the full repair behind the
+        // click monitor. Advance both controls through the lookahead.
+        let listen = settings.wet == 0.;
+        let monitor = self.monitor.advance(listen, rate);
+        let wet = self
+            .mix
+            .at_rate(if listen { 1. } else { settings.wet }, rate);
         let filtered = std::array::from_fn(|i| self.channels[i].filter(raw[i], settings.filter));
         let level = self.reference_level(raw, settings.reference);
         self.history.push(Frame {
@@ -159,7 +168,6 @@ impl State {
             let channel = &mut self.channels[i];
             let dry = output.raw[i];
             let clean = channel.suppress(dry, output.filtered[i], linked, settings);
-            let wet = settings.wet;
             let mix = if wet > 0. && wet < 1. {
                 clean * wet + dry * (1.0 - wet)
             } else {
@@ -168,13 +176,15 @@ impl State {
             // At zero mix the monitor plays only the removed clicks.
             // Keep the normal Surface path running behind it.
             let audio = channel.smooth_surface(mix, dry - reference[i], volume, settings);
-            if wet == 0. { dry - clean } else { audio }
+            (dry - clean) * monitor + audio * (1. - monitor)
         })
     }
 }
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
+        self.monitor = Default::default();
+        self.mix = Default::default();
         self.history.reset();
         self.reference.fill(0.0);
         self.channels = Default::default();
@@ -192,7 +202,7 @@ impl Kernel<5> for State {
         let settings = Settings::new(sample_rate, *params);
         for (l, r) in left.iter_mut().zip(right) {
             let raw = self.noise.input(*l, *r);
-            let frame = self.process(raw, &settings);
+            let frame = self.process(raw, &settings, sample_rate);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

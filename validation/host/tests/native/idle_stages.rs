@@ -404,47 +404,74 @@ fn stationary_chimey_guitar_speed_is_independent_of_block_size() {
 }
 
 #[test]
-fn reopening_the_desk_or_personality_retires_only_long_idle_filters() {
+fn reopening_the_desk_retires_only_long_idle_filters() {
+    let name = "Channel9";
+    // At 44.1 kHz Mackie uses both ultrasonic filters. Neve bypasses them.
+    let on = &[1., 0.25, 1.];
+    let off = [0., 0.25, 1.];
+    for process in [Vst3::process, Vst3::process_f32] {
+        for gap in [2047, 2048] {
+            let mut fx = load_small(find(name));
+            process(&mut fx, 44100., on, &mut [0.25], &mut [-0.125]);
+            let mut left = [0.; 1024];
+            let mut right = left;
+            for n in [1024, gap - 1024] {
+                left.fill(0.);
+                right.fill(0.);
+                process(&mut fx, 44100., &off, &mut left[..n], &mut right[..n]);
+            }
+            left.fill(0.);
+            right.fill(0.);
+            process(&mut fx, 44100., on, &mut left, &mut right);
+            for lane in [&left, &right] {
+                assert!(lane.iter().all(|sample| sample.is_finite()), "{name}");
+                let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
+                if gap < 2048 {
+                    assert!(peak > 0.01, "{name} lost a short tail at {gap}: {peak}");
+                } else {
+                    assert!(peak < 1e-5, "{name} returned stale audio at {gap}: {peak}");
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn personality_finishes_the_impulse_at_zero_and_never_replays_it() {
     for name in [
-        "Channel9",
         "Apicolypse",
         "Calibre",
+        "Elation",
         "Cider",
         "Crystal",
         "Luxor",
         "Neverland",
         "Precious",
-        "Elation",
     ] {
-        let (on, index): (&[f32], usize) = if name == "Channel9" {
-            // At 44.1 kHz Mackie uses both ultrasonic filters. Neve bypasses them.
-            (&[1., 0.25, 1.], 0)
-        } else {
-            (&[1., 1. / 3., 1. / 3., 1.], 1)
-        };
-        let mut off = on.to_vec();
-        off[index] = 0.;
         for process in [Vst3::process, Vst3::process_f32] {
-            for gap in [2047, 2048] {
-                let mut fx = load_small(find(name));
-                process(&mut fx, 44100., on, &mut [0.25], &mut [-0.125]);
-                let mut left = [0.; 1024];
-                let mut right = left;
-                for n in [1024, gap - 1024] {
-                    left.fill(0.);
-                    right.fill(0.);
-                    process(&mut fx, 44100., &off, &mut left[..n], &mut right[..n]);
-                }
-                left.fill(0.);
-                right.fill(0.);
-                process(&mut fx, 44100., on, &mut left, &mut right);
-                for lane in [&left, &right] {
-                    assert!(lane.iter().all(|sample| sample.is_finite()), "{name}");
-                    let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
-                    if gap < 2048 {
-                        assert!(peak > 0.01, "{name} lost a short tail at {gap}: {peak}");
-                    } else {
-                        assert!(peak < 1e-5, "{name} returned stale audio at {gap}: {peak}");
+            let on = [1., 1. / 3., 1. / 3., 1.];
+            let off = [1., 0., 1. / 3., 1.];
+            for gap in [1, 32, 2047, 2048] {
+                let mut fx = load(find(name));
+                let [active, bypassed] = [on, off].map(|controls| {
+                    fx.reset();
+                    process(&mut fx, 44100., &on, &mut [0.25], &mut [-0.125]);
+                    let mut l = vec![0.; gap + 128];
+                    let mut r = l.clone();
+                    process(&mut fx, 44100., &controls, &mut l[..gap], &mut r[..gap]);
+                    process(&mut fx, 44100., &on, &mut l[gap..], &mut r[gap..]);
+                    [l, r]
+                });
+                for (reference, actual) in active.iter().zip(bypassed) {
+                    assert!(
+                        actual[..33].iter().any(|x| x.abs() > 0.01),
+                        "{name} lost its taps"
+                    );
+                    for (i, (a, b)) in reference.iter().zip(actual).enumerate() {
+                        assert!(
+                            (a - b).abs() < 1e-5,
+                            "{name}, gap {gap}, frame {i}, {a} vs {b}"
+                        );
                     }
                 }
             }

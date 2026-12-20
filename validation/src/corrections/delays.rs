@@ -772,8 +772,13 @@ fn decrackle(source: &mut String) -> io::Result<()> {
         ("fmax(prevL,prevR)", "fmax(fabs(prevL),fabs(prevR))"),
         (
             "if (wet == 0.0) {\n\t\t\tinputSampleL = outL - inputSampleL;\n\t\t\tinputSampleR = outR - inputSampleR;\n\t\t}",
+            "",
+        ),
+        (
+            "if (wet < 1.0 && wet > 0.0) {",
             r"const double removedL = outL - inputSampleL;
-            const double removedR = outR - inputSampleR;",
+            const double removedR = outR - inputSampleR;
+            if (wet < 1.0 && wet > 0.0) {",
         ),
         ("if (surface > 0.0 && wet > 0.0)", "if (surface > 0.0)"),
         (
@@ -790,10 +795,8 @@ fn decrackle(source: &mut String) -> io::Result<()> {
             prevOutL = inputSampleL;
             prevOutR = inputSampleR;
         }
-        if (wet == 0.0) {
-            inputSampleL = removedL;
-            inputSampleR = removedR;
-        }
+        inputSampleL = removedL*monitor + inputSampleL*(1.-monitor);
+        inputSampleR = removedR*monitor + inputSampleR*(1.-monitor);
         } else inputSampleL = inputSampleR = 0.0;",
         ),
     ] {

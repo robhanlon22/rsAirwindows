@@ -23,7 +23,6 @@ struct Settings {
     thresholds: [f64; 6],
     frequencies: [f64; 5],
     steps: [f64; 6],
-    wet: f64,
 }
 impl Channel {
     fn reduce(&mut self, dry: f64, s: &Settings) -> f64 {
@@ -56,12 +55,13 @@ impl Channel {
                 x += sample * level.min(1.0);
             }
         }
-        let reference = if s.wet == 0.0 { x - dry } else { dry };
-        x * s.wet + reference * (1.0 - s.wet)
+        x
     }
 }
 #[derive(Default)]
 struct State {
+    monitor: airwindows_dsp::ramp::Switch,
+    mix: airwindows_dsp::ramp::Control,
     channels: [Channel; 2],
     noise: noise::Stereo,
 }
@@ -86,14 +86,17 @@ impl Kernel<8> for State {
                     speed * frequencies[i - 1]
                 }
             }),
-            wet: f64::from(params[7]),
         };
+        let target = f64::from(params[7]);
         for (l, r) in left.iter_mut().zip(right) {
-            let [x, y] = self.noise.input(*l, *r);
-            let frame = [
-                self.channels[0].reduce(x, &settings),
-                self.channels[1].reduce(y, &settings),
-            ];
+            let wet = self.mix.at_rate(target, sample_rate);
+            let monitor = self.monitor.advance(target == 0., sample_rate);
+            let dry = self.noise.input(*l, *r);
+            let frame = std::array::from_fn(|i| {
+                let clean = self.channels[i].reduce(dry[i], &settings);
+                let audio = clean * wet + dry[i] * (1. - wet);
+                audio * (1. - monitor) + (clean - dry[i]) * monitor
+            });
             [*l, *r] = self.noise.output(frame, precision);
         }
     }

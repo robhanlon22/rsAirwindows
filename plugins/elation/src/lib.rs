@@ -5,8 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    convolution::{History, consoles},
-    noise, stages,
+    convolution::{History, consoles, preamp::Personality},
+    noise, ramp,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -16,8 +16,8 @@ struct State {
     channels: [Channel; 2],
     bank: usize,
     noise: noise::Stereo,
-    color_idle: stages::TapIdle,
-    silence: stages::StereoSilence,
+    color: Personality,
+    levels: ramp::Controls<5>,
 }
 
 #[derive(Debug, Default)]
@@ -73,6 +73,7 @@ impl Compressor {
 struct Settings {
     drive: f64,
     color: f64,
+    active: bool,
     threshold: f64,
     recovery: f64,
     release: f64,
@@ -95,6 +96,7 @@ impl Settings {
             release: 10. / rate,
             drive: boost(drive) * (1.0 + 0.226 * color),
             color,
+            active: color > 0.,
             wet,
             output,
         }
@@ -104,7 +106,7 @@ impl Settings {
 impl Channel {
     fn process(&mut self, dry: f64, bank: usize, seed: u32, s: &Settings) -> f64 {
         let mut sample = self.before.process(dry * s.drive, bank, s);
-        if s.color > 0.0 {
+        if s.active {
             sample = self.color.color(sample, s.color, consoles::VIBE);
         }
         let compressed = self.after.process(sample, bank, s);
@@ -124,17 +126,25 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(sample_rate, params);
-        let quiet = self.silence.count_block([left, right]);
-        let expired = self
-            .color_idle
-            .retire(settings.color > 0.0, left.len(), quiet);
-        for (channel, clear) in self.channels.iter_mut().zip(expired) {
-            if clear {
-                channel.color = History::default();
-            }
-        }
+        let mut settings = Settings::new(sample_rate, params);
+        let color = settings.color;
+        let levels = [
+            settings.drive,
+            settings.output,
+            settings.wet,
+            settings.threshold,
+            settings.recovery,
+        ];
         for (l, r) in left.iter_mut().zip(right) {
+            (settings.color, settings.active) =
+                self.color.follow(color, sample_rate, consoles::VIBE.len());
+            [
+                settings.drive,
+                settings.output,
+                settings.wet,
+                settings.threshold,
+                settings.recovery,
+            ] = self.levels.follow(levels, sample_rate);
             let dry = self.noise.input(*l, *r);
             let seeds = [self.noise.left, self.noise.right];
             let frame = std::array::from_fn(|i| {

@@ -6,7 +6,21 @@ use std::{fmt::Write as _, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "Fracture2"
+        "Apicolypse"
+            | "Calibre"
+            | "Elation"
+            | "Cider"
+            | "Crystal"
+            | "Luxor"
+            | "Neverland"
+            | "Precious"
+            | "DeNoise"
+            | "DeCrackle"
+            | "ToTape7"
+            | "ToTape7Mono"
+            | "ToTape8"
+            | "ToTape8Mono"
+            | "Fracture2"
             | "Hypersoft"
             | "Zoom"
             | "Tube"
@@ -22,6 +36,37 @@ pub(super) fn applies(name: &str) -> bool {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "Apicolypse" | "Calibre" | "Elation" | "Cider" | "Crystal" | "Luxor" | "Neverland"
+        | "Precious" => {
+            smooth(
+                name,
+                source,
+                "double inputSampleL = *in1;",
+                if name == "Elation" {
+                    &[
+                        "sqdrive",
+                        "indrive",
+                        "outlevel",
+                        "wet",
+                        "compthreshold",
+                        "recoveryspd",
+                    ]
+                } else {
+                    &["sqdrive", "indrive", "outlevel"]
+                },
+            )?;
+            // Zero drive writes zeros, so the reference may keep shifting
+            // the taps even after the Rust response has drained.
+            replace(
+                name,
+                source,
+                "if (sqdrive > 0.0){",
+                if name == "Crystal" { 2 } else { 1 },
+                "{",
+            )
+        }
+        "DeNoise" | "DeCrackle" => monitor(name, source),
+        "ToTape7" | "ToTape7Mono" | "ToTape8" | "ToTape8Mono" => tape(name, source),
         "Fracture2" | "Hypersoft" | "Zoom" | "Tube" | "Tube2" => distortion(name, source),
         "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono" => compressor(name, source),
         "DeRez4" => derez(name, source, "Derez"),
@@ -335,5 +380,87 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
          inputSampleR = first[1];\n"
     );
     source.replace_range(begin..end, &mixed);
+    Ok(())
+}
+
+fn monitor(name: &str, source: &mut String) -> io::Result<()> {
+    let start = "double inputSampleL = *in1;";
+    let target = if name == "DeCrackle" {
+        "wet == 0. ? 1. : wet"
+    } else {
+        "wet"
+    };
+    replace(
+        name,
+        source,
+        start,
+        1,
+        &format!(
+            "static BypassFade listen;
+         static ControlRamp blend;
+         double monitor = listen.follow(wet == 0., getSampleRate());
+         double target = {target};
+         double wet = blend.follow(target,int(getSampleRate()*0.002));
+         {start}"
+        ),
+    )?;
+    // The DeCrackle delay correction already separates the monitor
+    // from the normal Surface path.
+    if name == "DeNoise" {
+        replace(
+            name,
+            source,
+            "if (wet == 0.0) {\n\t\t\tdrySampleL = inputSampleL - drySampleL;\n\t\t\tdrySampleR = inputSampleR - drySampleR;\n\t\t}",
+            1,
+            "",
+        )?;
+        for ch in ['L', 'R'] {
+            let (x, dry) = (format!("inputSample{ch}"), format!("drySample{ch}"));
+            let mix = format!("({x}*wet) + ({dry}*(1.0-wet))");
+            replace(
+                name,
+                source,
+                &mix,
+                1,
+                &format!("({mix})*(1.-monitor) + ({x}-{dry})*monitor"),
+            )?;
+        }
+    }
+    Ok(())
+}
+
+fn tape(name: &str, source: &mut String) -> io::Result<()> {
+    let channels = if name.ends_with("Mono") { "L" } else { "LR" };
+    for ch in channels.chars() {
+        let x = format!("LowsSample{ch}");
+        let state = format!("iirLowCutoff{ch}");
+        let update = format!("{state} = ({state} * (1.0-iirSubFreq)) + ({x}*iirSubFreq);");
+        let cut = format!("{x} -= {state};");
+        let begin = unique_offset(name, source, &update)?;
+        let end = unique_offset(name, source, &cut)?;
+        let guard = "if (iirSubFreq > 0.0) {";
+        let start = source[..begin]
+            .rfind(guard)
+            .ok_or_else(|| source_changed(name, guard))?;
+        let tail = &source[end + cut.len()..];
+        let close = tail
+            .find('}')
+            .ok_or_else(|| source_changed(name, "unclosed sub filter"))?;
+        let new = format!(
+            "{{ static BypassFade cut;
+              bool live = 1.-iirSubFreq != 1.;
+              double level = cut.follow(live,overallscale*44100.);
+              double amount = live ? iirSubFreq : 0.;
+              if (amount < 2e-5) {{
+                  double t = 1.-amount/2e-5;
+                  {state} = fabs({state}) < 1e-30 ? 0. : {state}*(1.-t*t/128.);
+              }}
+              if (live) {{ {update} }}
+              if (fabs({state})<1.18e-23) {state}=0.;
+              {x} -= {state}*level;
+            }}"
+        );
+        source.replace_range(start..=end + cut.len() + close, &new);
+    }
     Ok(())
 }

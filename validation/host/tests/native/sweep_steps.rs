@@ -12,8 +12,28 @@ fn input(i: usize) -> [f64; 2] {
 }
 
 fn adjacent(name: &str, id: usize, stride: usize, frame: usize, lower: f32, limit: f64) {
-    let d = find(name);
     let lag = usize::from(name == "PointyDeluxe");
+    compare(
+        name,
+        id,
+        stride,
+        frame,
+        [lower, lower.next_up()],
+        lag,
+        limit,
+    );
+}
+
+fn compare(
+    name: &str,
+    id: usize,
+    stride: usize,
+    frame: usize,
+    [lower, upper]: [f32; 2],
+    lag: usize,
+    limit: f64,
+) {
+    let d = find(name);
     let event = frame / stride * stride;
     let mut controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
     let mut fx = load(d);
@@ -55,7 +75,7 @@ fn adjacent(name: &str, id: usize, stride: usize, frame: usize, lower: f32, limi
             [l[WARM + frame + lag], r[WARM + frame + lag]]
         };
         let a = render(lower);
-        let b = render(lower.next_up());
+        let b = render(upper);
         for (x, y) in a.into_iter().zip(b) {
             assert!(
                 (x - y).abs() < limit,
@@ -115,5 +135,21 @@ fn an_order_change_blends_both_waveshapers() {
         adjacent("Hypersoft", 1, stride, soft, 0.08333333, 0.004);
         adjacent("Tube", 0, stride, tube, 0.79999995, 0.004);
         adjacent("Tube2", 1, stride, tube2, 0.88888884, 0.004);
+    }
+}
+
+#[test]
+fn monitor_and_head_bump_changes_fade_through_zero() {
+    // Compare both a single representation step and a normal knob
+    // increment. The tape clipper delays this edit by one frame.
+    for name in ["ToTape7", "ToTape8", "ToTape7Mono", "ToTape8Mono"] {
+        for hi in [0_f32.next_up(), 1. / 1024.] {
+            compare(name, 6, 1, 2048, [0., hi], 1, 0.002);
+        }
+    }
+    adjacent("Calibre", 1, 32, 2080, 0., 0.001);
+    for (name, id) in [("DeNoise", 7), ("DeCrackle", 4)] {
+        adjacent(name, id, 1, 1, 0., 0.006);
+        compare(name, id, 1, 1, [0., 1. / 1024.], 0, 0.006);
     }
 }

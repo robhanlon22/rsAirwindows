@@ -223,7 +223,10 @@ fn subtight_clears_stale_bass_on_the_quiet_channel_during_slope_changes() {
         }
         assert!(a[1..].iter().all(|(left, _)| left.abs() < 1e-5), "{a:?}");
         if host.rate == 44100. {
-            assert!(a[0].0.abs() > 0.05);
+            // This one-frame return now includes only the first step
+            // of the rising path. Check the tap before attenuation.
+            let contribution = a[0].0.abs() / (500. / host.rate);
+            assert!((0.05..4.01).contains(&contribution), "{a:?}");
         }
     });
 }
