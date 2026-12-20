@@ -5996,5 +5996,15 @@
       "Galactic2"
     ],
     "note": "Drive, Sustain and Wetness now respond over two milliseconds even on very short automation segments."
+  },
+  {
+    "records": [
+      "U221"
+    ],
+    "effects": [
+      "Air2",
+      "Energy2"
+    ],
+    "note": "A treble boost stays a boost at higher rates. The plug-in reports no added delay at 44.1 kHz and about 1.1 ms at higher rates so the host can compensate."
   }
 ]
