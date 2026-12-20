@@ -34,7 +34,7 @@ impl Kernel<6> for State {
             let input = self.noise.input(*l, *r);
             let [treble, mid, bass] = self.strip.split(input, ramp, &settings);
             let treble = settings.treble(treble);
-            let output = settings.mix(treble, mid, bass);
+            let output = self.strip.mix(treble, mid, bass, &settings, sample_rate);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

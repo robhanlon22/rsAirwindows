@@ -110,6 +110,7 @@ impl Equalizer {
 
 #[derive(Debug, Default)]
 struct State {
+    pan: ramp::Gains<2>,
     block_tail: usize,
     noise: noise::Stereo,
     eq: Equalizer,
@@ -145,6 +146,7 @@ impl Kernel<5> for State {
             let bass = self.bass.at(ramp);
             let gain = self.gain.at(ramp);
             let eq = self.eq.process(input, mid, bass, &settings);
+            let pan = self.pan.follow(pan, sample_rate);
             let panned = std::array::from_fn(|ch| eq[ch] * pan[ch] * gain);
             let sub = self.sub.process(panned, settings.sub_trim);
             let output = std::array::from_fn(|ch| curve::seven_channel(panned[ch] + sub[ch]));

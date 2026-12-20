@@ -167,6 +167,7 @@ impl MidPeak {
 
 #[derive(Debug, Default)]
 pub struct Strip {
+    pan: crate::ramp::Gains<2>,
     splitters: [Splitter; 2],
     mid: MidPeak,
     bass: LinearControl,
@@ -188,11 +189,27 @@ impl Settings {
     }
 
     pub fn mix(&self, treble: [f64; 2], mid: [f64; 2], bass: [f64; 2]) -> [f64; 2] {
-        std::array::from_fn(|ch| clip::sine((bass[ch] + mid[ch] + treble[ch]) * self.pan[ch]))
+        mix(treble, mid, bass, self.pan)
     }
 }
 
+fn mix(treble: [f64; 2], mid: [f64; 2], bass: [f64; 2], pan: [f64; 2]) -> [f64; 2] {
+    std::array::from_fn(|ch| clip::sine((bass[ch] + mid[ch] + treble[ch]) * pan[ch]))
+}
+
 impl Strip {
+    pub fn mix(
+        &mut self,
+        treble: [f64; 2],
+        mid: [f64; 2],
+        bass: [f64; 2],
+        settings: &Settings,
+        rate: f64,
+    ) -> [f64; 2] {
+        let pan = self.pan.follow(settings.pan, rate);
+        mix(treble, mid, bass, pan)
+    }
+
     pub fn prepare(&mut self, rate: f64, params: &[f32; 6]) -> Settings {
         let [treble, frequency, amount, bass, pan, fader] = *params;
         self.mid.tune(f64::from(frequency), f64::from(amount));

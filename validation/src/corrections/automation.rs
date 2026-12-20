@@ -6,7 +6,17 @@ use std::{fmt::Write as _, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "IronOxideClassic"
+        "BitShiftGain"
+            | "Balanced"
+            | "BitShiftPan"
+            | "BitDualPan"
+            | "Inflamer"
+            | "Console0Channel"
+            | "Console0Buss"
+            | "ConsoleLAChannel"
+            | "ConsoleMCChannel"
+            | "ConsoleMDChannel"
+            | "IronOxideClassic"
             | "IronOxideClassic2"
             | "IronOxide5"
             | "EveryTrim"
@@ -43,7 +53,43 @@ pub(super) fn applies(name: &str) -> bool {
 }
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
+    let input = "double inputSampleL = *in1;";
     match name {
+        "BitShiftGain" | "Balanced" => {
+            let marker = if name == "Balanced" {
+                input
+            } else {
+                "*out1 = *in1 * gain;"
+            };
+            replace(
+                name,
+                source,
+                marker,
+                1,
+                &format!(
+                    "static GainRamp shift;
+                double target=log2(gain);
+                double moving=shift.follow(target,int(getSampleRate()*0.002));
+                double gain=exp2(moving);
+                {marker}"
+                ),
+            )
+        }
+        "BitShiftPan" => smooth(name, source, "*out1 = *in1 * gainL;", &["gainL", "gainR"]),
+        "BitDualPan" => smooth(
+            name,
+            source,
+            "double monoL = *in1;",
+            &["LgainL", "LgainR", "RgainL", "RgainR"],
+        ),
+        "Inflamer" => smooth(
+            name,
+            source,
+            input,
+            &["gain", "negacurve", "curve", "effectOut"],
+        ),
+        "Console0Channel" | "Console0Buss" | "ConsoleLAChannel" | "ConsoleMCChannel"
+        | "ConsoleMDChannel" => smooth(name, source, input, &["gainL", "gainR"]),
         "EveryTrim" | "HermeTrim" => smooth(
             name,
             source,
@@ -162,13 +208,31 @@ fn colors(name: &str, source: &mut String) -> io::Result<()> {
         "inputSampleL = *in1;",
         &["gain", "outgain", "wet"],
     )?;
-    let marker = "//The convolutions!";
+    let index = unique_offset(name, source, "static GainRamp rampgain;")?;
+    source.insert_str(
+        index,
+        "static int lastConsole=-1, priorQuiet=0;
+        bool fresh = lastConsole!=console && priorQuiet>=ceil(getSampleRate()*0.001);
+        lastConsole=console;
+        priorQuiet=(fabs(*in1)<1.e-8 && fabs(*in2)<1.e-8) ? std::min(priorQuiet+1,192) : 0;
+    ",
+    );
+    for gain in ["gain", "outgain", "wet"] {
+        let declaration = format!("static GainRamp ramp{gain};");
+        replace(
+            name,
+            source,
+            &declaration,
+            1,
+            &format!("{declaration} if (fresh) ramp{gain}=GainRamp{{}};"),
+        )?;
+    }
     replace(
         name,
         source,
-        marker,
+        "//The convolutions!",
         1,
-        "static SettingFade color; color.follow(console,getSampleRate());",
+        "static SettingFade color; if(fresh) color=SettingFade{}; color.follow(console,getSampleRate());",
     )?;
     super::blocks(name, source, "switch (console)\n\t\t{", 2, |index, body| {
         let x = if index == 0 {
@@ -459,7 +523,15 @@ pub(super) fn smooth(
     let mut setup = String::new();
     let ramp = if matches!(
         name,
-        "EveryTrim"
+        "BitShiftPan"
+            | "BitDualPan"
+            | "Inflamer"
+            | "Console0Channel"
+            | "Console0Buss"
+            | "ConsoleLAChannel"
+            | "ConsoleMCChannel"
+            | "ConsoleMDChannel"
+            | "EveryTrim"
             | "HermeTrim"
             | "BussColors4"
             | "IronOxideClassic"

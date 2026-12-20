@@ -49,6 +49,31 @@ fn native_float_boundaries_silence_only_invalid_and_subnormal_samples() -> Resul
             ],
         ),
     ] {
+        if gain == 0. {
+            // Exercise the complete 32-bit change on an attenuated input.
+            // Compare the entire transition before checking exact endpoints.
+            let mut previous = 1.;
+            for _ in 0..12 {
+                let mut left = [1. / 65536.; 8];
+                let mut right = left.map(|x| -x);
+                let (mut l, mut r) = (left, right);
+                clap.process(&[gain], &mut left, &mut right);
+                vst.process_f32(48_000., &[gain], &mut l, &mut r);
+                assert_eq!([left, right], [l, r]);
+                #[cfg(target_os = "macos")]
+                {
+                    let mut a = [1. / 65536.; 8];
+                    let mut b = a.map(|x| -x);
+                    au.process(&[gain], &mut a, &mut b)?;
+                    assert_eq!([left, right], [a, b]);
+                }
+                for x in left {
+                    assert!(x > 0. && x <= previous && x > previous * 0.5);
+                    previous = x;
+                }
+            }
+            assert_eq!(previous, 1. / 4294967296.);
+        }
         let mut left = source;
         let mut right = left.map(|x| -x);
         let (mut l, mut r) = (left, right);

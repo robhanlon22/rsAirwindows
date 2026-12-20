@@ -103,6 +103,8 @@ fn shape(colored: f64) -> f64 {
 struct State {
     gains: ramp::Gains<3>,
     colors: ramp::Crossfade<usize>,
+    quiet: usize,
+    last_model: usize,
     window: usize,
     channels: [Channel; 2],
     // Tap 33 reaches frame 148 at the maximum scale of 4.5. Write every frame
@@ -138,6 +140,8 @@ impl Kernel<4> for State {
     fn reset(&mut self) {
         self.gains = Default::default();
         self.colors = Default::default();
+        self.quiet = 0;
+        self.last_model = 0;
         self.window = 0;
         self.history.reset();
         self.channels = Default::default();
@@ -162,6 +166,19 @@ impl Kernel<4> for State {
             self.window = settings.window;
         }
         for (l, r) in left.iter_mut().zip(right) {
+            // The longest tap is under one millisecond. Once both sides
+            // have been quiet for that long a new attack belongs entirely
+            // to the requested console, including its calibration gains.
+            if self.quiet >= (rate * 0.001).ceil() as usize && self.last_model != settings.model {
+                self.colors = Default::default();
+                self.gains = Default::default();
+            }
+            self.last_model = settings.model;
+            self.quiet = if l.abs().max(r.abs()) < 1e-8 {
+                self.quiet.saturating_add(1)
+            } else {
+                0
+            };
             let dry = self.noise.input(*l, *r);
             let [input_gain, output_gain, wet] = self.gains.follow(targets, rate);
             settings.input_gain = input_gain;

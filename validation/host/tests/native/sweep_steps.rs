@@ -265,3 +265,49 @@ fn gain_edits_have_a_bounded_contribution_at_the_block_edge() {
     }
     compare("BussColors4", 0, 32, 160, [0., 1. / 7.], 0, 0.006);
 }
+
+#[test]
+fn pan_and_drive_steps_keep_a_continuous_output() {
+    for (name, id, frame, lower) in [
+        ("BitShiftPan", 0, 2970, 0.9),
+        ("BitShiftPan", 1, 3456, 0.625),
+        ("BitDualPan", 0, 2970, 0.9),
+        ("BitDualPan", 1, 3456, 0.625),
+        ("BitDualPan", 2, 3175, 0.9),
+        ("BitDualPan", 3, 1408, 0.625),
+        ("Console0Buss", 0, 2970, 0.9),
+        ("Console0Channel", 0, 2970, 0.9),
+        ("Console0Buss", 1, 3456, 0.625),
+        ("Console0Channel", 1, 3456, 0.625),
+        ("ConsoleLAChannel", 3, 3456, 0.625),
+        ("ConsoleMCChannel", 4, 2689, 0.625),
+        ("ConsoleMDChannel", 4, 3456, 0.625),
+        ("Inflamer", 0, 3175, 0.9),
+        ("Inflamer", 1, 3713, 0.37499997),
+        ("Balanced", 0, 1025, 1_f32.next_down()),
+    ] {
+        adjacent(name, id, 1, frame, lower, 0.005);
+    }
+}
+
+#[test]
+fn bit_shift_settles_on_every_exact_power_of_two() {
+    let mut fx = load(find("BitShiftGain"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in [44100., 48000., 96000., 192000.] {
+            fx.reset();
+            let mut previous = 2_f64.powi(-32);
+            for shift in (0..=32).chain((0..32).rev()) {
+                let mut l = vec![1. / 65536.; (rate * 0.002) as usize + 1];
+                let mut r = l.iter().map(|x| -x).collect::<Vec<_>>();
+                process(&mut fx, rate, &[shift as f32 / 32.], &mut l, &mut r);
+                for (x, y) in l.into_iter().zip(r) {
+                    assert_eq!(x, -y);
+                    assert!((0.96..1.04).contains(&(x / previous)));
+                    previous = x;
+                }
+                assert_eq!(previous, 2_f64.powi(shift - 32));
+            }
+        }
+    }
+}

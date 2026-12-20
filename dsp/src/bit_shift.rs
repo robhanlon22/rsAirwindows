@@ -1,6 +1,24 @@
 //! Discrete gains used in the bit-shift, console and waveshaper controls.
 //! Each step halves the signal. The last step mutes it completely.
 
+/// Smooth the exponent for the wide-range level controls. Interpolating
+/// the gain itself would jump from unity to tens of times unity in a
+/// single frame. The stationary multiplier is always an exact power of two.
+#[derive(Debug, Default)]
+pub struct Shift(crate::ramp::Gains<1>);
+
+impl Shift {
+    #[inline]
+    pub fn follow(&mut self, steps: i32, rate: f64) -> f64 {
+        let [value] = self.0.follow([f64::from(steps)], rate);
+        if value == f64::from(steps) {
+            2_f64.powi(steps)
+        } else {
+            value.exp2()
+        }
+    }
+}
+
 /// Show the discrete gain in dB. The uneven step widths are part of the
 /// control law, so the host retains continuous travel for automation.
 pub const fn volume(name: &'static str) -> crate::Parameter {

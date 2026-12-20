@@ -3,24 +3,28 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, bit_shift, routing};
+use airwindows_dsp::{Kernel, Precision, bit_shift, ramp};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
-struct State;
+struct State(ramp::Gains<2>);
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         _precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[volume, pan] = params;
-        let [gain_l, gain_r] = bit_shift::pan(bit_shift::volume_steps(volume), pan);
-        routing::apply_gains(left, right, [gain_l, gain_r]);
+        let gains = bit_shift::pan(bit_shift::volume_steps(volume), pan);
+        for (l, r) in left.iter_mut().zip(right) {
+            let [a, b] = self.0.follow(gains, rate);
+            *l *= a;
+            *r *= b;
+        }
     }
 }
