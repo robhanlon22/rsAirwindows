@@ -325,12 +325,17 @@ fn inverse_compression_forgets_old_gain_after_a_long_bypass() {
                 render(&mut p, 44_100., &controls, &mut l, &mut r);
                 [l[0], r[0]]
             };
+            let reference = probe(0., 128);
             let early = probe(0.875, 128);
             let middle = probe(0.875, 256);
             let late = probe(0.875, 512);
             for i in 0..2 {
                 assert!(
-                    early[i] > 0.1 && early[i] > middle[i] && middle[i] > late[i],
+                    // The detector still releases at the same rate. The
+                    // returning signal is one step into its 2 ms fade.
+                    early[i] > reference[i] + 0.1 * (500. / 44100.)
+                        && early[i] > middle[i]
+                        && middle[i] > late[i],
                     "{name} release at 128, 256 and 512 frames: {early:?}, {middle:?}, {late:?}"
                 );
             }
@@ -394,6 +399,83 @@ fn inverse_compression_keeps_silent_channels_quiet() {
                     }
                 }
             }
+        }
+    }
+}
+
+#[test]
+fn touching_tape_or_threshold_bypass_does_not_replace_the_signal() {
+    for (name, slot) in [
+        ("ConsoleX3", 15),
+        ("ConsoleX3Mono", 15),
+        ("ConsoleX3", 8),
+        ("ConsoleX3Mono", 8),
+        ("Dynamics3", 0),
+        ("Dynamics3Mono", 0),
+    ] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let mut controls: Vec<_> = d.params.iter().map(|c| c.default).collect();
+        let (active, off) = if slot == 15 {
+            (1. / 1024., 0.)
+        } else {
+            (1023. / 1024., 1.)
+        };
+        for render in [Vst3::process, Vst3::process_f32] {
+            p.reset();
+            controls[slot] = active;
+            let mut last = 0.;
+            for _ in 0..8 {
+                let mut l = [0.25; 1024];
+                render(&mut p, 48000., &controls, &mut l, &mut [0.25; 1024]);
+                last = l[1023];
+            }
+            assert!(last > 0.1);
+            for setting in [off, active, off, active] {
+                controls[slot] = setting;
+                let mut l = [0.25];
+                render(&mut p, 48000., &controls, &mut l, &mut [0.25]);
+                assert!(
+                    (l[0] - last).abs() < 0.003,
+                    "{name} slot {slot}: {last} to {}",
+                    l[0]
+                );
+                last = l[0];
+            }
+        }
+    }
+}
+
+#[test]
+fn tape_has_no_memory_of_an_attack_after_sustained_bypass() {
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        let d = find(name);
+        let mut p = load_small(d);
+        let mut controls: Vec<_> = d.params.iter().map(|c| c.default).collect();
+        for render in [Vst3::process, Vst3::process_f32] {
+            let mut probe = |level| {
+                p.reset();
+                controls[15] = 1.;
+                render(
+                    &mut p,
+                    48000.,
+                    &controls,
+                    &mut [level; 1024],
+                    &mut [level; 1024],
+                );
+                controls[15] = 0.;
+                for _ in 0..64 {
+                    render(&mut p, 48000., &controls, &mut [0.; 1024], &mut [0.; 1024]);
+                }
+                controls[15] = 1.;
+                let mut l = [0.25; 128];
+                let mut r = l;
+                render(&mut p, 48000., &controls, &mut l, &mut r);
+                [l, r]
+            };
+            let clean = probe(0.);
+            assert!(clean[0][0] > 0.3);
+            assert_eq!(probe(1.), clean, "{name}");
         }
     }
 }

@@ -1,14 +1,18 @@
 //! Reproduce the transition policies around the upstream processing stages.
 //! The renderer starts a new process for each effect and sample rate.
-use super::replace;
-use std::io;
+use super::{check_occurrences, replace, source_changed, unique_offset};
+use std::{fmt::Write as _, io};
 
 pub(super) fn applies(name: &str) -> bool {
-    matches!(name, "DeRez4" | "DeRez5")
+    matches!(
+        name,
+        "DeRez4" | "DeRez5" | "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono"
+    )
 }
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono" => compressor(name, source),
         "DeRez4" => derez(name, source, "Derez"),
         "DeRez5" => derez(name, source, "Bez"),
         _ => Ok(()),
@@ -132,6 +136,81 @@ fn derez(name: &str, source: &mut String, suffix: &str) -> io::Result<()> {
                 &format!("inputSample{ch} = held{ch}*open;"),
             )?;
         }
+    }
+    Ok(())
+}
+
+// Continue applying release but do not feed the detector new peaks in
+// bypass. Keep using the original compressor curve until the fade ends.
+fn compressor(name: &str, source: &mut String) -> io::Result<()> {
+    let mono = name.ends_with("Mono");
+    let console = name.starts_with("Console");
+    let start = unique_offset(name, source, "bezComp[bez_min] = fmax(")?;
+    let last = "bezComp[bez_comp] = ((1.0-(fmin(bezComp[bez_comp],0.9999))));";
+    let end = unique_offset(name, source, last)? + last.len();
+    let update = source
+        .get(start..end)
+        .ok_or_else(|| source_changed(name, "detector stages out of order"))?;
+    check_occurrences(name, update, ",ctrl);", 1)?;
+    let loop_body = format!(
+        "if (!compBypass || bezComp[bez_cycle] != 0.0 || bezComp[bez_A] != 0.0 || bezComp[bez_B] != 0.0 || bezComp[bez_C] != 0.0) {{
+             if (compBypass) ctrl = 0.;
+             {update}
+        }}"
+    );
+    source.replace_range(start..end, &loop_body);
+    let marker = if console {
+        "if (!compBypass && bezThresh > 0.0) {"
+    } else {
+        "if (!compBypass) {"
+    };
+    let lanes = if mono { "L" } else { "LR" };
+    let mut blend = String::new();
+    for ch in lanes.chars() {
+        writeln!(blend,
+            "if (compMix < 1.) inputSample{ch} = dryComp{ch} + (inputSample{ch}-dryComp{ch})*compMix;"
+        ).expect("writing to a string cannot fail");
+    }
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        "static BypassFade compressorSwitch;
+         double compMix = compressorSwitch.follow(!compBypass,overallscale*44100.);
+         if (bezThresh > 0.) {",
+    )?;
+    let end = if mono {
+        "//end Dynamics3\n\t\t}"
+    } else {
+        "} //end Dynamics3"
+    };
+    replace(name, source, end, 1, &format!("{blend}\n{end}"))?;
+    if console {
+        let mut before = String::from(
+            "static BypassFade tapeSwitch;
+             double tapeMix = tapeSwitch.follow(!tapeBypass,overallscale*44100.);
+             if (tapeMix > 0.) {",
+        );
+        let mut mix = String::new();
+        let mut clear = String::new();
+        for (ch, lane) in lanes.chars().zip(['A', 'B']) {
+            write!(before, " double before{ch} = inputSample{ch};")
+                .expect("writing to a string cannot fail");
+            write!(mix," if (tapeMix < 1.) inputSample{ch} = before{ch} + (inputSample{ch}-before{ch})*tapeMix;").expect("writing to a string cannot fail");
+            for slot in ['A', 'B', 'C', 'D'] {
+                write!(clear, " bip[bip_pv{lane}{slot}] = 0.;")
+                    .expect("writing to a string cannot fail");
+            }
+        }
+        replace(name, source, "if (!tapeBypass) {", 1, &before)?;
+        replace(
+            name,
+            source,
+            "} //end Weave",
+            1,
+            &format!("{mix} }} else {{ {clear} }} //end Weave"),
+        )?;
     }
     Ok(())
 }

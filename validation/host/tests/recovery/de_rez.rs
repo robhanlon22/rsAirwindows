@@ -21,8 +21,11 @@ fn held_input(host: &mut Offline<'_>) {
     host.reset();
     constant(host, &[1., 1., 0., 1.], 0.5, 2);
     constant(host, &off, 0., 4096);
-    let held = constant(host, &on, 0., 128);
-    assert!(held > 0.5);
+    // Compare the same point in the fade each time. The brightness
+    // filter now advances while bypassed and takes 2 ms to take over.
+    let held = constant(host, &on, 0., 1);
+    assert!((held - 0.5).abs() < 0.002, "first fade step {held}");
+    assert!(constant(host, &on, 0., 511) > 0.5);
     for _ in 0..8 {
         constant(host, &off, 0., 1023);
         let sample = constant(host, &on, 0., 1);
@@ -97,7 +100,9 @@ fn silent_clock_output(host: &mut Offline<'_>, on: &[f32], cycles: usize) {
 fn zero_weight_capture(host: &mut Offline<'_>) {
     host.reset();
     constant(host, &[1., 1., 0.5, 1.], 0.125, 1024);
-    constant(host, &[1., 1., 0., 1.], 0., 2);
+    // Finish both transitions before testing the clock. During the
+    // fade the dry path and the retiring bass correction are still live.
+    constant(host, &[1., 0.8125, 0., 1.], 0., 128);
     // The newest point in Bright has zero weight at a clock crossing.
     // Hold that exact output while the second Bassis stage is bypassed.
     constant(host, &[1., 0.8125, 0., 1.], 0.5, 1);
@@ -107,6 +112,8 @@ fn zero_weight_capture(host: &mut Offline<'_>) {
 fn square_holds_the_previous_sample(host: &mut Offline<'_>) {
     host.reset();
     constant(host, &[1., 1., 0., 1., 0.5, 1.], 0.125, 1024);
+    // Finish the Bass Cut fade before starting the capture clock.
+    constant(host, &[1., 1., 0., 1., 0., 1.], 0.125, 128);
     let on = [0., 0., 1., 1., 0., 1.];
     // The clock captures at 0, 18 and 342. Square at 1 keeps the
     // sample from frame 18 on the output throughout the next interval.
@@ -127,7 +134,8 @@ fn partially_released_bass_feeds_bright(host: &mut Offline<'_>) {
     constant(host, &[1., 1., 0., 1.], 0., 1);
     let previous = constant(host, &on, 0., 128);
     constant(host, &off, 0., 1023);
-    let resumed = constant(host, &on, 0., 1);
+    // Compare settled settings on both sides of the bypass.
+    let resumed = constant(host, &on, 0., 128);
     assert!(
         previous < -0.2 && (resumed - previous).abs() < 1e-6,
         "{previous} vs {resumed}"
@@ -162,7 +170,9 @@ fn bass_follows_bright_in_both_passes(host: &mut Offline<'_>) {
     let tail = constant(host, &[1., 0., 0., 1.], 0., 34);
     let resumed = constant(host, &both, 0., 1);
     assert!(
-        tail > 0.3 && (resumed - 0.01900559).abs() < 1e-6,
+        // Both corrected C++ paths place these samples 34 frames
+        // into the closing fade and one frame into its reversal.
+        (tail - 0.08677002).abs() < 1e-6 && (resumed - 0.04122624).abs() < 1e-6,
         "{tail} then {resumed}"
     );
 }

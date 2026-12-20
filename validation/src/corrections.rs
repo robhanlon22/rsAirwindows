@@ -271,12 +271,6 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     }
     amps::apply(name, source)?;
     startup::apply(name, source)?;
-    if matches!(
-        name,
-        "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono"
-    ) {
-        release_compressor(name, source)?;
-    }
     if name == "Cabs" {
         correct_cabinet_bass(name, source)?;
     }
@@ -291,24 +285,6 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     automation::apply(name, source)?;
     recovery::apply(name, source)?;
     quantization::apply(name, source)
-}
-
-// Reuse the unmodified C++ release and interpolation loop with zero
-// detector input. A quiet, empty detector waits at the start of its cycle.
-fn release_compressor(name: &str, source: &mut String) -> io::Result<()> {
-    let start = unique_offset(name, source, "bezComp[bez_min] = fmax(")?;
-    let last = "bezComp[bez_comp] = ((1.0-(fmin(bezComp[bez_comp],0.9999))));";
-    let end = unique_offset(name, source, last)? + last.len();
-    let update = source
-        .get(start..end)
-        .ok_or_else(|| source_changed(name, "detector stages out of order"))?;
-    check_occurrences(name, update, ",ctrl);", 1)?;
-    let bypass = "if (!compBypass) {";
-    let quiet = update.replace(",ctrl);", ",0.0);");
-    let body = format!(
-        "if (compBypass && (bezComp[bez_cycle] != 0.0 || bezComp[bez_A] != 0.0 || bezComp[bez_B] != 0.0 || bezComp[bez_C] != 0.0)) {{ {quiet} }}\n{bypass}"
-    );
-    replace(name, source, bypass, 1, &body)
 }
 
 // The AU and single-precision VST accept a normal mix. The double

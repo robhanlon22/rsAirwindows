@@ -119,6 +119,10 @@ impl Transfer {
         }
     }
 
+    pub(super) fn reset_tape(&mut self) {
+        self.saturation = Compensation::default();
+    }
+
     pub(super) fn tape(&mut self, dry: f64) -> f64 {
         let shaped = if dry == 0.0 {
             dry

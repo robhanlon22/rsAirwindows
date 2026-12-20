@@ -20,6 +20,7 @@ pub(crate) fn ratio(control: f64) -> f64 {
 
 #[derive(Debug)]
 pub(crate) struct Response {
+    pub(super) rate: f64,
     attack: Timing,
     release: f64,
 }
@@ -29,6 +30,7 @@ impl Response {
         let rate = 2.0 / scale.powf(0.5 - (scale - 1.0) * 0.0375);
         let speed = |x: f64, floor: f64| (((1.0 - x) * 0.4).powf(4.0) / scale).max(floor) / rate;
         Self {
+            rate: scale * 44100.,
             attack: Timing::new(speed(attack, 0.0001)),
             release: speed(release, 1e-5),
         }
@@ -37,6 +39,7 @@ impl Response {
 
 #[derive(Debug)]
 pub(crate) struct Detector {
+    mix: crate::ramp::Switch,
     phase: f64,
     points: [f64; 3],
     envelope: f64,
@@ -48,6 +51,7 @@ pub(crate) struct Detector {
 impl Default for Detector {
     fn default() -> Self {
         Self {
+            mix: Default::default(),
             phase: 0.0,
             points: [0.0; 3],
             envelope: 0.0,
@@ -95,7 +99,13 @@ impl Detector {
         threshold: f64,
         dry: f64,
         compress: bool,
+        bypass: bool,
     ) -> [f64; N] {
+        let amount = self.mix.advance(!bypass, response.rate);
+        if amount == 0. {
+            self.release(response);
+            return input;
+        }
         let scaled = input.map(|x| {
             if compress {
                 x * (self.gain / threshold)
@@ -104,7 +114,13 @@ impl Detector {
             }
         });
         // A signed negative peak would turn gain reduction into runaway gain.
-        self.detect(crate::math::peak(scaled), threshold, response);
+        // Release on the first bypass frame, while the output fades.
+        // A short reversal should hear the detector's actual envelope.
+        if bypass {
+            self.release(response);
+        } else {
+            self.detect(crate::math::peak(scaled), threshold, response);
+        }
         let wet = 1.0 - dry;
         std::array::from_fn(|i| {
             let signal = if compress {
@@ -112,7 +128,13 @@ impl Detector {
             } else {
                 scaled[i] / (0.1 + threshold) * wet / self.gain
             };
-            crate::clip::soft_saturate(signal) + input[i] * dry * (1.0 - self.gain * wet)
+            let processed =
+                crate::clip::soft_saturate(signal) + input[i] * dry * (1.0 - self.gain * wet);
+            if amount == 1. {
+                processed
+            } else {
+                input[i] + (processed - input[i]) * amount
+            }
         })
     }
 
@@ -143,6 +165,7 @@ mod tests {
     #[test]
     fn bypass_drains_a_pending_attack_before_stopping_the_clock() {
         let response = Response {
+            rate: 44100.,
             attack: Timing::new(0.5),
             release: 0.5,
         };

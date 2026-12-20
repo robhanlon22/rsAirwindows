@@ -196,10 +196,26 @@ impl Channel {
         self.eq[0].process(sample * settings.input, settings.crossovers, levels)
     }
 
-    fn output(&mut self, input: f64, levels: &Levels, settings: &Settings, gain: f64) -> f64 {
+    fn output(
+        &mut self,
+        input: f64,
+        levels: &Levels,
+        settings: &Settings,
+        gain: f64,
+        amount: f64,
+    ) -> f64 {
         let mut x = self.eq[1].process(input, settings.crossovers, levels);
-        if settings.tape {
-            x = self.transfer.tape(x * levels.tape);
+        if amount > 0. {
+            let tape = self.transfer.tape(x * levels.tape);
+            x = if amount == 1. {
+                tape
+            } else {
+                x + (tape - x) * amount
+            };
+        } else {
+            // Only the tape differences have expired. The console
+            // encoder and decoder still share their own live history.
+            self.transfer.reset_tape();
         }
         x = self.eq[2].process(x, settings.crossovers, levels);
         x = self
@@ -218,6 +234,7 @@ impl Channel {
 pub struct Strip<const N: usize> {
     smoother: Option<Smoother>,
     compressor: Detector,
+    tape_mix: crate::ramp::Switch,
     channels: [Channel; N],
 }
 
@@ -226,6 +243,7 @@ impl<const N: usize> Default for Strip<N> {
         Self {
             smoother: None,
             compressor: Detector::default(),
+            tape_mix: Default::default(),
             channels: std::array::from_fn(|_| Channel::default()),
         }
     }
@@ -235,6 +253,7 @@ impl<const N: usize> Strip<N> {
     pub fn reset(&mut self) {
         self.smoother = None;
         self.compressor = Detector::default();
+        self.tape_mix = Default::default();
         for channel in &mut self.channels {
             channel.transfer = Transfer::default();
             channel.eq = Default::default();
@@ -324,22 +343,22 @@ impl<const N: usize> Strip<N> {
             .smoother
             .get_or_insert_with(|| Smoother::new(&settings.targets));
         let levels = smoother.advance(settings);
-        let input = std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
+        let input: [f64; N] =
+            std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings));
         let comp = &settings.compression;
-        let processed: [f64; N] = if comp.bypass {
-            self.compressor.release(&comp.response);
-            input
-        } else {
-            self.compressor.process_frame_peak(
-                input,
-                &comp.response,
-                levels.threshold,
-                levels.dry,
-                comp.compress,
-            )
-        };
+        let processed = self.compressor.process_frame_peak(
+            input,
+            &comp.response,
+            levels.threshold,
+            levels.dry,
+            comp.compress,
+            comp.bypass,
+        );
+        // Smooth the participation separately from drive. The tri-point
+        // gain smoother can be several hundred frames between ticks.
+        let tape = self.tape_mix.advance(settings.tape, comp.response.rate);
         std::array::from_fn(|i| {
-            self.channels[i].output(processed[i], &levels, settings, levels.output[i])
+            self.channels[i].output(processed[i], &levels, settings, levels.output[i], tape)
         })
     }
 }

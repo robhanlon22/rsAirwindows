@@ -191,12 +191,14 @@ impl Dynamics<4> for Dynamics3 {
         }
     }
     fn process<const N: usize>(&mut self, input: [f64; N], s: &Blend) -> [f64; N] {
-        if s.threshold > 4.236 {
-            self.0.release(&s.response);
-            return input;
-        }
-        self.0
-            .process_frame_peak(input, &s.response, s.threshold, s.dry, s.compress)
+        self.0.process_frame_peak(
+            input,
+            &s.response,
+            s.threshold,
+            s.dry,
+            s.compress,
+            s.threshold > 4.236,
+        )
     }
 }
 
