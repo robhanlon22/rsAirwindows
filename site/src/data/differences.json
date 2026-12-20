@@ -6015,5 +6015,83 @@
       "Air2"
     ],
     "note": "With Air raised, sweeping Hiss through its center no longer abruptly changes the sound of the Air band."
+  },
+  {
+    "records": [
+      "U111"
+    ],
+    "effects": [
+      "Hype",
+      "Console8BussHype",
+      "Console8SubHype",
+      "Console8ChannelHype",
+      "Console8BussIn",
+      "Console8ChannelIn",
+      "Console8SubIn",
+      "Console8LiteBuss",
+      "Console8LiteChannel"
+    ],
+    "note": "The attack follows the same timing as the session rate crosses 88.2 or 132.3 kHz."
+  },
+  {
+    "records": [
+      "U223"
+    ],
+    "effects": [
+      "ConsoleHBuss",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX2Buss",
+      "ConsoleX2Channel",
+      "ConsoleX2Pre",
+      "TapeHack2",
+      "ToTape9",
+      "ToTape9Mono"
+    ],
+    "note": "Raising the session rate no longer switches on a much darker stack of averages."
+  },
+  {
+    "records": [
+      "U224"
+    ],
+    "effects": [
+      "ResEQ",
+      "ResEQ2",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "ConsoleLAChannel",
+      "Hull2"
+    ],
+    "note": "The resonance or treble split stays in the same part of the spectrum at higher project rates."
+  },
+  {
+    "records": [
+      "U225"
+    ],
+    "effects": [
+      "Pear",
+      "Pear2",
+      "PearEQ",
+      "PearLiteEQ",
+      "FatEQ",
+      "DeNoise",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "ConsoleLAChannel"
+    ],
+    "note": "The crossover moves smoothly with the controls, without changing octaves at session rate boundaries."
+  },
+  {
+    "records": [
+      "U226"
+    ],
+    "effects": [
+      "SubTight",
+      "ConsoleMCChannel",
+      "ConsoleMCBuss",
+      "ConsoleLAChannel",
+      "ConsoleLABuss"
+    ],
+    "note": "The low end stays at the selected level when the project switches sample rate."
   }
 ]

@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 394 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 398 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 222 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 226 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 66 | Intermediate revisions introduced 53 processor errors, 3 API errors, 3 host errors and 7 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **374 defect families**. The 152 port findings span 64 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **378 defect families**. The 152 port findings span 64 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -136,6 +136,11 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | RATE-24 | [U221](https://github.com/robhanlon22/rsAirwindows/blob/f846c9bb8773c5cf29d25c2898923982cf234042/validation/host/tests/native/rates.rs#L676) | Air2, Energy2 | The correction skipped input phases and lagged behind the direct signal. The same Air2 Hiss boost at 18.17 kHz gave +8.32 dB at 44.1 kHz and −7.76 dB at 176.4 kHz. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Air2/Air2Proc.cpp) |
 | POP-22 | [U073](https://github.com/robhanlon22/rsAirwindows/blob/36dd29f31fe8b9813d33e6baeadf80a040b005aa/validation/host/tests/native/resonators.rs#L5) | Air2, Energy2 | The original bands could freeze indefinitely at zero gain. The Rust timeout still replayed 1.618 and 0.249 peaks when opened after 2,047 silent ticks. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Air2/Air2Proc.cpp) |
 | POP-22 | [U222](https://github.com/robhanlon22/rsAirwindows/blob/36dd29f31fe8b9813d33e6baeadf80a040b005aa/validation/host/tests/native/sweep_steps.rs#L566) | Air2 | Hiss also selected the Air filter topology. Sweeping it through center with Air raised to 0.85 produced a 0.221 sample step on a quiet sine. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Air2/Air2Proc.cpp) |
+| RATE-25 | [U111](https://github.com/robhanlon22/rsAirwindows/blob/b8f5a53cc7b00c50203b02a676d00bc313883290/validation/host/tests/native/rates.rs#L780) | Hype, Console8BussHype, Console8SubHype, Console8ChannelHype, Console8BussIn, Console8ChannelIn, Console8SubIn, Console8LiteBuss, Console8LiteChannel | Integer curvature spacing also doubled the lag at one rate boundary and skipped the third interval. Hype changed by 3.39 dB across a 1 Hz change. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Hype/HypeProc.cpp) |
+| RATE-26 | [U223](https://github.com/robhanlon22/rsAirwindows/blob/b8f5a53cc7b00c50203b02a676d00bc313883290/validation/host/tests/native/rates.rs#L780) | ConsoleHBuss, ConsoleHChannel, ConsoleHPre, ConsoleX2Buss, ConsoleX2Channel, ConsoleX2Pre, TapeHack2, ToTape9, ToTape9Mono | Enabling larger cascades of averages at 88.2 and 176.4 kHz changed the tape response. A 1 Hz change moved ConsoleHChannel by 3.45 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleHChannel/ConsoleHChannelProc.cpp) |
+| RATE-27 | [U224](https://github.com/robhanlon22/rsAirwindows/blob/b8f5a53cc7b00c50203b02a676d00bc313883290/validation/host/tests/native/rates.rs#L730) | ResEQ, ResEQ2, ConsoleMCChannel, ConsoleMDChannel, ConsoleLAChannel, Hull2 | Fixed or grouped resonance and Hull taps shifted the center of the filter. ResEQ lost gain as rate rose. The five-tone level varied by 16.20 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ResEQ/ResEQProc.cpp) |
+| RATE-28 | [U225](https://github.com/robhanlon22/rsAirwindows/blob/b8f5a53cc7b00c50203b02a676d00bc313883290/validation/host/tests/native/rates.rs#L730) | Pear, Pear2, PearEQ, PearLiteEQ, FatEQ, DeNoise, ConsoleMCChannel, ConsoleMDChannel, ConsoleLAChannel | The two memories of a Pear crossover used host samples. Several versions moved the cutoff in jumps or applied a rate-dependent exponent, and Pear2 had no compensation. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Pear/PearProc.cpp) |
+| RATE-29 | [U226](https://github.com/robhanlon22/rsAirwindows/blob/b8f5a53cc7b00c50203b02a676d00bc313883290/validation/host/tests/native/rates.rs#L730) | SubTight, ConsoleMCChannel, ConsoleMCBuss, ConsoleLAChannel, ConsoleLABuss | Increasing the rate attenuated the input to the sub filter while speeding up the feedback. With both controls at 0.32 the SubTight response at 50 Hz went from +9.68 to −18.02 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/SubTight/SubTightProc.cpp) |
 
 ### Regressions caught during development of 0.2.0
 
@@ -174,7 +179,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 222 upstream findings, 199 map to a C++ correction. The other 23 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 226 upstream findings, 204 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 
