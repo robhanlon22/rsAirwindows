@@ -374,7 +374,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | X2Buss | Omit the decoder found only in the original double-precision path. Both precisions now follow the standalone Mac AU and single-precision VST. ConsoleX2Buss still decodes the channel sum. |
 | ZHighpass | The 64-bit path applies input trim once. |
 | FastDistance, Ultralight, Ultralight2, Ultralight3 | Record the dry sample at host rate and mix it after wet reconstruction. Apply the same input headroom to both paths before the split. |
-| BezEQ2 | Anchor the flat path to a 4,094-frame delay. Align the two low passes to that point, blend moving heads and apply adjacent gain differences so equal settings cancel exactly. |
+| BezEQ2 | Anchor the flat path to the duration of 4,094 frames at 44.1 kHz. Align the two low passes, blend moving heads and apply adjacent gain differences so equal settings cancel. At other rates report the rounded delay plus both conversion windows. |
 | Silken | Keep the center aligned to the longest available window for the rate. Preserve the relative timing of the wet taps and dry reference. |
 | CrunchCoat | Fade below one update per second and invalidate the tank and interpolation history after 2,048 inactive frames. A brief restart counts only the frames it actually advances. |
 | kCyberCity, kRockstar, kRockstar2 | Let the peak of either input open the room-noise send and decay it in seconds. Leave the reflection network running. |

@@ -258,7 +258,8 @@ fn readouts_match_the_signal_path() {
         ("Biquad2", 2, 0.0, "1", ""),
         ("Channel4", 1, 0.125, "12.5", "%"),
         ("ChannelX", 1, 0.12625, "25.25", "%"),
-        ("TapeDelay", 2, 0.5, "22000", "samples"),
+        // Half of the 44,000-step design recording, at 44.1 kHz.
+        ("TapeDelay", 2, 0.5, "498.8662", "ms"),
         ("RingModulator", 0, 0.5, "219.335", "Hz"),
         ("SoftClock3", 2, 0.0, "0.125", "pulses/beat"),
         ("Mackity", 0, 0.1, "0", "dB"),

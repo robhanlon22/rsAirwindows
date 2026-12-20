@@ -8,7 +8,7 @@ Existing projects and presets keep their plug-in identifiers, control order and 
 - Filter changes, moving delays, monitor switches and stage selections now overlap or ramp through the transition. Stepped controls still reach their selected values.
 - Corrected rate-dependent delays, modulation, filter tuning and capture timing. PitchNasty keeps the requested pitch as the read and write heads wrap. Chamber2 retains its deliberate recalled echo.
 - Fixed stale audio, incorrect channel routing, unstable feedback and recovery after large or nonfinite samples.
-- BezEQ2 now reports a fixed delay of 4,094 samples. Silken reports a fixed delay for the session rate. Enable host delay compensation when using either on a parallel path.
+- BezEQ2 now reports about 92.83 ms of crossover delay plus any rate conversion delay. Silken reports a fixed delay for the session rate. Enable host delay compensation when using either on a parallel path.
 - BussColors4 shows the actual trim range of about ±25.7 dB. Fracture shows intermediate fold settings. The saved control values keep their meaning.
 
 See [fix provenance](validation/PROVENANCE.md#audio-and-host-changes-in-020) for the original C++ sources, Rust changes and regression tests.

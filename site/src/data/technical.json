@@ -28,7 +28,7 @@
   "Baxandall3": "Input scales the signal before a sine curve. The shelves work on that signal, then an arcsine curve expands the result.",
   "Beam": "Bit Depth and Resolution Loss set the spacing of the output levels. Beam compares two adjacent levels against recent output changes. Focus sets a target for the total change over that interval, limited by the current input level. The length of the interval follows the sample rate.",
   "BezEQ": "Upper Crossover and Lower Crossover set the update intervals of the Bézier curves. Subtracting the smoothed signals separates the high, middle and low bands.",
-  "BezEQ2": "Both crossover paths line up with a fixed 4,094-sample delay. The processor applies the difference between neighboring band gains to each low-pass output. Equal gains cancel both contributions, even during a sweep.",
+  "BezEQ2": "Both crossover paths line up with a fixed delay of about 92.83 ms. Host compensation also includes the rate conversion delay. The processor applies the difference between neighboring band gains to each low-pass output. Equal gains cancel both contributions, even during a sweep.",
   "BezEQ3": "Each crossover depends on adjacent band settings. Moving one middle frequency can therefore change the split on both sides of that band.",
   "BezEQ4": "Four frequency controls set three crossover rates. The spacing between neighboring controls also changes how each curve interpolates between updates.",
   "BeziComp": "The louder channel drives a shared envelope. Speed changes the interval over which peaks accumulate. A clipper follows the dry and compressed blend.",

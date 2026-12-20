@@ -1388,7 +1388,7 @@ At steady settings, 1,122 of 1,440 paired renders matched bit for bit. The large
 
 The [delay tests](validation/host/tests/native/delay_history.rs) change Mid from just above the original division threshold to full gain. I also checked 72 switches with a 0.125 alternating input followed by silence, six rates and both precisions. The largest absolute sample on raising Mid fell from 5,446.596 to 0.250431. Setting Mid to zero still passes highs. The first sample now survives with both crossovers at their shortest delays.
 
-After an input at 0.1 and 16,384 silent frames at shorter delay settings, 48 crossover changes previously replayed that input. In the new builds every return matched a silence-only render. Both precisions matched the corrected C++ reference exactly. With equal gains the two crossover delays still add. At 44.1 kHz the default is seven samples. The extremes are zero and 4,094 samples. The host receives no fixed compensation for this variable delay.
+After an input at 0.1 and 16,384 silent frames at shorter delay settings, 48 crossover changes previously replayed that input. In the new builds every return matched a silence-only render. Both precisions matched the corrected C++ reference exactly. Before 0.2.0 the combined delay at 44.1 kHz ranged from zero to 4,094 samples. In 0.2.0 the flat path instead keeps the duration of 4,094 samples at 44.1 kHz. At the session rate, round that duration to the nearest frame and add the conversion delay reported by the plug-in. Sweep both crossovers with equal gains and check for one unchanged delayed impulse.
 
 ## Clipper timing and dry paths
 
