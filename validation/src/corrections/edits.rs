@@ -1508,43 +1508,6 @@ fn levels(name: &str) -> &'static [Edit] {
             "//begin Left\n\t\tinputSampleL *= inputGain;",
             "//begin Left",
         )],
-        // The small-signal gain of each new stage is -2 at DC. The input
-        // has its own trim, but the stored filter state still reflects the old trim.
-        "SubTight" => &[
-            (
-                "double inputSampleR = *in2;",
-                "double inputSampleR = *in2;
-                 static int quietL = 0, quietR = 0;
-                 quietL = fabs(inputSampleL) < 1.18e-23 ? quietL+1 : 0;
-                 quietR = fabs(inputSampleR) < 1.18e-23 ? quietR+1 : 0;
-                 for (int stage=subStages; stage<16; ++stage) {
-                     if (quietL>2048) subL[stage] = 0.;
-                     if (quietR>2048) subR[stage] = 0.;
-                 }",
-            ),
-            ("0.5+fabs(subSampleL*0.5);","std::min(1.,0.5+fabs(subSampleL*0.5));"),
-            ("0.5+fabs(subSampleR*0.5);","std::min(1.,0.5+fabs(subSampleR*0.5));"),
-            (
-            "double subTrim =",
-            r"static int previous = subStages;
-            static int skipped[16] = {};
-            for (int n=0; n<16; ++n) {
-                if (n>=subStages) skipped[n]+=sampleFrames;
-                else {
-                    if (skipped[n]>=2048) subL[n]=subR[n]=0.;
-                    skipped[n]=0;
-                }
-            }
-            if (subStages > previous) {
-                const double scale = ldexp(1.0, previous - subStages);
-                for (int i = 0; i < subStages; ++i) {
-                    subL[i] *= scale;
-                    subR[i] *= scale;
-                }
-            }
-            previous = subStages;
-            double subTrim =",
-        )],
         // The offline reference can convert the whole buffer on a scale
         // change. Each render case runs in a separate process.
         "Disintegrate" => &[(

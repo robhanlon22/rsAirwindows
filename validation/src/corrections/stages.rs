@@ -7,6 +7,9 @@ pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
         "AngleEQ"
+            | "AngleFilter"
+            | "Creature"
+            | "SubTight"
             | "ChimeyGuitar"
             | "ChimeyGuitar2"
             | "PointyGuitar"
@@ -60,6 +63,11 @@ fn loops(
 }
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
+    match name {
+        "AngleFilter" | "Creature" => return variable_depth(name, source),
+        "SubTight" => return sub_tight(source),
+        _ => {}
+    }
     if !applies(name) {
         return Ok(());
     }
@@ -230,5 +238,161 @@ fn split(
             code.push('}');
             Ok(code)
         },
+    )
+}
+
+fn variable_depth(name: &str, source: &mut String) -> io::Result<()> {
+    if name == "AngleFilter" {
+        for ch in ['L', 'R'] {
+            replace(
+                name,
+                source,
+                &format!("inputSample{ch} = sin(inputSample{ch});"),
+                1,
+                &format!("inputSample{ch} = mixed{ch};"),
+            )?;
+        }
+        // The existing retirement clock still runs from the requested depth.
+        replace(
+            name,
+            source,
+            "idle[count] = 0;",
+            1,
+            "if (count < poles*32) idle[count] = 0;",
+        )?;
+        return loops(
+            name,
+            source,
+            "for(int count = 0; count < poles*32; count++) {",
+            1,
+            |_, body| {
+                Ok(format!(
+                    "static StageFade<32> depth;
+             depth.select(int(ceil(poles*32)),getSampleRate());
+             double mixedL = sin(inputSampleL)*depth.tap(0);
+             double mixedR = sin(inputSampleR)*depth.tap(0);
+             for (int count=0; count<depth.end; ++count) {{{body}
+                 mixedL += sin(inputSampleL)*depth.tap(count+1);
+                 mixedR += sin(inputSampleR)*depth.tap(count+1);
+             }}"
+                ))
+            },
+        );
+    }
+    loops(name, source, "if (stages % 2 > 0) {", 1, |_, _| {
+        Ok(String::from(
+            "inputSampleL = mixedL; inputSampleR = mixedR;",
+        ))
+    })?;
+    loops(
+        name,
+        source,
+        "for (int x = 0; x < stages; x++) {",
+        1,
+        |_, body| {
+            Ok(format!(
+                "static StageFade<67> depth;
+         depth.select(stages,getSampleRate());
+         static ControlRamp gain, direct, processed;
+         int length = int(getSampleRate()*0.002);
+         double driveTarget = source, dryTarget = dry, wetTarget = wet;
+         double source = gain.follow(driveTarget,length);
+         double dry = direct.follow(dryTarget,length), wet = processed.follow(wetTarget,length);
+         double mixedL = 0., mixedR = 0.;
+         for (int x=0; x<depth.end; ++x) {{{body}
+             double weight = (x%2 ? 1. : -1.) * depth.tap(x+1);
+             mixedL += inputSampleL * weight;
+             mixedR += inputSampleR * weight;
+         }}"
+            ))
+        },
+    )
+}
+
+fn sub_tight(source: &mut String) -> io::Result<()> {
+    let name = "SubTight";
+    for ch in ['L', 'R'] {
+        let gain = format!("0.5+fabs(subSample{ch}*0.5)");
+        replace(
+            name,
+            source,
+            &format!("{gain};"),
+            1,
+            &format!("std::min(1.,{gain});"),
+        )?;
+    }
+    let right = "double inputSampleR = *in2;";
+    replace(
+        name,
+        source,
+        right,
+        1,
+        &format!(
+            "{right}
+         static int quietL = 0, quietR = 0;
+         quietL = fabs(inputSampleL) < 1.18e-23 ? quietL+1 : 0;
+         quietR = fabs(inputSampleR) < 1.18e-23 ? quietR+1 : 0;"
+        ),
+    )?;
+    // Run the pinned, gain-bounded extraction twice during a slope
+    // transition. Only the new path rescales its copy of the old tail.
+    let start = "double subSampleL = inputSampleL * subTrim;";
+    replace(
+        name,
+        source,
+        start,
+        1,
+        &format!(
+            "struct Path {{
+            double left[16] = {{}}, right[16] = {{}}, trim = 0.;
+            int skipped[16] = {{}}, previous = 0;
+         }};
+         static Path state[2];
+         static SettingFade select;
+         select.follow(subStages,getSampleRate());
+         if (select.start) state[1] = state[0];
+         if (select.promote) state[0] = state[1];
+         int request = subStages;
+         double target = subTrim;
+         auto extract = [&](Path& path, int subStages) {{
+            double *subL = path.left, *subR = path.right;
+            if (request == subStages) path.trim = target;
+            double subTrim = path.trim;
+            for (int n=0; n<16; ++n) {{
+                if (n>=subStages) {{
+                    ++path.skipped[n];
+                    if (quietL>2048) subL[n] = 0.;
+                    if (quietR>2048) subR[n] = 0.;
+                }} else {{
+                    if (path.skipped[n]>=2048) subL[n]=subR[n]=0.;
+                    path.skipped[n]=0;
+                }}
+            }}
+            if (path.previous && subStages > path.previous) {{
+                double gain = ldexp(1.0, path.previous - subStages);
+                for (int i = 0; i < subStages; ++i) {{
+                    subL[i] *= gain;
+                    subR[i] *= gain;
+                }}
+            }}
+            path.previous = subStages;
+            {start}"
+        ),
+    )?;
+    replace(name, source, "inputSampleL -= (subSampleL*16.0);", 1, "")?;
+    replace(
+        name,
+        source,
+        "inputSampleR -= (subSampleR*16.0);",
+        1,
+        "return std::array<double,2>{{subSampleL*16.,subSampleR*16.}};
+         };
+         auto bass = extract(state[0],select.a);
+         if (select.a != select.b) {
+             auto next = extract(state[1],select.b);
+             for (int i=0; i<2; ++i) bass[i] += (next[i]-bass[i])*select.mix;
+         }
+         inputSampleL -= bass[0];
+         inputSampleR -= bass[1];",
     )
 }

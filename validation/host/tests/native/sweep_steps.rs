@@ -87,3 +87,17 @@ fn adding_an_angle_or_guitar_stage_keeps_the_previous_tap_audible() {
         }
     }
 }
+
+#[test]
+fn slope_and_polarity_changes_blend_the_compensated_outputs() {
+    for stride in [1, 32] {
+        let [sub, creature, angle] = if stride == 1 {
+            [363, 178, 2113]
+        } else {
+            [384, 2240, 2144]
+        };
+        adjacent("SubTight", 1, stride, sub, 0.35355338, 0.012);
+        adjacent("Creature", 1, stride, creature, 0.17307101, 0.01);
+        adjacent("AngleFilter", 3, stride, angle, 0.0625, 0.01);
+    }
+}

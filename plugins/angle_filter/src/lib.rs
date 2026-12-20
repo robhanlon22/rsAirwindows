@@ -12,6 +12,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug, Default)]
 struct State {
     block_tail: usize,
+    selection: airwindows_dsp::stages::Selection<32>,
     depth: StereoDepth<32>,
     controls: ramp::Targets<3>,
     poles: [[Pole; 2]; 32],
@@ -38,28 +39,34 @@ impl Kernel<4> for State {
             .controls
             .update_in(span, [cutoff, hardness, (cutoff + resonance).min(1.0)]);
         let count = (poles * 32.0).ceil() as usize;
-        let stages = self
-            .depth
+        self.depth
             .active(&mut self.poles, count, [left, right], Pole::attenuate);
         for (l, r, step) in span.frames(left, right) {
-            let mut frame = self.noise.input(*l, *r);
+            let input = self.noise.input(*l, *r);
             let [base, hardness, resonance] = controls.at(step);
             // Keep modulation within the range of a full-scale input.
             // Larger values can make the position and angle reinforce one another.
             let limit = (base + 0.5).max(1.0);
-            for stage in stages.iter_mut() {
-                for (pole, sample) in stage.iter_mut().zip(&mut frame) {
-                    let frequency = (base + sample.abs() * (hardness - 0.5)).clamp(0., limit);
-                    let feedback = frequency * (1. - resonance) + resonance;
-                    // Hardness can close a pole for just part of a waveform.
-                    // Damp the stored state only if the cutoff control also closes.
-                    if base < math::NEAR_DC {
-                        pole.release_near_dc(base.max(frequency));
+            let result = self.selection.process_mapped(
+                count,
+                rate,
+                input,
+                |i, mut frame| {
+                    for (pole, sample) in self.poles[i].iter_mut().zip(&mut frame) {
+                        let frequency = (base + sample.abs() * (hardness - 0.5)).clamp(0., limit);
+                        let feedback = frequency * (1. - resonance) + resonance;
+                        // Hardness can close a pole for just part of a waveform.
+                        // Damp the stored state only if the cutoff control also closes.
+                        if base < math::NEAR_DC {
+                            pole.release_near_dc(base.max(frequency));
+                        }
+                        *sample = pole.resonant(*sample, frequency, feedback);
                     }
-                    *sample = pole.resonant(*sample, frequency, feedback);
-                }
-            }
-            [*l, *r] = self.noise.output(frame.map(f64::sin), precision);
+                    frame
+                },
+                |_, tap| tap.map(f64::sin),
+            );
+            [*l, *r] = self.noise.output(result, precision);
         }
     }
 }

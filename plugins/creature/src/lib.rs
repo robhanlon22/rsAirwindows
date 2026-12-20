@@ -12,6 +12,8 @@ const MAX_STAGES: usize = 67;
 
 struct State {
     depth: StereoDepth<MAX_STAGES>,
+    selection: airwindows_dsp::stages::Selection<MAX_STAGES>,
+    levels: airwindows_dsp::ramp::Controls<3>,
     history: [[f64; 2]; MAX_STAGES],
     noise: noise::Stereo,
 }
@@ -20,23 +22,11 @@ impl Default for State {
     fn default() -> Self {
         Self {
             depth: StereoDepth::default(),
+            selection: Default::default(),
+            levels: Default::default(),
             history: [[0.; 2]; MAX_STAGES],
             noise: Default::default(),
         }
-    }
-}
-
-fn cascade(mut sample: f64, stages: &mut [[f64; 2]], channel: usize, drive: f64) -> f64 {
-    for pair in stages.iter_mut() {
-        let stage = &mut pair[channel];
-        sample = (*stage + (*stage - sample).sin() * 0.5) * drive;
-        // Without a noise floor each feedback stage must decay to zero.
-        *stage = noise::flush_tiny(sample * 0.5);
-    }
-    if stages.len() % 2 == 1 {
-        -sample
-    } else {
-        sample
     }
 }
 
@@ -56,17 +46,27 @@ impl Kernel<3> for State {
         let dry = (2.0 - mix * 2.0).min(1.0);
         // At high Drive even a tiny value can grow through the remaining
         // stages. After the silence hold, clear skipped stages on that side.
-        let active = self
-            .depth
+        self.depth
             .active(&mut self.history, stages, [left, right], |sample, _| {
                 *sample = 0.;
             });
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r].map(noise::flush_tiny);
-            let frame = std::array::from_fn(|i| {
-                let signal = cascade(input[i], active, i, drive);
-                signal * wet + input[i] * dry
-            });
+            let [drive, wet, dry] = self.levels.follow([drive, wet, dry], rate);
+            let signal = self.selection.process_mapped(
+                stages,
+                rate,
+                input,
+                |i, mut frame| {
+                    for (sample, state) in frame.iter_mut().zip(&mut self.history[i]) {
+                        *sample = (*state + (*state - *sample).sin() * 0.5) * drive;
+                        *state = noise::flush_tiny(*sample * 0.5);
+                    }
+                    frame
+                },
+                |n, frame| if n % 2 == 1 { frame.map(|x| -x) } else { frame },
+            );
+            let frame = std::array::from_fn(|i| signal[i] * wet + input[i] * dry);
             [*l, *r] = self.noise.output(frame, precision);
         }
     }
@@ -85,21 +85,24 @@ fn brief_depth_returns_release_only_the_silent_channel() {
             &mut left[..frames],
             &mut right[..frames],
         );
-        [left, right].map(|samples| samples[..frames].iter().fold(0_f64, |x, y| x.max(y.abs())))
+        let peak = [left, right]
+            .map(|samples| samples[..frames].iter().fold(0_f64, |x, y| x.max(y.abs())));
+        // The final tap stores half the output before parity correction.
+        (peak, state.history[MAX_STAGES - 1].map(|x| 2. * x.abs()))
     };
     for _ in 0..8 {
         render(1., 0.125, 1024);
     }
     for turn in 0..3 {
         render(0., 0., 1024);
-        let [quiet, live] = render(1., 0., 1);
-        assert!(live > 0.9);
+        let ([quiet, live], [tail, active]) = render(1., 0., 1);
+        assert!(active > 0.9 && live > 0.1);
         if turn == 0 {
-            assert!(quiet > 0.9, "lost the short tail");
-        }
-        if turn >= 1 {
-            assert_eq!(quiet, 0.);
+            assert!(tail > 0.9, "lost the short tail");
+            assert!((quiet - tail * (500. / 192000.)).abs() < 1e-12);
+        } else {
+            assert_eq!([quiet, tail], [0.; 2]);
         }
     }
-    assert_eq!(render(1., 0., 1024)[0], 0.);
+    assert_eq!(render(1., 0., 1024).0[0], 0.);
 }

@@ -90,22 +90,39 @@ impl<const N: usize> Selection<N> {
         &mut self,
         requested: usize,
         rate: f64,
+        input: [f64; 2],
+        stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.process_mapped(requested, rate, input, stage, |_, frame| frame)
+    }
+
+    /// Apply polarity compensation or shaping only to the outgoing
+    /// taps. Subsequent stages always receive the original signal.
+    #[inline]
+    pub fn process_mapped(
+        &mut self,
+        requested: usize,
+        rate: f64,
         mut input: [f64; 2],
         mut stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+        map: impl Fn(usize, [f64; 2]) -> [f64; 2],
     ) -> [f64; 2] {
         let end = self.advance(requested, rate);
         for i in 0..self.full {
             input = stage(i, input);
         }
         if self.full == end {
-            return input;
+            return map(end, input);
         }
-        let mut output = input.map(|x| x * self.weight(self.full));
+        let mut output = map(self.full, input).map(|x| x * self.weight(self.full));
         for i in self.full..end {
             input = stage(i, input);
             let weight = self.weight(i + 1);
-            for ch in 0..2 {
-                output[ch] += input[ch] * weight;
+            if weight > 0. {
+                let tap = map(i + 1, input);
+                for ch in 0..2 {
+                    output[ch] += tap[ch] * weight;
+                }
             }
         }
         output
@@ -461,7 +478,7 @@ pub fn count(levels: &[f64]) -> usize {
 /// History survives short depth changes. After 2,048 idle frames, reopening
 /// a stage could replay stale audio. Track each falling edge
 /// separately so modulating one stage does not keep deeper stages alive.
-#[derive(Debug)]
+#[derive(Clone, Debug)]
 pub struct Depth<const N: usize> {
     active: usize,
     frame: usize,
