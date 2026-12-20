@@ -1306,7 +1306,7 @@
     "effects": [
       "Ultralight3"
     ],
-    "note": "At zero damping the reverb matrix drops out before the wet/dry mix."
+    "note": "At zero Damping the monitor fades over to the signal before the reverb matrix. The direct sound continues through the change."
   },
   {
     "records": [
@@ -5177,5 +5177,670 @@
       "VoiceOfTheStarship"
     ],
     "note": "The Algorithm menu numbers the same noise patterns from 1 to 17. The first pattern was numbered 0."
+  },
+  {
+    "records": [
+      "U179"
+    ],
+    "effects": [
+      "SampleDelay"
+    ],
+    "note": "The plug-in tells the host how long the longest delay can last, so a short clip can finish playing after its input ends."
+  },
+  {
+    "records": [
+      "U180"
+    ],
+    "effects": [
+      "PurestDualPan"
+    ],
+    "note": "Adding a second automation point later in the buffer leaves the start of the pan move alone."
+  },
+  {
+    "records": [
+      "U181"
+    ],
+    "effects": [
+      "Fracture"
+    ],
+    "note": "Fracture shows intermediate settings throughout its continuous range. The original VST readout rounded them to three choices."
+  },
+  {
+    "records": [
+      "U182"
+    ],
+    "effects": [
+      "BussColors4"
+    ],
+    "note": "Both trim readouts now show the actual range of about ±25.7 dB. The sound of a saved setting stays the same."
+  },
+  {
+    "records": [],
+    "effects": [
+      "Madoggy"
+    ],
+    "note": "In the 1202 circuit, muting Input Trim lets charge drain on silence. A large input spike also has less effect on the next phrase."
+  },
+  {
+    "records": [
+      "U061"
+    ],
+    "effects": [
+      "FastDistance",
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "A dry setting passes each input sample at its own time, including at high rates."
+  },
+  {
+    "records": [
+      "U183"
+    ],
+    "effects": [
+      "BezEQ2"
+    ],
+    "note": "Flat bands stay in time while you move either crossover. The plug-in reports 4,094 samples of latency, about 85 ms at 48 kHz."
+  },
+  {
+    "records": [
+      "U184"
+    ],
+    "effects": [
+      "Silken"
+    ],
+    "note": "The plug-in reports a fixed latency for the session rate. Moving Window or Frequency leaves the dry signal in place."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "CrunchCoat"
+    ],
+    "note": "Stopping the capture clock fades the return. Old audio can no longer burst back after a long silent hold."
+  },
+  {
+    "records": [
+      "I020"
+    ],
+    "effects": [
+      "kCyberCity",
+      "kRockstar",
+      "kRockstar2"
+    ],
+    "note": "Room tone follows the source and fades into silence after the passage ends."
+  },
+  {
+    "records": [
+      "U185"
+    ],
+    "effects": [
+      "Elation"
+    ],
+    "note": "Compression recovers between phrases instead of keeping later audio quiet for minutes."
+  },
+  {
+    "records": [
+      "U126"
+    ],
+    "effects": [
+      "Podcast"
+    ],
+    "note": "After an overload, a pause releases the gain reduction so the next passage stays audible."
+  },
+  {
+    "records": [
+      "U122"
+    ],
+    "effects": [
+      "Console8BussHype",
+      "Console8BussIn",
+      "Console8ChannelHype",
+      "Console8ChannelIn",
+      "Console8SubHype",
+      "Console8SubIn"
+    ],
+    "note": "A very large input spike no longer charges the offset filter for the following passage."
+  },
+  {
+    "records": [
+      "U139"
+    ],
+    "effects": [
+      "Swell"
+    ],
+    "note": "An envelope that has faded below the noise floor reaches zero."
+  },
+  {
+    "records": [
+      "U059"
+    ],
+    "effects": [
+      "SubTight"
+    ],
+    "note": "Changing Steepness fades between the two slopes, including their polarity correction."
+  },
+  {
+    "records": [
+      "U186"
+    ],
+    "effects": [
+      "BiquadHiLo",
+      "ConsoleXChannel",
+      "ConsoleXPre",
+      "ConsoleXBuss",
+      "ConsoleHBuss",
+      "Cabs2",
+      "ConsoleX2Pre",
+      "ConsoleX2Channel",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "CStrip",
+      "CStrip2",
+      "EQ",
+      "Density3"
+    ],
+    "note": "Moving a filter through bypass fades its contribution in or out."
+  },
+  {
+    "records": [
+      "U187"
+    ],
+    "effects": [
+      "Fracture2",
+      "Zoom",
+      "Hypersoft",
+      "Tube",
+      "Tube2"
+    ],
+    "note": "Sweeping across a change of distortion order blends the two shapes while retaining the settled sound."
+  },
+  {
+    "records": [
+      "U188"
+    ],
+    "effects": [
+      "AngleEQ",
+      "AngleFilter",
+      "Creature",
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "PointyGuitar",
+      "PunchyGuitar",
+      "PointyDeluxe",
+      "PunchyDeluxe"
+    ],
+    "note": "Sweeps blend adjacent stage outputs. Adding a stage no longer drops its full contribution into one sample."
+  },
+  {
+    "records": [
+      "U189"
+    ],
+    "effects": [
+      "PrimeFIR",
+      "Silken"
+    ],
+    "note": "Filter changes move between responses smoothly, even when the control changes again during a transition."
+  },
+  {
+    "records": [
+      "U191"
+    ],
+    "effects": [
+      "FastDistance",
+      "Ultralight",
+      "Ultralight2"
+    ],
+    "note": "The Distance control keeps neighboring filter stages ready as you move back and forth."
+  },
+  {
+    "records": [
+      "U192"
+    ],
+    "effects": [
+      "BussColors4",
+      "EveryTrim",
+      "HermeTrim",
+      "IronOxideClassic",
+      "IronOxideClassic2",
+      "IronOxide5"
+    ],
+    "note": "Abrupt trim edits ease into the new gain over a short transition."
+  },
+  {
+    "records": [
+      "U193"
+    ],
+    "effects": [
+      "SampleDelay",
+      "SampleUndelay"
+    ],
+    "note": "Delay moves overlap two read positions while recording continues."
+  },
+  {
+    "records": [
+      "U194"
+    ],
+    "effects": [
+      "Balanced",
+      "BitShiftGain",
+      "BitShiftPan",
+      "BitDualPan",
+      "Console0Channel",
+      "Console0Buss",
+      "ConsoleLAChannel",
+      "ConsoleMCChannel",
+      "ConsoleMDChannel",
+      "Inflamer"
+    ],
+    "note": "A bit shift or discrete pan change eases into the new setting. Settled gains still use the same powers of two."
+  },
+  {
+    "records": [
+      "U195"
+    ],
+    "effects": [
+      "DeCrackle",
+      "DeNoise",
+      "Ultralight2"
+    ],
+    "note": "Entering or leaving the monitor position fades between the two signals."
+  },
+  {
+    "records": [
+      "U196"
+    ],
+    "effects": [
+      "Apicolypse",
+      "Calibre",
+      "Cider",
+      "Crystal",
+      "Elation",
+      "Luxor",
+      "Neverland",
+      "Precious"
+    ],
+    "note": "Turning down the coloration lets the remaining taps finish, keeping the tail continuous."
+  },
+  {
+    "records": [
+      "U197"
+    ],
+    "effects": [
+      "BussColors4"
+    ],
+    "note": "Changing console models on live audio fades the calibration. A fresh attack after silence uses the selected model immediately."
+  },
+  {
+    "records": [
+      "U198"
+    ],
+    "effects": [
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono"
+    ],
+    "note": "Head Bump fades through zero so a moving bass waveform stays continuous."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "DeRez4",
+      "DeRez5"
+    ],
+    "note": "Sweeping Brightness through bypass keeps the filters tracking the signal."
+  },
+  {
+    "records": [
+      "U186"
+    ],
+    "effects": [
+      "DeRez4",
+      "DeRez5"
+    ],
+    "note": "Touching zero Bass Cut no longer switches a full bass correction in one sample."
+  },
+  {
+    "records": [
+      "U199"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "Tape Drive fades into and out of its bypass setting."
+  },
+  {
+    "records": [
+      "U200"
+    ],
+    "effects": [
+      "Dynamics3",
+      "Dynamics3Mono",
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "Taking Threshold all the way up fades out the current gain reduction."
+  },
+  {
+    "records": [
+      "U073"
+    ],
+    "effects": [
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "An old tape transient no longer reappears when Tape Drive returns after prolonged bypass."
+  },
+  {
+    "records": [
+      "U201"
+    ],
+    "effects": [
+      "Gatelope",
+      "Gatelinked"
+    ],
+    "note": "A new attack starts on time and briefly overlaps the preceding gate release."
+  },
+  {
+    "records": [
+      "U202"
+    ],
+    "effects": [
+      "DeRez",
+      "DeRez2"
+    ],
+    "note": "The reduced-rate steps follow the actual capture times during a sweep."
+  },
+  {
+    "records": [
+      "U202"
+    ],
+    "effects": [
+      "DeRez4",
+      "DeRez5"
+    ],
+    "note": "Capture changes retain the elapsed fraction of the current sample interval. A brief stop fades through zero."
+  },
+  {
+    "records": [
+      "U203"
+    ],
+    "effects": [
+      "PitchNasty"
+    ],
+    "note": "Pitches stay in tune across rates and Grind changes overlap adjacent grain lengths."
+  },
+  {
+    "records": [
+      "U204"
+    ],
+    "effects": [
+      "AngleFilter",
+      "AngleEQ",
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "PointyGuitar",
+      "PunchyGuitar",
+      "Cabs2",
+      "ConsoleX2Pre",
+      "ConsoleX2Channel",
+      "ConsoleHChannel",
+      "ConsoleHPre",
+      "ConsoleX3",
+      "ConsoleX3Mono"
+    ],
+    "note": "The filter keeps its cutoff and depth at higher sample rates."
+  },
+  {
+    "records": [
+      "U205"
+    ],
+    "effects": [
+      "CStrip",
+      "CStrip2",
+      "EQ",
+      "Density3",
+      "Capacitor",
+      "Capacitor2",
+      "VoiceTrick",
+      "Gatelope",
+      "Gatelinked"
+    ],
+    "note": "The filter response tracks session rate while retaining the original channel and stage order."
+  },
+  {
+    "records": [
+      "U040"
+    ],
+    "effects": [
+      "Capacitor",
+      "Capacitor2",
+      "Tremolo",
+      "VoiceTrick"
+    ],
+    "note": "Control smoothing takes the same time at different session rates."
+  },
+  {
+    "records": [
+      "U206"
+    ],
+    "effects": [
+      "IronOxideClassic",
+      "IronOxideClassic2",
+      "IronOxide5"
+    ],
+    "note": "Both phases reach the tape at higher sample rates. The recording response follows the same time constants."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "MV",
+      "MV2",
+      "BrightAmbience2",
+      "BrightAmbience3"
+    ],
+    "note": "Echo spacing stays in seconds, including for transients that fall between room updates."
+  },
+  {
+    "records": [
+      "U208"
+    ],
+    "effects": [
+      "MV",
+      "MV2"
+    ],
+    "note": "Changing Depth blends the immediate sound and the next echo. Changes in damping and feedback also ease into place."
+  },
+  {
+    "records": [
+      "U209"
+    ],
+    "effects": [
+      "BrightAmbience2",
+      "BrightAmbience3",
+      "Ensemble",
+      "StarChild",
+      "StarChild2"
+    ],
+    "note": "Changing the number or spacing of taps blends the two groups as the effect continues playing."
+  },
+  {
+    "records": [
+      "U210"
+    ],
+    "effects": [
+      "Chorus",
+      "ChorusEnsemble",
+      "Ensemble",
+      "StarChild",
+      "StarChild2"
+    ],
+    "note": "Delay travel and modulation speed follow elapsed time across rates."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "Chamber",
+      "Chamber2",
+      "Verbity",
+      "Verbity2",
+      "Galactic",
+      "Galactic3"
+    ],
+    "note": "Reflections and modulation stay in time across session rates, including values just below an integer multiple of 44.1 kHz."
+  },
+  {
+    "records": [
+      "U211"
+    ],
+    "effects": [
+      "Chamber",
+      "Chamber2",
+      "Verbity",
+      "Verbity2",
+      "Galactic",
+      "Galactic3"
+    ],
+    "note": "Room edits blend the moving reflections while the previous tail continues."
+  },
+  {
+    "records": [
+      "U212"
+    ],
+    "effects": [
+      "VerbThic",
+      "VerbTiny"
+    ],
+    "note": "Filter changes keep the time already accumulated for the next reflection."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "Infinity",
+      "Infinity2",
+      "MatrixVerb",
+      "NonlinearSpace",
+      "Reverb"
+    ],
+    "note": "Predelay, modulation and the first reflections keep their timing when the session rate changes."
+  },
+  {
+    "records": [
+      "U211"
+    ],
+    "effects": [
+      "MatrixVerb",
+      "Reverb",
+      "NonlinearSpace",
+      "Infinity",
+      "Infinity2"
+    ],
+    "note": "Changing room size blends the old and new reflections and keeps the tail running through the edit."
+  },
+  {
+    "records": [
+      "U213"
+    ],
+    "effects": [
+      "GlitchShifter",
+      "TripleSpread"
+    ],
+    "note": "The attack stays in time at higher sample rates. At unison the dry and shifted signals keep the same phase relationship."
+  },
+  {
+    "records": [
+      "U212"
+    ],
+    "effects": [
+      "Echojam",
+      "WoodenChest",
+      "WoodenBox"
+    ],
+    "note": "The first echo and the spacing of the resonances stay in time across session rates."
+  },
+  {
+    "records": [
+      "U207"
+    ],
+    "effects": [
+      "Cans",
+      "CansAW",
+      "kCathedral5",
+      "kStation",
+      "kAlienSpaceship",
+      "kGuitarHall2",
+      "kWoodRoom",
+      "kBeyond",
+      "kCathedral4",
+      "VerbSixes",
+      "TakeCare",
+      "kPlate140",
+      "kPlate240",
+      "kGuitarHall",
+      "kCathedral3",
+      "kCosmos",
+      "ClearCoat",
+      "CloudCoat",
+      "CreamCoat",
+      "CrunchCoat"
+    ],
+    "note": "The timing and tone of the reflections stay closer to the 44.1 kHz sound at higher session rates."
+  },
+  {
+    "records": [
+      "U214"
+    ],
+    "effects": [
+      "CansAW"
+    ],
+    "note": "Changing Seat Position eases the amount of processed sound into the new setting."
+  },
+  {
+    "records": [
+      "U214"
+    ],
+    "effects": [
+      "Cans"
+    ],
+    "note": "Changing Room fades the reflections out and back in. Diffusion blends individual delay stages as you turn it."
+  },
+  {
+    "records": [
+      "U214"
+    ],
+    "effects": [
+      "Echojam",
+      "WoodenBox",
+      "WoodenChest",
+      "CloudCoat",
+      "ClearCoat",
+      "CreamCoat",
+      "CrunchCoat"
+    ],
+    "note": "Selecting a new pattern briefly fades the reflections out and back in while the direct signal continues."
+  },
+  {
+    "records": [
+      "U211"
+    ],
+    "effects": [
+      "kAlienSpaceship",
+      "kCathedral5",
+      "kGuitarHall2",
+      "kStation",
+      "kWoodRoom"
+    ],
+    "note": "Moving the listener blends the early reflections at the old and new positions."
   }
 ]
