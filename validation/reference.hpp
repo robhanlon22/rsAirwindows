@@ -361,6 +361,31 @@ struct WetClock {
 
 // Use absolute write times in the oracle. In Chamber2 a change of lap
 // length can cause multiple jumps in the recording long after the edit.
+// Keep the full C++ arrays. The post-write cursor is one frame ahead
+// of today's input. A read with vibrato adds its offset to that cursor.
+struct RoomHeads : SettingFade {
+    template<class T,size_t N>
+    double read(T (&line)[N],int cursor) const {
+        auto at=[&](int length){ return line[(cursor+N-1-length)%N]; };
+        return at(a)*(1.-mix)+at(b)*mix;
+    }
+};
+
+// Independent recording of a NonlinearSpace line in reverse order.
+// Its longest predelay is 3659 ticks.
+struct ReverseHeads : SettingFade {
+    std::array<double,3660> history{};
+    size_t pos=0;
+    double tap(int ahead=0) const {
+        auto at=[&](int d){return history.at((pos+d-ahead)%history.size());};
+        return at(a)*(1.-mix)+at(b)*mix;
+    }
+    void write(double value) {
+        history.at(pos)=fabs(value)<1.18e-23 ? 0. : value;
+        pos=pos ? pos-1 : history.size()-1;
+    }
+};
+
 struct RoomTape {
     using Frame = std::array<double,2>;
     std::vector<Frame> data;

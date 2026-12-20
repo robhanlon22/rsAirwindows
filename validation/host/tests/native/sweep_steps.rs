@@ -414,16 +414,33 @@ fn changing_size_preserves_the_in_flight_reflections() {
 fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
     // A long preroll removes the initial attack. A single sweep can
     // finish before the read reaches a cut made on a previous lap.
-    let mut fx = load(find("Chamber2"));
+    room_sweep("Chamber2", &[0, 2], &[0.34, 0., 0.28, 1.], 0.02);
+}
+
+#[test]
+fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
+    for (name, param, limit) in [
+        ("MatrixVerb", 4, 0.025),
+        ("Reverb", 0, 0.01),
+        ("NonlinearSpace", 0, 0.025),
+    ] {
+        let mut controls: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        *controls.last_mut().unwrap() = 1.;
+        room_sweep(name, &[param], &controls, limit);
+    }
+}
+
+fn room_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64) {
+    let mut fx = load(find(name));
     let lead = 48000;
     for process in [Vst3::process, Vst3::process_f32] {
-        for param in [0, 2] {
+        for &param in parameters {
             for stride in [1, 32] {
                 fx.reset();
                 let (mut left, mut right): (Vec<_>, Vec<_>) = (0..lead + 40960)
                     .map(|i| <(f64, f64)>::from(input(i)))
                     .unzip();
-                let mut p = [0.34, 0., 0.28, 1.];
+                let mut p = controls.to_vec();
                 p[param] = 0.;
                 for (l, r) in left[..lead]
                     .chunks_mut(512)
@@ -448,7 +465,10 @@ fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
                         .windows(2)
                         .map(|w| (w[0] - w[1]).abs())
                         .fold(0., f64::max);
-                    assert!(step < 0.02, "control {param}, stride {stride}, step {step}");
+                    assert!(
+                        step < limit,
+                        "{name} control {param}, stride {stride}, step {step}"
+                    );
                 }
             }
         }

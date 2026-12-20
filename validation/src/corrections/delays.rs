@@ -276,7 +276,61 @@ fn infinity(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
 
 fn modulated_room(source: &mut String, name: &str) -> io::Result<()> {
     fractional_taps(source, name, "ABCDEFGH")?;
-    room_delays(source, name, 'M', "7900")
+    // Advance the physical recording independently of the selected
+    // delay. Both modulation neighbors read the same two room sizes.
+    for n in 'A'..='M' {
+        let control = format!("static RoomHeads head{n}; head{n}.follow(delay{n},44100.);");
+        let advance =
+            format!("count{n}++; if (count{n} < 0 || count{n} > delay{n}) {{count{n} = 0;}}");
+        let next = format!("count{n}=(count{n}+1)%(sizeof(a{n}L)/sizeof(a{n}L[0]));");
+        if ('I'..='L').contains(&n) {
+            let first = format!("allpass{n}L -=");
+            replace(name, source, &first, 1, &format!("{control} {first}"))?;
+            replace(name, source, &advance, 1, &next)?;
+        } else {
+            replace(name, source, &advance, 1, &format!("{control} {next}"))?;
+        }
+        for side in ['L', 'R'] {
+            let line = format!("a{n}{side}");
+            if n <= 'H' {
+                for (shift, count) in [("", 2), ("+1", 1)] {
+                    let tap = format!("working{n}{side}{shift}");
+                    let wrapped = format!("{line}[{tap}-(({tap} > delay{n})?delay{n}+1:0)]");
+                    replace(
+                        name,
+                        source,
+                        &wrapped,
+                        count,
+                        &format!("head{n}.read({line},{tap})"),
+                    )?;
+                }
+            } else {
+                if n != 'M' {
+                    replace(
+                        name,
+                        source,
+                        &format!("{line}[allpasstemp]"),
+                        1,
+                        &format!("head{n}.read({line},count{n}+1)"),
+                    )?;
+                }
+                let tap = format!("{line}[count{n}]");
+                let old = if n == 'M' {
+                    format!("= {tap};")
+                } else {
+                    format!("= ({tap});")
+                };
+                replace(
+                    name,
+                    source,
+                    &old,
+                    1,
+                    &format!("= head{n}.read({line},count{n});"),
+                )?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn galactic_taps(source: &mut String, name: &str) -> io::Result<()> {
