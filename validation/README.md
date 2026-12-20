@@ -454,7 +454,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StereoEnsemble, StereoChorus, Cabs | Crossfade the two sets of taps, advancing each recording and modulation phase just once. Smooth Effect Level, Speed and the continuous cabinet levels over 2 ms. |
 | Fracture, BassDrive, ZOutputStage, HardVacuum, NCSeventeen, Drive, DrumSlam, Dyno, Loud, Spiral2, SquareRoot, Facet, Mojo, PurestSaturation, OneCornerClip, Coils, Longhand, TapeHack, TapeHack2, uLawEncode, uLawDecode, MultiBandDistortion, Pafnuty, Distortion | Interpolate the continuous normalized controls through two one-millisecond ramps before evaluating the transfer curve. Load the first preset immediately and leave the Distortion selector discrete. |
 | PearEQ, PearLiteEQ, FatEQ, SmoothEQ, SmoothEQ2, SmoothEQ3, BezEQ, BezEQ3, BezEQ4, PunchyDeluxe2, PointyDeluxe2, ChimeyDeluxe, Srsly2, Srsly3, MackEQ, Parametric, EQ, CStrip | Use the same two ramps on the continuous bands and trims selected in continuous.rs. Include the three tone controls as well as output gain in EQ and CStrip. Keep discrete modes separate. |
-| Pressure4, Pressure4Mono, Pressure5, Pressure6, Pressure6Mono, Pyewacket, PyewacketMono, Dynamics2, Dynamics2Mono, Logical4, BeziComp, BeziCompMono, StoneFireComp, VariMu, PurestSquish, Point, Thunder, Pop, Pop2, Surge, SurgeTide, SurgeTideMono | Ramp the selected continuous controls before calculating level and gain reduction. Preserve the detector reset at Point center and the timing of the unselected controls. |
+| Pressure4, Pressure4Mono, Pressure5, Pressure6, Pressure6Mono, Pyewacket, PyewacketMono, Dynamics2, Dynamics2Mono, Logical4, BeziComp, BeziCompMono, StoneFireComp, VariMu, PurestSquish, Point, Thunder, Pop, Pop2, Surge, SurgeTide, SurgeTideMono | Ramp selected continuous controls before calculating gain reduction. Release both Point detectors as the control returns to center. Keep the timing of unselected controls. |
 | Dirt, Edge, XHighpass, XLowpass, XBandpass, ZLowpass, ZHighpass, ZNotch, ZBandpass, YNotBandpass, YNotLowpass, YNotHighpass, YNotNotch, Biquad, BiquadOneHalf, BiquadDouble, BiquadTriple, BiquadStereo, Isolator | Ramp only the selected normalized controls. Biquad variants use this path for the wet balance. The driven filter corrections below also smooth cutoff. Keep filter type selectors discrete. |
 | BigAmp, MidAmp, LilAmp, FireAmp, LeadAmp, GrindAmp, CrickBass | Smooth the input gain and tone before the first driven stage. In the guitar amps smooth output and mix too. Keep the cabinet and speaker history intact. |
 | Dubly, Dubly3, Texturize, TexturizeMS, MidSide, TapeBias, Tape, AutoPan, BitGlitter, BassKit, DubCenter, DubSub, FathomFive, OrbitKick, OrbitKickMono, Preponderant, ADT | Ramp the selected continuous controls before the original calculations. Keep address changes, trigger settings and controls with their own timing separate. |
@@ -523,7 +523,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BezEQ, BezEQ2, BezEQ3, BezEQ4 | Run the residual crossovers at the original 44.1 kHz ratio. Keep the high branch native and match its gain and delay. Include both BezEQ2 intervals and the conversion when reporting latency. |
 | Isolator, Isolator2, Isolator3 | Choose the legacy 44.1 kHz frequency scale. Represent the flat endpoint before ramping the controls and compensate the two Isolator3 sections on a cut. Report the lookahead once. |
 | Biquad2, Preponderant | Retain the 44.1 kHz windows and detector behavior. Keep the direct signal at native bandwidth and give the Biquad2 signed mix the equivalent host-rate chase. |
-| BiquadPlus | Choose 4.41 Hz as the low endpoint. Use the bilinear frequency derivative for the band-pass and notch bandwidth. Retain the low-pass and high-pass peak Q. |
+| BiquadPlus | Choose 4.41 Hz as the low endpoint. Calibrate the full filter shape on the 44.1 kHz grid, including the passband and stopband. |
 | SmoothEQ | Keep the unity-ratio floor of 11.025 Hz and calculate the native coefficients at the actual rate. |
 | BiquadStack, BiquadHiLo, Parametric, HipCrush | Preserve the 96 kHz behavior of the parent console bands. Keep the direct terms at host bandwidth and match the fade of the bypassed cut. |
 | Exciter | Choose the 96 kHz response to include the third harmonic of a 15 kHz source. Protect the output ceiling after reconstruction. |
@@ -533,7 +533,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Mastering, Mastering2, MasteringMono | Process the linked stages at 44.1 kHz. Align the extra design tick to the reported frame and clamp peaks before quantizing once per host sample. |
 | Righteous4 | Choose the legacy wear and clip intervals. Match charge and DC gain, use fractional taps for slope and clip memory and leave quantization on the output clock. |
 | BiquadOneHalf, BiquadPlus | Ramp frequency, resonance and signed mix for two milliseconds. On a BiquadOneHalf response switch transfer the old residuals directly to the new pole pair. BiquadPlus ramps a type change from the currently audible coefficients. |
-| ClipOnly, ClipOnly2, ClipOnly3, ClipSoftly, FinalClip, ADClip9 | Keep each decision, input and gain in the same phase. Align adjacent spacings before interpolating them and report the ceiling of one design tick in host frames. Preserve untouched samples exactly. |
+| ClipOnly, ClipOnly2, ClipOnly3, ClipSoftly, FinalClip, ADClip9 | Keep each decision, input and gain in the same phase. Align fractional periods and report the ceiling of one design tick in host frames. Preserve untouched samples exactly. |
 | ADClip7 | Read every overshoot magnitude at its original physical offset. Match both filters and use separate limiter histories for adjacent phases with no added delay. |
 | ADClip8 | Use a rational approximation to the design spacing with denominator at most 17. Interpolate between input frames only where needed, align decisions and round the total delay once. Keep the extra eight frames for the interpolation window only when active. |
 | OneCornerClip | Retain the two polarity targets independently per phase. Combine the adjacent spacings at the current frame without delaying the input. |
@@ -564,7 +564,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | DeEss, DeBess, DeHiss | Keep the correction at 44.1 kHz, including the chosen six-error window in DeHiss. Delay the native signal to match and return only the removed component in the monitor. |
 | Slew2, EverySlew | Generate the correction on the 44.1 kHz clock. Align the native audio for subtraction and partial mixes, including the reported conversion delay. |
 | Slew3, PlatinumSlew | Keep the serial network at its original 44.1 kHz timing. Report the conversion delay. The coupled path attenuates content above 22.05 kHz. |
-| Point | Convert each original d/(1+d) pole to an elapsed-time divisor at the host rate. |
+| Point | Keep each alternating detector on its own two-tick history at the calibrated speed. |
 | Pressure6, Pressure6Mono | Keep detector speed in design units. Advance attack, release and the speed increment according to the elapsed time. |
 | Pyewacket, PyewacketMono | Refer to the native waveform one design interval back with a fractional tap. |
 | Thunder | Derive bass trim at unity scale. Keep the filter at host rate. |
@@ -697,6 +697,28 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Pressure5 | Keep envelope, sum and clip feedback together. Delay the dry component to the reported whole-frame lookahead and restore the original 0.9549925859 ceiling after reconstruction. |
 | Slew, Sinew, GuitarConditioner | Intersect the input segment with the moving slope bound. Resolve an additional band-limited midpoint below 88.2 kHz, delay by 24 host frames there and emit the native endpoint. This deliberately changes some peaks at the design rate. |
 | Average, AverMatrix, GrooveWear, CrunchyGrooveWear, Noise | Insert a 13-tap fit between the 17- and 9-tap fits. Interpolate coefficients during setup and keep one native FIR per active stage. |
+| SlewOnly, Ditherbox, Monitoring, Monitoring2, Monitoring3 | Fit the power of the 44.1 kHz difference at DC, 12.2 and 19.25 kHz when fewer than two host frames are available. Otherwise match complex delay at 18 kHz. Keep the actual first moment for ramps. |
+| Monitoring, Monitoring2, Monitoring3 | Fit two stable sections to each reference speaker response. Read all four Peaks intervals and the two headphone delays at their fractional positions. Map the bass feedback poles to elapsed time. |
+| Monitoring, Monitoring2, Monitoring3, Ditherbox | Crossfade the listening paths for two milliseconds before rounding. Retrace the mix on reversal, keep a single headphone delay path during headphone changes, and silence disconnected speakers after the fade. |
+| Ditherbox | Keep noise draws at host rate. Select the preceding envelope and shaped noise together one 44.1 kHz period back on average. |
+| Flipity, MoNoam | Evaluate both routing matrices from one input and reverse their two-millisecond fade in place. Preserve the exact bypass and advance dither only once. |
+| VoiceOfTheStarship | Keep the direction and clock, fade between the two walks on the 44.1 kHz timeline and share the random draw and final filter. |
+| ADClip7, ADClip8, ADClip9 | Crossfade the two clamped or gain-matched results. Carry the blend, drive and ceiling with the delayed frame and retire an outgoing bank only after the last pending frame. |
+| ADClip7, ADClip8, ADClip9 | Use short rational schedules for the original clip interval. Interpolate only between real host samples, limit synthetic peaks and keep each mode on the reported delay. |
+| BeziComp, BeziCompMono | Advance the shared or mono detector on fractional 44.1 kHz ticks and preview the next gain for interpolation. Keep the program signal and clipper native. |
+| Point | Read the detector histories two 44.1 kHz ticks apart, interpolating adjacent nonnegative envelopes without delaying the program. |
+| Point | Release stored attenuation or expansion proportionally on the way to center and clear both paths on a sign crossing. |
+| XRegion, ZRegion, ZRegion2 | Keep the last equivalent first-band direction at zero. Let the other four stages fade all the way down instead of jumping past the last frame. |
+| BiquadPlus | Preserve the complete 44.1 kHz filter response. Keep dry and open upper bands native with separate aligned gain ramps. Report both conversion legs outside the reference rate. |
+| GoldenSlew | Keep the 44.1 kHz slope calibration and choose 192 kHz for the ten interacting limits. Preserve sub-threshold native audio and enforce the slope again after reconstruction. |
+| Slew4 | Match the window response with trigonometric interpolation, exact DC and first moments. Keep inactive stages warm and align the curvature detector with its lookahead. |
+| SlewSonic | Leave the clean path and first clipped attack intact. Reserve headroom from the preceding peak on repeated overload, releasing in 0.25 ms at the 96 kHz processing rate. |
+| HardVacuum | Evaluate the previous complete cascade at the same skew. Blend it into the original partial transfer over the first quarter of each new stage. Preserve every integer endpoint. |
+| DitherFloat | Crossfade the two rounded results over two milliseconds with one shared random draw per channel. Ramp Dither independently. Preserve the held exponent and full demonstration range. |
+| ConsoleHPre, ConsoleHChannel, ConsoleHBuss, ConsoleXPre, ConsoleXChannel, ConsoleXBuss, ConsoleX2Pre, ConsoleX2Channel | Track the cutoff through the last outgoing frame. Taper participation inside the first 1/127 of travel with a cubic curve and keep the tape history moving in bypass. |
+| AngleEQ, ConsoleX3, ConsoleX3Mono, ChimeyGuitar, ChimeyGuitar2, PointyGuitar, PunchyGuitar | Blend neighboring stage outputs over 1/32 of a pole at each boundary. Keep the original integer endpoint and limit motion to the existing two-millisecond fade. |
+| GlitchShifter, TripleSpread | Keep the cursor moving. Approach the current recording continuously within one tick of travel per full window (0.0265 cents). Overlap two cursors during width edits with shared recording, crossing and feedback histories. |
+| GlitchShifter, TripleSpread, StereoChorus, Chorus, ChorusEnsemble, Ensemble, ADT, Vibrato, Doublelay, StereoDoubler | Interpolate adjacent second differences with the same fraction as the signal. Read the next neighbor across wrap and preserve the integer endpoint. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

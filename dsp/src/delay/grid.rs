@@ -28,6 +28,51 @@ impl FractionalTap {
         Self { whole, weights }
     }
 
+    // Match the *difference* with the direct signal. This is not
+    // a general-purpose delay for use inside a feedback loop.
+    pub(crate) fn difference(rate: f64) -> Self {
+        let age = crate::math::scale(rate);
+        if age.fract() == 0. {
+            return Self::new(age);
+        }
+        let whole = age as usize;
+        let weights = if age < 2. {
+            // Factor 1 - z^age into (1 - z)(a + b z + c z²).
+            // Fit the second factor's power as a quadratic in
+            // sin²(w/2) through DC and two points in the top octaves.
+            let power = age * age;
+            let slope = |hz: f64| {
+                let x = std::f64::consts::PI * hz / rate;
+                let y = x.sin().powi(2);
+                (y, ((x * age).sin().powi(2) / y - power) / y)
+            };
+            let (low, u) = slope(12200.);
+            let (high, v) = slope(19250.);
+            let curvature = (v - u) / (high - low);
+            // a + b + c = age, a - b + c = magnitude at Nyquist,
+            // 16ac = curvature. Put the larger tap first.
+            let edge = (power + u + (1. - low) * curvature).max(0.).sqrt();
+            let sum = (age + edge) * 0.5;
+            let b = age - sum;
+            let a = (sum + (sum * sum - curvature * 0.25).max(0.).sqrt()) * 0.5;
+            let c = sum - a;
+            [1. - a, a - b, b - c, c]
+        } else {
+            // With two or more host frames, match phase as well as
+            // level at 18 kHz. Add two second differences to the
+            // linear read, preserving the DC value and first moment.
+            let f = age - whole as f64;
+            let w = std::f64::consts::TAU * 18000. / rate;
+            let (s, c) = w.sin_cos();
+            let (x, y) = (w * f).sin_cos();
+            let norm = 2. * (c - 1.);
+            let b = (x / s - f) / norm;
+            let a = (y - 1. + f * (1. - c)) / norm - b * c;
+            [a, 1. - f - 2. * a + b, f + a - 2. * b, b]
+        };
+        Self { whole, weights }
+    }
+
     /// The transpose of `read`. Accumulate a fractional coefficient once
     /// when tuning, then convolve the input at integer positions.
     #[inline]
@@ -213,6 +258,27 @@ impl Hull {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn slew_response_preserves_ramps_and_the_top_octaves() {
+        for hz in (44100..=192000)
+            .step_by(137)
+            .chain([44101, 48000, 88199, 88200, 88201, 96000, 192000])
+        {
+            let rate = f64::from(hz);
+            let tap = FractionalTap::difference(rate);
+            assert!((tap.read(|_| 1.) - 1.).abs() < 1e-12);
+            assert!((tap.read(|i| i as f64) - rate / 44100.).abs() < 1e-12);
+            for f in (100..=20000).step_by(100) {
+                let w = std::f64::consts::TAU * f64::from(f) / rate;
+                let re = 1. - tap.read(|i| (w * i as f64).cos());
+                let im = tap.read(|i| (w * i as f64).sin());
+                let expected = 2. * (std::f64::consts::PI * f64::from(f) / 44100.).sin();
+                let db = 20. * (re.hypot(im) / expected).log10();
+                assert!(db.abs() < 0.042, "{hz}, {f} Hz, {db} dB");
+            }
+        }
+    }
 
     #[test]
     fn every_fractional_lag_preserves_dc_and_cubic_time() {

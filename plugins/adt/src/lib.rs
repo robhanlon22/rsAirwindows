@@ -9,10 +9,10 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 6, 0b110
 
 #[derive(Debug, Default)]
 struct State {
-    // The last curved read uses design tap 4792 at up to 192 kHz.
+    // The last curved read uses design tap 4793 at up to 192 kHz.
     line: modulation::ModulatedDelay<20_872>,
     heads: [Crossfade<f64>; 2],
-    banks: [[airwindows_dsp::delay::TapBank<1, 3>; 2]; 2],
+    banks: [[airwindows_dsp::delay::TapBank<1, 4>; 2]; 2],
     noise: noise::Stereo,
 }
 
@@ -27,8 +27,7 @@ fn approach(mut delay: f64, target: f64, step: f64) -> Option<f64> {
     if (delay - target).abs() > 1000. {
         return None;
     }
-    // A glide can stall just below a whole sample, moving the
-    // three-point curvature correction to the preceding tap.
+    // Stop exactly at the requested tap when the glide stalls.
     let next = delay + (target - delay) * step;
     delay = if next == delay { target } else { next };
     // Leave exponent headroom for a quiet sample multiplied by

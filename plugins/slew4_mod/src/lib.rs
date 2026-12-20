@@ -251,8 +251,13 @@ mod tests {
             // At .06 the restored 44.1 kHz window widths give deep
             // cancellation of this tone, including at high host rates.
             (44_100, 0.06, 8061., -78.21),
-            (96_000, 0.02, 36_039.0, -41.63),
-            (96_000, 0.06, 36_039.0, -76.25),
+            // The 48 kHz third folds just 52 Hz below this tone.
+            // The calibrated second difference brings both 96 kHz
+            // levels closer to the corresponding 44.1 kHz notches.
+            (48_000, 0.02, 11_961., -41.81),
+            (48_000, 0.06, 11_961., -75.01),
+            (96_000, 0.02, 36_039., -41.74),
+            (96_000, 0.06, 36_039., -76.61),
         ] {
             let step = 2.0 * PI * 12_013.0 / f64::from(rate);
             let mut left: Vec<_> = (0..rate + 1024)

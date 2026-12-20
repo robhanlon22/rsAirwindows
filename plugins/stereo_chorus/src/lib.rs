@@ -16,7 +16,7 @@ use std::f64::consts::PI;
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 // At minimum speed and maximum depth the longest swept tap is
-// 2 / (60 * 0.32^10) frames, plus two samples for the curvature.
+// 2 / (60 * 0.32^10) frames, plus three samples for the curvature.
 type Line = History<[i32; 2], 4096>;
 const START: [f64; 2] = [PI / 2.7, PI];
 
@@ -46,7 +46,7 @@ impl Default for State {
 
 fn tap(line: &Line, ch: usize, offset: f64) -> f64 {
     let index = offset as usize;
-    let samples = [index, index + 1, index + 2].map(|i| line.at(i)[ch]);
+    let samples = [index, index + 1, index + 2, index + 3].map(|i| line.at(i)[ch]);
     integer_tap_sum(offset.fract(), samples) as f64 / (2. * TAP_SCALE)
 }
 

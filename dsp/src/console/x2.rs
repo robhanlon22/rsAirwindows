@@ -58,7 +58,7 @@ impl TapeSettings {
         };
         Self {
             trim: (more * 2.0 + 1.0) * gain,
-            wet: if more == 0. { 0. } else { 1. },
+            wet: super::engagement(more),
             drive: Drive::new(((more * 0.42).powf(3.) * scale).max(1e-05), 1.),
             scale,
         }
@@ -425,6 +425,7 @@ impl Detector {
 #[derive(Debug, Default)]
 pub struct Output {
     cuts: angle::StereoCuts,
+    mix: [f64; 2],
     rate: f64,
     high_freq: LinearControl,
     low_freq: LinearControl,
@@ -435,6 +436,7 @@ impl Output {
     pub fn prepare(&mut self, lowpass: f64, highpass: f64, fader: f64, scale: f64) {
         self.rate = scale * 44100.;
         let [low, high] = angle::cutoffs(lowpass, highpass, scale);
+        self.mix = [super::engagement(1. - lowpass), super::engagement(highpass)];
         self.low_freq.set(low);
         self.high_freq.set(high);
         self.fader.set(fader * 2.0);
@@ -445,6 +447,7 @@ impl Output {
         self.cuts.console(
             frame,
             [self.low_freq.at(ramp), self.high_freq.at(ramp)],
+            self.mix,
             self.rate,
         )
     }

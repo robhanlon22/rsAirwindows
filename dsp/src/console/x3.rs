@@ -99,7 +99,6 @@ pub struct Settings {
     input: f64,
     mode: f64,
     tape: bool,
-    high_weight: f64,
 }
 
 #[derive(Debug)]
@@ -218,10 +217,9 @@ impl Channel {
             self.transfer.reset_tape();
         }
         x = self.eq[2].process(x, settings.crossovers, levels);
-        x = self
-            .highpass
-            .highpass(x, levels.highpass, settings.high_weight);
-        x = self.lowpass.lowpass(x, levels.lowpass);
+        let rate = settings.compression.response.rate;
+        x = self.highpass.highpass(x, levels.highpass, rate);
+        x = self.lowpass.lowpass(x, levels.lowpass, rate);
         x *= gain;
         if settings.mode <= 0.5 {
             x = self.transfer.encode(x, settings.mode, Correction::Raw);
@@ -318,7 +316,7 @@ impl<const N: usize> Strip<N> {
             highpass,
             output,
         };
-        let poles = |q: f64| ((q * 3.0).powf(3.0) + 1.0) as usize;
+        let poles = |q: f64| (q * 3.0).powf(3.0) + 1.0;
         let low_poles = poles(low_q);
         let high_poles = poles(high_q);
         for (channel, samples) in self.channels.iter_mut().zip(audio) {
@@ -334,7 +332,6 @@ impl<const N: usize> Strip<N> {
             input: input * 2.0,
             mode,
             tape: tape >= 0.0001,
-            high_weight: 1.0 / high_poles as f64,
         }
     }
 

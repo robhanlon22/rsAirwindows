@@ -135,3 +135,25 @@ fn float_subnormals_cannot_trigger_a_full_quantizer_step() {
     assert!(left.iter().all(|x| x.abs() < f64::from(f32::EPSILON)));
     assert!(right[255] < -0.05, "a normal sample should still quantize");
 }
+
+#[test]
+fn dither_float_blends_rounded_grids_without_sweeping_the_offset() {
+    let mut fx = load_small(find("DitherFloat"));
+    for single in [false, true] {
+        for rate in [44100., 48000., 96000., 192000.] {
+            fx.reset();
+            let mut mix = 0.0_f64;
+            for (bits, frames) in [(0., 64), (1., 27), (0., 11), (1., 400), (0., 400)] {
+                let mut l = vec![0.25; frames];
+                let mut r = vec![-0.125; frames];
+                render(&mut fx, single, rate, &[bits, 0.], &mut l, &mut r);
+                for (a, b) in l.iter().zip(r) {
+                    mix = (mix + if bits == 1. { 500. } else { -500. } / rate).clamp(0., 1.);
+                    // At exponent 32, both inputs round to 2^32, leaving 1 after subtraction.
+                    assert!((a - (0.25 + 0.75 * mix)).abs() < 1e-7);
+                    assert!((b - (-0.125 + 1.125 * mix)).abs() < 1e-7);
+                }
+            }
+        }
+    }
+}

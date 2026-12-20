@@ -258,7 +258,7 @@ pub fn residue(input: f64, source: &mut i32) -> f64 {
 
 /// The random walks alternate direction every sample. At irregular intervals
 /// their direction is reset toward zero, using a shared quadratic sequence.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct WalkClock {
     position: i32,
     remaining: i32,
@@ -286,7 +286,7 @@ impl WalkClock {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Walk {
     level: f64,
     positive: bool,

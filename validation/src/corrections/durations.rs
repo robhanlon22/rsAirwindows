@@ -128,8 +128,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 &format!(
                     "{noise}
                    static TimedHistory slewL,slewR;
-                   const double previousSlewL=slewL.push(inputSampleL,getSampleRate()/44100.);
-                   const double previousSlewR=slewR.push(inputSampleR,getSampleRate()/44100.);"
+                   const double previousSlewL=slewL.slew(inputSampleL,getSampleRate());
+                   const double previousSlewR=slewR.slew(inputSampleR,getSampleRate());"
                 ),
             )
         }

@@ -81,6 +81,30 @@ fn check_at(cases: &[(&str, Preset, f64, f64)], level: [f64; 2]) {
 }
 
 #[test]
+fn point_retains_the_alternating_detector_spacing() {
+    check_at(
+        &[
+            ("Point", Split, 17_990., 2.16941),
+            ("Point", Split, 19_650., 2.28701),
+        ],
+        [0.5, 0.41],
+    );
+}
+
+#[test]
+fn the_bezier_peak_clock_preserves_short_compression_cycles() {
+    // A single active channel exercises exactly the same sidechain
+    // in the linked stereo effect as in either mono instance.
+    check_at(
+        &[
+            ("BeziComp", Split, 170., -32.85668),
+            ("BeziCompMono", Split, 170., -32.85668),
+        ],
+        [0.5, 0.],
+    );
+}
+
+#[test]
 fn driven_treble_follows_the_design_level_through_the_upper_octave() {
     // Distinguish the driven fundamental from harmonics that a slower
     // session cannot reproduce. PrimeFIR's deep stopband is intentional.
@@ -312,6 +336,44 @@ fn master_limiters_report_the_combined_delay_and_dither_last() {
                                 "{name} at {rate} Hz quantized before reconstruction"
                             );
                         }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn biquad_plus_preserves_the_design_skirts_and_the_open_high_band() {
+    let name = "BiquadPlus";
+    let d = find(name);
+    for (mode, hz, expected) in [
+        (0, 9_870., -26.53160),
+        (1, 170., -46.84582),
+        (2, 18_000., -36.92226),
+        (3, 1_390., -0.18944),
+    ] {
+        let mut p = [d.menu_value(0, mode).unwrap() as f32, 0.5, 0.5, 1.];
+        for single in [false, true] {
+            p[3] = 1.;
+            for rate in RATES {
+                let gain = super::rates::sine_gain(name, &p, rate, hz, single);
+                assert!(
+                    (gain - expected).abs() < 0.03,
+                    "{rate} mode {mode}: {gain} dB"
+                );
+            }
+            for rate in [96_000, 192_000] {
+                for mix in [0., 0.5, 1.] {
+                    p[3] = mix;
+                    let gain = super::rates::sine_gain(name, &p, rate, 35_000., single);
+                    if mix == 0.5 || matches!(mode, 1 | 3) {
+                        assert!(
+                            gain.abs() < 0.001,
+                            "{rate} mode {mode} mix {mix}: {gain} dB"
+                        );
+                    } else {
+                        assert!(gain < -80., "{rate} mode {mode} mix {mix}: {gain} dB");
                     }
                 }
             }

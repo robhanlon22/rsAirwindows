@@ -1022,6 +1022,26 @@ fn quantization(name: &str) -> &'static [Edit] {
         ],
         "DitherFloat" => &[
             (
+                "double inputSampleL = *in1 + (gain-1);",
+                "static ControlRamp amount;
+              static MenuFade fade;
+              double mix=amount.follow(blend,int(getSampleRate()*.002));
+              auto beforeL=fpdL, beforeR=fpdR;
+              auto output=fade.render(floatOffset,getSampleRate(),[&](int bits) {
+                  fpdL=beforeL; fpdR=beforeR;
+                  const double offset=bits==floatOffset?gain:std::ldexp(1.,bits);
+                  const double gain=offset, blend=mix;
+                  double inputSampleL = *in1 + (gain-1);",
+            ),
+            (
+                "*out1 = inputSampleL - (gain-1);",
+                "return MenuFade::Frame{inputSampleL-(gain-1),inputSampleR-(gain-1)}; });",
+            ),
+            (
+                "*out2 = inputSampleR - (gain-1);",
+                "*out1=output[0]; *out2=output[1];",
+            ),
+            (
                 "int expon; frexpf",
                 r"auto addNoise = [gain](double& x, double amount) {
                   const double top = std::numeric_limits<float>::max();

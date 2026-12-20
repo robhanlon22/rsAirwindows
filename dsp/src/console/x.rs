@@ -76,8 +76,10 @@ impl Cuts {
         let upper = (high * 330.0 + 20.0) / rate;
         let lower = ((1.0 - low).powf(2.0) * 17000.0 + 3000.0) / rate;
         self.q = q;
-        self.high.target((high != 0.).then_some(upper), rate);
-        self.low.target((low != 0.).then_some(lower), rate);
+        self.high
+            .target_weighted(upper, super::engagement(high), rate);
+        self.low
+            .target_weighted(lower, super::engagement(low), rate);
     }
 
     #[inline(always)]

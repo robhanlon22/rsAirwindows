@@ -146,7 +146,7 @@ pub struct Midpoints<T, const N: usize> {
     inner: T,
     input: [History; 2],
     controls: [[f32; N]; MIDPOINT_DELAY],
-    ready: bool,
+    rate: f64,
     index: usize,
 }
 
@@ -156,7 +156,7 @@ impl<T: Default, const N: usize> Default for Midpoints<T, N> {
             inner: T::default(),
             input: Default::default(),
             controls: [[0.; N]; MIDPOINT_DELAY],
-            ready: false,
+            rate: 0.,
             index: 0,
         }
     }
@@ -166,7 +166,7 @@ impl<T: crate::Kernel<N>, const N: usize> crate::Kernel<N> for Midpoints<T, N> {
     fn reset(&mut self) {
         self.inner.reset();
         self.input = Default::default();
-        self.ready = false;
+        self.rate = 0.;
         self.index = 0;
     }
     fn render(
@@ -177,13 +177,15 @@ impl<T: crate::Kernel<N>, const N: usize> crate::Kernel<N> for Midpoints<T, N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        if self.rate != rate {
+            self.input = Default::default();
+            self.controls.fill(*params);
+            self.index = 0;
+            self.rate = rate;
+        }
         if midpoint_latency(rate) == 0 {
             self.inner.render(precision, rate, params, left, right);
             return;
-        }
-        if !self.ready {
-            self.controls.fill(*params);
-            self.ready = true;
         }
         for (l, r) in left.iter_mut().zip(right) {
             let mut pair = |ch: usize, value: f64| {

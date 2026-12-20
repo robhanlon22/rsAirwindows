@@ -142,16 +142,14 @@ fn native_slew_limits_preserve_rate_and_avoid_the_design_alias() {
                 let gain = 20. * (carrier / 0.025).log10();
                 let target = match name {
                     "GuitarConditioner" => -2.55,
-                    "GoldenSlew" => -11.48,
+                    "GoldenSlew" => -12.25,
                     _ => -12.1,
                 };
                 assert!(
-                    (gain - target).abs() < if name == "GoldenSlew" { 0.95 } else { 0.12 },
+                    (gain - target).abs() < if name == "GoldenSlew" { 0.26 } else { 0.12 },
                     "{name} at {rate}, gain {gain} dB"
                 );
-                if rate == 44100 && name == "GoldenSlew" {
-                    assert!(alias > 0.9, "{name} lost its source-rate foldback");
-                } else if rate < 88200 {
+                if rate < 88200 {
                     assert!(alias < 0.11, "{name} at {rate} leaked 1.11 kHz: {alias}");
                 } else {
                     assert!(alias < 0.01, "{name} at {rate} replayed 1.11 kHz: {alias}");
@@ -571,11 +569,16 @@ fn velocity_reversals_do_not_turn_into_bass_notes() {
 
 #[test]
 fn gentle_impulses_survive_the_slew_interpolator_intact() {
-    for name in ["Slew", "Sinew"] {
+    for name in ["Slew", "Sinew", "GoldenSlew"] {
         let desc = find(name);
         for rate in RATES {
             let lag = desc.latency_at(rate as f64) as usize;
-            assert_eq!(lag, if rate < 88200 { 24 } else { 0 });
+            let expected = if name == "GoldenSlew" {
+                usize::from(rate < 192000) * 48
+            } else {
+                usize::from(rate < 88200) * 24
+            };
+            assert_eq!(lag, expected);
             for single in [false, true] {
                 let mut left = [1e-12; 256];
                 left[97] = 0.0001;
@@ -596,6 +599,96 @@ fn gentle_impulses_survive_the_slew_interpolator_intact() {
                         "{name} at {rate}, frame {i}"
                     );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn the_golden_slew_cascade_keeps_the_carrier_above_its_foldback_floor() {
+    let desc = find("GoldenSlew");
+    for rate in RATES {
+        let fs = rate as f64;
+        let n = rate / 10;
+        for single in [false, true] {
+            let mut left: Vec<_> = (0..3 * n)
+                .map(|i| 0.5 * (TAU * 19650. * (i % n) as f64 / fs).sin())
+                .collect();
+            let mut right = left.clone();
+            render_in_blocks(desc, &[0.68], single, fs, 229, &mut left, &mut right);
+            let tail = &left[2 * n..];
+            let carrier = 20. * (magnitude(tail, fs, 19650.) / 0.5).log10();
+            let total = 10. * (8. * tail.iter().map(|x| x * x).sum::<f64>() / n as f64).log10();
+            // At 96 kHz the carrier was below -55 dB with aliases
+            // accounting for nearly all of the -22 dB output.
+            assert!(
+                (carrier + 41.1).abs() < 0.35 && (total + 35.65).abs() < 0.18,
+                "{rate} Hz: {carrier} dB carrier, {total} dB total"
+            );
+        }
+    }
+}
+
+#[test]
+fn curvature_windows_keep_their_top_octave_notches() {
+    // A hot carrier saturates the second-difference envelope. This
+    // leaves just the fully engaged moving averages and fractional stage.
+    for (name, amount, hz, reference) in [
+        ("Slew4", 0.68, 15070., -52.05),
+        ("Slew4", 0.57, 19650., -34.47),
+        ("Slew4Mod", 0.68, 15070., -52.35),
+        ("Slew4Mod", 0.57, 19650., -6.11),
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                let db = driven_level(name, &[amount], hz, rate, single);
+                assert!(
+                    (db - reference).abs() < 0.12,
+                    "{name} {rate} {hz} Hz: {db} dB"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn slew_sonic_keeps_the_clipped_third_without_reclipping_the_fundamental() {
+    let desc = find("SlewSonic");
+    for rate in [
+        44_100usize,
+        48_000,
+        88_200,
+        95_999,
+        96_000,
+        96_001,
+        176_400,
+        192_000,
+    ] {
+        let fs = rate as f64;
+        let n = rate / 10;
+        for single in [false, true] {
+            // A .18 carrier reaches .986 at the clipper. The other
+            // channel is 8.75 dB over and must leave this one untouched.
+            let (mut l, mut r): (Vec<_>, Vec<_>) = (0..3 * n)
+                .map(|i| {
+                    let tone = (TAU * 15070. * i as f64 / fs).sin();
+                    (tone * 0.5, tone * 0.18)
+                })
+                .unzip();
+            render_in_blocks(desc, &[0.68; 2], single, fs, 197, &mut l, &mut r);
+            let tail = &l[2 * n..];
+            let carrier = magnitude(tail, fs, 15070.);
+            let clean = magnitude(&r[2 * n..], fs, 15070.);
+            assert!((clean - 0.98643).abs() < 0.001, "{rate} Hz: clean {clean}");
+            assert!((carrier - 1.).abs() < 0.02, "{rate} Hz: clipped {carrier}");
+            if rate == 96000 {
+                let third = 20. * (magnitude(tail, fs, 45210.) / carrier).log10();
+                assert!((third + 11.21).abs() < 0.1, "clipped third {third} dBc");
+            }
+            if rate == 44100 {
+                // Reapplying the host clip without headroom produced
+                // an audible 1.11 kHz fold at .087 peak.
+                assert!(magnitude(tail, fs, 1110.) < 0.012);
             }
         }
     }

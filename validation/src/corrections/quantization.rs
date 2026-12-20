@@ -393,9 +393,16 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
                 "for (auto& x : darkSample{c}) x=0.; NSOdd{c}=NSEven{c}=prevShape{c}=0.; error{c}.values.clear();"
             ),
         };
-        writeln!(
-            setup, "if ((processing==1)!=(lastMode==1) || (processing=={mute} && lastMode!={mute})) {{ {reset} }}"
-        ).expect("write to string");
+        writeln!(setup, "if ((processing==1)!=(lastMode==1)) {{ {reset} }}")
+            .expect("write to string");
+        let disconnected = "// clear disconnected outputs";
+        replace(
+            name,
+            source,
+            disconnected,
+            1,
+            &format!("if(silence=={mute} && muted!={mute}){{{reset}}} {disconnected}"),
+        )?;
         writeln!(
             before,
             "if (fabs(inputSample{c})<1.18e-23) inputSample{c}=0.;"

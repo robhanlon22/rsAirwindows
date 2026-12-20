@@ -61,47 +61,62 @@ fn crossed(a: i32, b: i32) -> bool {
     a < 0 && b >= 0 || a > 0 && b <= 0
 }
 
+// An edit only forks the read cursors. Audio and crossing times are
+// recorded once, with the audible blend as the sole feedback source.
+#[derive(Debug, Default, Clone)]
+struct Cursor {
+    width: usize,
+    count: usize,
+    position: f64,
+    output: [i32; 3],
+    since_crossing: Option<usize>,
+    outgoing: Option<(f64, f64)>,
+}
+
+impl Cursor {
+    fn tune(&mut self, width: usize) {
+        if self.width != width {
+            self.width = width;
+            self.count = 0;
+            self.since_crossing = None;
+            self.outgoing = None;
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Channel {
     line: History<i32, SAMPLES>,
     crossings: History<u64, CROSSINGS>,
-    count: usize,
     clock: u64,
-    position: f64,
-    output: [i32; 3],
-    since_crossing: Option<usize>,
+    previous: i32,
+    crossing: bool,
 }
 
 impl Channel {
     fn reset(&mut self) {
         self.line.reset();
-        self.retune();
         self.clock = 0;
-        self.position = 0.;
-        self.output = [0; 3];
-    }
-
-    // The count hides older timestamps. Retuning never clears audio.
-    fn retune(&mut self) {
-        self.count = 0;
-        self.since_crossing = None;
+        self.previous = 0;
+        self.crossing = false;
     }
 
     fn record(&mut self, input: f64, feedback: f64) {
-        let sample = (input * TAP_SCALE + f64::from(self.output[0]) * feedback) as i32;
+        let sample = (input * TAP_SCALE + f64::from(self.previous) * feedback) as i32;
         self.clock = self.clock.wrapping_add(1);
-        if crossed(self.line.at(0), sample) {
+        self.crossing = crossed(self.line.at(0), sample);
+        if self.crossing {
             self.crossings.push(self.clock);
-            self.count = (self.count + 1).min(CROSSINGS);
         }
         self.line.push(sample);
     }
 
     // Find the tap that would have crossed zero at the same time as the
     // output. Compare the preceding three frames and favor recent ties.
-    fn splice(&self, width: usize, speed: f64, bias: f64) -> Option<f64> {
+    fn splice(&self, head: &Cursor, speed: f64, bias: f64) -> Option<f64> {
+        let width = head.width;
         let stride = 1. + speed;
-        let elapsed = (self.since_crossing? + 1) as f64 * stride;
+        let elapsed = (head.since_crossing? + 1) as f64 * stride;
         let offsets = [1., 2., 3.].map(|i| i * stride);
         // Allow 32 design-rate ticks before the next switch, or a quarter of a
         // very tight window. This bounds repeated searches on loud highs.
@@ -113,7 +128,7 @@ impl Channel {
         };
         let mut best = None;
         let mut lowest = f64::INFINITY;
-        for rank in 0..self.count {
+        for rank in 0..head.count {
             if lowest <= rank as f64 * bias {
                 break;
             }
@@ -128,7 +143,7 @@ impl Channel {
             let mut score = rank as f64 * bias;
             // The tap center is half a frame past its first sample.
             // Round that center to the nearest recorded frame.
-            for (offset, previous) in offsets.into_iter().zip(self.output) {
+            for (offset, previous) in offsets.into_iter().zip(head.output) {
                 let source = self.line.at((delay + offset + 1.) as usize);
                 score += f64::from(previous.abs_diff(source));
             }
@@ -140,46 +155,87 @@ impl Channel {
         best
     }
 
-    fn advance(&mut self, width: usize, speed: f64, bias: f64) -> bool {
-        self.position -= speed;
-        if (0.0..width as f64).contains(&self.position) {
+    fn advance(&self, head: &mut Cursor, speed: f64, bias: f64) -> bool {
+        let width = head.width;
+        head.position -= speed;
+        // A velocity reversal can return exactly to the writer. Treat
+        // one host-control ULP over the window as the same boundary,
+        // bounded by a quarter step so a slow bend never stalls there.
+        let tolerance = (width as f64 * f64::from(f32::EPSILON)).min(speed.abs() * 0.25);
+        if head.position.abs() <= tolerance {
+            head.position = 0.;
+        }
+        if (head.position - width as f64).abs() <= tolerance {
+            head.position = width as f64;
+        }
+        if (0.0..width as f64).contains(&head.position) {
             return false;
         }
         // Crossings remain valid for later splices until they leave the window.
-        self.position = match self.splice(width, speed, bias) {
+        head.position = match self.splice(head, speed, bias) {
             Some(delay) => delay,
-            None => self.position.rem_euclid(width as f64),
+            None => head.position.rem_euclid(width as f64),
         };
         true
     }
 
-    fn read(&self) -> i32 {
+    fn read(&self, position: f64) -> i32 {
         // Increasing delay always moves toward older samples.
-        let position = self.position;
         let age = position as usize;
-        let samples = [age, age + 1, age + 2].map(|index| self.line.at(index));
+        let samples = [age, age + 1, age + 2, age + 3].map(|index| self.line.at(index));
         let sample = integer_tap_sum(position.fract(), samples) / 2;
         // Extrapolating from the previous two outputs during overload
         // can grow without bound, even with no feedback.
         clip::soft_limit(sample as f64, TAP_SCALE) as i32
     }
 
-    fn shift(&mut self, width: usize, speed: f64, bias: f64) -> f64 {
-        let splicing = self.advance(width, speed, bias);
-        let mut sample = self.read();
-        let [last, previous, _] = self.output;
-        if splicing {
-            sample = (sample + last) / 2;
+    fn shift(&self, head: &mut Cursor, width: usize, speed: f64, bias: f64, movement: f64) -> f64 {
+        let entering = head.width != width;
+        head.tune(width);
+        if self.crossing {
+            head.count = (head.count + 1).min(CROSSINGS);
         }
-        self.since_crossing = if crossed(last, sample) {
+        let old = head.position;
+        let splicing = self.advance(head, speed, bias);
+        let mut sample = self.read(head.position);
+        let [last, previous, _] = head.output;
+        // A new width already fades in with its own cursor. Inside
+        // either window the head can still reach an edge without a
+        // suitable crossing, especially on a low-frequency waveform.
+        if splicing {
+            if entering {
+                sample = (sample + last) / 2;
+            } else {
+                head.outgoing.get_or_insert((old, 0.));
+            }
+        }
+        // Continue the outgoing trajectory for at most 32 ticks or
+        // half a lap. Never wrap it across the writer to fill the fade.
+        if let Some((position, mix)) = &mut head.outgoing {
+            *position = (*position - speed).clamp(0., MAX_WIDTH as f64);
+            *mix += (2. * speed.abs() / width as f64).max(1. / 32.);
+            if *mix >= 1. {
+                head.outgoing = None;
+            } else {
+                sample = (f64::from(self.read(*position)) * (1. - *mix) + f64::from(sample) * *mix)
+                    as i32;
+            }
+        }
+        if movement < 1. {
+            // A tiny upward bend can wrap to the oldest tap. Keep the
+            // head moving, but approach the current recording continuously.
+            let center = self.read(0.);
+            sample = (f64::from(center) * (1. - movement) + f64::from(sample) * movement) as i32;
+        }
+        head.since_crossing = if crossed(last, sample) {
             Some(0)
         } else {
-            self.since_crossing
+            head.since_crossing
                 .map(|age| age + 1)
                 .filter(|age| *age < width)
         };
-        self.output = [sample, last, previous];
-        f64::from(sample) / TAP_SCALE
+        head.output = [sample, last, previous];
+        f64::from(sample)
     }
 }
 
@@ -189,9 +245,10 @@ impl Channel {
 pub struct Shifter {
     channels: [Channel; 2],
     noise: noise::Stereo,
-    width: usize,
+    heads: [[Cursor; 2]; 2],
+    width: ramp::Crossfade<usize>,
     emphasis: Emphasis,
-    pitch: ramp::Controls<3>,
+    pitch: ramp::Controls<5>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -206,7 +263,8 @@ impl Shifter {
     pub fn reset(&mut self) {
         self.channels.iter_mut().for_each(Channel::reset);
         self.noise = Default::default();
-        self.width = 0;
+        self.heads = Default::default();
+        self.width = Default::default();
         self.emphasis = Emphasis::default();
         self.pitch = Default::default();
     }
@@ -222,21 +280,42 @@ impl Shifter {
         let [left_speed, right_speed] = tuning
             .speeds
             .map(|x| x.clamp(-0.75, MAX_STRIDE as f64 - 1.));
+        // A positive speed wraps at the write head, while a negative
+        // speed stays near it. Resolve their common limit at unison over
+        // one tick of travel per full recording window (0.0265 cents).
+        // Follow the target, so a rapid sweep across zero does not
+        // trigger an isolated, one-sample return to the center tap.
+        let [l_motion, r_motion] = [left_speed, right_speed].map(|speed| {
+            let drift = (speed.abs() * MAX_WIDTH as f64).min(1.);
+            drift * drift * (3. - 2. * drift)
+        });
         let bias = f64::from(tuning.tightness).powf(3.0);
-        if self.width != width {
-            self.channels.iter_mut().for_each(Channel::retune);
-            self.width = width;
-        }
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b, feedback] = self
-                .pitch
-                .follow([left_speed, right_speed, tuning.feedback], 44100.);
+            let [a, b, feedback, l_motion, r_motion] = self.pitch.follow(
+                [left_speed, right_speed, tuning.feedback, l_motion, r_motion],
+                44100.,
+            );
             let dry = self.noise.input(*l, *r);
             let input = self.emphasis.process(dry);
+            for (channel, x) in self.channels.iter_mut().zip(input) {
+                channel.record(x, feedback);
+            }
+            let output = self
+                .width
+                .render_with(width, 44100., &mut self.heads, |size, heads| {
+                    std::array::from_fn(|ch| {
+                        self.channels[ch].shift(
+                            &mut heads[ch],
+                            size,
+                            [a, b][ch],
+                            bias,
+                            [l_motion, r_motion][ch],
+                        )
+                    })
+                });
             let wet = std::array::from_fn(|ch| {
-                let channel = &mut self.channels[ch];
-                channel.record(input[ch], feedback);
-                channel.shift(width, [a, b][ch], bias)
+                self.channels[ch].previous = output[ch] as i32;
+                f64::from(self.channels[ch].previous) / TAP_SCALE
             });
             [*l, *r] = self.noise.output(wet, precision);
         }
@@ -254,8 +333,7 @@ mod tests {
             channel.line.push(100 * i);
         }
         for (position, expected) in [(0., 950), (0.25, 925), (0.5, 900), (0.75, 875), (1., 850)] {
-            channel.position = position;
-            assert_eq!(channel.read(), expected);
+            assert_eq!(channel.read(position), expected);
         }
     }
 
@@ -267,8 +345,7 @@ mod tests {
                 channel.line.push(extreme);
             }
             for position in [0., 0.5, 0.99] {
-                channel.position = position;
-                let sample = channel.read();
+                let sample = channel.read(position);
                 assert_eq!(sample.signum(), extreme.signum());
                 assert!((TAP_SCALE..2. * TAP_SCALE).contains(&f64::from(sample.abs())));
             }
@@ -279,35 +356,42 @@ mod tests {
     fn crossings_expire_by_age_and_the_newest_match_wins_after_wrap() {
         let mut channel = Channel {
             clock: 2,
+            ..Channel::default()
+        };
+        let mut head = Cursor {
+            width: 16,
             since_crossing: Some(0),
             count: CROSSINGS,
-            ..Channel::default()
+            ..Cursor::default()
         };
         for age in (0..=CROSSINGS as u64).rev() {
             channel.crossings.push(channel.clock.wrapping_sub(age * 4));
         }
         // Age zero cannot align with a previous output. At age four
         // the matching signal has advanced one sample since crossing.
-        assert_eq!(channel.splice(16, 0., 0.), Some(3.));
+        assert_eq!(channel.splice(&head, 0., 0.), Some(3.));
         channel.clock += 16;
-        assert_eq!(channel.splice(16, 0., 0.), None);
-        channel.retune();
-        assert_eq!(channel.splice(128, 0., 0.), None);
+        assert_eq!(channel.splice(&head, 0., 0.), None);
+        head.tune(128);
+        assert_eq!(channel.splice(&head, 0., 0.), None);
     }
 
     #[test]
     fn oldest_candidate_has_room_to_score_all_three_frames_at_four_times_speed() {
         let mut channel = Channel {
             clock: MAX_WIDTH as u64,
+            ..Channel::default()
+        };
+        let head = Cursor {
+            width: MAX_WIDTH,
             since_crossing: Some(0),
             count: 1,
-            ..Channel::default()
+            ..Cursor::default()
         };
         channel.crossings.push(1);
         let width = window_width(0.);
         assert_eq!(width, MAX_WIDTH);
-        assert_eq!(channel.splice(width, 3., 0.), Some((MAX_WIDTH - 5) as f64));
-        channel.position = MAX_WIDTH as f64 - 1e-6;
-        assert_eq!(channel.read(), 0);
+        assert_eq!(channel.splice(&head, 3., 0.), Some((MAX_WIDTH - 5) as f64));
+        assert_eq!(channel.read(MAX_WIDTH as f64 - 1e-6), 0);
     }
 }

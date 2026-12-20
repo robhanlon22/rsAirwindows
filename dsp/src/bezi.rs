@@ -6,17 +6,19 @@ pub struct Compression {
     makeup: f64,
     step: f64,
     wet: f64,
+    rate: f64,
 }
 
 impl Compression {
     pub fn new([amount, speed, wet]: [f32; 3], sample_rate: f64) -> Self {
         let threshold = f64::from(amount).powf(2.0) * 64.0;
-        let step = (f64::from(speed).powf(6.0) + 0.0001).min(1.) / crate::math::scale(sample_rate);
+        let step = (f64::from(speed).powf(6.0) + 0.0001).min(1.);
         Self {
             threshold,
             makeup: (threshold + 1.0).sqrt(),
             step,
             wet: f64::from(wet),
+            rate: sample_rate,
         }
     }
 
@@ -31,7 +33,44 @@ impl Compression {
     }
 }
 
-#[derive(Debug)]
+/// Advance at the original 44.1 kHz peak cadence. Reducing the phase
+/// increment alone changes how many peaks each control point collects,
+/// particularly on short cycles that span two or three design samples.
+#[derive(Debug, Default)]
+pub struct TimedEnvelope {
+    envelope: Envelope,
+    until_tick: f64,
+    previous_peak: f64,
+    gain: f64,
+}
+
+impl TimedEnvelope {
+    #[inline]
+    pub fn gain(&mut self, peak: f64, settings: &Compression) -> f64 {
+        const HZ: f64 = 44_100.;
+        if settings.rate == HZ {
+            return self.envelope.gain(peak, settings);
+        }
+        // Keep phase in integer units for integral host rates.
+        if self.until_tick <= 0. {
+            let sampled = peak + (self.previous_peak - peak) * (-self.until_tick / HZ);
+            self.gain = self.envelope.gain(sampled, settings);
+            self.until_tick += settings.rate;
+        }
+        self.previous_peak = peak;
+        let fraction = (1. - self.until_tick / settings.rate).max(0.);
+        self.until_tick -= HZ;
+
+        // Interpolate toward the next point using the current peak.
+        // Only the measured design tick commits to detector history.
+        // No extra program delay ahead of the clipper.
+        let mut preview = self.envelope;
+        let next = preview.gain(peak, settings);
+        self.gain + (next - self.gain) * fraction
+    }
+}
+
+#[derive(Debug, Copy, Clone)]
 pub struct Envelope {
     oldest: f64,
     middle: f64,
@@ -87,6 +126,23 @@ mod tests {
     use super::*;
 
     #[test]
+    fn intervening_frames_do_not_advance_the_design_envelope() {
+        for multiple in 1..=4 {
+            let settings = Compression::new([0.21, 0.87, 1.], 44_100. * f64::from(multiple));
+            let mut timed = TimedEnvelope::default();
+            let mut reference = Envelope::default();
+            for i in 0..1024 {
+                let peak = (f64::from(i) * 0.041).sin().abs();
+                assert_eq!(timed.gain(peak, &settings), reference.gain(peak, &settings));
+                for _ in 1..multiple {
+                    let gain = timed.gain(1. - peak, &settings);
+                    assert!((0. ..=1.).contains(&gain));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn envelope_rolls_over_only_after_the_end_of_the_cycle() {
         let mut envelope = Envelope::default();
         let settings = Compression {
@@ -94,6 +150,7 @@ mod tests {
             step: 0.5,
             makeup: 1.0,
             wet: 1.0,
+            rate: 44_100.,
         };
         assert_eq!(envelope.gain(1.0, &settings), 0.9375);
         assert_eq!(envelope.gain(0.0, &settings), 0.75);

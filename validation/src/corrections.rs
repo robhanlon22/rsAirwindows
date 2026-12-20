@@ -11,6 +11,7 @@ mod clip_rates;
 mod crush;
 mod cut_fades;
 mod cuts;
+mod delay_menus;
 mod delay_rates;
 mod delays;
 mod desk;
@@ -351,6 +352,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     grid::apply(name, source)?;
     filter_rates::apply(name, source)?;
     clip_rates::apply(name, source)?;
+    delay_menus::apply(name, source)?;
     durations::apply(name, source)?;
     cabinets::apply(name, source)?;
     delay_rates::apply(name, source)?;
@@ -572,6 +574,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
             || quantization::applies(name)
             || chase::applies(name)
             || clip_rates::applies(name)
+            || delay_menus::applies(name)
             || crush::applies(name)
             || x2::applies(name)
             || cuts::filter(name).is_some()

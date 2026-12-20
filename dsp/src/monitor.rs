@@ -1,12 +1,15 @@
 //! Monitoring processors share the listening modes, but each generation
 //! finishes with a different output quantizer.
 use crate::{
-    Kernel, Menu, Precision, biquad,
-    delay::History,
+    Kernel, Menu, Precision,
+    delay::{DelayGrid, DelayTap, History},
     listening::{self, SubsOnly},
     noise,
     quantize::{self, Rounding, Scale},
+    ramp::Crossfade,
 };
+
+mod band;
 
 type Frame = [f64; 2];
 
@@ -36,25 +39,27 @@ const CAPACITY: usize = 1024;
 #[derive(Debug, Default)]
 struct Allpass {
     history: History<Frame, CAPACITY>,
-    delay: usize,
-    remaining: usize,
+    tap: DelayTap,
+    filled: usize,
 }
 
 impl Allpass {
-    // Invalidate the old mode's audio in constant time. By the first read
-    // the new mode has supplied a full delay of fresh samples.
-    fn restart(&mut self, delay: usize) {
-        self.delay = delay.clamp(1, CAPACITY);
-        self.remaining = self.delay;
+    // Invalidate in constant time. Even the leading interpolation
+    // weights of the next read must not see the previous mode.
+    fn restart(&mut self, tap: DelayTap) {
+        self.tap = tap;
+        self.filled = 0;
     }
 
     fn push(&mut self, input: Frame) -> (Frame, Frame) {
-        let delayed = if self.remaining == 0 {
-            self.history.at(self.delay - 1)
-        } else {
-            self.remaining -= 1;
-            [0.; 2]
-        };
+        let delayed = self.tap.stereo(|age| {
+            if age <= self.filled {
+                self.history.at(age - 1)
+            } else {
+                [0.; 2]
+            }
+        });
+        self.filled = (self.filled + 1).min(CAPACITY);
         let stored = std::array::from_fn(|i| input[i] - delayed[i] * 0.5);
         self.history.push(stored);
         (stored, delayed)
@@ -75,51 +80,66 @@ impl Allpass {
 
 #[derive(Debug, Default)]
 struct Listening {
-    mode: usize,
+    fade: Crossfade<usize>,
+    active: u32,
     scale: f64,
     crossfeed: Frame,
-    band: biquad::Stereo,
+    bands: [band::Speaker; 5],
     subs: [SubsOnly; 2],
-    slew: [crate::delay::Interval; 2],
-    spacing: crate::delay::FractionalTap,
+    slew: listening::Slew,
     allpasses: [Allpass; 4],
+    // Only two of the four allpasses are used in headphones. Keep
+    // them independent when listening to Peaks during a transition.
+    cans: [Allpass; 2],
+    headphone_laws: [[f64; 4]; 4],
 }
+
+const CANS: u32 = 0xf << 12;
 
 fn decode(x: f64) -> f64 {
     x.clamp(-1.0, 1.0).asin()
 }
 
 impl Listening {
-    fn tune(&mut self, mode: usize, scale: f64) {
-        if self.mode == mode && self.scale == scale {
+    fn tune(&mut self, rate: f64) {
+        let scale = crate::math::scale(rate);
+        if self.scale == scale {
             return;
         }
+        self.scale = scale;
+        let grid = DelayGrid::new(rate);
+        for (stage, n) in self.allpasses.iter_mut().zip([149, 179, 191, 223]) {
+            stage.restart(grid.tap(n));
+        }
+        self.cans[0].restart(self.allpasses[0].tap);
+        self.cans[1].restart(self.allpasses[3].tap);
+        self.crossfeed = [0.; 2];
+        self.headphone_laws = std::array::from_fn(|i| {
+            let (gain, level) = [(0.855, 0.125), (0.748, 0.25), (0.713, 0.3), (0.68, 0.35)][i];
+            let bass = ((i + 12) * (i + 12)) as f64 * 0.00001;
+            [
+                gain,
+                level,
+                crate::linked::pole_rate(bass * 0.618, scale),
+                crate::linked::pole_rate(bass, scale),
+            ]
+        });
+        self.active = 0;
+    }
 
-        // The four headphone levels share a signal path. Other choices
-        // change the source or the filter, so start with a clean history.
+    fn enter(&mut self, mode: usize) {
         match mode {
+            2 => self.allpasses.iter_mut().for_each(|stage| stage.filled = 0),
             4 => self.subs = Default::default(),
             7..=11 => {
-                self.band = Default::default();
-                let (frequency, resonance) = match mode {
-                    7 => (0.0385, 0.0825), // vinyl
-                    11 => (0.1245, 0.46),  // telephone
-                    _ => (0.0375, 0.1575),
-                };
-                self.band.tune_bandpass(frequency / scale, resonance);
+                self.bands[mode - 7] = band::Speaker::new(mode, self.scale);
             }
-            12..=15 if matches!(self.mode, 12..=15) && self.scale == scale => {}
-            2 | 12..=15 => {
+            12..=15 if self.active & CANS == 0 => {
                 self.crossfeed = [0.; 2];
-                for (stage, samples) in self.allpasses.iter_mut().zip([149., 179., 191., 223.]) {
-                    stage.restart((samples * scale) as usize);
-                }
+                self.cans.iter_mut().for_each(|stage| stage.filled = 0);
             }
             _ => {}
         }
-        self.mode = mode;
-        self.spacing = crate::delay::FractionalTap::new(scale);
-        self.scale = scale;
     }
 
     fn peaks(&mut self, mut frame: Frame) -> Frame {
@@ -137,23 +157,21 @@ impl Listening {
             11 => [mid, mid],
             _ => [left, right],
         };
-        [self.band.left(l.sin()), self.band.right(r.sin())].map(decode)
+        self.bands[mode - 7].filter([l.sin(), r.sin()]).map(decode)
     }
 
-    fn headphones(&mut self, mode: usize, input: Frame, scale: f64) -> Frame {
-        let (gain, level) = [(0.855, 0.125), (0.748, 0.25), (0.713, 0.3), (0.68, 0.35)][mode - 12];
-        let bass = (mode * mode) as f64 * 1e-5 / scale;
+    fn headphones(&mut self, [gain, level, send_bass, bass]: [f64; 4], input: Frame) -> Frame {
         let mut dry = input.map(|x| (x * gain).sin());
         let mid = dry[0] + dry[1];
         let mut side = dry[0] - dry[1];
         let [first, last] = &mut self.crossfeed;
-        *first = *first * (1.0 - bass * 0.618) + side * bass * 0.618;
+        *first = *first * (1.0 - send_bass) + side * send_bass;
         side -= *first;
         let send = [(mid + side) / 2.0, (mid - side) / 2.0];
-        let early = self.allpasses[0].headphones(send).map(|x| x * level);
+        let early = self.cans[0].headphones(send).map(|x| x * level);
         dry[0] += early[1];
         dry[1] += early[0];
-        let late = self.allpasses[3].headphones(early);
+        let late = self.cans[1].headphones(early);
         dry[0] += late[1] * 0.25;
         dry[1] += late[0] * 0.25;
         let mid = dry[0] + dry[1];
@@ -163,10 +181,51 @@ impl Listening {
         [(mid + side) / 2.0, (mid - side) / 2.0].map(decode)
     }
 
-    fn process(&mut self, mode: usize, frame: Frame, scale: f64, amount: f64) -> Frame {
+    fn process(
+        &mut self,
+        request: usize,
+        frame: Frame,
+        rate: f64,
+        amount: f64,
+    ) -> (Frame, Option<usize>) {
+        // Measure the input continuously, even when leaving slew mode.
+        let previous = self.slew.previous(frame, rate);
+        let (a, b, mix) = self.fade.advance(request, rate);
+        let active = (1 << a) | (1 << b);
+        if self.active != active {
+            if self.active & (1 << a) == 0 {
+                self.enter(a);
+            }
+            if a != b && self.active & (1 << b) == 0 {
+                self.enter(b);
+            }
+            self.active = active;
+        }
+        // Interpolate the controls of the one live crossfeed path.
+        if a != b && active & !CANS == 0 {
+            let [x, y] = [a, b].map(|i| self.headphone_laws[i - 12]);
+            let law = std::array::from_fn(|i| x[i] * (1. - mix) + y[i] * mix);
+            return (self.headphones(law, frame), None);
+        }
+        let first = self.path(a, frame, previous, amount);
+        if a == b {
+            return (
+                first,
+                if matches!(a, 9 | 10) {
+                    Some(a - 9)
+                } else {
+                    None
+                },
+            );
+        }
+        (
+            crate::math::mix(first, self.path(b, frame, previous, amount), mix),
+            None,
+        )
+    }
+
+    fn path(&mut self, mode: usize, frame: Frame, previous: Frame, amount: f64) -> Frame {
         let [l, r] = frame;
-        // Slew mode must be able to measure the input from before a mode switch.
-        let previous: Frame = std::array::from_fn(|i| self.slew[i].delay(frame[i], self.spacing));
         match mode {
             2 => self.peaks(frame),
             3 => std::array::from_fn(|i| listening::slew_only(frame[i], previous[i])),
@@ -174,7 +233,7 @@ impl Listening {
             5 => [(l + r) / 2.0; 2],
             6 => [(l - r) / 2.0, (0.0 - (l - r)) / 2.0],
             7..=11 => self.small_speaker(mode, frame),
-            12..=15 => self.headphones(mode, frame, scale),
+            12..=15 => self.headphones(self.headphone_laws[mode - 12], frame),
             16 => [-(l + r) * 0.5, (l + r) * 0.5],
             _ => frame,
         }
@@ -184,6 +243,8 @@ impl Listening {
 #[derive(Debug, Default)]
 pub struct Monitor<Q> {
     modes: Listening,
+    out16: bool,
+    muted: Option<usize>,
     quantizers: [Q; 2],
     noise: noise::Stereo,
 }
@@ -193,6 +254,9 @@ impl<Q: Rounding> Kernel<1> for Monitor<Q> {
         // Force tune() to restart the next listening path in place.
         self.modes.scale = 0.;
         self.modes.slew = Default::default();
+        self.modes.fade = Default::default();
+        self.out16 = false;
+        self.muted = None;
         self.quantizers = Default::default();
         self.noise = Default::default();
     }
@@ -229,16 +293,12 @@ impl<Q: Rounding> Monitor<Q> {
         let mode = MODES.index(params[0]);
         // Out16 has steps 256 times larger than the other modes.
         // Neither the slope nor the error is in the new units.
-        if (mode == 1) != (self.modes.mode == 1) {
+        if (mode == 1) != self.out16 {
             self.quantizers = Default::default();
-        } else if mode != self.modes.mode && matches!(mode, 9 | 10) {
-            // MonoRat leaves the left speaker silent, MonoLat the right.
-            // A previous rounding decision must not reach the unused output.
-            self.quantizers[mode - 9] = Q::default();
+            self.out16 = mode == 1;
         }
-        let scale = crate::math::scale(rate);
         let amount = SubsOnly::amount(rate);
-        self.modes.tune(mode, scale);
+        self.modes.tune(rate);
         let steps = if mode == 1 {
             quantize::CD
         } else {
@@ -253,10 +313,14 @@ impl<Q: Rounding> Monitor<Q> {
             let input = input(&mut self.noise, *l, *r);
             // The filters need a small input on silence. Keep that floor
             // below the final quantizer even after the boost in Subs.
-            let frame = self
-                .modes
-                .process(mode, input, scale, amount)
-                .map(noise::flush_tiny);
+            let (frame, muted) = self.modes.process(mode, input, rate, amount);
+            if self.muted != muted {
+                if let Some(i) = muted {
+                    self.quantizers[i] = Q::default();
+                }
+                self.muted = muted;
+            }
+            let frame = frame.map(noise::flush_tiny);
             *l = self.quantizers[0].output(frame[0], resolution, depth);
             *r = self.quantizers[1].output(frame[1], resolution, depth);
         }
@@ -284,8 +348,9 @@ mod tests {
                 monitor
                     .modes
                     .slew
-                    .iter_mut()
-                    .all(|history| history.delay(0., Default::default()).is_normal())
+                    .previous([0.; 2], 44100.)
+                    .into_iter()
+                    .all(f64::is_normal)
             );
         }
         for (mode, left_muted) in [(0.56, true), (0.62, false)] {
@@ -298,7 +363,9 @@ mod tests {
             r.fill(0.25);
             monitor.render(Precision::Double, 44100., &[mode], &mut l, &mut r);
             let (muted, active) = if left_muted { (l, r) } else { (r, l) };
-            assert_eq!(muted, [0.; 768]);
+            assert!(muted[0] > 0.24);
+            assert!(muted[..89].windows(2).all(|w| (w[1] - w[0]).abs() < 0.003));
+            assert_eq!(muted[89..], [0.; 679]);
             assert!(active.iter().any(|x| x.abs() > 0.01));
         }
     }

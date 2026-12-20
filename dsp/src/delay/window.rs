@@ -83,13 +83,7 @@ impl<const N: usize> Grid<N> {
                 .enumerate()
                 .map(|(i, w)| i as f64 * w)
                 .sum::<f64>();
-            let shift = (center - moment) / 32.;
-            for (w, derivative) in weights[N / 2 - 3..]
-                .iter_mut()
-                .zip([-1., -4., -5., 0., 5., 4., 1.])
-            {
-                *w += derivative * shift;
-            }
+            correct_moment(&mut weights[N / 2 - 3..], center - moment);
         }
         tap
     }
@@ -304,6 +298,15 @@ impl<const K: usize> TapBank<1, K> {
     }
 }
 
+/// Centered difference smoothed by four two-point averages. Its first
+/// moment is 32 and its gain vanishes at both DC and Nyquist.
+fn correct_moment(weights: &mut [f64], deficit: f64) {
+    let shift = deficit / 32.;
+    for (w, derivative) in weights.iter_mut().zip([-1., -4., -5., 0., 5., 4., 1.]) {
+        *w += derivative * shift;
+    }
+}
+
 impl<const N: usize> Weights<N> {
     fn paired<const M: usize>(&mut self, age: usize, gain: f64, grid: &Grid<M>) {
         let Kernel { start, weights } = grid.tap(age);
@@ -325,6 +328,48 @@ impl<const N: usize> Weights<N> {
             .contains(&scale)
             .then(|| AudioGrid::with_scale(scale * 96000., scale));
         Self::project(scale, coeffs, basis.as_ref())
+    }
+
+    /// Preserve the exact response to DC and linear ramps. The
+    /// detector must reject both and the summed windows must preserve
+    /// their centers, including where interpolation orders overlap.
+    pub(crate) fn with_moments(
+        rate: f64,
+        reference: f64,
+        coeffs: impl IntoIterator<Item = f64> + Clone,
+    ) -> Self {
+        let mut out = Self::audio(rate, reference, coeffs.clone());
+        let scale = rate / reference;
+        if scale.fract() != 0. && out.length >= 7 {
+            let mut gain = 0.;
+            let mut target = 0.;
+            for (age, w) in coeffs.into_iter().enumerate() {
+                gain += w;
+                target += w * age as f64;
+            }
+            let weights = &mut out.values[..out.length];
+            let error = gain - weights.iter().sum::<f64>();
+            weights[0] += error;
+            let moment = weights
+                .iter()
+                .enumerate()
+                .map(|(i, w)| i as f64 * w)
+                .sum::<f64>();
+            // The correction adds no taps to the realtime convolution.
+            correct_moment(weights, target * scale - moment);
+        }
+        out
+    }
+
+    /// Evaluate a DC-rejecting kernel on differences for an exact
+    /// null on constant input, even after rounding the weights.
+    #[inline]
+    pub(crate) fn differences(&self, samples: &[f64; N]) -> f64 {
+        self.values[..self.length]
+            .iter()
+            .zip(samples)
+            .map(|(w, x)| w * (x - samples[0]))
+            .sum()
     }
 
     /// A moving average needs the phases of the oldest tap and the
@@ -420,9 +465,14 @@ impl<const N: usize, const C: usize> Fir<N, C> {
     }
 
     #[inline]
-    pub fn process(&mut self, input: [f64; C], kernel: &Weights<N>) -> [f64; C] {
+    pub(crate) fn push(&mut self, input: [f64; C]) {
         self.head = (self.head + N - 1) % N;
         self.samples[self.head] = input;
+    }
+
+    #[inline]
+    pub fn process(&mut self, input: [f64; C], kernel: &Weights<N>) -> [f64; C] {
+        self.push(input);
         let mut result = [0.; C];
         for (i, &w) in kernel.values[..kernel.length].iter().enumerate() {
             let frame = self.samples[(self.head + i) % N];
@@ -431,6 +481,28 @@ impl<const N: usize, const C: usize> Fir<N, C> {
             }
         }
         result
+    }
+}
+
+impl<const N: usize> Fir<N, 1> {
+    /// Longer phase windows tolerate reassociation. Four independent
+    /// partial sums remove the dependency chain through consecutive taps.
+    #[inline]
+    pub(crate) fn lanes(&mut self, input: f64, kernel: &Weights<N>) -> f64 {
+        self.push([input]);
+        let mut sums = [0.; 4];
+        let (chunks, tail) = kernel.values[..kernel.length].as_chunks::<4>();
+        let mut index = self.head;
+        for chunk in chunks {
+            for i in 0..4 {
+                sums[i] += chunk[i] * self.samples[(index + i) % N][0];
+            }
+            index += 4;
+        }
+        for (i, w) in tail.iter().enumerate() {
+            sums[0] += w * self.samples[(index + i) % N][0];
+        }
+        sums.into_iter().sum()
     }
 }
 

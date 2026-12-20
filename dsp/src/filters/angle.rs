@@ -156,11 +156,18 @@ impl<const N: usize> Cut<N> {
         highpass: bool,
         rate: f64,
         warp: f64,
-        console: bool,
+        console: Option<f64>,
     ) -> [f64; 2] {
         let active = if highpass { target > 0. } else { target < 1. };
         let audible = self.cutoff.audible();
-        let Some(([frequency], wet)) = self.cutoff.advance(active.then_some([target]), rate) else {
+        let step = if let Some(mix) = console {
+            // Follow the cutoff to the endpoint through the outgoing
+            // fade. Freezing one frame earlier depends on host rounding.
+            self.cutoff.weighted(Some([target]), mix, rate)
+        } else {
+            self.cutoff.advance(active.then_some([target]), rate)
+        };
+        let Some(([frequency], wet)) = step else {
             if audible {
                 self.poles.fill([Pole::default(); 2]);
             }
@@ -170,7 +177,7 @@ impl<const N: usize> Cut<N> {
         let mut low = dry;
         let mut residual = dry;
         for [left, right] in &mut self.poles {
-            if console {
+            if console.is_some() {
                 low[0] = tuning.console_cut(left, low[0]);
                 low[1] = tuning.console_cut(right, low[1]);
             } else {
@@ -200,30 +207,36 @@ impl StereoCuts {
 
     #[inline]
     pub fn process_at(&mut self, frame: [f64; 2], [low, high]: [f64; 2], rate: f64) -> [f64; 2] {
-        self.tuned(
-            frame,
-            [low, high],
-            rate,
-            (44100. - rate) / (44100. + rate),
-            false,
-        )
+        let warp = (44100. - rate) / (44100. + rate);
+        let frame = self.high.process(frame, high, true, rate, warp, None);
+        self.low.process(frame, low, false, rate, warp, None)
     }
 
-    pub(crate) fn console(&mut self, frame: [f64; 2], cutoffs: [f64; 2], rate: f64) -> [f64; 2] {
-        self.tuned(frame, cutoffs, rate, 0., true)
-    }
-
-    fn tuned(
+    pub(crate) fn console(
         &mut self,
         frame: [f64; 2],
         [low, high]: [f64; 2],
+        mix: [f64; 2],
         rate: f64,
-        warp: f64,
-        console: bool,
     ) -> [f64; 2] {
-        let frame = self.high.process(frame, high, true, rate, warp, console);
-        self.low.process(frame, low, false, rate, warp, console)
+        let frame = self.high.process(frame, high, true, rate, 0., Some(mix[1]));
+        self.low.process(frame, low, false, rate, 0., Some(mix[0]))
     }
+}
+
+// One 10-bit increment on a 32-stage control. Join the two responses
+// only in that small neighborhood of each integer. At the integer
+// itself the original pole count is exact, including both endpoints.
+fn stage_fraction(distance: f64) -> f64 {
+    let t = (distance * 32.).min(1.);
+    t * t * (3. - 2. * t)
+}
+
+/// A loop whose limit is a fractional depth runs one extra pole as
+/// soon as that limit exceeds an integer.
+pub fn ceiling_depth(depth: f64) -> f64 {
+    let whole = depth.floor();
+    whole + stage_fraction(depth - whole)
 }
 
 /// The two ConsoleX3 filter banks have independent depth controls.
@@ -231,25 +244,29 @@ impl StereoCuts {
 pub(crate) struct VariableCut {
     poles: [Pole; 28],
     depth: DampedDepth<28, 1>,
+    requested: f64,
+    selection: crate::stages::Selection<28>,
     active: bool,
 }
 impl VariableCut {
-    pub(crate) fn prepare(&mut self, count: usize, frames: usize, quiet: usize) {
-        self.depth
-            .prepare(&mut self.poles, count, frames, [quiet], |pole, _, gain| {
+    pub(crate) fn prepare(&mut self, depth: f64, frames: usize, quiet: usize) {
+        // ConsoleX3 casts its depth to an integer before looping,
+        // so the transition is immediately *below* each integer.
+        let whole = depth.ceil();
+        self.requested = whole - stage_fraction(whole - depth);
+        self.depth.prepare(
+            &mut self.poles,
+            self.requested.ceil() as usize,
+            frames,
+            [quiet],
+            |pole, _, gain| {
                 pole.attenuate(gain);
-            });
-    }
-
-    fn stages(&mut self) -> &mut [Pole] {
-        self.active = true;
-        &mut self.poles[..self.depth.active_count()]
+            },
+        );
     }
 
     pub(crate) fn reset(&mut self) {
-        self.poles.fill(Pole::default());
-        self.depth = DampedDepth::default();
-        self.active = false;
+        *self = Self::default();
     }
 
     fn bypass(&mut self) {
@@ -257,36 +274,50 @@ impl VariableCut {
             // The cutoff can move back into range in this block.
             // Keep the depth selected at the block boundary.
             self.poles.fill(Pole::default());
+            self.selection = Default::default();
             self.active = false;
         }
     }
 
     #[inline]
-    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, weight: f64) -> f64 {
+    pub(crate) fn highpass(&mut self, mut sample: f64, frequency: f64, rate: f64) -> f64 {
         if frequency <= 0.0 {
             self.bypass();
             return sample;
         }
+        self.active = true;
+        let count = self.selection.fractional(self.requested, rate);
+        let weight = 1. / self.selection.total();
         let mut low = sample;
         let tuning = Tuning::with_warp(frequency, 1., 0.);
-        for pole in self.stages() {
+        for (i, pole) in self.poles[..count].iter_mut().enumerate() {
             low = tuning.console_cut(pole, low);
-            sample -= low * weight;
+            sample -= low * weight * self.selection.through(i);
         }
         sample
     }
 
     #[inline]
-    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64) -> f64 {
+    pub(crate) fn lowpass(&mut self, mut sample: f64, frequency: f64, rate: f64) -> f64 {
         if frequency >= 1.0 {
             self.bypass();
             return sample;
         }
+        self.active = true;
+        let count = self.selection.fractional(self.requested, rate);
         let tuning = Tuning::with_warp(frequency, 1., 0.);
-        for pole in self.stages() {
-            sample = tuning.console_cut(pole, sample);
+        if self.selection.settled() {
+            for pole in &mut self.poles[..count] {
+                sample = tuning.console_cut(pole, sample);
+            }
+            return sample;
         }
-        sample
+        let mut output = 0.;
+        for (i, pole) in self.poles[..count].iter_mut().enumerate() {
+            sample = tuning.console_cut(pole, sample);
+            output += sample * self.selection.weight(i + 1);
+        }
+        output
     }
 }
 
@@ -300,6 +331,7 @@ pub struct Bank {
     frequency: f64,
     sweep: crate::ramp::Control,
     weight: f64,
+    requested: f64,
     normalization: crate::ramp::Control,
 }
 
@@ -312,6 +344,7 @@ impl Default for Bank {
             frequency: 0.,
             sweep: Default::default(),
             weight: 0.,
+            requested: 0.,
             normalization: Default::default(),
             depth: DampedDepth::default(),
         }
@@ -332,7 +365,8 @@ impl Bank {
         let depth = 3.0 + frequency * 32.0;
         self.frequency = frequency;
         self.weight = 1.0 / depth;
-        let count = (depth.ceil() as usize).min(self.poles.len());
+        self.requested = ceiling_depth(depth);
+        let count = (self.requested.ceil() as usize).min(self.poles.len());
         self.depth
             .prepare(&mut self.poles, count, frames, [quiet], |pole, _, gain| {
                 pole.attenuate(gain);
@@ -346,11 +380,10 @@ impl Bank {
         let frequency = self.sweep.at_rate(self.frequency, self.rate);
         let mut high = sample;
         let tuning = Tuning::new(frequency, 1., self.rate);
-        let requested = self.depth.active_count();
-        let count = self.selection.advance(requested, self.rate);
+        let count = self.selection.fractional(self.requested, self.rate);
         // Keep the residual normalized even on a jump from 3 to 35
         // poles, or a reversal with several partly audible taps.
-        let strength = requested as f64 * self.weight;
+        let strength = self.requested * self.weight;
         let level = self.normalization.at_rate(strength, self.rate);
         let weight = if level == strength && self.selection.settled() {
             self.weight
@@ -461,14 +494,14 @@ mod tests {
     fn variable_cut_keeps_a_briefly_idle_stage_until_the_timeout() {
         for idle in [1, 2047, 2048] {
             let mut filter = VariableCut::default();
-            filter.prepare(2, 1, 0);
-            filter.lowpass(0.25, 0.5);
-            filter.prepare(1, idle, 0);
+            filter.prepare(2., 1, 0);
+            filter.lowpass(0.25, 0.5, 96_000.);
+            filter.prepare(1., idle, 0);
             for _ in 0..idle {
-                filter.lowpass(0., 0.5);
+                filter.lowpass(0., 0.5, 96_000.);
             }
-            filter.prepare(2, 1, 0);
-            let stage = &filter.stages()[1];
+            filter.prepare(2., 1, 0);
+            let stage = &filter.poles[1];
             assert_eq!(stage.position == 0., idle == 2048);
             assert_eq!(stage.angle == 0., idle == 2048);
         }

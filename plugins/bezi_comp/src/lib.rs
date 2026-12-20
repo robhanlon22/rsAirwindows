@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel,
-    bezi::{Compression, Envelope},
+    bezi::{Compression, TimedEnvelope},
     clip::TimedClipOnly2,
     noise,
 };
@@ -14,7 +14,7 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b101
 
 #[derive(Debug, Default)]
 struct State {
-    envelope: Envelope,
+    envelope: TimedEnvelope,
     clip_l: TimedClipOnly2,
     clip_r: TimedClipOnly2,
     noise: noise::Stereo,

@@ -14,10 +14,10 @@ airwindows_dsp::plugin!(stereo, Continuous<State, 5,0b11100>, metadata::METADATA
 
 #[derive(Debug)]
 struct State {
-    // At minimum speed and full depth the design tap reaches 8002.
+    // At minimum speed and full depth the design tap reaches 8003.
     line: modulation::ModulatedDelay<34_848>,
     depth: Crossfade<f64>,
-    bank: [airwindows_dsp::delay::TapBank<1, 3>; 2],
+    bank: [airwindows_dsp::delay::TapBank<1, 4>; 2],
     sweep: f64,
     sweep_b: f64,
     emphasis: emphasis::Filter,

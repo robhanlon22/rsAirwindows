@@ -3,31 +3,40 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, noise, ramp};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
+    mode: ramp::Crossfade<u8>,
+    dither: ramp::Control,
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         _precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[control_offset, control_dither] = params;
-        let offset = 2.0_f64.powi((control_offset * 32.0) as i32) - 1.0;
-        let blend = f64::from(control_dither);
+        let exponent = (control_offset * 32.0) as u8;
         for (l, r) in left.iter_mut().zip(right) {
             self.noise.advance();
-            *l = round_at_offset(*l, offset, blend, self.noise.left);
-            *r = round_at_offset(*r, offset, blend, self.noise.right);
+            let blend = self.dither.at_rate(f64::from(control_dither), rate);
+            // A fractional offset changes the rounding grid and inserts
+            // a tone of its own. Round on both grids with the same draw.
+            [*l, *r] = self.mode.render(exponent, rate, |bits| {
+                let offset = (1_u64 << bits) as f64 - 1.;
+                [
+                    round_at_offset(*l, offset, blend, self.noise.left),
+                    round_at_offset(*r, offset, blend, self.noise.right),
+                ]
+            });
         }
     }
 }

@@ -117,7 +117,7 @@ impl Delays {
                     1,
                     "static ControlRamp trimControl,blendControl;
                     double trimGain=trimControl.follow(moreTapeHack,driveFrames);
-                    double tapeMix=blendControl.follow(tapehackOff?0.:1.,driveFrames);
+                    double tapeMix=blendControl.follow(consoleEngagement(MOR),driveFrames);
                     inputSampleL *= trimGain;",
                 )?;
                 replace(

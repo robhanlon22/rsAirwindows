@@ -905,10 +905,11 @@ fn brief_pole_changes_release_the_idle_z_sections() {
         }
     }
     let region = [0.1, 0., 0., 1., 1.];
-    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.0250..0.0251);
-    // The full-history C++ filter gives 0.00755343 at the delayed
-    // return from the 3.969 Hz pole in both host precisions.
-    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.00755..0.00756);
+    // Depth now fades through zero like the Z filters above. The
+    // full-history C++ response at the third pulse is 0.06438262
+    // before the port's idle-stage expiry and 0.01806083 at 192 kHz.
+    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.06448..0.06449);
+    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.01806..0.01807);
 }
 
 #[test]

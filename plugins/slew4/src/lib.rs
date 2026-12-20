@@ -35,10 +35,14 @@ impl Channel {
         let mut partial = 0.;
         for (stage, &gain) in GAINS.iter().enumerate() {
             // Warm every unused stage with the last fully filtered sample.
+            if stage > full {
+                self.windows.warm(stage, sample);
+                continue;
+            }
             let sum = self.windows.sum(stage, sample, timing);
             if stage < full {
                 sample = sum * gain;
-            } else if stage == full {
+            } else {
                 // The fractional 18-tap pass has its own rounding upstream.
                 let weight = if stage == 8 { 0.0555555 } else { gain };
                 partial = sum * weight;

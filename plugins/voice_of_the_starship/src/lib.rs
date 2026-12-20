@@ -33,12 +33,19 @@ const ALGORITHMS: [(i32, i32); metadata::ALGORITHM.labels.len()] = [
 struct State {
     generator: airwindows_dsp::resample::Generator,
     seeds: noise::Stereo,
-    clock: WalkClock,
-    walks: [Walk; 2],
     lane: usize,
-    algorithm: usize,
+    algorithm: airwindows_dsp::ramp::Crossfade<usize>,
+    voices: [Voice; 2],
     noise: noise::Stereo,
 }
+
+#[derive(Default, Clone)]
+struct Voice {
+    clock: WalkClock,
+    walks: [Walk; 2],
+    algorithm: usize,
+}
+
 impl Kernel<2> for State {
     fn render(
         &mut self,
@@ -52,29 +59,33 @@ impl Kernel<2> for State {
         let cutoff = (filter * 0.89 + 0.1).powf(3.0).min(1.0);
         let weights = smoothing_weights(1.0 - filter);
         let index = metadata::ALGORITHM.index(params[1]);
-        let (low, shape) = ALGORITHMS[index];
-        let trim = f64::from(low).sqrt();
         for (l, r) in left.iter_mut().zip(right) {
             let frame = self.generator.render(sample_rate, || {
-                if self.algorithm != index {
-                    // Preserve walk directions and the quadratic clock. A change
-                    // between generated samples must not reset the walks twice.
-                    for walk in &mut self.walks {
-                        walk.clear();
-                    }
-                    self.algorithm = index;
-                }
-                let turn = self.clock.tick(&[170003, 17011, 1709, shape, low]);
+                // The walk runs on its 44.1 kHz clock. The old and new
+                // algorithms consume the same draw, even during a reversal.
                 let seeds = [self.seeds.left, self.seeds.right];
                 self.seeds.advance();
-                let frame = std::array::from_fn(|i| {
-                    let walk = &mut self.walks[i];
-                    let x = walk.step(seeds[i], turn, cutoff, 1 - self.lane);
-                    walk.reverse();
-                    walk.smooth(x, &weights) * 0.1 * (1.0 - cutoff) / trim
-                });
+                let lane = 1 - self.lane;
                 self.lane ^= 1;
-                frame
+                self.algorithm
+                    .render_with(index, 44100., &mut self.voices, |choice, voice| {
+                        if voice.algorithm != choice {
+                            // Preserve the direction and the quadratic clock.
+                            for walk in &mut voice.walks {
+                                walk.clear();
+                            }
+                            voice.algorithm = choice;
+                        }
+                        let (low, shape) = ALGORITHMS[choice];
+                        let trim = f64::from(low).sqrt();
+                        let turn = voice.clock.tick(&[170003, 17011, 1709, shape, low]);
+                        std::array::from_fn(|i| {
+                            let walk = &mut voice.walks[i];
+                            let x = walk.step(seeds[i], turn, cutoff, lane);
+                            walk.reverse();
+                            walk.smooth(x, &weights) * 0.1 * (1.0 - cutoff) / trim
+                        })
+                    })
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

@@ -341,7 +341,7 @@ fn region_tuning_while_bypassed_cannot_erase_the_tail() {
                 let mut l = [1e-20; 129];
                 let mut r = [-1e-20; 129];
                 host.render(&[level, 0.5, last, 0., 1.], &mut l[..1], &mut r[..1]);
-                // Complete the ZRegion2 control ramp in one frame.
+                // Reverse the depth ramp after exactly one dormant frame.
                 host.render(&enabled, &mut l[1..2], &mut r[1..2]);
                 host.render(&enabled, &mut l[2..], &mut r[2..]);
                 [l, r]
@@ -349,10 +349,11 @@ fn region_tuning_while_bypassed_cannot_erase_the_tail() {
             assert!(reference[0][1..].iter().any(|x| x.abs() > 0.05));
             assert_eq!(reference, edited, "{name} at {} Hz", host.rate);
             if host.rate == 44100. {
+                // Reference levels from the corrected C++ depth fade.
                 let target = if name == "XRegion" {
-                    0.700347035
+                    0.763889981
                 } else {
-                    0.312032446
+                    0.761443403
                 };
                 assert!((reference[0][1] - target).abs() < 2e-6);
             }

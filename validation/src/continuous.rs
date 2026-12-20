@@ -26,6 +26,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "SweetWide"
         | "Wider"
         | "Fracture"
+        | "GoldenSlew"
         | "Slew"
         | "Sinew"
         | "C5RawChannel"
@@ -197,5 +198,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 1040);
+    assert_eq!(selected, 1041);
 }

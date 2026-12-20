@@ -165,3 +165,190 @@ fn crossing_matches_stay_in_phase_across_repeated_upward_splices() {
         );
     }
 }
+
+#[test]
+fn a_one_ulp_bend_cannot_jump_to_an_old_crossing() {
+    // Exercise the actual delayed return. Just above zero pitch the
+    // upward head wraps to the recording's oldest eligible crossing.
+    // Just below zero it stays beside the write head. Reversing a
+    // detune can also bring both moving heads back to that boundary.
+    for (name, control, settings) in [
+        ("TripleSpread", 0, &[0.5, 0.5, 1.][..]),
+        ("TripleSpread", 0, &[0.75, 0.87, 0.75][..]),
+        ("TripleSpread", 0, &[0.25, 0.87, 0.75][..]),
+        ("GlitchShifter", 1, &[0.5, 0.5, 0.5, 0., 1.][..]),
+        ("PitchNasty", 1, &[0.5, 0.5, 0.5, 0., 1., 1.][..]),
+    ] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        for rate in [44100usize, 48000, 88200, 96000, 176400, 192000] {
+            let hz = rate as f64;
+            let warm = rate / 75;
+            let n = warm + d.latency_at(hz) as usize + rate / 62;
+            let source: Vec<_> = (0..n)
+                .map(|i| {
+                    let w = TAU * i as f64 / hz;
+                    [
+                        0.2 * (w * 19780.).sin() + 0.3 * (w * 375.).cos() + 0.4 * (w * 4920.).sin(),
+                        0.29 * (w * 17990.).cos() - 0.43 * (w * 270.).sin(),
+                    ]
+                })
+                .collect();
+            for process in [Vst3::process, Vst3::process_f32] {
+                let mut render = |value: f32| {
+                    fx.reset();
+                    let (mut l, mut r): (Vec<_>, Vec<_>) =
+                        source.iter().map(|&[a, b]| (a, b)).unzip();
+                    let mut p = settings.to_vec();
+                    for (a, b) in l[..warm].chunks_mut(233).zip(r[..warm].chunks_mut(233)) {
+                        process(&mut fx, hz, &p, a, b);
+                    }
+                    p[control] = value;
+                    for (a, b) in l[warm..].chunks_mut(64).zip(r[warm..].chunks_mut(64)) {
+                        process(&mut fx, hz, &p, a, b);
+                    }
+                    l.extend(r);
+                    l
+                };
+                let target = 1. - settings[control];
+                let base = render(target);
+                assert!(base.iter().any(|x| x.abs() > 0.1));
+                for adjacent in [target.next_down(), target.next_up()] {
+                    let edited = render(adjacent);
+                    let peak = base
+                        .iter()
+                        .zip(edited)
+                        .map(|(&x, y)| (x - y).abs())
+                        .fold(0., f64::max);
+                    assert!(
+                        peak < 0.0005,
+                        "{name} {adjacent} at {rate} Hz jumped {peak}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn moving_heads_use_continuous_curvature_across_whole_taps() {
+    // On an alternating input the signed second difference changes
+    // polarity on every sample. Choose commands around an integer tap
+    // on frame 127, or a sub-ULP head advance near unison.
+    let slow = 0.32_f64.powi(10);
+    let detune = (0.5 - 0.5 * (3.0_f64 * 40. / 128.).sqrt()) as f32;
+    for (name, settings, control) in [
+        (
+            "GlitchShifter",
+            &[0.5_f32, 0.5 - 3. / 128., 0.5, 0., 1.][..],
+            1,
+        ),
+        ("TripleSpread", &[0.5 - 12. * 3. / 128., 0.5, 1.], 0),
+        (
+            "StereoChorus",
+            &[0., (180. * slow / (1. - (slow * 127.).sin())) as f32],
+            1,
+        ),
+        (
+            "Chorus",
+            &[0., (8.0_f64 / (2. * 8176. * 0.499)).powf(0.25) as f32, 1.],
+            1,
+        ),
+        (
+            "ChorusEnsemble",
+            &[0., (9.0_f64 / (2. * 8176. * 0.12)).cbrt() as f32, 1.],
+            1,
+        ),
+        ("Ensemble", &[0., 0.8112395, 1., 1.], 1),
+        (
+            "ADT",
+            &[1., (8.0_f64 / 4790.).powf(0.25) as f32, 1., 0., 0.5, 1.],
+            1,
+        ),
+        ("Vibrato", &[0., 0.1, 0., 0., 1.], 1),
+        ("StereoDoubler", &[detune, 1.], 0),
+        ("Doublelay", &[detune, 0., 0., 0., 1.], 0),
+        ("StereoDoubler", &[0.5, 1.], 0),
+        ("Doublelay", &[0.5, 0., 0., 0., 1.], 0),
+    ] {
+        let mut fx = load_small(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut render = |v| {
+                fx.reset();
+                let mut p = settings.to_vec();
+                p[control] = v;
+                let mut left: [f64; 128] =
+                    std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+                let mut right = left;
+                process(&mut fx, 44100., &p, &mut left, &mut right);
+                [left, right]
+            };
+            let x = settings[control];
+            let base = render(x);
+            assert!(base.iter().flatten().any(|x| x.abs() > 0.01));
+            for other in [x.next_down(), x.next_up()] {
+                let shifted = render(other);
+                let peak = base
+                    .iter()
+                    .flatten()
+                    .zip(shifted.into_iter().flatten())
+                    .map(|(&a, b)| (a - b).abs())
+                    .fold(0., f64::max);
+                assert!(peak < 0.00001, "{name} {x} to {other} changed by {peak}");
+            }
+        }
+    }
+}
+
+#[test]
+fn tightness_edits_keep_the_pitched_voice_running() {
+    // At unison the active tap stays at the writer, masking jumps
+    // caused by a moving tap leaving a newly shortened window.
+    for (name, controls, index) in [
+        ("GlitchShifter", &[0.5_f32, 1., 0.87, 0., 1.][..], 2),
+        ("TripleSpread", &[0.75, 0.5, 1.][..], 1),
+    ] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        for process in [Vst3::process, Vst3::process_f32] {
+            for rate in [44100usize, 48000, 96000] {
+                let hz = rate as f64;
+                let warm = rate * 13 / 8;
+                let lag = d.latency_at(hz) as usize;
+                for step in [1, 32] {
+                    fx.reset();
+                    let mut p = controls.to_vec();
+                    let mut l: Vec<_> = (0..warm + lag + rate / 4)
+                        .map(|i| 0.25 * (TAU * 137. * i as f64 / hz).sin())
+                        .collect();
+                    let mut r = l.clone();
+                    for (a, b) in l[..warm].chunks_mut(509).zip(r[..warm].chunks_mut(509)) {
+                        process(&mut fx, hz, &p, a, b);
+                    }
+                    for (i, (a, b)) in l[warm..]
+                        .chunks_mut(step)
+                        .zip(r[warm..].chunks_mut(step))
+                        .enumerate()
+                    {
+                        let tick = (i * step * 44100 / rate) % 2048;
+                        let amount = tick.min(2048 - tick) as f32 / 1024.;
+                        p[index] = controls[index] + (1. - controls[index]) * amount;
+                        process(&mut fx, hz, &p, a, b);
+                    }
+                    for channel in [&l, &r] {
+                        let output = &channel[warm + lag - 1..];
+                        let peak = output
+                            .windows(2)
+                            .map(|p| (p[1] - p[0]).abs())
+                            .fold(0., f64::max);
+                        assert!(
+                            peak < 0.026,
+                            "{name} {rate} Hz, {step}-frame edits stepped by {peak}"
+                        );
+                        assert!(output.iter().any(|x| x.abs() > 0.2));
+                    }
+                }
+            }
+        }
+    }
+}

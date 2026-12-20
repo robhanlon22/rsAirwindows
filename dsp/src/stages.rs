@@ -53,6 +53,32 @@ impl<const N: usize> Selection<N> {
         self.end
     }
 
+    /// A partly selected final pole follows the same two-millisecond
+    /// slope as its neighbors. Advance the integer span first so that
+    /// earlier stages never receive less weight than later stages.
+    #[inline]
+    pub(crate) fn fractional(&mut self, depth: f64, rate: f64) -> usize {
+        let whole = depth as usize;
+        let target = depth - whole as f64;
+        if target == 0. || whole >= N {
+            return self.advance(whole, rate);
+        }
+        if self.full == whole && self.end == whole + 1 && self.through[whole] == target {
+            return self.end;
+        }
+        let next = if self.loaded {
+            let step = 500. / rate;
+            let current = self.through[whole];
+            target.clamp(current - step, current + step)
+        } else {
+            target
+        };
+        let end = self.advance(whole + 1, rate);
+        self.through[whole] = next;
+        self.full = self.full.min(whole);
+        end
+    }
+
     pub(crate) fn settled(&self) -> bool {
         self.full == self.end
     }
@@ -848,6 +874,31 @@ mod tests {
             }
             assert_eq!(taps.process(0, rate, [0.5; 2], process), [0.5; 2]);
             assert!(taps.settled());
+        }
+    }
+
+    #[test]
+    fn fractional_depth_preserves_ordered_weights_during_reversals() {
+        for rate in [44100., 96000., 192000.] {
+            let mut taps = super::Selection::<5>::default();
+            taps.fractional(0.5, rate);
+            for request in [0.5, 5., 3.75, 0.1, 4.99, 1., 2.5] {
+                for _ in 0..47 {
+                    let before = taps.through;
+                    let end = taps.fractional(request, rate);
+                    let weights = (0..=end).map(|i| taps.weight(i));
+                    assert!(weights.clone().all(|w| (0. ..=1.).contains(&w)));
+                    assert!((weights.sum::<f64>() - 1.).abs() < 1e-15);
+                    for (a, b) in before.into_iter().zip(taps.through) {
+                        assert!((a - b).abs() <= 500. / rate + 1e-15);
+                    }
+                }
+            }
+            for _ in 0..=(rate * 0.002) as usize {
+                taps.fractional(2.5, rate);
+            }
+            assert_eq!(taps.total(), 2.5);
+            assert_eq!([taps.weight(2), taps.weight(3)], [0.5; 2]);
         }
     }
 

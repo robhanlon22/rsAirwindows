@@ -1,5 +1,5 @@
 //! Calibrate the standalone envelope and derivative paths against the
-//! original response at 44.1 kHz, independently in each precision method.
+//! original responses at their design rates, independently in each precision method.
 use super::{replace, unique_offset};
 use std::{fmt::Write as _, io};
 
@@ -31,6 +31,7 @@ pub(super) fn applies(name: &str) -> bool {
             | "Thunder"
             | "PodcastDeluxe"
             | "Slew4"
+            | "SlewSonic"
             | "Slew"
             | "Sinew"
             | "GuitarConditioner"
@@ -54,16 +55,7 @@ pub(super) fn applies(name: &str) -> bool {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
-        "BeziComp" | "BeziCompMono" => {
-            replace(
-                name,
-                source,
-                ")/overallscale; if (bezRez > 1.0) bezRez = 1.0;",
-                1,
-                "); if(bezRez>1.)bezRez=1.; bezRez/=overallscale;",
-            )?;
-            super::clip_rates::clip_only2(name, source, name == "BeziCompMono")?;
-        }
+        "BeziComp" | "BeziCompMono" => bezi(name, source)?,
         "Compresaturator" => compresaturator(name, source)?,
         "PurestSquish" => squish(name, source)?,
         "Podcast" => replace(
@@ -139,11 +131,46 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         "Point" => {
             replace(name, source, "nibDiv /= overallscale;", 1, "")?;
-            let marker = "double nibnobFactor = 0.0;";
-            replace(name,source,marker,1,&format!("if(overallscale!=1.) {{
-                  auto duration=[&](double d){{return -1./expm1(log1p(-1./(1.+d))/overallscale)-1.;}};
-                  nibDiv=duration(nibDiv);nobDiv=duration(nobDiv);
-                }} {marker}"))?;
+            let marker = "inputSampleL *= gaintrim;";
+            replace(
+                name,
+                source,
+                marker,
+                1,
+                &format!(
+                    "static std::array<double,4> detector[9]={{}};
+                 static double previous=0.;
+                 static unsigned cursor=0;
+                 const double amount=B*2.-1., lag=overallscale*2.;
+                 if(previous!=0. && previous!=amount) {{
+                     const double keep=fmax(0.,amount/previous);
+                     if(keep<1.) for(auto& p:detector) {{
+                         p[1]=p[0]+(p[1]-p[0])*keep;
+                         p[3]=p[2]+(p[3]-p[2])*keep;
+                     }}
+                 }}
+                 previous=amount;
+                 const unsigned age=unsigned(lag);
+                 auto p=detector[(cursor+9-age)%9], q=detector[(cursor+8-age)%9];
+                 for(int i=0;i<4;++i)p[i]+=(q[i]-p[i])*(lag-age);
+                 nibAL=nibBL=p[0]; nobAL=nobBL=p[1];
+                 nibAR=nibBR=p[2]; nobAR=nobBR=p[3];
+                 {marker}"
+                ),
+            )?;
+            let marker = "fpFlip = !fpFlip;";
+            replace(
+                name,
+                source,
+                marker,
+                1,
+                &format!(
+                    "detector[cursor]={{fpFlip?nibAL:nibBL, fpFlip?nobAL:nobBL,
+                  fpFlip?nibAR:nibBR, fpFlip?nobAR:nobBR}};
+                 cursor=(cursor+1)%9;
+                 {marker}"
+                ),
+            )?;
         }
         "Thunder" => replace(
             name,
@@ -156,6 +183,31 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Pyewacket" | "PyewacketMono" => rectifier(name, source)?,
         "PodcastDeluxe" => podcast_deluxe(name, source)?,
         "Slew4" => slew4(source)?,
+        "SlewSonic" => {
+            for ch in ['L', 'R'] {
+                let sample = format!("inputSample{ch}");
+                let positive = format!("if ({sample} > 1.0) {sample} = 1.0;");
+                let before = format!(
+                    "static double prior{ch}=0.;
+                    const double headroom{ch}=M_PI/4.+(1.-M_PI/4.)/
+                        (1.+3.75*prior{ch}+1.25*prior{ch}*prior{ch});
+                    prior{ch}=aWet>0.?fmax(fabs({sample})-1., prior{ch}*exp(-1./24.)):0.;
+                    if(prior{ch}<std::numeric_limits<double>::epsilon())prior{ch}=0.;
+                    {positive}"
+                );
+                replace(name, source, &positive, 1, &before)?;
+                replace(
+                    name,
+                    source,
+                    &format!("if ({sample} < -1.0) {sample} = -1.0;"),
+                    1,
+                    &format!(
+                        "if ({sample} < -1.0) {sample} = -1.0;
+                    {sample}*=1.-aWet*(1.-headroom{ch});"
+                    ),
+                )?;
+            }
+        }
         "Slew" | "Sinew" | "GuitarConditioner" => crossings(name, source)?,
         "UnBox" => unbox(source)?,
         "Bite" => bite(source)?,
@@ -548,16 +600,20 @@ fn slew4(source: &mut String) -> io::Result<()> {
                 "
             static TimedHistory input{ch}, windows{ch}[10];
             const double delayed{ch}=input{ch}.push(inputSample{ch},lookahead);
-            const double recent{ch}=input{ch}.read(lookahead-overallscale);
-            const double current{ch}=input{ch}.read(lookahead-2.*overallscale);
-            const double diff{ch}=fabs((current{ch}-recent{ch})-(recent{ch}-delayed{ch}));
+            static double previous{ch}=0.;
+            const double recent{ch}=input{ch}.averageTap(1,getSampleRate(),true);
+            const double older{ch}=input{ch}.averageTap(2,getSampleRate(),true);
+            const double curvature{ch}=fabs((inputSample{ch}-recent{ch})-(recent{ch}-older{ch}));
+            const double fraction{ch}=lookahead-2.*overallscale;
+            const double diff{ch}=curvature{ch}*(1.-fraction{ch})+previous{ch}*fraction{ch};
+            previous{ch}=curvature{ch};
             {level}=overallscale==1.?({level}+diff{ch})*.9:
                 {level}*decay+9.*(1.-decay)*diff{ch};
             auto store{ch}=[&](int stage,int width) {{
                 auto &history=windows{ch}[stage];
                 history.data.push_back(inputSample{ch});
                 for(int i=0;i<width;++i)
-                    slew{ch}[(slewCount+width-i)%width][stage]=history.read(i*overallscale);
+                    slew{ch}[(slewCount+width-i)%width][stage]=history.averageTap(i,getSampleRate(),true);
             }};"
             ),
         )?;
@@ -588,6 +644,80 @@ fn slew4(source: &mut String) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+fn bezi(name: &str, source: &mut String) -> io::Result<()> {
+    let mono = name == "BeziCompMono";
+    let rate = if mono {
+        "GetSampleRate()"
+    } else {
+        "getSampleRate()"
+    };
+    let (peak, channel) = if mono {
+        (
+            "fabs(inputSampleL)",
+            "static const auto* first=this; const int ch=this!=first;",
+        )
+    } else {
+        (
+            "fmax(fabs(inputSampleL),fabs(inputSampleR))",
+            "constexpr int ch=0;",
+        )
+    };
+    replace(
+        name,
+        source,
+        ")/overallscale; if (bezRez > 1.0)",
+        1,
+        "); if (bezRez > 1.0)",
+    )?;
+    let start = unique_offset(name, source, "bezComp[bez_cycle] += bezRez;")?;
+    let end = unique_offset(
+        name,
+        source,
+        "inputSampleL *= 1.0-(fmin(CBAL*bezCThresh,1.0));",
+    )?;
+    let mut body = source[start..end].to_string();
+    replace(name, &mut body, peak, 1, "value")?;
+    let gain = "1.0-(fmin(CBAL*bezCThresh,1.0))";
+    source.replace_range(
+        start..end,
+        &format!(
+            "double linkedGain;
+        {{
+            {channel}
+            static double countdown[2]={{}}, prior[2]={{}}, held[2]={{}};
+            auto step=[&](double* bezComp,double value) {{
+                {body}
+                return {gain};
+            }};
+            const double current={peak};
+            const double hz={rate};
+            if(countdown[ch]<=0.) {{
+                const double sample=current+(prior[ch]-current)*(-countdown[ch]/44100.);
+                held[ch]=step(bezComp,sample);
+                countdown[ch]+=hz;
+            }}
+            prior[ch]=current;
+            double preview[bez_total];
+            std::copy_n(bezComp,bez_total,preview);
+            const double next=step(preview,current);
+            linkedGain=held[ch]+(next-held[ch])*(1.-countdown[ch]/hz);
+            countdown[ch]-=44100.;
+        }}
+        "
+        ),
+    );
+    for ch in if mono { "L" } else { "LR" }.chars() {
+        replace(
+            name,
+            source,
+            &format!("inputSample{ch} *= {gain};"),
+            1,
+            &format!("inputSample{ch} *= linkedGain;"),
+        )?;
+    }
+    super::clip_rates::clip_only2(name, source, mono)
 }
 
 fn pressure6(name: &str, source: &mut String) -> io::Result<()> {

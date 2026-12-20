@@ -24,6 +24,7 @@ mod de_essers;
 mod de_rez;
 mod decrackle;
 mod delay_history;
+mod delay_menus;
 mod delay_rates;
 mod display;
 mod driven_filters;

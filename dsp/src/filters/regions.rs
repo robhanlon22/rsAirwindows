@@ -7,23 +7,45 @@ use crate::{Precision, clip, math, noise, ramp, stages};
 
 /// Keep the five overlapping bandpasses and their saturation on the
 /// same physical timeline. Only the wet signal crosses both filters.
-pub type Clocked<T> = ramp::Continuous<
-    crate::resample::Wet<ramp::Continuous<T, 5, 0b01111, Depth>, 5, 4>,
-    5,
-    0b10000,
->;
+pub type Clocked<T> = ramp::Continuous<crate::resample::Wet<Endpoint<T>, 5, 4>, 5, 0b10000>;
 
+/// At depth zero the first band uses the distance to Last for gain
+/// compensation, but not the direction of the remaining four bands.
+/// Keep their last active direction while fading depth in either
+/// direction. A mirrored edit in the dormant range cannot retune a tail.
 #[derive(Debug, Default)]
-pub struct Depth;
+pub struct Endpoint<T> {
+    above: Option<bool>,
+    inner: ramp::Continuous<T, 5, 0b01111>,
+}
 
-impl ramp::Retarget<5> for Depth {
-    fn retarget(gains: &mut ramp::Gains<5>, old: &[f32; 5], new: &[f32; 5]) {
-        // When only the first section is active the other four must
-        // not advance or inherit edits from the dormant range.
-        if old[3] == 0. || new[3] == 0. {
-            gains.remap(2, |_| f64::from(new[2]));
-            gains.remap(3, |_| f64::from(new[3]));
+impl<T: crate::Kernel<5>> crate::Kernel<5> for Endpoint<T> {
+    fn reset(&mut self) {
+        self.above = None;
+        self.inner.reset();
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let mut p = *params;
+        let [_, first, last, depth, _] = p;
+        let above = self.above.get_or_insert(first < 0.5);
+        if depth != 0. {
+            *above = last > first;
+        } else if (last > first) != *above {
+            let reflected = 2. * f64::from(first) - f64::from(last);
+            // Only the exactly equivalent point preserves first-band gain.
+            if (0. ..=1.).contains(&reflected) && f64::from(reflected as f32) == reflected {
+                p[2] = reflected as f32;
+            }
         }
+        self.inner.render(precision, rate, &p, left, right);
     }
 }
 

@@ -168,7 +168,7 @@ type Samples = Recording<f64, 10024>;
 
 fn tap(
     history: &Samples,
-    bank: &mut TapBank<1, 3>,
+    bank: &mut TapBank<1, 4>,
     timing: &Timing,
     write: usize,
     position: f64,
@@ -180,9 +180,16 @@ fn tap(
     let at = |i| history.at(i);
     let fraction = position - base as f64;
     let mut read = |age: usize| {
-        let [a, b, c] = bank.sequence(&timing.grid, age - 2);
-        let samples = [c, b, a].map(|k| k.read(at));
-        curved_tap(fraction, samples) * 0.5
+        // Increasing positions read towards the writer. At age two
+        // the next triplet would need a future sample, so its endpoint
+        // is the same three recorded frames in reverse.
+        let [w, x, y, z] = bank.sequence(&timing.grid, age.saturating_sub(3));
+        let (taps, next) = if age == 2 {
+            ([y, x, w], None)
+        } else {
+            ([z, y, x], Some(w))
+        };
+        curved_tap(fraction, taps.map(|k| k.read(at)), next.map(|k| k.read(at))) * 0.5
     };
     if age >= 2 {
         *previous_lap = None;
@@ -191,27 +198,33 @@ fn tap(
 
     // A triplet at the writer would combine this pass and the last.
     // Only crossfade when an already running head changes sides.
-    let target = f64::from(age == 0 && fraction != 0.0);
+    // Do not select a complete old lap because of a rounding residue
+    // at unison. Resolve one control ULP of travel per design window.
+    let travel = if age == 0 {
+        (fraction * WIDTH as f64 / f64::from(f32::EPSILON)).min(1.)
+    } else {
+        0.
+    };
+    let target = travel * travel * (3. - 2. * travel);
     let mix = previous_lap.get_or_insert(target);
     let step = FADE_STEP / timing.scale;
     *mix += (target - *mix).clamp(-step, step);
     if *mix == 1.0 {
         return read(WIDTH + age);
     }
-    let [a, b, c] = bank.sequence(&timing.grid, 0);
-    let recent = curved_tap(0., [a, b, c].map(|k| k.read(at))) * 0.5;
+    let [a, b, c, _] = bank.sequence(&timing.grid, 0);
+    let recent = curved_tap(0., [a, b, c].map(|k| k.read(at)), None) * 0.5;
     if *mix == 0.0 {
         return recent;
     }
-    let older =
-        [WIDTH + age, WIDTH + age - 1, WIDTH + age - 2].map(|i| timing.grid.tap(i).read(at));
-    recent * (1.0 - *mix) + curved_tap(fraction, older) * 0.5 * *mix
+    let [a, b, c, d] = std::array::from_fn(|i| timing.grid.tap(WIDTH + age - i).read(at));
+    recent * (1. - *mix) + curved_tap(fraction, [a, b, c], Some(d)) * 0.5 * *mix
 }
 
 #[derive(Debug, Default)]
 pub struct Voice {
     history: Samples,
-    bank: TapBank<1, 3>,
+    bank: TapBank<1, 4>,
     cursors: Cursors,
 }
 

@@ -91,11 +91,16 @@ struct StripIdle {
     }
 };
 
+inline double consoleEngagement(double distance) {
+    const double x=fmin(distance*127.,1.);
+    return x*x*(3.-2.*x);
+}
 struct BypassFade {
     double value = -1.;
-    double follow(bool on, double rate) {
-        if (value < 0.) value = on ? 1. : 0.;
-        value = on ? fmin(1.,value+500./rate) : fmax(0.,value-500./rate);
+    double follow(double target, double rate) {
+        if (value < 0.) value = target;
+        if (value < target) value=fmin(target,value+500./rate);
+        else if (value > target) value=fmax(target,value-500./rate);
         return value;
     }
 };
@@ -185,6 +190,15 @@ struct GainRamp {
     }
 };
 
+inline double stageFraction(double distance) {
+    const double x=fmin(1.,distance*32.);
+    return x*x*(3.-2.*x);
+}
+
+inline double ceilingDepth(double depth) {
+    return floor(depth)+stageFraction(depth-floor(depth));
+}
+
 // Weights of the original cascade outputs. A pole can fade in while
 // other poles are still fading out from an earlier depth change.
 template<int N> struct StageFade {
@@ -192,11 +206,11 @@ template<int N> struct StageFade {
     double through[N] = {};
     int end = 0;
     ControlRamp cutoff, normalization;
-    void select(int count, double rate) {
+    void select(double count, double rate) {
         end = 0;
         for (int i = 0; i < N; ++i) {
-            if (!loaded) through[i] = double(i<count);
-            else through[i] = fmin(1.,fmax(0.,through[i]+(i<count ? 500. : -500.)/rate));
+            const double target = std::clamp(count-i,0.,1.);
+            through[i]=loaded ? std::clamp(target,through[i]-500./rate,through[i]+500./rate) : target;
             if (through[i]) end = i+1;
         }
         loaded = true;
@@ -205,7 +219,7 @@ template<int N> struct StageFade {
         return (n ? through[n-1] : 1.) - (n < N ? through[n] : 0.);
     }
     double residual(double depth, int length) {
-        const int count = int(ceil(depth));
+        const double count = ceilingDepth(depth);
         const double target = count * (1./depth);
         const double gain = normalization.follow(target,length);
         if (gain == target && end == count && through[end-1] == 1.) return 1./depth;
@@ -376,6 +390,176 @@ struct Draws {
     }
 };
 
+// Independent reference for discrete mode changes. Only two endpoints
+// can be audible. Reverse immediately or finish the current transition
+// before accepting a third choice.
+struct MenuFade {
+    int from=-1, to=-1;
+    double mix=0.;
+
+    void advance(int request,double rate) {
+        if(from<0) from=to=request;
+        if(from==to) to=request;
+        if(from==to) return;
+        mix+=(request==from ? -500. : 500.)/rate;
+        if(mix>=1. || mix<=0.) {
+            if(mix>=1.) from=to;
+            to=from;
+            mix=0.;
+        }
+    }
+
+    template<class T> void prepare(int request,double rate,T &states) {
+        const int a=from, b=to;
+        advance(request,rate);
+        if(a<0) return;
+        if(a!=from) std::swap(states[0],states[1]);
+        else if(from!=to && b!=to) states[1]=states[0];
+    }
+
+    using Frame=std::array<double,2>;
+    Frame blend(Frame x,Frame y) const {
+        return {x[0]*(1.-mix)+y[0]*mix, x[1]*(1.-mix)+y[1]*mix};
+    }
+    template<class F> Frame render(int request,double rate,F run) {
+        advance(request,rate);
+        auto a=run(from);
+        return from==to ? a : blend(a,run(to));
+    }
+};
+
+// The digit histogram branches on sub-ulp differences in the input.
+// Use the same ordered fit for the test host and verify its factor
+// against the inverse power at the three design points. Exercise
+// filter stability and the full response separately in the DSP tests.
+struct SpeakerFit {
+    double a[2][5]{}, memory[2][2][2]{};
+    void setup(double scale,double f,double q) {
+        *this=SpeakerFit{};
+        auto sq=[](double x){return x*x;};
+        auto cube=[](double x){return x*x*x;};
+        const double k=tan(M_PI*f)/scale, z=sq(k/tan(M_PI*.5/scale));
+        const double t=cube(z)/(q*q);
+        double h[3]={.085,.32,.445},r[3],value[3];
+        for(int j=0;j<3;++j){
+            double u=tan(M_PI*h[j])/tan(M_PI*f);
+            r[j]=sq(tan(M_PI*h[j]/scale)/k);
+            value[j]=(1.+sq(q*(u-1./u)))*sq((1.-z*r[j])/q)-1./r[j]-t*cube(r[j]);
+        }
+        double a0=(value[1]-value[0])/(r[1]-r[0]);
+        double a1=(value[2]-value[1])/(r[2]-r[1]);
+        double w=(a1-a0)/(r[2]-r[0]), v=a0-w*(r[0]+r[1]), u=value[0]-r[0]*(v+r[0]*w);
+        double b=v/3., m=(u*w-4.*t)/3.-b*b;
+        double c=(4.*v*t-u*u*t-w*w)*.5+b*(1.5*m+.5*b*b);
+        double disc=c*c+cube(m);
+        double root=sqrt(fabs(m));
+        double sum=b+(disc>0. ? cbrt(-c+sqrt(disc))+cbrt(-c-sqrt(disc))
+            : 2.*root*cos(acos(std::clamp(-c/cube(root),-1.,1.))/3.));
+        double d=.5*(sum+sqrt(fmax(0.,sum*sum-4.*t))),e=t/d;
+        double difference=copysign(sqrt(fmax(0.,u*u+4.*(sum-v))),u*sum-2.*w);
+        double linear[]={(u+difference)*.5,(u-difference)*.5};
+        for(int j=0;j<3;++j){
+            double x=r[j];
+            double power=(1.+x*(linear[0]+d*x))*(1.+x*(linear[1]+e*x))*q*q/(x*sq(1.-z*x));
+            double a=tan(M_PI*h[j])/tan(M_PI*f);
+            if(!(fabs(power/(1.+sq(q*(a-1./a)))-1.)<1e-8))std::abort();
+        }
+        for(int j:{0,1}) {
+            double p=linear[j],radius=sqrt(j?e:d),*s=a[j];
+            if(j && radius<k*k*sqrt(std::numeric_limits<double>::epsilon())){
+                double pole=sqrt(fmax(0.,p));
+                if(pole==0.){s[0]=1.;continue;}
+                s[0]=s[1]=k/(k+pole);s[3]=(k-pole)/(k+pole);
+                continue;
+            }
+            double damping=k*sqrt(p+2.*radius), norm=1./(k*k+damping+radius);
+            s[0]=(j?k*k+z:k/q)*norm;
+            s[1]=j?2.*(k*k-z)*norm:0.;
+            s[2]=j?s[0]:-s[0];
+            s[3]=2.*(k*k-radius)*norm;
+            s[4]=(k*k-damping+radius)*norm;
+        }
+    }
+    double run(int ch,double input){
+        for(int i:{0,1}){
+            double *s=a[i], *m=memory[ch][i];
+            double out=s[0]*input+m[0];
+            m[0]=input*s[1]-out*s[3]+m[1];
+            m[1]=input*s[2]-out*s[4];
+            input=out;
+        }
+        return input;
+    }
+};
+
+// Check a rational visit schedule against the original clipper
+// arithmetic. Solve the causal projection by elimination instead of the
+// triangular factorization used by the realtime implementation.
+struct ClipClock {
+    using Frame=std::array<double,2>;
+    int phases=1, steps=1;
+    Frame history[16]{}, values[17]{};
+    double weights[16][16]{};
+    bool started=false, pad=false;
+    explicit ClipClock(double rate, bool cascade=false, int limit=75) {
+        const double ratio=rate/44100.;
+        auto choose=[&](int count, double tolerance) {
+            double error=1.e6;
+            for(int q=1;q<=count;++q) {
+                int p=int(round(q*ratio));
+                if(p>limit) break;
+                double diff=fabs(double(p)/q-ratio);
+                if(diff<error) {phases=p;steps=q;error=diff;}
+                if(diff<ratio*tolerance) break;
+            }
+        };
+        choose(17,.001);
+        if(cascade) {
+            auto latency=[&] {return int(ceil(6.*phases/steps))+(steps==1?0:8);};
+            int saved=latency(), p=phases, q=steps;
+            choose(34,.0002);
+            if(latency()!=saved) {phases=p;steps=q;}
+        }
+        pad=(phases+steps-1)/steps<int(ceil(ratio));
+        if(cascade || steps==1) return;
+        const auto sinc=[=](double d) {
+            const double t=d*(2.*M_PI*20000./rate);
+            return d==0. ? 1. : sin(t)/t;
+        };
+        for(int k=1;k<steps;++k) {
+            double a[16][17];
+            for(int i=0;i<16;++i) {
+                for(int j=0;j<16;++j) a[i][j]=sinc(i-j)+(i==j ? .0001 : 0.);
+                a[i][16]=sinc(i-(1.-double(k)/steps));
+            }
+            for(int j=0;j<16;++j) {
+                double pivot=a[j][j];
+                for(int t=j;t<=16;++t) a[j][t]/=pivot;
+                for(int i=0;i<16;++i) if(i!=j) {
+                    double factor=a[i][j];
+                    for(int t=j;t<=16;++t) a[i][t]-=a[j][t]*factor;
+                }
+            }
+            double sum=0.;
+            for(int j=0;j<16;++j) sum+=(weights[k-1][j]=a[j][16]);
+            weights[k-1][0]+=1.-sum;
+        }
+    }
+    void record(double left,double right) {
+        for(int j=15;j>0;--j) history[j]=history[j-1];
+        values[steps-1]=history[0]={left,right};
+        if(started) for(int k=0;k<steps-1;++k) for(int ch:{0,1}) {
+            double value=0., peak=0.;
+            for(int i=0;i<16;++i) {
+                value+=history[i][ch]*weights[k][i];
+                peak=std::max(peak,fabs(history[i][ch]));
+            }
+            values[k][ch]=std::clamp(value,-peak,peak);
+        }
+        started=true;
+    }
+};
+
 struct PitchFeedback {
     double p[5]{}, memory{};
     double delayed(double input,double rate) {
@@ -528,10 +712,10 @@ struct TimedHistory {
     };
     // Build each averaging stencil once from the direct sine products.
     // Only the *time* of a tap is interpolated, never the stage depth.
-    double averageTap(int i,double rate) const {
+    double averageTap(int i,double rate, bool exactMoments=false) const {
         if(i<0 || i>20) std::abort();
         struct Row {
-            double hz{}, weights[17]{};
+            double hz{}, weights[17]{}, shift{}, balance{};
             int first{};
         };
         static Row rows[21];
@@ -556,10 +740,22 @@ struct TimedHistory {
             const double b=std::clamp((rate-56000.)/8000.,0.,1.);
             const double mid=std::clamp((56000.-rate)/6000.,0.,1.);
             fit(8,a);fit(6,mid-a);fit(4,1.-mid-b);fit(3,b);
+            row.shift=age;
+            row.balance=1.;
+            for(int j=0;j<17;++j){
+                row.shift-=(j+row.first)*row.weights[j];
+                row.balance-=row.weights[j];
+            }
         }
         double sum=0.;
         for(int k=0;k<17 && k+row.first<int(data.size());++k)
             sum+=row.weights[k]*data[data.size()-1-k-row.first];
+        if(exactMoments){
+            const double derivative[]={-1.,-4.,-5.,0.,5.,4.,1.};
+            sum+=row.balance*data.back();
+            for(int j=0;j<7 && j<int(data.size());++j)
+                sum+=derivative[j]*data[data.size()-1-j]*row.shift/32.;
+        }
         return sum;
     }
     double audio(int i,double Hz,double reference=44100.) const {
@@ -572,6 +768,41 @@ struct TimedHistory {
             if(j<int(data.size())) x+=grid.w[i][k]*data[data.size()-1-j];
         }
         return x;
+    }
+    // Slew monitor only. Fit the power of the finite difference at
+    // DC and two tones, or solve for the complex delay at 18 kHz.
+    double slew(double input,double rate) {
+        data.push_back(input);
+        const double d=rate/44100.;
+        if (d==floor(d)) return read(d);
+        if (d<2.) {
+            const double lo=M_PI*12200./rate, hi=M_PI*19250./rate;
+            const double u=sin(lo)*sin(lo), v=sin(hi)*sin(hi);
+            const double p=sin(lo*d)*sin(lo*d)/u, q=sin(hi*d)*sin(hi*d)/v;
+            double dc=d*d;
+            double edge=dc*(1.-u)*(1.-v)/(u*v)+p*(1.-v)/(u*(u-v))+q*(1.-u)/(v*(v-u));
+            double middle=(d-sqrt(fmax(0.,edge)))/2., sum=d-middle;
+            double diff=sqrt(fmax(0., (p-pow(middle+sum*cos(2.*lo),2))/pow(sin(2.*lo),2)));
+            double a=(sum+diff)*.5, c=(sum-diff)*.5;
+            return input*(1.-a)+read(1)*(a-middle)+read(2)*(middle-c)+read(3)*c;
+        }
+        int k=int(d);
+        double w=M_PI*36000./rate, f=d-k;
+        // Center the four taps on k+1/2. The even part is
+        // constrained by DC, the odd part by the first moment.
+        double outer=(cos((f-.5)*w)-cos(w*.5))/(cos(w*1.5)-cos(w*.5));
+        double odd=(sin((f-.5)*w)-(2.*f-1.)*sin(w*.5))/(sin(w*1.5)-3.*sin(w*.5));
+        double inner=1.-outer, other=2.*f-1.-3.*odd;
+        // The monitor's rounding feedback can change a whole output
+        // code at an ulp. Verify each coefficient against this independent
+        // even/odd solution, then accumulate in signal-path order.
+        double s=sin(w), c=cos(w), norm=2.*(c-1.);
+        double b=(sin(w*f)/s-f)/norm;
+        double a=(cos(w*f)-1.+f*(1.-c))/norm-b*c;
+        const double weights[]={a,1.-f-2.*a+b, f+a-2.*b,b};
+        const double check[]={outer-odd,inner-other,inner+other,outer+odd};
+        for(int i=0;i<4;++i) if(fabs(weights[i]*2.-check[i])>1e-12) std::abort();
+        return weights[0]*read(k-1)+weights[1]*read(k)+weights[2]*read(k+1)+weights[3]*read(k+2);
     }
     double push(double input,double age) {
         data.push_back(input);
@@ -633,8 +864,9 @@ struct TimedHistory {
     double curved(double delay,double scale) const {
         double n = floor(delay), f = delay-n;
         auto get=[&](double age){ return preciseHead(age*scale,scale); };
-        double a=get(n), b=get(n+1.), c=get(n+2.);
-        return a*(1.-f) + b + c*f - ((a-b)-(b-c))/50.;
+        double a=get(n), b=get(n+1.), c=get(n+2.), d=get(n+3.);
+        double q=((a-b)-(b-c))/50., r=((b-c)-(c-d))/50.;
+        return a*(1.-f) + b + c*f - (q*(1.-f)+r*f);
     }
     double hullPrevious[3][2]{};
     double hull(double input,double age) {
@@ -1425,6 +1657,20 @@ struct DesignClock : ParallelCorrection<37> {
     DistancePoles air[2];
     Frame peak{1.,1.};
     Frame pendingDirect{};
+    Frame lastGolden{};
+    Frame golden(Frame converted){
+        const int i=int(input.size())-1-2*half;
+        if(i<0)return {};
+        const double step=pow(double(1.f-float(settings[i][0])),4.)/((1./44100.)*rate);
+        for(int ch=0;ch<2;++ch){
+            const double dry=input[i][ch], prior=i?input[i-1][ch]:0.;
+            const double demand=fmax(fabs(dry-lastGolden[ch]),fabs(dry-prior));
+            double weight=step>0.?std::clamp(2.*demand/step-1.,0.,1.):1.;
+            double target=weight==1.?converted[ch]:dry+(converted[ch]-dry)*weight;
+            lastGolden[ch]=std::clamp(target,lastGolden[ch]-step,lastGolden[ch]+step);
+        }
+        return lastGolden;
+    }
     double speed=350., target=-1., chased=-1.;
     double fader(double setting) {
         if(target!=setting) {
@@ -1554,6 +1800,17 @@ struct DesignClock : ParallelCorrection<37> {
     }
 
     std::array<GainRamp,4> regionGains{};
+    int regionDirection=-1;
+    template<class Values> void regionEndpoint(Values& settings) {
+        const double first=settings[1], last=settings[2];
+        if(regionDirection<0)regionDirection=first<.5;
+        if(settings[3]!=0.)regionDirection=last>first;
+        else if((last>first)!=regionDirection) {
+            const double alternate=2.*first-last;
+            if(alternate>=0. && alternate<=1. && float(alternate)==alternate)
+                settings[2]=alternate;
+        }
+    }
     double hostMix=1., filterMix=1.;
     std::vector<Frame> treble;
     static Frame delayedTreble(const std::vector<Frame> &history,size_t delay,double gain) {
@@ -1690,6 +1947,7 @@ struct DesignClock : ParallelCorrection<37> {
     }
 
     static double frequency(std::string_view name,double rate) {
+        if(name=="GoldenSlew")return 192000.;
         if(name=="Pressure5" || name=="VariMu" || name=="C5RawChannel" || name=="C5RawBuss" || name=="Console5Buss" ||
            name=="Console5Channel" || name=="Console5DarkCh")return 44100.;
         if (name=="Channel4" || name=="Channel5" || name=="Channel6" || name=="Channel7" || name=="Channel8" || name=="Channel9" || name=="ChannelX" || name=="AtmosphereChannel" || name=="AtmosphereBuss" || name=="Desk4" || name=="Huge") return 44100.;
@@ -1730,7 +1988,7 @@ struct DesignClock : ParallelCorrection<37> {
         if (voiceClip(name)) return 44100.;
         if (name=="Dirt" || name=="Edge" || name=="Coils2" || name=="MackEQ" ||
             name=="Mackity" || name=="Baxandall" || name=="Baxandall2" ||
-            name=="Baxandall3" || name=="Biquad2") return 44100.;
+            name=="Baxandall3" || name=="Biquad2" || name=="BiquadPlus") return 44100.;
         if (name=="AngleFilter" || name=="Preponderant" || name=="Isolator" ||
             name=="Isolator2" || name=="Isolator3") return 44100.;
         if (name=="Parametric" || name=="BiquadStack" || name=="BiquadHiLo" ||
@@ -1781,6 +2039,7 @@ struct DesignClock : ParallelCorrection<37> {
             auto through = [&](double x){return gain*(fabs(x)>4.?copysign(8.-16./fabs(x),x):x);};
             return {through(l),through(r)};
         }
+        if(effect=="GoldenSlew")return {};
         if(effect=="Pressure5")return {l*(1.-p[5]),r*(1.-p[5])};
         if(effect=="VariMu")return {l,r};
         if(effect=="Desk4") return {l*(1.-p[5]),r*(1.-p[5])};
@@ -1835,7 +2094,11 @@ struct DesignClock : ParallelCorrection<37> {
                 const double ratio=(a+(1.-a)*f)/(1.+(1.-a)*(1.+f));
                 const double depth=3.+32.*f;
                 double sum=0.,low=1.;
-                for (int i=0;i<depth;++i) {low*=ratio;sum+=low;}
+                const double count=ceilingDepth(depth);
+                for (int i=0;i<int(count);++i) {low*=ratio;sum+=low;}
+                const double part=count-floor(count);
+                sum+=low*ratio*part;
+                low+=low*(ratio-1.)*part;
                 return Frame{1.-sum/depth,low};
             };
             const auto bottom=edge(pow(p[5],4.));
@@ -2068,6 +2331,7 @@ struct DesignClock : ParallelCorrection<37> {
             const double wet=2.*p[3]-1.;
             int mode=effect=="BiquadStereo" ? int(std::round(3.*p[0]))+1 : int(ceil(3.999*p[0]+0.00001));
             bool pass=mode==4 || mode==(effect=="BiquadOneHalf" ? 1 : 2);
+            if (effect=="BiquadPlus") return smoothed(l,r,pass?wet:0.,1.-fabs(wet),clockRate);
             dry=1.-fabs(wet)+(pass ? wet : 0.);
         }
         if (effect=="BassKit") dry=1.;
@@ -2190,8 +2454,7 @@ struct DesignClock : ParallelCorrection<37> {
                 shelfPhase^=1;
             }
             if (region(effect)) {
-                if (regionGains[3].first.target==0. || controls[3]==0.)
-                    for (int k:{2,3}) regionGains[k].follow(controls[k],0);
+                regionEndpoint(controls);
                 for(int k=0;k<4;++k) controls[k]=regionGains[k].follow(controls[k],88);
             }
             if constexpr (N>0) for(size_t j=0;j<N;++j) fx.setParameter(j, int(j)==mix && !sendMix ? 1.f : float(controls[j]));
@@ -2254,6 +2517,7 @@ struct DesignClock : ParallelCorrection<37> {
             effect=="PunchyDeluxe2";
         if(effect=="BezEQ2")output(l,r,dl,dr,4094,true);
         else output(l,r,dl,dr,clipped?1:0);
+        if(effect=="GoldenSlew"){auto frame=golden({l,r});*dst[0]=S(frame[0]);*dst[1]=S(frame[1]);return;}
         if(effect=="VariMu"){*dst[0]=S(dl*(1.+l));*dst[1]=S(dr*(1.+r));return;}
         if(mix>=0){
             int i=int(settings.size())-1-2*half;
@@ -2446,10 +2710,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                 if (mask || design) {
                     using Sample = std::remove_pointer_t<std::remove_pointer_t<decltype(src)>>;
                     if constexpr (count==5) {
-                        if (!design && DesignClock::region(effect) &&
-                            (ramps[3].first.target==0. || targets[3]==0.)) {
-                            for (int j : {2,3}) ramps[j].follow(targets[j], 0);
-                        }
+                        if (!design && DesignClock::region(effect)) clock.regionEndpoint(targets);
                     }
                     if constexpr (count==4) {
                         if (effect=="BiquadOneHalf") {

@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, math, noise};
+use airwindows_dsp::{Kernel, Precision, clip, delay::History, math, noise};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b001>, metadata::METADATA);
 
@@ -12,11 +12,11 @@ struct Settings {
     trim: f64,
     fast: f64,
     slow: f64,
-    neutral: bool,
+    amount: f64,
 }
 
 impl Settings {
-    fn new(&[input, point, speed]: &[f32; 3], rate: f64) -> Self {
+    fn new(&[input, point, speed]: &[f32; 3]) -> Self {
         let trim = 10.0_f64.powf((f64::from(input) * 24.0 - 12.0) / 20.0);
         let fast = 1.0 / (f64::from(speed) + 0.2).powf(7.0);
         let amount = f64::from(point) * 2.0 - 1.0;
@@ -25,26 +25,16 @@ impl Settings {
         } else {
             fast * (1.001 - (amount * 0.75).powf(2.0))
         };
-        // The divisors are old-to-new ratios, so reducing them
-        // speeds the envelopes up. Map the pole, including fast
-        // settings where the divisor is less than one.
-        let duration = |divisor: f64| {
-            if rate == 44100. {
-                divisor
-            } else {
-                1. / airwindows_dsp::linked::pole_rate(1. / (1. + divisor), math::scale(rate)) - 1.
-            }
-        };
         Self {
             trim,
-            fast: duration(fast),
-            slow: duration(slow),
-            neutral: point == 0.5,
+            fast,
+            slow,
+            amount,
         }
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Envelope {
     fast: f64,
     slow: f64,
@@ -55,7 +45,7 @@ impl Envelope {
         let trimmed = sample * settings.trim;
         let level = trimmed.abs();
         self.fast = (self.fast + level / settings.fast) / (1.0 + 1.0 / settings.fast);
-        if settings.neutral {
+        if settings.amount == 0. {
             // Center is dry. Match both histories so the next move starts
             // from unity even after a long interval of expansion.
             self.slow = self.fast;
@@ -74,11 +64,18 @@ impl Envelope {
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
-    lanes: [[Envelope; 2]; 2],
-    lane: usize,
+    // At 192 kHz the oldest tap is ceil(2 * 192000 / 44100).
+    history: History<[Envelope; 2], 9>,
+    amount: f64,
 }
 
 impl Kernel<3> for State {
+    fn reset(&mut self) {
+        self.noise = noise::Stereo::default();
+        self.history.reset();
+        self.amount = 0.;
+    }
+
     fn render(
         &mut self,
         precision: Precision,
@@ -87,20 +84,41 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(params, rate);
-        // With just one frame at center the other lane won't run,
-        // so release its ratio here too.
-        if settings.neutral && left.len() == 1 {
-            for detector in &mut self.lanes[self.lane ^ 1] {
-                detector.slow = detector.fast;
+        let settings = Settings::new(params);
+        if self.amount != settings.amount && self.amount != 0. {
+            // Undo retained expansion or compression in proportion to
+            // the move toward center. A one-ULP miss otherwise exposes
+            // the entire old ratio. Crossing center releases both lanes.
+            let keep = (settings.amount / self.amount).clamp(0., 1.);
+            if keep < 1. {
+                self.history.for_each_mut(|pair| {
+                    for detector in pair {
+                        detector.slow = detector.fast + (detector.slow - detector.fast) * keep;
+                    }
+                });
             }
         }
-        let transparent = settings.neutral && settings.trim == 1.0;
+        self.amount = settings.amount;
+
+        // Each original detector updates every second frame. Retain the
+        // physical interval and interpolate with nonnegative weights.
+        // Tap zero is the preceding frame until we push the new pair.
+        let lag = 2. * math::scale(rate) - 1.;
+        let whole = lag as usize;
+        let f = lag - whole as f64;
+        let transparent = settings.amount == 0. && settings.trim == 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let [x, y] = self.noise.input(*l, *r);
-            let [a, b] = &mut self.lanes[self.lane];
-            self.lane ^= 1;
+            let mut pair = self.history.at(whole);
+            if f > 0. {
+                for (v, other) in pair.iter_mut().zip(self.history.at(whole + 1)) {
+                    v.fast += (other.fast - v.fast) * f;
+                    v.slow += (other.slow - v.slow) * f;
+                }
+            }
+            let [a, b] = &mut pair;
             let frame = [a.shape(x, &settings), b.shape(y, &settings)];
+            self.history.push(pair);
             if transparent {
                 self.noise.advance();
             } else {

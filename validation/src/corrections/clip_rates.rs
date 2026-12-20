@@ -84,59 +84,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             "double softSpeed =",
             "*out1 = inputSampleL;",
         ),
-        "ADClip7" => {
-            for offset in ["offsetL1", "offsetH1"] {
-                replace(name, source, &format!("{offset} *= overallscale;"), 1, "")?;
-            }
-            // The two phases read the same previous overshoot history.
-            // Commit a new magnitude only once, after phase interpolation.
-            for side in ["L", "R"] {
-                let write = format!(
-                    "b{side}[count+11020] = b{side}[count] = std::min(overshoot{side}, 0.5 * std::numeric_limits<float>::max());"
-                );
-                replace(name, source, &write, 1, "")?;
-            }
-            replace(
-                name,
-                source,
-                "gcount--;",
-                1,
-                "struct Grid {
-                     const float* samples; int count; double scale;
-                     float operator[](int i) const {
-                         const double age=(i-count)*scale;
-                         const int k=count+int(age);
-                         const double a=samples[k], b=samples[k+1];
-                         return float(a+(b-a)*(age-int(age)));
-                     }
-                 };
-                 Grid bL{this->bL,count,overallscale}, bR{this->bR,count,overallscale};",
-            )?;
-            timed(
-                name,
-                source,
-                false,
-                "overshootL = fabs(inputSampleL) - refclipL;",
-                "//final iron bar",
-            )
-        }
+        "ADClip7" => adclip7(name, source),
         "ADClip8" => cascade(name, source),
-        "ADClip9" => {
-            replace(
-                name,
-                source,
-                "static double previousDrive = drive;",
-                1,
-                "if (!previousDrive) previousDrive = drive;",
-            )?;
-            timed(
-                name,
-                source,
-                false,
-                "double overshootL = lastDryL;",
-                "//this is our output mode switch",
-            )
-        }
+        "ADClip9" => adclip9(name, source),
         _ => Ok(()),
     }
 }
@@ -155,7 +105,7 @@ pub(super) fn clip_only2(name: &str, source: &mut String, mono: bool) -> io::Res
 // Dual-mono AU references have one kernel instance per channel.
 fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) -> io::Result<()> {
     check_occurrences(name, source, begin, 1)?;
-    check_occurrences(name, source, end, if name == "ADClip9" { 2 } else { 1 })?;
+    check_occurrences(name, source, end, 1)?;
     let start = source.find(begin).expect("checked marker");
     let mut stop = source.rfind(end).expect("checked marker");
     if name == "ClipSoftly" {
@@ -170,14 +120,6 @@ fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) ->
     }
     let body = &source[start..stop];
     let (extra, aliases) = match name {
-        "ADClip7" => (
-            "double refclipL=.99, refclipR=.99, lowsL, lowsR, iirLowsAL, iirLowsAR, iirLowsBL, iirLowsBR;",
-            ", refclipL, refclipR, lowsL, lowsR, iirLowsAL, iirLowsAR, iirLowsBL, iirLowsBR",
-        ),
-        "ADClip9" => (
-            "double lastDryL, lastDryR, previousDrive;",
-            ", lastDryL, lastDryR, previousDrive",
-        ),
         "OneCornerClip" => (
             "double posTargetL, negTargetL, posTargetR, negTargetR, prevPos, prevNeg;",
             ", posTargetL, negTargetL, posTargetR, negTargetR, prevPos, prevNeg",
@@ -195,16 +137,7 @@ fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) ->
     } else {
         "inputSampleR = result[1];"
     };
-    let current = matches!(name, "OneCornerClip" | "ADClip7");
-    let (channels, monitor, commit) =
-        if name == "ADClip7" {
-            (4,", overshootL, overshootR",
-         "bL[count+11020]=bL[count]=std::min(result[2], .5*std::numeric_limits<float>::max());
-          bR[count+11020]=bR[count]=std::min(result[3], .5*std::numeric_limits<float>::max());
-          gcount--;")
-        } else {
-            (2, "", "")
-        };
+    let current = name == "OneCornerClip";
     let retarget = if name == "OneCornerClip" {
         "if (posThreshold != prevPos) prevPos = posTargetL = posTargetR = posThreshold;
          if (negThreshold != prevNeg) prevNeg = negTargetL = negTargetR = negThreshold;"
@@ -218,7 +151,7 @@ fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) ->
         bool wasPosClipL, wasNegClipL, wasPosClipR, wasNegClipR;
         {extra}
     }};
-    using Pair = std::array<double, {channels}>;
+    using Pair = std::array<double, 2>;
     struct ClipChannel {{
         ClipPhase phases[5], shorter[4];
         Pair delayed;
@@ -240,14 +173,14 @@ fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) ->
         double slewL[3] = {{}}, slewR[3] = {{}};
         {retarget}
         {body}
-        return {{inputSampleL, inputSampleR{monitor}}};
+        return {{inputSampleL, inputSampleR}};
     }};
     auto result = advance(channel.phases[channel.tick % frames]);
     if (period != frames) {{
         const auto candidate = advance(channel.shorter[channel.tick % (frames - 1)]);
         auto& delayed = channel.delayed;
         if ({current}) delayed = candidate;
-        for (size_t j = 0; j < {channels}; ++j) {{
+        for (size_t j = 0; j < 2; ++j) {{
             if (delayed[j] != result[j])
                 result[j] += (frames - period) * (delayed[j] - result[j]);
         }}
@@ -256,7 +189,6 @@ fn timed(name: &str, source: &mut String, mono: bool, begin: &str, end: &str) ->
     ++channel.tick;
     inputSampleL = result[0];
     {store}
-    {commit}
     "
     );
     source.replace_range(start..stop, &correction);
@@ -317,6 +249,127 @@ fn allpasses(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
+fn adclip7(name: &str, source: &mut String) -> io::Result<()> {
+    for offset in ["offsetL1", "offsetH1"] {
+        replace(name, source, &format!("{offset} *= overallscale;"), 1, "")?;
+    }
+    // Keep the source tap indices, converting each independently to
+    // a physical age instead of rounding the base and spacing separately.
+    replace(
+        name,
+        source,
+        "if (gcount < 0 || gcount >= 11020) {gcount = 11019;}",
+        1,
+        "",
+    )?;
+    replace(name, source, "count = gcount;", 1, "count = 0;")?;
+    replace(name, source, "gcount--;", 1, "")?;
+    for ch in ["L", "R"] {
+        replace(name, source, &format!("b{ch}[count+11020] = "), 1, "")?;
+    }
+    let a = super::unique_offset(name, source, "if (inputGain != 1.0)")?;
+    let b = super::unique_offset(name, source, "switch (mode)")?;
+    let c = super::unique_offset(name, source, "//final iron bar")?;
+    let code = format!(
+        r"struct Phase {{
+            double lastSampleL=0.,lastSampleR=0.,refclipL=.99,refclipR=.99,lowsL=0.,lowsR=0.;
+            double iirLowsAL=0.,iirLowsAR=0.,iirLowsBL=0.,iirLowsBR=0.;
+        }};
+        struct Taps {{
+            float data[20000]{{}}; size_t pos=0; double factor;
+            float& operator[](int age) {{
+                const size_t n=size_t(round(age*factor));
+                return data[(pos+20000-n)%20000];
+            }}
+        }};
+        static Taps bL,bR;
+        static Phase visits[13];
+        static size_t visit=0;
+        static MenuFade fade;
+        static ClipClock clock(getSampleRate(),false,13);
+        clock.record(inputSampleL,inputSampleR);
+        bL.factor=bR.factor=(getSampleRate()/44100.)*clock.steps;
+        for(int k=0;k<clock.steps;++k) {{
+            auto& [lastSampleL,lastSampleR,refclipL,refclipR,lowsL,lowsR,
+                   iirLowsAL,iirLowsAR,iirLowsBL,iirLowsBR]=visits[visit++%clock.phases];
+            bL.pos=bR.pos=visit%20000;
+            inputSampleL=clock.values[k][0];inputSampleR=clock.values[k][1];
+            highsL=highsR=0.;
+            {}
+            if(k+1==clock.steps) {{
+                const double l=inputSampleL,r=inputSampleR;
+                auto out=fade.render(mode,getSampleRate(),[&](int mode)->MenuFade::Frame {{
+                    double inputSampleL=l,inputSampleR=r;
+                    {}
+                    return {{inputSampleL,inputSampleR}};
+                }});
+                inputSampleL=out[0];inputSampleR=out[1];
+            }}
+        }}
+        ",
+        &source[a..b],
+        &source[b..c]
+    );
+    source.replace_range(a..c, &code);
+    Ok(())
+}
+
+fn adclip9(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "static double previousDrive = drive;",
+        1,
+        "if(!previousDrive) previousDrive=drive;",
+    )?;
+    let begin = "switch (mode)";
+    let end = "//this is our output mode switch";
+    check_occurrences(name, source, begin, 2)?;
+    check_occurrences(name, source, end, 2)?;
+    let a = source.find(begin).expect("checked marker");
+    let b = source.rfind(end).expect("checked marker");
+    let route = source.rfind(begin).expect("checked marker");
+    let code = format!(
+        r"struct Phase {{
+            double lastSampleL,lastSampleR;
+            bool wasPosClipL,wasNegClipL,wasPosClipR,wasNegClipR;
+            double lastDryL,lastDryR,previousDrive;
+        }};
+        struct Record {{double l,r,dryL,dryR,drive;}};
+        struct Bank {{Phase phases[75];size_t tick;Record pending;}};
+        static Bank banks[2]={{}};
+        static ClipClock clock(getSampleRate());
+        static MenuFade fade;
+        fade.prepare(mode,getSampleRate(),banks);
+        clock.record(inputSampleL,inputSampleR);
+        auto run=[&](int mode,Bank& bank) {{
+            Record output{{}};
+            for(int k=0;k<clock.steps;++k) {{
+                auto& [lastSampleL,lastSampleR,wasPosClipL,wasNegClipL,wasPosClipR,wasNegClipR,
+                       lastDryL,lastDryR,previousDrive]=bank.phases[bank.tick++ % clock.phases];
+                double inputSampleL=clock.values[k][0],inputSampleR=clock.values[k][1];
+                const int spacing=1;
+                double intermediateL[2]={{}},intermediateR[2]={{}},slewL[3]={{}},slewR[3]={{}};
+                {}
+                if(k==(clock.phases-1)%clock.steps) output={{inputSampleL,inputSampleR,overshootL,overshootR,delayedGain}};
+            }}
+            if(clock.pad) std::swap(bank.pending,output);
+            auto [inputSampleL,inputSampleR,overshootL,overshootR,delayedGain]=output;
+            if(delayedGain==0.) return MenuFade::Frame{{}};
+            {}
+            return MenuFade::Frame{{inputSampleL,inputSampleR}};
+        }};
+        auto output=run(fade.from,banks[0]);
+        if(fade.from!=fade.to) output=fade.blend(output,run(fade.to,banks[1]));
+        inputSampleL=output[0];inputSampleR=output[1];
+        ",
+        &source[a..route],
+        &source[route..b]
+    );
+    source.replace_range(a..b, &code);
+    Ok(())
+}
+
 fn cascade(name: &str, source: &mut String) -> io::Result<()> {
     let begin = "double overshootL = 0.0;";
     let end = "inputSampleR *= history[6].ceiling;";
@@ -341,21 +394,30 @@ fn cascade(name: &str, source: &mut String) -> io::Result<()> {
         double gain, ceiling, l, r;
         int depth() const {{return mode == 3 ? 0 : stages;}}
     }};
-    static Step raw[16] = {{}};
-    static ClipPhase slots[75] = {{}};
-    static size_t tick = 0;
-    static std::array<double,2> pending{{}};
-    for (int i=0;i<15;++i) raw[i]=raw[i+1];
-    raw[15]={{mode,stageSetting,inputGain,ceiling,inputSampleL,inputSampleR}};
-    const double ratio=getSampleRate()/44100.;
-    int phases=1,steps=1;
-    double error=1.e6;
-    for(int q=1;q<=17;++q) {{
-        int p=int(round(q*ratio));
-        double diff=fabs(double(p)/q-ratio);
-        if(diff<error) {{phases=p;steps=q;error=diff;}}
-        if(diff<ratio*.001) break;
+    static ClipClock clock(getSampleRate(),true);
+    int phases=clock.phases, steps=clock.steps;
+    int lag=(6*phases+steps-1)/steps+(steps==1?0:8);
+    struct Bank {{Step raw[16];ClipPhase slots[75];size_t tick;MenuFade::Frame pending;}};
+    static Bank banks[2]={{}};
+    static MenuFade fade;
+    static int main=0, drain=0, cursor=0;
+    static double levels[40]={{}};
+    int last=fade.from;
+    fade.advance(mode,getSampleRate());
+    if(last>=0 && last!=fade.from) main=1-main;
+    if(fade.from!=fade.to) {{
+        if(!drain) banks[1-main]=banks[main];
+        drain=lag;
     }}
+    double weight=levels[cursor];
+    levels[cursor]=main ? 1.-fade.mix : fade.mix;
+    cursor=(cursor+1)%lag;
+    auto run=[&](int selection,Bank& bank) {{
+    auto& [raw,slots,tick,pending]=bank;
+    for (int i=0;i<15;++i) raw[i]=raw[i+1];
+    int depth=std::max(1,selection-2);
+    double gain=1.+(pow(10.,A*18./20.)-1.)/depth;
+    raw[15]={{selection,depth,gain,ceiling,inputSampleL,inputSampleR}};
     Step held=raw[steps==1?15:7];
     bool interpolate=true;
     for(auto &f:raw) if(f.depth()!=held.depth()) interpolate=false;
@@ -366,12 +428,17 @@ fn cascade(name: &str, source: &mut String) -> io::Result<()> {
         if(step && interpolate) {{
             inputSampleL=inputSampleR=0.;
             const double t=7.+double(step)/steps;
+            double total=0.;
+            double angle=M_PI*2600./getSampleRate();
             for(int i=0;i<16;++i) {{
                 double c=1.;
-                for(int j=0;j<16;++j) if(j!=i) c*=(t-j)/(i-j);
+                for(int j=0;j<16;++j) if(j!=i) c*=sin(angle*(t-j))/sin(angle*(i-j));
+                total+=c;
                 inputSampleL+=c*raw[i].l;
                 inputSampleR+=c*raw[i].r;
             }}
+            inputSampleL/=total;
+            inputSampleR/=total;
         }}
         auto& [lastSampleL,lastSampleR,wasPosClipL,wasNegClipL,wasPosClipR,wasNegClipR,
                history,delayL,delayR]=slots[tick++ % phases];
@@ -382,6 +449,15 @@ fn cascade(name: &str, source: &mut String) -> io::Result<()> {
         if(step==receive) result={{inputSampleL,inputSampleR}};
     }}
     if(receive) std::swap(result,pending);
+    return result;
+    }};
+    auto result=run(fade.from,banks[main]);
+    if(drain) {{
+        auto other=run(fade.to,banks[1-main]);
+        if(main) weight=1.-weight;
+        for(int ch:{{0,1}}) result[ch]=result[ch]*(1.-weight)+other[ch]*weight;
+        if(fade.from==fade.to) --drain;
+    }}
     inputSampleL=result[0];
     inputSampleR=result[1];",
         &source[a..b]

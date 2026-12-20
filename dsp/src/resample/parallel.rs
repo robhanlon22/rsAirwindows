@@ -11,8 +11,6 @@ type Frame = [f64; 2];
 const RADIUS: usize = 24;
 const PHASES: usize = 1024;
 pub(super) const HOST: usize = 256;
-// The largest return window spans 2 × 24 × 96/44.1 design frames.
-const WET: usize = 128;
 
 /// Each half waits for the full window. At 192 kHz that is 105 host
 /// frames per side. At the original rate there is no conversion or delay.
@@ -25,7 +23,7 @@ pub fn parallel_latency(rate: f64) -> u32 {
 /// host rates it is 24 *design* frames, rounded up on the host grid.
 pub fn latency<const HZ: usize>(rate: f64) -> u32 {
     const {
-        assert!(matches!(HZ, 44100 | 48000 | 96000));
+        assert!(matches!(HZ, 44100 | 48000 | 96000 | 192000));
     }
     if rate == HZ as f64 {
         return 0;
@@ -87,16 +85,22 @@ fn window() -> &'static [f64] {
 pub type Parallel<T> = Bridge<T, 44100>;
 
 #[derive(Debug)]
-pub struct Bridge<T, const HZ: usize> {
+pub struct Bridge<T, const HZ: usize, const WET: usize = 128> {
     source: Analysis<HOST, HZ>,
     dry: [Frame; HOST],
     settings: [Option<T>; HOST / 2],
-    wet: Synthesis,
+    wet: Synthesis<WET>,
     initial: Option<T>,
 }
 
-impl<T: Copy, const HZ: usize> Default for Bridge<T, HZ> {
+impl<T: Copy, const HZ: usize, const WET: usize> Default for Bridge<T, HZ, WET> {
     fn default() -> Self {
+        // The return window spans 2 × 24 design periods at or below
+        // the host clock. Only the 192 kHz path needs a 256-frame ring.
+        const {
+            assert!(WET.is_power_of_two());
+            assert!(WET >= (2 * RADIUS * HZ).div_ceil(44100) + 2);
+        }
         Self {
             source: Analysis::default(),
             dry: [[0.; 2]; HOST],
@@ -173,10 +177,12 @@ impl Bank {
         static LEGACY: Table<Vec<Bank>> = Table::new();
         static STUDIO: Table<Vec<Bank>> = Table::new();
         static DOUBLE: Table<Vec<Bank>> = Table::new();
+        static QUAD: Table<Vec<Bank>> = Table::new();
         let banks = match HZ {
             44100 => &LEGACY,
             48000 => &STUDIO,
             96000 => &DOUBLE,
+            192000 => &QUAD,
             _ => unreachable!(),
         };
         banks.load(|| {
@@ -354,7 +360,7 @@ impl Detector {
     }
 }
 
-impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
+impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
     pub(super) fn rate(&self) -> f64 {
         self.source.rate
     }
@@ -523,12 +529,12 @@ impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
 }
 
 #[derive(Debug)]
-struct Synthesis {
+struct Synthesis<const WET: usize = 128> {
     frames: [Frame; WET],
     tick: usize,
 }
 
-impl Default for Synthesis {
+impl<const WET: usize> Default for Synthesis<WET> {
     fn default() -> Self {
         Self {
             frames: [[0.; 2]; WET],
@@ -537,7 +543,7 @@ impl Default for Synthesis {
     }
 }
 
-impl Synthesis {
+impl<const WET: usize> Synthesis<WET> {
     #[inline]
     fn push(&mut self, frame: Frame) {
         self.tick = (self.tick + 1) & (WET - 1);
@@ -685,10 +691,10 @@ mod tests {
 
     #[test]
     fn design_clocks_select_every_tick_and_hold_edits_until_their_frame() {
-        fn check<const HZ: usize>(host: usize) {
+        fn check<const HZ: usize, const WET: usize>(host: usize) {
             let rate = host as f64;
-            let mut cached = Bridge::<usize, HZ>::default();
-            let mut direct = Bridge::<usize, HZ>::default();
+            let mut cached = Bridge::<usize, HZ, WET>::default();
+            let mut direct = Bridge::<usize, HZ, WET>::default();
             cached.start_at_zero(rate);
             direct.start_at_zero(rate);
             direct.source.table = None;
@@ -711,9 +717,12 @@ mod tests {
             }
             assert_eq!(ticks, (4095 - delay) * HZ / host + 1);
         }
-        for host in [44100, 48000, 88200, 96000, 96001, 132300, 176400, 192000] {
-            check::<48000>(host);
-            check::<96000>(host);
+        for host in [
+            44100, 44101, 48000, 88200, 96000, 96001, 132300, 176400, 191999, 192000,
+        ] {
+            check::<48000, 128>(host);
+            check::<96000, 128>(host);
+            check::<192000, 256>(host);
         }
     }
 

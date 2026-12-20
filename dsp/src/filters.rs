@@ -39,6 +39,7 @@ pub use integrator::Resonator;
 pub mod kalman;
 pub mod limits;
 pub mod parametric;
+pub(crate) mod power;
 pub mod regions;
 mod retune;
 pub mod sections;

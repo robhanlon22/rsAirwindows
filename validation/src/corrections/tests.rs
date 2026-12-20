@@ -720,7 +720,12 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
         airEvenL = (airEvenL - ((airEvenL - airOddL)/256.0)) / 1.0001;
         airOddR = (airOddR - ((airOddR - airEvenR)/256.0)) / 1.0001;
         airEvenR = (airEvenR - ((airEvenR - airOddR)/256.0)) / 1.0001;";
-    let heads = one.repeat(4);
+    let heads = format!(
+        "{one}
+        ((dL[count]-dL[count+1])-(dL[count+1]-dL[count+2]))/50;
+        ((dR[count]-dR[count+1])-(dR[count+1]-dR[count+2]))/50;"
+    )
+    .repeat(4);
     let method = format!(
         "speed *= overallscale;
         int loopLimit = (int)(totalsamples * 0.499);
@@ -743,9 +748,11 @@ fn all_four_chorus_heads_are_checked_in_both_paths() {
     assert_eq!(source.matches("offset = std::max(1.0, offset);").count(), 8);
     assert_eq!(source.matches("*= decay;").count(), 8);
     assert_eq!(source.matches("speed /= overallscale;").count(), 2);
+    assert_eq!(source.matches("dR[count+3]").count(), 8);
     assert_eq!(source.matches("motion.select(").count(), 2);
     for partial in [
         method.replacen(one, "", 1),
+        method.replacen("dR[count+2]", "missing", 1),
         method.replacen("airEvenR =", "missing =", 1),
     ] {
         let mut broken = paths(name, &method, &partial);
@@ -868,9 +875,9 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         if name == "ADClip9" {
             method.insert_str(
                 0,
-                "//this is our output mode switch\ndouble overshootL = lastDryL;",
+                "switch (mode)\n//this is our output mode switch\ndouble overshootL = lastDryL;",
             );
-            method.push_str("//this is our output mode switch");
+            method.push_str("switch (mode)\n//this is our output mode switch");
         }
         if name == "DigitalBlack" {
             method.push_str("if (inputSampleL > 0) { } ZeroCrossL += 1; ZeroCrossR += 1;");

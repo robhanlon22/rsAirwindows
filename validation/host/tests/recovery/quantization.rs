@@ -401,7 +401,14 @@ fn check_monitor_outputs(host: &mut Offline<'_>) {
         let mut r = l;
         host.render(&[mode], &mut l, &mut r);
         let (muted, active) = if left_muted { (l, r) } else { (r, l) };
-        assert_eq!(muted, [0.; 512]);
+        let stop = (host.rate * 0.002).ceil() as usize;
+        assert!(muted[0] > 0.24);
+        assert!(
+            muted[..=stop]
+                .windows(2)
+                .all(|w| (w[1] - w[0]).abs() < 0.003)
+        );
+        assert!(muted[stop..].iter().all(|&v| v == 0.));
         assert!(active.iter().any(|x| x.abs() > 0.01));
     }
 }

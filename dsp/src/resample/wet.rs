@@ -17,7 +17,9 @@ pub type Return<
 > = Calibrated<T, N, Linear<MIX, CENTER>, HZ, Blend<MIX, CENTER>>;
 
 /// The entire signal passes through a coupled network with no dry term.
-pub type Serial<T, const N: usize, const HZ: usize> = Calibrated<T, N, (), HZ>;
+/// A 192 kHz design needs WET = 256 to cover 48 periods at 44.1 kHz.
+pub type Serial<T, const N: usize, const HZ: usize, const WET: usize = 128> =
+    Calibrated<T, N, (), HZ, (), WET>;
 
 /// Only upsample at hosts slower than the reference. Short averaging
 /// and resonator taps require two quadratures below their design rate.
@@ -235,7 +237,8 @@ impl<const N: usize, Law: Balance<N> + Default> Routing<N> for Feed<Law, N> {
 /// path aligned. Use aligned_latency for the descriptor. A lookahead
 /// is held on each branch before subtracting and restoring the direct
 /// contribution. Only the unconverted branch counts in whole frames.
-pub type Lookahead<T, const N: usize, R, const HZ: usize = 44100> = Calibrated<T, N, R, HZ, Delay>;
+pub type Lookahead<T, const N: usize, R, const HZ: usize = 44100, const WET: usize = 128> =
+    Calibrated<T, N, R, HZ, Delay, WET>;
 
 #[derive(Debug, Default)]
 pub struct Delay([f64; 2]);
@@ -328,15 +331,22 @@ impl<const N: usize, Law: Balance<N>> Routing<N> for Levels<Law> {
 
 /// Only kernels with independent sample updates can use this path.
 #[derive(Debug, Default)]
-pub struct Calibrated<T, const N: usize, R = T, const HZ: usize = 44100, P = ()> {
+pub struct Calibrated<
+    T,
+    const N: usize,
+    R = T,
+    const HZ: usize = 44100,
+    P = (),
+    const WET: usize = 128,
+> {
     wet: T,
     post: P,
     last: Option<[f32; N]>,
-    converter: Bridge<[f32; N], HZ>,
+    converter: Bridge<[f32; N], HZ, WET>,
     routing: std::marker::PhantomData<R>,
 }
 
-impl<T, const N: usize, R, const HZ: usize, P> Calibrated<T, N, R, HZ, P> {
+impl<T, const N: usize, R, const HZ: usize, P, const WET: usize> Calibrated<T, N, R, HZ, P, WET> {
     /// Initialize the analysis window at the first non-silent input.
     /// Only use this before the wet state is active. This leaves the
     /// native foreground, output gains and sample clock untouched.
@@ -345,8 +355,8 @@ impl<T, const N: usize, R, const HZ: usize, P> Calibrated<T, N, R, HZ, P> {
     }
 }
 
-impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>> Kernel<N>
-    for Calibrated<T, N, R, HZ, P>
+impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const WET: usize>
+    Kernel<N> for Calibrated<T, N, R, HZ, P, WET>
 {
     fn reset(&mut self) {
         self.wet.reset();
@@ -373,7 +383,7 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>
             self.wet.render(precision, rate, params, left, right);
             return;
         }
-        convert::<N, R, HZ, P>(
+        convert::<N, R, HZ, P, WET>(
             &mut self.post,
             &mut self.last,
             &mut self.converter,
@@ -388,8 +398,14 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>
     }
 }
 
-impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>> MonoKernel<N>
-    for Calibrated<T, N, R, HZ, P>
+impl<
+    T: MonoKernel<N>,
+    const N: usize,
+    R: Direct<N>,
+    const HZ: usize,
+    P: Routing<N>,
+    const WET: usize,
+> MonoKernel<N> for Calibrated<T, N, R, HZ, P, WET>
 {
     fn reset(&mut self) {
         self.wet.reset();
@@ -416,7 +432,7 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing
         }
         for left in samples.chunks_mut(BLOCK) {
             let mut empty = [0.; BLOCK];
-            convert::<N, R, HZ, P>(
+            convert::<N, R, HZ, P, WET>(
                 &mut self.post,
                 &mut self.last,
                 &mut self.converter,
@@ -438,10 +454,10 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing
 const BLOCK: usize = 32;
 const TICKS: usize = (BLOCK * 96000).div_ceil(44100);
 
-fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
+fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const WET: usize>(
     post: &mut P,
     last: &mut Option<[f32; N]>,
-    converter: &mut Bridge<[f32; N], HZ>,
+    converter: &mut Bridge<[f32; N], HZ, WET>,
     params: &[f32; N],
     left: &mut [f64],
     right: &mut [f64],
@@ -464,7 +480,10 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
         }
         run_kernel(controls, &mut a[start..], &mut b[start..]);
     };
-    for (left, right) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+    // Keep the same bounded scratch arrays. At 192 kHz the maximum
+    // 16-frame burst is ceil(16 * 192000 / 44100) = 70 design ticks.
+    let block = if HZ > 96000 { BLOCK / 2 } else { BLOCK };
+    for (left, right) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
         let mut a = [0.; TICKS];
         let mut b = [0.; TICKS];
         let mut subtract = [[0.; 2]; TICKS];
@@ -558,11 +577,12 @@ mod tests {
                 }
             }
         }
-        fn check<const HZ: usize>() {
+        fn check<const HZ: usize, const WET: usize>() {
             for rate in [
                 44100., 47933.625, 48000., 66149., 66150., 88200., 96000., 176400., 192000.,
             ] {
-                let mut processor = Lookahead::<Pending, 0, crate::resample::Unity, HZ>::default();
+                let mut processor =
+                    Lookahead::<Pending, 0, crate::resample::Unity, HZ, WET>::default();
                 let mut left = [0.; 640];
                 left[217] = 1.;
                 let mut right = left;
@@ -591,8 +611,9 @@ mod tests {
                 assert!(left[arrival] > 0.2);
             }
         }
-        check::<44100>();
-        check::<96000>();
+        check::<44100, 128>();
+        check::<96000, 128>();
+        check::<192000, 256>();
     }
 
     #[test]

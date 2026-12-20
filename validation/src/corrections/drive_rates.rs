@@ -27,8 +27,10 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     if name == "ShortBuss" {
         return short_buss(name, source);
     }
-    if matches!(name, "C5RawChannel" | "C5RawBuss") || super::console5_servo(name) {
-        return console_difference(name, source);
+    // The fader target is evaluated on the host timeline. The signal
+    // difference and servo run at the original rate without scaling.
+    if super::console5_servo(name) {
+        return super::dynamics_rates::chase(name, source, 44100);
     }
     if matches!(name, "Density" | "Density2") {
         replace(name,source,"density = density * fabs(density);",1,
@@ -37,6 +39,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
              density=stages.follow(target,int(0.002*getSampleRate()));
              out=fabs(density);
              if(out>1.)out-=ceil(out)-1.;")?;
+    }
+    if name == "HardVacuum" {
+        vacuum_stages(name, source)?;
     }
     let drum = name == "DrumSlam";
     if matches!(name, "HardVacuum" | "DrumSlam") {
@@ -150,47 +155,48 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
-fn console_difference(name: &str, source: &mut String) -> io::Result<()> {
-    let raw = name.starts_with("C5Raw");
-    let role = if name.ends_with("Buss") {
-        "Buss"
-    } else {
-        "Channel"
-    };
-    let shape = if name.ends_with("Channel") {
-        "asin"
-    } else {
-        "sin"
-    };
-    if raw {
-        replace(
-            name,
-            source,
-            "centering = 1.0 - pow(centering,5);",
-            1,
-            "const double overallscale=getSampleRate()*(1./44100.);
-             centering=pow(1.0-pow(centering,5),1./overallscale);",
-        )?;
-    } else {
-        super::dynamics_rates::chase(name, source, 44100)?;
-    }
-    for ch in ['L', 'R'] {
-        let delta = format!("lastSample{role}{ch} - inputSample{ch}");
-        replace(name, source, &delta, 1, &format!("({delta})*overallscale"))?;
-        let value = format!("lastFX{role}{ch} + {shape}(difference{ch})");
-        replace(name, source, &value, 1, &format!("{value}/overallscale"))?;
-        if !raw {
-            let correction = format!("(iirCorrect{ch} * 0.0000005)");
-            replace(
-                name,
-                source,
-                &correction,
-                1,
-                &format!("{correction}*(44100./getSampleRate())"),
-            )?;
-        }
-    }
-    Ok(())
+// Evaluate the lower integer endpoint separately in the original loop.
+// Both branches share the full stages before the last complete one.
+fn vacuum_stages(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "countdown = multistage;",
+        1,
+        "countdown = multistage;
+         double lowerL=inputSampleL, lowerR=inputSampleR;
+         auto lower = [&](double x,double s) {
+             double d=1.+0.557079633*invwarmth, weight=d+(x>0.?-warmth:warmth);
+             double y=sin(fmin(1.57079633,fabs(x)+s));
+             y=sin(fmin(1.57079633,y*d+s));
+             return fmax(-16.,fmin(16.,x*(1.-weight+s)+(x>0.?y:-y)*(weight+s)));
+         };",
+    )?;
+    replace(
+        name,
+        source,
+        "if (countdown > 1.0) drive",
+        1,
+        "if (countdown > 1. && countdown < 1.25) {
+             lowerL=lower(inputSampleL, skewL);
+             lowerR=lower(inputSampleR, skewR);
+         }
+         if (countdown > 1.0) drive",
+    )?;
+    replace(
+        name,
+        source,
+        "countdown -= 1.0;",
+        1,
+        "inputSampleL=fmax(-16.,fmin(16.,inputSampleL));
+         inputSampleR=fmax(-16.,fmin(16.,inputSampleR));
+         if (countdown < .25) {
+             const double t=countdown*4., f=t*t*(3.-2.*t);
+             inputSampleL=lowerL+f*(inputSampleL-lowerL);
+             inputSampleR=lowerR+f*(inputSampleR-lowerR);
+         }
+         countdown -= 1.0;",
+    )
 }
 
 pub(super) fn purest_drive(name: &str, source: &mut String) -> io::Result<()> {

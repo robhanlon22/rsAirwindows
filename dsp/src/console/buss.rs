@@ -17,8 +17,7 @@ use crate::{
 #[derive(Debug, Default)]
 struct Cut {
     bank: Bank<3>,
-    engaged: bool,
-    frequency: Option<f64>,
+    amount: f64,
     rate: f64,
     fade: [ramp::Switch; 3],
 }
@@ -33,14 +32,10 @@ pub enum Stage {
 }
 
 impl Cut {
-    fn tune(&mut self, frequency: f64, engaged: bool, pass: Pass, rate: f64) {
-        self.engaged = engaged;
+    fn tune(&mut self, frequency: f64, distance: f64, pass: Pass, rate: f64) {
+        self.amount = super::engagement(distance);
         self.rate = rate;
-        if engaged {
-            self.frequency = Some(frequency);
-        }
-        self.bank
-            .tune(self.frequency.unwrap_or(frequency), THREE, pass);
+        self.bank.tune(frequency, THREE, pass);
     }
 
     fn process<const LIMIT: u16>(
@@ -52,7 +47,7 @@ impl Cut {
         let index = position as usize;
         // The three cuts are distributed around the nonlinear stages.
         // Each section mixes its own dry input exactly once per sample.
-        let mix = self.fade[index].advance(self.engaged, self.rate);
+        let mix = self.fade[index].toward(self.amount, self.rate);
         if mix == 0. {
             self.bank.stages[index] = Default::default();
             return input;
@@ -70,23 +65,23 @@ pub struct Cuts {
 }
 
 impl Cuts {
-    fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_enabled: bool, rate: f64) {
+    fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_distance: f64, rate: f64) {
         let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
         self.highpass
-            .tune(cutoff(highpass), highpass != 0.0, Pass::High, rate);
+            .tune(cutoff(highpass), highpass, Pass::High, rate);
         self.lowpass
-            .tune(cutoff(lowpass), lowpass_enabled, Pass::Low, rate);
+            .tune(cutoff(lowpass), lowpass_distance, Pass::Low, rate);
     }
 
     pub fn tune_h(&mut self, highpass: f64, lowpass: f64, rate: f64) {
-        self.tune(highpass, lowpass, lowpass != 1.0, rate);
+        self.tune(highpass, lowpass, 1. - lowpass, rate);
     }
 
     pub fn tune_x(&mut self, highpass: f32, lowpass: f32, rate: f64) {
         // The gates and fader can mute the later sections. A check at
         // the block boundary keeps them from retaining subnormal state.
         for cut in [&mut self.highpass, &mut self.lowpass] {
-            if cut.engaged {
+            if cut.amount > 0. {
                 for state in &mut cut.bank.stages {
                     state.settle();
                 }
@@ -95,7 +90,7 @@ impl Cuts {
         self.tune(
             f64::from(highpass),
             1.0 - f64::from(lowpass),
-            lowpass != 0.0,
+            f64::from(lowpass),
             rate,
         );
     }

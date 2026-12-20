@@ -53,6 +53,42 @@ fn point_center_recovers_dry_audio_immediately() {
 }
 
 #[test]
+fn point_neighboring_center_values_release_the_old_ratio() {
+    for rate in [44_100., 48_000., 96_000., 192_000.] {
+        for single in [false, true] {
+            let mut plugin = load(find("Point"));
+            for center in [0.5_f32.next_down(), 0.5_f32.next_up()] {
+                plugin.reset();
+                run(
+                    &mut plugin,
+                    single,
+                    rate,
+                    &[0.5, 1., 0.],
+                    &mut [0.25; 512],
+                    &mut [-0.5; 512],
+                );
+                let mut left = [0.25; 32];
+                let mut right = [-0.5; 32];
+                run(
+                    &mut plugin,
+                    single,
+                    rate,
+                    &[0.5, center, 0.],
+                    &mut left,
+                    &mut right,
+                );
+                for (l, r) in left.into_iter().zip(right) {
+                    assert!(
+                        (l - 0.25).abs() < 0.0001 && (r + 0.5).abs() < 0.0001,
+                        "rate={rate} single={single} center={center} l={l} r={r}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn point_center_still_applies_input_trim() {
     for single in [false, true] {
         let mut plugin = load(find("Point"));

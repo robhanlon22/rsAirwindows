@@ -21,6 +21,7 @@ pub(super) fn applies(name: &str) -> bool {
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
+        "ConsoleX3" | "ConsoleX3Mono" => return console_depth(name, source),
         "AngleFilter" | "Creature" => return variable_depth(name, source),
         "SubTight" => return sub_tight(source),
         _ => {}
@@ -158,7 +159,7 @@ fn split(
             let mut code = format!(
                 "{{ static StageFade<35> taps;
             double depth = 3.0 + {freq}*32.0;
-            taps.select(int(ceil(depth)),stageRate);
+            taps.select(ceilingDepth(depth),stageRate);
             double target = {freq};
             double {freq} = taps.cutoff.follow(target,stageTime);\n"
             );
@@ -196,6 +197,91 @@ fn split(
             Ok(code)
         },
     )
+}
+
+fn console_depth(name: &str, source: &mut String) -> io::Result<()> {
+    let mono = name.ends_with("Mono");
+    let rate = if mono {
+        "GetSampleRate()"
+    } else {
+        "getSampleRate()"
+    };
+    let sides = if mono { "L" } else { "LR" };
+    for (bank, gate) in [('H', "> 0.0"), ('L', "< 1.0")] {
+        let q = if mono {
+            format!("GetParameter( kParam_{bank}PQ )")
+        } else {
+            format!("{bank}PQ")
+        };
+        let old = format!("const int {bank}poles = pow({q}*3.0,3.0)+1;");
+        replace(
+            name,
+            source,
+            &old,
+            1,
+            &format!(
+                "const double raw{bank}=pow({q}*3.0,3.0)+1.;
+            const double depth{bank}=ceil(raw{bank})-stageFraction(ceil(raw{bank})-raw{bank});
+            const int {bank}poles=int(ceil(depth{bank}));"
+            ),
+        )?;
+        let marker = format!("if (bezier[bezier{bank}Freq] {gate}) {{");
+        replace(
+            name,
+            source,
+            &marker,
+            1,
+            &format!(
+                "static const auto* owner{bank}=this;
+             static StageFade<28> stages{bank}[2];
+             auto& fade{bank}=stages{bank}[this!=owner{bank}];
+             {marker}"
+            ),
+        )?;
+        let bypass = format!("{}Bypass = true;", bank.to_ascii_lowercase());
+        replace(
+            name,
+            source,
+            &bypass,
+            1,
+            &format!("{bypass} fade{bank}.loaded=false;"),
+        )?;
+        let marker = format!("for(int count = 0; count < {bank}poles; count++) {{");
+        blocks(name, source, &marker, 1, |_, body| {
+            let mut body = body.to_owned();
+            let reset = format!("idle{bank}[count] = 0;");
+            replace(
+                name,
+                &mut body,
+                &reset,
+                1,
+                &format!("if(count<{bank}poles) {reset}"),
+            )?;
+            let mut setup = format!("fade{bank}.select(depth{bank},{rate});\n");
+            let mut after = String::new();
+            if bank == 'H' {
+                setup.push_str("double total=0.;for(double v:fadeH.through)total+=v;\n");
+                replace(
+                    name,
+                    &mut body,
+                    "(1.0/(double)Hpoles)",
+                    sides.len(),
+                    "(1./total)*fadeH.through[count]",
+                )?;
+            } else {
+                for ch in sides.chars() {
+                    writeln!(setup, "double sum{ch}=0.;").expect("write to string");
+                    writeln!(body, "\nsum{ch}+=inputSample{ch}*fadeL.tap(count+1);")
+                        .expect("write to string");
+                    writeln!(after, "inputSample{ch}=sum{ch};").expect("write to string");
+                }
+            }
+            Ok(format!(
+                "{{ {setup} for(int count=0;count<fade{bank}.end;++count) {{{body}}} {after} }}"
+            ))
+        })?;
+    }
+    Ok(())
 }
 
 fn variable_depth(name: &str, source: &mut String) -> io::Result<()> {

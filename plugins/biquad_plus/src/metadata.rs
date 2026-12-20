@@ -11,4 +11,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::new("Q", 0.5).curve(biquad::resonance),
         Parameter::new("Invert/Dry/Wet", 1.0).bipolar_percent(),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);

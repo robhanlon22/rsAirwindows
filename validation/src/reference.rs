@@ -69,6 +69,21 @@ fn amp_blocks(prefix: &str, rate: u32) -> Vec<AmpBlock> {
         ));
     };
     match (rate, prefix) {
+        (_, "monitor" | "ditherbox") => {
+            // Sweep every listening position, including the extremes
+            // that the ordinary parameter cycle never reaches. Reverse
+            // through a partial fade and let all four delays fill.
+            let last = if prefix == "monitor" { 16u16 } else { 24 };
+            let fade = rate.div_ceil(500);
+            for i in 0..=last {
+                let setting = |j| [f32::from(j) / f32::from(last), 0., 0., 0.];
+                hold(1, fade / 3, setting(i), 0.125);
+                hold(1, 1, setting(i.saturating_sub(1)), 0.125);
+                hold(1, fade, setting(i), -0.0625);
+                hold(1, 1, setting(i), 0.1875);
+                hold(1, 1601, setting(i), 0.);
+            }
+        }
         (48_000, "skew_amp" | "valve_amp" | "grind_amp") => {
             hold(1, 132, [0.; 4], 256.);
             hold(1, 1024, [0., 0., 1., 1.], 0.);
@@ -541,7 +556,12 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
             for value in params {
                 writer.write_all(&value.to_le_bytes())?;
             }
-            for channel in [level, -level] {
+            let right = if prefix == "monitor" {
+                level * 0.5
+            } else {
+                -level
+            };
+            for channel in [level, right] {
                 for _ in 0..frames {
                     writer.write_all(&channel.to_le_bytes())?;
                 }
@@ -684,6 +704,8 @@ fn write_vst(
     let signal = match name {
         "kAlienSpaceship" | "kStation" | "kCathedral5" | "VerbSixes" => "tail",
         "NonlinearSpace" => "space",
+        "Monitoring" | "Monitoring2" | "Monitoring3" => "monitor",
+        "Ditherbox" => "ditherbox",
         "XRegion" => "xregion",
         "ZRegion" => "zregion",
         "ZRegion2" => "zregion2",
@@ -878,6 +900,8 @@ fn main() -> io::Result<()> {
         "beyond",
         "hall",
         "cathedral",
+        "monitor",
+        "ditherbox",
         "xregion",
         "zregion",
         "zregion2",

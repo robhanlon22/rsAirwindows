@@ -110,11 +110,17 @@ fn slew_monitors_use_the_immediately_preceding_input() {
         for single in [false, true] {
             processor.reset();
             block::<16>(&mut processor, 48_000., single, &select(d, 0), 0.25);
-            let samples = block::<3>(&mut processor, 48_000., single, &select(d, slew), 0.25);
-            assert!(
-                samples.iter().flatten().all(|x| x.abs() < 1e-6),
-                "{name}: {samples:?}"
-            );
+            let samples = block::<128>(&mut processor, 48000., single, &select(d, slew), 0.25);
+            for (ch, signal) in samples.iter().enumerate() {
+                for (i, &sample) in signal.iter().enumerate() {
+                    let sign = if ch == 0 { 1. } else { -1. };
+                    let reference = sign * 0.25 * (1. - (i + 1) as f64 / 96.).max(0.);
+                    assert!(
+                        (sample - reference).abs() < 1e-6,
+                        "{name} {ch} {i} {sample} {reference}"
+                    );
+                }
+            }
         }
     }
 }

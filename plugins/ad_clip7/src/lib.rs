@@ -3,14 +3,26 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, delay::History, math, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    clip::{
+        self,
+        clock::{Clock, STEPS},
+    },
+    delay::History,
+    math, noise,
+    ramp::Crossfade,
+};
 use metadata::MODES;
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b11>, metadata::METADATA);
 
-// The last bass tap spans 1224 + 127 design ticks at any rate.
-// Keep a host-rate history shared by the two adjacent clip spacings.
-const HISTORY: usize = 8192;
+// The enhancement network has 70 stereo taps per visit. Bound
+// visits per second, not per host sample. Thirteen phases support
+// 12/11 at 48 kHz, 13/6 at 96 kHz and 13/3 at 192 kHz.
+// Leave a rounding margin for the last 1224 + 127 tick tap.
+const PHASES: usize = 13;
+const HISTORY: usize = (1352 * (PHASES + 1)).next_power_of_two();
 const TAPS: [usize; 32] = [
     127, 113, 109, 107, 103, 101, 97, 89, 83, 79, 73, 71, 67, 61, 59, 53, 47, 43, 41, 37, 31, 29,
     23, 19, 17, 13, 11, 7, 5, 3, 2, 1,
@@ -18,7 +30,7 @@ const TAPS: [usize; 32] = [
 struct Settings {
     gain: f64,
     softness: f64,
-    mode: usize,
+    mode: (usize, usize, f64),
     enhance: bool,
     adjust: f64,
     calibration: f64,
@@ -46,12 +58,12 @@ fn signed_sine(x: f64, gain: f64) -> f64 {
     if x > 0.0 { magnitude } else { -magnitude }
 }
 impl Channel {
-    fn treble(&self, s: &Settings, taps: &Window, channel: usize) -> f64 {
+    fn treble(&self, s: &Settings, taps: &[Frame; 6], channel: usize) -> f64 {
         let mut high = 0.0;
         for (offset, sign) in s.treble.into_iter().zip([-1.0, 1.0, -1.0]) {
             let index = offset as usize;
             let fraction = offset.fract();
-            let [a, b, c] = std::array::from_fn(|i| taps.treble[index - 1 + i][channel]);
+            let [a, b, c] = std::array::from_fn(|i| taps[index - 1 + i][channel]);
             high += sign * f64::from(a) * (1.0 - fraction);
             high += sign * f64::from(b);
             high += sign * f64::from(c) * fraction;
@@ -60,20 +72,13 @@ impl Channel {
         }
         signed_sine(high, 1.0 - s.softness)
     }
-    fn bass(&mut self, s: &Settings, taps: &Window, channel: usize) {
+    fn bass(&mut self, s: &Settings) {
         if !s.enhance {
             // The input weights are zero. Only the second filter reaches
             // Clips and feeds the next frame when Enhance reopens.
             self.filters = self.filters.map(math::release);
             self.low = signed_sine(self.filters[1], 1.) * 2.;
             return;
-        }
-        for (bank, sign) in taps.bass.iter().zip([-1.0, 1.0]) {
-            self.low *= s.subs;
-            for sample in bank {
-                self.low += sign * f64::from(sample[channel]);
-            }
-            self.low *= s.subs;
         }
         self.low = signed_sine(self.low, s.softness);
         for filter in &mut self.filters {
@@ -92,7 +97,7 @@ impl Channel {
         self.previous = clip::soften_pair(self.previous, x, self.ceiling, softness, || {}).1;
         self.previous
     }
-    fn process(&mut self, input: f64, s: &Settings, taps: &Window, channel: usize) -> [f64; 2] {
+    fn process(&mut self, input: f64, s: &Settings, taps: &[Frame; 6], channel: usize) -> [f64; 2] {
         let mut x = input * s.gain;
         let excess = (x.abs() - self.ceiling).max(0.0);
         let high = if s.enhance {
@@ -100,89 +105,99 @@ impl Channel {
         } else {
             0.
         };
-        self.bass(s, taps, channel);
+        self.bass(s);
         if s.enhance {
             x += high * (1.0 - (x * (1.0 - s.softness)).abs());
             x += self.low * (1.0 - (x * s.softness).abs());
         }
         let limited = self.limit(x, s.softness);
-        let output = match s.mode {
+        let route = |mode| match mode {
             2 => limited / s.gain,
             3 => excess + high + self.low,
             _ => limited,
         };
-        [output.clamp(-self.ceiling, self.ceiling), excess]
+        let clipped = |m| route(m).clamp(-self.ceiling, self.ceiling);
+        let (a, b, mix) = s.mode;
+        let output = if a == b {
+            clipped(a)
+        } else {
+            clipped(a) * (1. - mix) + clipped(b) * mix
+        };
+        [output, excess]
     }
 }
 type Frame = [f32; 2];
 type Excess = History<Frame, HISTORY>;
 
-#[derive(Clone, Copy, Default)]
-struct Tap {
-    age: usize,
-    fraction: f64,
-}
-
-impl Tap {
-    fn new(ticks: usize, scale: f64) -> Self {
-        let age = ticks as f64 * scale;
-        // All taps are older than the current input. Age zero in the
-        // history is the previous host sample until we commit below.
-        Self {
-            age: age as usize - 1,
-            fraction: age.fract(),
-        }
-    }
-
-    fn read(self, history: &Excess) -> Frame {
-        let a = history.at(self.age);
-        if self.fraction == 0. {
-            return a;
-        }
-        let b = history.at(self.age + 1);
-        // Interpolate magnitudes without creating negative overshoot.
-        std::array::from_fn(|i| {
-            let x = f64::from(a[i]);
-            (x + (f64::from(b[i]) - x) * self.fraction) as f32
-        })
-    }
-}
-
 #[derive(Default)]
-struct Window<T = Frame> {
-    treble: [T; 6],
-    bass: [[T; 32]; 2],
+struct Taps {
+    treble: [usize; 6],
+    bass: [[usize; 32]; 2],
 }
-impl Window<Tap> {
-    fn prepare(rate: f64) -> Self {
-        let scale = math::scale(rate);
+
+impl Taps {
+    // The long banks are physical delays. Locate every tap separately
+    // so a fractional tick error does not accumulate over 1351 ticks.
+    fn new(rate: f64, steps: usize) -> Self {
+        let scale = rate.clamp(44100., 192000.) / 44100. * steps as f64;
+        let age = |n: usize| (n as f64 * scale).round() as usize - 1;
         Self {
-            treble: std::array::from_fn(|i| Tap::new(i + 1, scale)),
-            bass: [612, 1224].map(|base| TAPS.map(|n| Tap::new(base + n, scale))),
+            treble: std::array::from_fn(|i| age(i + 1)),
+            bass: [612, 1224].map(|base| TAPS.map(|n| age(base + n))),
         }
     }
 
-    fn read(&self, history: &Excess) -> Window {
-        Window {
-            treble: self.treble.map(|tap| tap.read(history)),
-            bass: self.bass.map(|bank| bank.map(|tap| tap.read(history))),
+    #[inline]
+    fn read(&self, history: &Excess, channels: &mut [Channel; 2], s: &Settings) -> [Frame; 6] {
+        if !s.enhance {
+            return [[0.; 2]; 6];
         }
+        // Add both sides while the tap is in cache. Retain the original
+        // order of operations in each feedback loop.
+        let mut low = channels.each_ref().map(|c| c.low);
+        for (bank, sign) in self.bass.iter().zip([-1., 1.]) {
+            low = low.map(|x| x * s.subs);
+            for &age in bank {
+                let [l, r] = history.at(age);
+                low[0] += sign * f64::from(l);
+                low[1] += sign * f64::from(r);
+            }
+            low = low.map(|x| x * s.subs);
+        }
+        [channels[0].low, channels[1].low] = low;
+        self.treble.map(|age| history.at(age))
     }
 }
 
-#[derive(Default)]
 struct State {
     history: Excess,
-    taps: Window<Tap>,
-    rate: f64,
-    channels: clip::Timed<[Channel; 2], 4, false>,
+    taps: Taps,
+    phase: usize,
+    clock: Clock<PHASES>,
+    channels: [[Channel; 2]; PHASES],
+    fade: Crossfade<usize>,
     noise: noise::Stereo,
+}
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            history: Default::default(),
+            taps: Taps::default(),
+            phase: 0,
+            clock: Default::default(),
+            channels: std::array::from_fn(|_| Default::default()),
+            fade: Default::default(),
+            noise: Default::default(),
+        }
+    }
 }
 impl Kernel<4> for State {
     fn reset(&mut self) {
         self.history.reset();
-        self.channels = Default::default();
-        self.rate = 0.;
+        self.channels = std::array::from_fn(|_| Default::default());
+        self.phase = 0;
+        self.clock = Clock::default();
+        self.fade = Default::default();
         self.noise = Default::default();
     }
     fn render(
@@ -194,11 +209,11 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[control_boost, control_soften, control_enhance, control_mode] = params;
-        if self.rate != sample_rate {
+        if self.clock.prepare(sample_rate) {
             self.history.reset();
-            self.rate = sample_rate;
-            self.taps = Window::prepare(sample_rate);
-            self.channels.prepare(sample_rate);
+            self.taps = Taps::new(sample_rate, self.clock.steps());
+            self.channels = std::array::from_fn(|_| Default::default());
+            self.phase = 0;
         }
         let fp_old: f64 = 0.6180339887498949;
         let fp_new: f64 = 1.0 - fp_old;
@@ -208,32 +223,39 @@ impl Kernel<4> for State {
         let lift = 0.307 * f64::from(control_enhance);
         let calibration = 0.796 * f64::from(control_enhance) / 53.0;
         let high = 1.84;
-        let settings = Settings {
+        let mut settings = Settings {
             gain: input_gain,
             softness,
-            mode: MODES.index(control_mode) + 1,
+            mode: (0, 0, 0.),
             enhance: lift > 0.0,
             adjust: lift.powf(3.0) * 0.416,
             calibration,
             subs: 0.81 + calibration * 2.0,
             treble: [high * 2.7, high * 1.9, high],
         };
+        let mode = MODES.index(control_mode) + 1;
+        let spacing = self.clock.phases();
+        let mut frames = [[0.; 2]; STEPS];
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let taps = if settings.enhance {
-                self.taps.read(&self.history)
-            } else {
-                Window::default()
-            };
-            let [a, b, excess_l, excess_r] = self.channels.process_frame(|[a, b]| {
-                let [l, over_l] = a.process(dry[0], &settings, &taps, 0);
-                let [r, over_r] = b.process(dry[1], &settings, &taps, 1);
-                [l, r, over_l, over_r]
-            });
-            // Leave room for a - 2b + c in the Float32 treble taps.
-            self.history
-                .push([excess_l, excess_r].map(|x| x.min(f64::from(f32::MAX) * 0.5) as f32));
-            [*l, *r] = self.noise.output([a, b], precision);
+            settings.mode = self.fade.advance(mode, sample_rate);
+            let mut out = [0.; 2];
+            for input in self.clock.samples(dry, &mut frames) {
+                let taps = self
+                    .taps
+                    .read(&self.history, &mut self.channels[self.phase], &settings);
+                let [a, b] = &mut self.channels[self.phase];
+                let [l, over_l] = a.process(input[0], &settings, &taps, 0);
+                let [r, over_r] = b.process(input[1], &settings, &taps, 1);
+                out = [l, r];
+                self.phase += 1;
+                if self.phase == spacing {
+                    self.phase = 0;
+                }
+                self.history
+                    .push([over_l, over_r].map(|x| x.min(f64::from(f32::MAX) * 0.5) as f32));
+            }
+            [*l, *r] = self.noise.output(out, precision);
         }
     }
 }

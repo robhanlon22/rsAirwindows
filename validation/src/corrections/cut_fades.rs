@@ -1,6 +1,6 @@
 //! Keep each bypassed filter running until its contribution reaches zero.
 //! The original filter still determines the response and the reset policy.
-use super::{blocks, replace, source_changed, unique_offset};
+use super::{blocks, source_changed, unique_offset};
 use std::{fmt::Write as _, io};
 
 pub(super) fn applies(name: &str) -> bool {
@@ -21,27 +21,24 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let count = if name == "BiquadHiLo" { 1 } else { 3 };
     let mut setup = String::new();
     for bank in ["highpass", "lowpass"] {
-        let end = format!("{bank}Engage = false;");
         let freq = format!("{bank}[hilp_freq]");
-        if buss {
-            // The busses already interpolate their active coefficients.
-            replace(
-                name,
-                source,
-                &end,
-                1,
-                &format!(
-                    "{end}
-                static double last{bank} = -1.;
-                if ({bank}Engage) last{bank}={freq};
-                else if (last{bank}>=0.) {freq}=last{bank};"
-                ),
-            )?;
-        }
+        let (amount, tracking) = if name == "BiquadHiLo" {
+            (format!("{bank}Engage"), format!("{bank}Engage"))
+        } else {
+            let distance = match (name, bank) {
+                (_, "highpass") => "HIP",
+                ("ConsoleHBuss", _) => "1.-LOP",
+                _ => "LOP",
+            };
+            (
+                format!("consoleEngagement({distance})"),
+                format!("{bank}Mix > 0."),
+            )
+        };
         writeln!(
             setup,
             "static BypassFade {bank}Fade;
-            const double {bank}Mix = {bank}Fade.follow({bank}Engage,getSampleRate());"
+            const double {bank}Mix = {bank}Fade.follow({amount},getSampleRate());"
         )
         .expect("write to string");
         if !buss {
@@ -49,7 +46,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 setup,
                 "static ControlRamp {bank}Sweep;
                  if ({bank}Mix == 0.) {bank}Sweep.loaded = false;
-                 if ({bank}Engage) {bank}Sweep.follow(target{bank},int(getSampleRate()*0.002));
+                 if ({tracking}) {bank}Sweep.follow(target{bank},int(getSampleRate()*0.002));
                  if ({bank}Sweep.loaded) {freq} = {bank}Sweep.current;"
             )
             .expect("write to string");
@@ -93,13 +90,22 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 fn speaker(name: &str, source: &mut String) -> io::Result<()> {
     for (target, test) in [("hFreq", "> 0.0"), ("lFreq", "< 1.0")] {
         let guard = format!("if ({target} {test}) {{");
+        let (amount, tracking) = if name == "Cabs2" {
+            (format!("{target} {test}"), format!("{target} {test}"))
+        } else {
+            let distance = if target == "hFreq" { "HIP" } else { "1.-LOP" };
+            (
+                format!("consoleEngagement({distance})"),
+                format!("{target}Mix > 0."),
+            )
+        };
         blocks(name, source, &guard, 1, |_, body| {
             Ok(format!(
                 "static BypassFade {target}Fade;
             static ControlRamp {target}Ramp;
-            double {target}Mix = {target}Fade.follow({target} {test},getSampleRate());
+            double {target}Mix = {target}Fade.follow({amount},getSampleRate());
             if ({target}Mix == 0.) {target}Ramp.loaded=false;
-            if ({target} {test}) {target}Ramp.follow({target},int(getSampleRate()*0.002));
+            if ({tracking}) {target}Ramp.follow({target},int(getSampleRate()*0.002));
             if ({target}Mix > 0.) {{
                 double {target} = {target}Ramp.current;
                 double dryL = inputSampleL, dryR = inputSampleR;

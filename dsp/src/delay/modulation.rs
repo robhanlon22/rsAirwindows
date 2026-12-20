@@ -121,21 +121,32 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         &self,
         delay: f64,
         grid: &super::DelayGrid,
-        bank: &mut super::TapBank<1, 3>,
+        bank: &mut super::TapBank<1, 4>,
     ) -> [f64; 2] {
         let base = delay.floor();
         let fraction = delay - base;
         let i = base as usize;
-        let [a, b, c] = bank.sequence(grid, i);
+        let [a, b, c, d] = bank.sequence(grid, i);
         let frames = [a, b, c].map(|tap| tap.stereo(|age| self.0.at(age)));
-        std::array::from_fn(|ch| curved_tap(fraction, frames.map(|frame| frame[ch])))
+        let next = (fraction != 0.).then(|| d.stereo(|age| self.0.at(age)));
+        std::array::from_fn(|ch| {
+            curved_tap(
+                fraction,
+                frames.map(|frame| frame[ch]),
+                next.map(|frame| frame[ch]),
+            )
+        })
     }
 }
 
-/// Three adjacent samples with the original curvature correction.
+/// Interpolate the curvature correction along with the delayed sample.
+/// A held correction jumps at every whole tick. The one interval ending
+/// at a writer uses the same triplet in reverse at its far end.
 #[inline]
-pub(crate) fn curved_tap(fraction: f64, [a, b, c]: [f64; 3]) -> f64 {
-    a * (1.0 - fraction) + b + c * fraction - (a - b - (b - c)) / 50.0
+pub(crate) fn curved_tap(fraction: f64, [a, b, c]: [f64; 3], next: Option<f64>) -> f64 {
+    let first = (a - b - (b - c)) / 50.;
+    let last = next.map_or(first, |d| (b - c - (c - d)) / 50.);
+    a * (1. - fraction) + b + c * fraction - (first * (1. - fraction) + last * fraction)
 }
 
 /// Scale used by the integer pitch and chorus delays.
@@ -145,11 +156,12 @@ pub const TAP_SCALE: f64 = 8_388_352.0;
 /// readers truncate that division and StereoChorus keeps the fraction.
 /// Widen first so opposite limits cannot wrap the curvature correction.
 #[inline]
-pub fn integer_tap_sum(fraction: f64, [a, b, c]: [i32; 3]) -> i64 {
-    let curve = (i64::from(a) - 2 * i64::from(b) + i64::from(c)) / 50;
-    let first = (f64::from(a) * (1.0 - fraction)) as i64;
-    let last = (f64::from(c) * fraction) as i64;
-    first + i64::from(b) + last - curve
+pub fn integer_tap_sum(fraction: f64, samples: [i32; 4]) -> i64 {
+    let [a, b, c, d] = samples.map(i64::from);
+    let endpoint = |a: i64, b: i64, c: i64| a + b - ((a - b) - (b - c)) / 50;
+    let first = endpoint(a, b, c);
+    let last = endpoint(b, c, d);
+    (first as f64 * (1. - fraction) + last as f64 * fraction) as i64
 }
 
 /// The two alternating accumulators carry opposite signs. Updating them
@@ -213,18 +225,21 @@ impl<const SPAN: usize> ChorusLine<SPAN> {
         let index = delay.floor() as usize;
         let fraction = delay.fract();
         let taps = [index, index + 1, index + 2].map(|i| self.line.at(i));
+        let next = (fraction != 0.).then(|| self.line.at(index + 3));
         for (ch, value) in sum.iter_mut().enumerate() {
             let [a, b, c] = taps.map(|frame| frame[ch]);
             *value += f64::from(a) * (1.0 - fraction);
             *value += f64::from(b);
             *value += f64::from(c) * fraction;
-            *value -= f64::from((a - b - (b - c)) / 50.0);
+            let first = f64::from((a - b - (b - c)) / 50.);
+            let last = next.map_or(first, |frame| f64::from((b - c - (c - frame[ch])) / 50.));
+            *value -= first * (1. - fraction) + last * fraction;
         }
     }
 }
 
-/// The alternating emphasis and three-sample tap form one response.
-/// Keep their separation on the design grid. The longest tap plus two
+/// The alternating emphasis and curved tap form one response.
+/// Keep their separation on the design grid. The longest tap plus three
 /// interpolation neighbors fits 8192 frames at 44.1 kHz.
 #[derive(Debug, Default)]
 pub struct ChorusDirect;

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     MonoKernel,
-    bezi::{Compression, Envelope},
+    bezi::{Compression, TimedEnvelope},
     clip::TimedClipOnly2,
     noise,
 };
@@ -14,7 +14,7 @@ airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State, 3, 0b101>,
 
 #[derive(Debug)]
 struct State {
-    envelope: Envelope,
+    envelope: TimedEnvelope,
     clip: TimedClipOnly2,
     seed: u32,
 }
@@ -22,7 +22,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
-            envelope: Envelope::default(),
+            envelope: TimedEnvelope::default(),
             clip: TimedClipOnly2::default(),
             seed: 123_456_789,
         }

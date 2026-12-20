@@ -21,6 +21,15 @@ pub mod x3;
 pub type Strip<T, const N: usize, const MASK: u64, R = ()> =
     crate::ramp::Continuous<crate::resample::Calibrated<T, N, R, 96000>, N, MASK>;
 
+/// Taper the active circuit down to bypass inside the first step
+/// of a seven-bit controller. Preserve the full response at every
+/// nonzero MIDI value. Host automation can land anywhere in between.
+#[inline]
+fn engagement(distance: f64) -> f64 {
+    let x = (distance * 127.).min(1.);
+    x * x * (3. - 2. * x)
+}
+
 /// The preamp already has an 8x soft knee. Limit only the overshoot
 /// introduced by interpolating between samples near its 16x ceiling.
 #[derive(Debug, Default)]
@@ -242,7 +251,7 @@ pub struct Difference {
 
 /// The Console5 servo is absent from both C5Raw processors.
 #[derive(Debug, Default)]
-pub struct ServoChannel {
+struct ServoChannel {
     delta: Difference,
     correction: f64,
     silence: crate::stages::SilentFrames,
@@ -250,63 +259,37 @@ pub struct ServoChannel {
 
 const CORRECTION_GAIN: f64 = 5e-7;
 
-#[derive(Debug)]
-pub struct Servo {
-    hold: crate::stages::Hold,
-    scale: f64,
-    limit: f64,
-    trim: f64,
-    bass: f64,
-}
-
-impl Servo {
-    pub fn new(rate: f64) -> Self {
-        let scale = crate::math::scale(rate);
-        let bass = 0.005 / scale;
-        Self {
-            // One servo update can counter at most the full centering
-            // step of the stored sample, even under sustained overload.
-            hold: crate::stages::Hold::new(rate, 44100.),
-            scale,
-            limit: 0.005 / CORRECTION_GAIN,
-            trim: 1e-7 / scale,
-            bass,
-        }
-    }
-}
+/// The calibrated channel runs this feedback loop at 44.1 kHz. One
+/// servo update can counter at most the full centering step of the
+/// stored sample, even under sustained overload.
+#[derive(Debug, Default)]
+pub struct Servo([ServoChannel; 2]);
 
 impl Difference {
-    fn integrate(&mut self, input: f64, transfer: fn(f64) -> f64, scale: f64) -> f64 {
+    #[inline]
+    fn integrate(&mut self, input: f64, transfer: fn(f64) -> f64) -> f64 {
         let delta = self.previous - input;
         self.previous = input;
-        // Express the slope in design-rate units before clipping it.
-        // Integrating over the host interval restores the native difference
-        // in the linear region and keeps the same slew limit per second.
-        self.feedback + transfer(delta * scale) / scale
+        self.feedback + transfer(delta)
     }
 
-    pub fn raw(&mut self, input: f64, centering: f64, transfer: fn(f64) -> f64, scale: f64) -> f64 {
-        let output = self.integrate(input, transfer, scale);
+    #[inline]
+    pub fn raw(&mut self, input: f64, centering: f64, transfer: fn(f64) -> f64) -> f64 {
+        let output = self.integrate(input, transfer);
         self.feedback = (output * centering).clamp(-1.0, 1.0);
         output
     }
 }
 
 impl Servo {
+    const LIMIT: f64 = 0.005 / CORRECTION_GAIN;
+
     #[inline]
-    pub fn process(
-        &self,
-        channels: &mut [ServoChannel; 2],
-        input: [f64; 2],
-        transfer: fn(f64) -> f64,
-    ) -> [f64; 2] {
-        let output = std::array::from_fn(|ch| {
-            channels[ch]
-                .delta
-                .integrate(input[ch], transfer, self.scale)
-        });
+    pub fn process(&mut self, input: [f64; 2], transfer: fn(f64) -> f64) -> [f64; 2] {
+        let channels = &mut self.0;
+        let output = std::array::from_fn(|ch| channels[ch].delta.integrate(input[ch], transfer));
         for ch in 0..2 {
-            channels[ch].correct(input[ch], output[ch], self);
+            channels[ch].correct(input[ch], output[ch]);
         }
         // Test the driven inputs, including the fader ramp. Upstream guard
         // noise and float dither can remain after the source stops.
@@ -317,7 +300,7 @@ impl Servo {
             }
         } else {
             for ch in 0..2 {
-                channels[ch].release(quiet[ch], self.hold);
+                channels[ch].release(quiet[ch]);
             }
         }
         output
@@ -326,35 +309,34 @@ impl Servo {
 
 impl ServoChannel {
     #[inline]
-    fn correct(&mut self, input: f64, output: f64, servo: &Servo) {
-        let next = self.correction + (input - output) * servo.hold.step();
+    fn correct(&mut self, input: f64, output: f64) {
+        let next = self.correction + (input - output);
         // Ignore a step the servo cannot follow. In particular a single
         // extreme sample must not pin the correction when normal levels return.
-        if next.abs() <= servo.limit {
+        if next.abs() <= Servo::LIMIT {
             self.correction = next;
-        } else {
-            self.correction = self.correction.max(-servo.limit).min(servo.limit);
         }
         self.delta.feedback = output.clamp(-1.0, 1.0);
         let near_zero = (self.delta.feedback.abs() - 1.0).abs().powf(2.0);
         // The original performs both comparisons even when the first
         // subtraction changes the sign of the correction.
         if self.correction > 0.0 {
-            self.correction -= servo.trim;
+            self.correction -= 1e-7;
         }
         if self.correction < 0.0 {
-            self.correction += servo.trim;
+            self.correction += 1e-7;
         }
-        self.delta.feedback += self.correction * CORRECTION_GAIN * servo.hold.step();
-        self.delta.feedback *= 1.0 - near_zero * servo.bass;
+        self.delta.feedback += self.correction * CORRECTION_GAIN;
+        self.delta.feedback *= 1.0 - near_zero * 0.005;
     }
 
     #[inline]
-    fn release(&mut self, quiet: bool, hold: crate::stages::Hold) {
+    fn release(&mut self, quiet: bool) {
         // Decay both memories after the ordinary tail, keeping the audio.
-        if self.silence.advance_at(quiet, hold) > 0 {
-            self.correction = crate::noise::flush_tiny(self.correction * hold.retention());
-            self.delta.feedback = crate::noise::flush_tiny(self.delta.feedback * hold.retention());
+        if self.silence.advance_while(quiet) > 0 {
+            let retain = crate::stages::Hold::ORIGINAL.retention();
+            self.correction = crate::noise::flush_tiny(self.correction * retain);
+            self.delta.feedback = crate::noise::flush_tiny(self.delta.feedback * retain);
         }
     }
 }
@@ -435,39 +417,37 @@ mod tests {
 
 #[test]
 fn a_console5_overload_cannot_charge_the_servo_indefinitely() {
-    for rate in [44_100., 192_000.] {
-        let servo = Servo::new(rate);
-        for input in [4., f64::from(f32::MAX), f64::MAX] {
-            let mut channels = Default::default();
-            for _ in 0..32768 {
-                let sample = servo.process(&mut channels, [input, -input], curve::arcsine)[0];
-                assert!(sample.is_finite() && channels[0].correction.abs() <= servo.limit);
-            }
-            for _ in 0..65536 {
-                servo.process(&mut channels, [0., 0.], curve::arcsine);
-            }
-            let channel = &channels[0];
-            assert!(channel.delta.feedback.abs() < 1e-7);
-            assert!(channel.correction.abs() < 1e-5);
+    // The outer Fader exercises this same design-rate state at
+    // 44.1 and 192 kHz in console5_releases_the_offset_after_an_overload.
+    for input in [4., f64::from(f32::MAX), f64::MAX] {
+        let mut servo = Servo::default();
+        for _ in 0..32768 {
+            let sample = servo.process([input, -input], curve::arcsine)[0];
+            assert!(sample.is_finite() && servo.0[0].correction.abs() <= Servo::LIMIT);
         }
+        for _ in 0..65536 {
+            servo.process([0., 0.], curve::arcsine);
+        }
+        let channel = &servo.0[0];
+        assert!(channel.delta.feedback.abs() < 1e-7);
+        assert!(channel.correction.abs() < 1e-5);
     }
 }
 
 #[test]
 fn only_the_quiet_servo_releases_after_the_hold() {
-    let servo = Servo::new(44_100.);
-    let mut pair = Default::default();
-    let mut reference = Default::default();
+    let mut pair = Servo::default();
+    let mut reference = Servo::default();
     for frame in 0..32768 {
         let tone = if frame % 4 < 2 { 0.4 } else { -0.3 };
         let input = if frame < 8192 { 4. } else { 0. };
-        let output = servo.process(&mut pair, [input, tone], curve::arcsine);
-        let other = servo.process(&mut reference, [tone, tone], curve::arcsine);
+        let output = pair.process([input, tone], curve::arcsine);
+        let other = reference.process([tone, tone], curve::arcsine);
         assert_eq!(output[1], other[1]);
         if frame == 8192 + crate::stages::HISTORY_FRAMES - 1 {
-            assert!(pair[0].correction.abs() > 1.);
+            assert!(pair.0[0].correction.abs() > 1.);
         }
     }
-    assert!(pair[0].correction.abs() < 1e-5);
-    assert!(pair[0].delta.feedback.abs() < 1e-7);
+    assert!(pair.0[0].correction.abs() < 1e-5);
+    assert!(pair.0[0].delta.feedback.abs() < 1e-7);
 }

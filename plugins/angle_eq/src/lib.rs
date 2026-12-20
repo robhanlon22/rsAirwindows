@@ -49,10 +49,14 @@ fn edge(f: f64) -> (f64, f64) {
     let depth = 3. + 32. * f;
     let mut sum = 0.;
     let mut low = 1.;
-    for _ in 0..depth.ceil() as usize {
+    let count = airwindows_dsp::filters::angle::ceiling_depth(depth);
+    for _ in 0..count as usize {
         low *= ratio;
         sum += low;
     }
+    let partial = count.fract();
+    sum += low * ratio * partial;
+    low += low * (ratio - 1.) * partial;
     (1. - sum / depth, low)
 }
 

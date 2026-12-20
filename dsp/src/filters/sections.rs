@@ -23,6 +23,7 @@ pub struct Cut<const N: usize = 3> {
     tuning: Option<Tuning<N>>,
     idle: stages::DampedIdle,
     enabled: bool,
+    amount: f64,
     rate: f64,
     fade: crate::ramp::Switch,
     frequency: f64,
@@ -36,6 +37,7 @@ impl<const N: usize> Default for Cut<N> {
             tuning: None,
             idle: Default::default(),
             enabled: false,
+            amount: 0.,
             rate: 44100.,
             fade: Default::default(),
             frequency: 0.,
@@ -66,6 +68,7 @@ impl Cut<3> {
 
     fn observe(&mut self, active: bool, frames: usize, quiet: [usize; 2]) {
         self.enabled = active;
+        self.amount = f64::from(active);
         match self.idle.advance(active, frames, quiet) {
             stages::Resume::Reset => self.sections = Default::default(),
             stages::Resume::Release(missed) => {
@@ -81,6 +84,7 @@ impl Cut<3> {
 impl<const N: usize> Cut<N> {
     pub(crate) fn target(&mut self, frequency: Option<f64>, rate: f64) {
         self.enabled = frequency.is_some();
+        self.amount = f64::from(self.enabled);
         self.rate = rate;
         if let Some(frequency) = frequency {
             self.frequency = frequency;
@@ -91,6 +95,13 @@ impl<const N: usize> Cut<N> {
                 state.settle();
             }
         }
+    }
+
+    /// Console controls still specify a corner at their dry endpoint.
+    /// Track it through the fade to avoid a different path one ULP away.
+    pub(crate) fn target_weighted(&mut self, frequency: f64, mix: f64, rate: f64) {
+        self.target(Some(frequency), rate);
+        self.amount = mix;
     }
 
     #[inline]
@@ -105,7 +116,7 @@ impl<const N: usize> Cut<N> {
     /// tuning during a fade to bypass, including a mid-ramp reversal.
     #[inline]
     pub fn process_swept<R: Response>(&mut self, input: Frame, q: [f64; N]) -> Frame {
-        if self.enabled {
+        if self.enabled && (self.amount > 0. || self.tuning.is_some()) {
             let previous = self.sweep.current();
             let frequency = self.sweep.at_rate(self.frequency, self.rate);
             if previous != Some(frequency) || self.tuning.is_none() {
@@ -118,7 +129,7 @@ impl<const N: usize> Cut<N> {
 
     #[inline]
     pub fn process(&mut self, mut input: Frame) -> Frame {
-        let mix = self.fade.advance(self.enabled, self.rate);
+        let mix = self.fade.toward(self.amount, self.rate);
         if mix == 0. {
             // The original resets just the first section. Finish the
             // outgoing response before discarding that history.
@@ -141,8 +152,39 @@ impl<const N: usize> Cut<N> {
     }
 }
 
+/// Leave room for reconstruction of the clipped waveform. For a sine
+/// with peak A > 1 the clipped fundamental is
+/// 2/π · (A asin(1/A) + sqrt(1 - 1/A²)). Hard clipping alone can put
+/// this component above unity. The host ceiling would clip it again
+/// after conversion, folding harmonics into the audible band.
+#[derive(Debug, Default)]
+struct ClipHeadroom(f64);
+
+impl ClipHeadroom {
+    #[inline]
+    fn apply(&mut self, input: f64, wet: f64) -> f64 {
+        // Use the preceding peak, leaving the initial clip intact.
+        // One quarter millisecond at the fixed 96 kHz design rate.
+        const RELEASE: f64 = 0.9591894571091382; // exp(-1/24)
+        let excess = self.0;
+        let next = (excess * RELEASE).max(input.abs() - 1.);
+        self.0 = if next < f64::EPSILON { 0. } else { next };
+        let clipped = input.clamp(-1., 1.);
+        if excess == 0. {
+            return clipped;
+        }
+        // Approximate the reciprocal of that fundamental within
+        // 0.014 dB. The square-wave limit of the gain is π/4.
+        let x = excess * (3.75 + 1.25 * excess);
+        let limit = std::f64::consts::FRAC_PI_4;
+        let gain = limit + (1. - limit) / (1. + x);
+        clipped * (1. - wet * (1. - gain))
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Slew {
+    headroom: [ClipHeadroom; 2],
     depth: stages::DampedDepth<3, 2>,
     silence: stages::StereoSilence,
     sections: [Direct; 4],
@@ -155,6 +197,9 @@ impl Slew {
     /// Bright selects the active stages for the entire block.
     pub fn prepare(&mut self, tuning: &Tuning<4>, levels: [f64; 3], input: [&[f64]; 2]) {
         let count = stages::count(&levels);
+        if count == 0 {
+            self.headroom = Default::default();
+        }
         let quiet = self.silence.count_block(input);
         let release = self.depth.advance(count, input[0].len(), quiet, |i| {
             self.previous[i] = [0.; 2];
@@ -194,12 +239,8 @@ impl Slew {
         self.levels = levels;
     }
 
-    pub fn process(&mut self, frame: Frame) -> Frame {
-        self.process_at(frame, 1.)
-    }
-
-    pub fn process_at(&mut self, mut frame: Frame, scale: f64) -> Frame {
-        let trim = std::f64::consts::LN_10 * scale;
+    pub fn process(&mut self, mut frame: Frame) -> Frame {
+        let trim = std::f64::consts::LN_10;
         let levels = self.levels;
         for (i, level) in levels
             .into_iter()
@@ -217,7 +258,7 @@ impl Slew {
             self.sections[3].bound::<4096>();
             frame = crate::math::mix(frame, final_low, levels[0]);
         }
-        frame.map(|x| x.clamp(-1.0, 1.0))
+        std::array::from_fn(|ch| self.headroom[ch].apply(frame[ch], levels[0]))
     }
 }
 
@@ -359,6 +400,35 @@ impl AmpUltrasonic {
 mod tests {
     use super::{AmpUltrasonic, Coefficients, Lowpass, RampedSection};
     use crate::ramp;
+
+    #[test]
+    fn clipped_peaks_leave_only_the_needed_reconstruction_margin() {
+        let mut ceiling = super::ClipHeadroom::default();
+        // A full-scale signal that never exceeds unity is bit-exact.
+        for x in [-1., -0.23, 0., 0.5, 1.] {
+            assert_eq!(ceiling.apply(x, 1.), x);
+        }
+        for i in 0..=512 {
+            let peak = (f64::from(i) * 0.01).exp();
+            let mut clip = super::ClipHeadroom::default();
+            assert_eq!(clip.apply(peak, 1.), 1.);
+            let gain = -clip.apply(-peak, 1.);
+            let angle = (1. / peak).asin();
+            let fundamental = std::f64::consts::FRAC_2_PI * (angle * peak + angle.cos());
+            assert!((20. * (gain * fundamental).log10()).abs() < 0.014);
+        }
+        // An 8.75 dB overload followed by a quiet passage recovers
+        // monotonically to within .01% in 2.5 ms (240 design ticks).
+        assert_eq!(ceiling.apply(2.74, 1.), 1.);
+        let mut gain = 0.;
+        for _ in 0..240 {
+            let next = ceiling.apply(0.125, 1.) * 8.;
+            assert!(next >= gain && next <= 1.);
+            gain = next;
+        }
+        assert!(gain > 0.9999);
+        assert_eq!(ceiling.apply(-0.75, 0.), -0.75);
+    }
 
     #[test]
     fn fixed_isolator_matches_the_original_seven_biquads() {

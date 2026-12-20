@@ -3,6 +3,7 @@
 //! that sample and its clipping decisions carry over to the next frame.
 
 use crate::Precision;
+pub mod clock;
 mod differences;
 mod timed;
 pub use differences::TimedCompensation;

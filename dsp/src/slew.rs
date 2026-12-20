@@ -15,11 +15,14 @@ pub fn depth_scale(compres: f32) -> f64 {
 }
 
 /// Per-rate coefficients shared by both channels and all oversampling
-/// phases. One 18-point window spans at most 75 host frames at 192 kHz.
+/// phases. One 18-point window spans 75 host frames before interpolation at 192 kHz.
 #[derive(Debug)]
 pub struct Timing {
     pub rate: f64,
-    lags: [crate::delay::FractionalTap; 2],
+    // A 17-tap fit starts at zero below 50 kHz. The shorter
+    // high-rate fit reaches 12 taps even at 192 kHz.
+    acceleration: crate::delay::Weights<17>,
+    residual: f64,
     delay: usize,
     decay: f64,
     windows: [crate::delay::Weights<128>; MAX_DEPTH],
@@ -31,11 +34,16 @@ impl Timing {
         let delay = lookahead(rate);
         Self {
             rate,
-            lags: [2., 1.].map(|n| crate::delay::FractionalTap::new(f64::from(delay) - n * scale)),
+            acceleration: crate::delay::Weights::with_moments(rate, 44100., [1., -2., 1.]),
+            residual: f64::from(delay) - 2. * scale,
             delay: delay as usize,
             decay: 0.9_f64.powf(1. / scale),
             windows: std::array::from_fn(|i| {
-                crate::delay::Weights::new(scale, std::iter::repeat_n(1., 2 * (i + 1)))
+                crate::delay::Weights::with_moments(
+                    rate,
+                    44100.,
+                    std::iter::repeat_n(1., 2 * (i + 1)),
+                )
             }),
         }
     }
@@ -45,10 +53,20 @@ impl Timing {
 pub struct Windows([crate::delay::Fir<128, 1>; MAX_DEPTH]);
 
 impl Windows {
+    /// Keep the input history warm without filtering a discarded output.
+    #[inline]
+    pub fn warm(&mut self, stage: usize, input: f64) {
+        self.0[stage].push([input]);
+    }
+
     /// Evaluate the full sum, leaving reciprocal rounding to the caller.
     #[inline]
     pub fn sum(&mut self, stage: usize, input: f64, timing: &Timing) -> f64 {
-        self.0[stage].process([input], &timing.windows[stage])[0]
+        if timing.rate == 44100. {
+            self.0[stage].process([input], &timing.windows[stage])[0]
+        } else {
+            self.0[stage].lanes(input, &timing.windows[stage])
+        }
     }
 }
 
@@ -56,25 +74,27 @@ impl Windows {
 /// every downstream stage still advance once per incoming host frame.
 #[derive(Debug, Default)]
 pub struct Curvature {
-    samples: [f64; 12],
+    samples: [f64; 17],
+    previous: f64,
     envelope: f64,
 }
 
 impl Curvature {
     #[inline]
     pub fn push(&mut self, input: f64, amount: f64, timing: &Timing) -> (f64, f64) {
-        self.samples.copy_within(..11, 1);
+        self.samples.copy_within(..16, 1);
         self.samples[0] = input;
         let delayed = self.samples[timing.delay];
-        // Interpolate differences so DC cancels exactly even when the
-        // polynomial weights sum to one only within roundoff.
         let change = if timing.delay == 2 {
             ((input - self.samples[1]) - (self.samples[1] - delayed)).abs()
         } else {
-            let [now, recent] = timing
-                .lags
-                .map(|tap| tap.read(|i| self.samples[i] - delayed));
-            ((now - recent) - recent).abs()
+            // Align the rectified detector with the host's rounded-up
+            // lookahead. Interpolating the unrectified difference here
+            // would attenuate the very frequencies that engage it most.
+            let detected = timing.acceleration.differences(&self.samples).abs();
+            let change = detected + (self.previous - detected) * timing.residual;
+            self.previous = detected;
+            change
         };
         // The original adds the absolute change before multiplying by
         // 0.9. Its steady response is 9 times a constant change.
@@ -253,8 +273,13 @@ mod tests {
 
     #[test]
     fn windows_advance_through_two_full_periods() {
-        for rate in [44100., 48000., 96000., 192000.] {
+        for rate in [
+            44100., 44100.1, 48000., 49000., 50000., 53000., 56000., 60000., 64000., 88200.,
+            96000., 192000.,
+        ] {
             let timing = Timing::new(rate);
+            let slope = std::array::from_fn(|i| i as f64 * 0.125);
+            assert!(timing.acceleration.differences(&slope).abs() < 1e-13);
             let mut windows = Windows::default();
             for position in 0..=10_080 {
                 for stage in 0..MAX_DEPTH {

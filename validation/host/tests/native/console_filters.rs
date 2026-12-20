@@ -1,5 +1,5 @@
 //! Check control smoothing, cutoff history and compressor timing in both precisions.
-use super::{find, load, load_small};
+use super::{find, load, load_small, sweep_steps::neighbor_response};
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
 use std::f64::consts::TAU;
@@ -84,6 +84,51 @@ fn offset_after_move(d: &Metadata, index: usize, highpass: bool, single: bool, t
         }
     }
     peak
+}
+
+#[test]
+fn console_cuts_and_tape_blend_across_the_entire_bypass_fade() {
+    for name in [
+        "ConsoleHPre",
+        "ConsoleHChannel",
+        "ConsoleHBuss",
+        "ConsoleX2Pre",
+        "ConsoleX2Channel",
+        "ConsoleXPre",
+        "ConsoleXChannel",
+        "ConsoleXBuss",
+    ] {
+        for (index, p) in find(name).params.iter().enumerate() {
+            if matches!(p.name, "Tape Drive" | "Highpass" | "Lowpass") {
+                let neighbor = if p.default == 1. {
+                    1_f32.next_down()
+                } else {
+                    f32::MIN_POSITIVE
+                };
+                neighbor_response(name, index, p.default, neighbor, true);
+            }
+        }
+    }
+}
+
+#[test]
+fn depth_changes_join_adjacent_angle_responses_even_after_the_fade() {
+    for name in ["ConsoleX3", "ConsoleX3Mono"] {
+        for index in [17, 19] {
+            neighbor_response(name, index, 1., 1_f32.next_down(), true);
+        }
+    }
+    for index in [5, 6] {
+        neighbor_response("AngleEQ", index, 0.5, 0.5_f32.next_up(), true);
+    }
+    for name in [
+        "ChimeyGuitar",
+        "ChimeyGuitar2",
+        "PointyGuitar",
+        "PunchyGuitar",
+    ] {
+        neighbor_response(name, 7, 0.5, 0.5_f32.next_up(), false);
+    }
 }
 
 #[test]

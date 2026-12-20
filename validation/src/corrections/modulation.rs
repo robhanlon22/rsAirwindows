@@ -78,7 +78,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 
 fn detune(name: &str, source: &mut String) -> io::Result<()> {
     physical_air(name, source)?;
-    // Preserve the original clock updates, head positions and tap equations.
+    // Preserve the original clock updates and head positions.
     let start = unique_offset(name, source, "gplusL = gcountL+(int)adjust;")?;
     let wrap = unique_offset(name, source, "if (positionL[count] > width)")?;
     let heads = "for(count = 0; count < 8; count++)";
@@ -183,8 +183,6 @@ fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
 const ARM: &str = r"
             static int elapsed[2] = {};
             static double mix[2] = {-1, -1};
-            static double previous[2] = {};
-            const double retired[] = {pL[lastcountL%width+1], pR[lastcountR%width+1]};
             const int window = int(round(adjust*motionScale));
             for (int side = 0; side < 2; ++side) {
                 if (elapsed[side]) continue;
@@ -219,40 +217,33 @@ const SPLICE: &str = r"
                 auto &line=recorded[side];
                 line.data.push_back(p[writer]);
                 auto read=[&](int age){return line.preciseHead(age*motionScale,motionScale);};
-                auto tap = [](double a, double b, double c, double f) {
-                    return (a*(1-f)+b+c*f-((a-b)-(b-c))/50)/2;
+                // Read the two adjacent, curvature-corrected tap centers.
+                // At age two the next triplet would straddle the writer.
+                auto tap=[&](int age,double f) {
+                    const double a=read(age), b=read(age-1), c=read(age-2);
+                    const double q=(a-b-(b-c))/50.;
+                    const double r=age==2 ? q : (b-c-(c-read(age-3)))/50.;
+                    return .5*(a*(1-f)+b+c*f-(q*(1-f)+r*f));
                 };
-                auto triple=[&](int i,int extra){
-                    const double x=heads[i];
-                    int age=(writer-int(x)+width)%width + extra;
-                    return tap(read(age),read(age-1),read(age-2),x-floor(x));
-                };
-                const double position = heads[head];
-                if (motionScale!=1.) {
-                    for(int i=0;i<8;++i){
-                        if (i!=head && (!elapsed[side] || score[i]<0.)) continue;
-                        if ((writer-int(heads[i])+width)%width>=2) taps[i]=triple(i,0);
+                for(int i=0;i<8;++i){
+                    if (i!=head && (!elapsed[side] || score[i]<0.)) continue;
+                    int age=(writer-int(heads[i])+width)%width;
+                    const double fraction=heads[i]-floor(heads[i]);
+                    if(age>=2) {
+                        taps[i]=tap(age,fraction);
+                        if(i==head) mix[side]=-1;
+                    } else {
+                        const double t=age==0 ? fmin(1.,fraction*width/std::numeric_limits<float>::epsilon()) : 0.;
+                        const double target=32*t*t*(3.-2.*t);
+                        double level=i==head ? mix[side] : -1.;
+                        if(level<0.) level=target;
+                        else level+=std::clamp(target-level,-1./motionScale,1./motionScale);
+                        if(i==head) mix[side]=level;
+                        const double recent=tap(2,1.);
+                        const double old=tap(width+age,fraction);
+                        taps[i]=recent*(1.-level/32.)+old*(level/32.);
                     }
                 }
-                const double fraction = position-floor(position);
-                const int first = int(position) ? int(position) : width;
-                const bool at = first == writer;
-                if (at || first%width + 1 == writer) {
-                    // Reconstruct the old triplet using the two overwritten
-                    // slots. Read the newest triplet backwards in the mirror.
-                    const double old = motionScale!=1. ? triple(head,width) : at
-                        ? tap(retired[side], p[first+1], p[first+2], fraction)
-                        : tap(previous[side], retired[side], p[first+2], fraction);
-                    const auto *now=p+writer+width;
-                    const double recent = motionScale!=1. ? tap(read(0),read(1),read(2),0)
-                                                          : tap(now[0],now[-1],now[-2],0);
-                    const double target = at && fraction ? 32 : 0;
-                    double &level = mix[side];
-                    if (level < 0) level=target;
-                    else level += std::clamp(target-level,-1./motionScale,1./motionScale);
-                    taps[head] = (recent*(32-level) + old*level)/32;
-                } else mix[side] = -1;
-                previous[side] = retired[side];
                 double y = taps[head];
                 int &tick = elapsed[side];
                 if (tick && tick <= window) {
@@ -380,6 +371,23 @@ pub(super) fn chorus(name: &str, source: &mut String) -> io::Result<()> {
         "speed,span),level=second.follow(wet,span); double speed=tone,wet=level;"
     });
     emphasis(name, source, ramp)?;
+    for ch in ['L', 'R'] {
+        let d = format!("d{ch}");
+        let f = if ensemble {
+            "floffset"
+        } else {
+            "(offset-floor(offset))"
+        };
+        let old = format!("(({d}[count]-{d}[count+1])-({d}[count+1]-{d}[count+2]))/50");
+        let next = format!("(({d}[count+1]-{d}[count+2])-({d}[count+2]-{d}[count+3]))/50");
+        replace(
+            name,
+            source,
+            &old,
+            if name == "ChorusEnsemble" { 4 } else { 1 },
+            &format!("(({old})*(1.-{f})+({next})*{f})"),
+        )?;
+    }
     if ensemble {
         return voices(name, source);
     }
@@ -547,11 +555,16 @@ fn stereo_chorus(source: &mut String) -> io::Result<()> {
         let i = unique_offset(name, source, &offset)?;
         let tail = format!("p{ch}[count+2]))/50);");
         let j = unique_offset(name, source, &tail)? + tail.len();
-        let body = source[i..j].trim_start_matches("double ");
+        check_occurrences(name, &source[i..j], "count += (int)floor(offset);", 1)?;
         let code=format!("auto read{ch}=[&](double depth){{
-            int count=gcount,temp{ch}=0;
-            double {body}
-            return double(temp{ch})/16776704.;
+            double offset=depth+depth*sin(sweep{ch});
+            int index=gcount+int(floor(offset));
+            double f=offset-floor(offset);
+            auto endpoint=[&](int k){{
+                int64_t a=p{ch}[k], b=p{ch}[k+1], c=p{ch}[k+2];
+                return a+b-((a-b)-(b-c))/50;
+            }};
+            return int64_t(endpoint(index)*(1.-f)+endpoint(index+1)*f)/16776704.;
         }};
         inputSample{ch}=read{ch}(heads.x[heads.a])*(1.-heads.mix)+read{ch}(heads.x[heads.b])*heads.mix;");
         source.replace_range(i..j, &code);

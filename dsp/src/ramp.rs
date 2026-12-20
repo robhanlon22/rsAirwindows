@@ -192,14 +192,19 @@ pub struct Switch(Option<f64>);
 impl Switch {
     #[inline]
     pub fn advance(&mut self, on: bool, rate: f64) -> f64 {
-        let target = f64::from(on);
+        self.toward(f64::from(on), rate)
+    }
+
+    /// Limit a partial engagement to the same slope as a full switch.
+    #[inline]
+    pub(crate) fn toward(&mut self, target: f64, rate: f64) -> f64 {
         let level = self.0.get_or_insert(target);
         if *level != target {
             let step = 500. / rate;
-            *level = if on {
-                (*level + step).min(1.)
+            *level = if *level < target {
+                (*level + step).min(target)
             } else {
-                (*level - step).max(0.)
+                (*level - step).max(target)
             };
         }
         *level
@@ -483,8 +488,18 @@ impl<const N: usize> Switched<N> {
 
     #[inline]
     pub fn advance(&mut self, target: Option<[f64; N]>, rate: f64) -> Option<([f64; N], f64)> {
+        self.weighted(target, f64::from(target.is_some()), rate)
+    }
+
+    #[inline]
+    pub(crate) fn weighted(
+        &mut self,
+        target: Option<[f64; N]>,
+        mix: f64,
+        rate: f64,
+    ) -> Option<([f64; N], f64)> {
         let active = self.audible();
-        let wet = self.fade.advance(target.is_some(), rate);
+        let wet = self.fade.toward(mix, rate);
         if wet == 0. {
             if active {
                 self.controls = Controls::default();

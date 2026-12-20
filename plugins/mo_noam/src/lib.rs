@@ -19,6 +19,7 @@ const K_SIDEL: usize = 7;
 #[derive(Debug, Default)]
 struct State {
     noise: noise::Stereo,
+    route: airwindows_dsp::ramp::Crossfade<usize>,
 }
 
 fn monitor(mode: usize, input: [f64; 2]) -> [f64; 2] {
@@ -40,19 +41,21 @@ impl Kernel<1> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let mode = MODES.index(params[0]);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = if mode == K_BYPASS {
-                [*l, *r]
-            } else {
-                self.noise.input(*l, *r)
-            };
-            [*l, *r] = self.noise.output(monitor(mode, input), precision);
+            let out = self.route.render(mode, sample_rate, |choice| {
+                if choice == K_BYPASS {
+                    [*l, *r]
+                } else {
+                    monitor(choice, self.noise.input(*l, *r))
+                }
+            });
+            [*l, *r] = self.noise.output(out, precision);
         }
     }
 }

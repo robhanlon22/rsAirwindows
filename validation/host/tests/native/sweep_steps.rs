@@ -935,6 +935,31 @@ fn crossing_the_isolator_bypass_and_shelf_knee_avoids_a_single_frame_jump() {
 }
 
 #[test]
+fn region_depth_reaches_zero_without_bypassing_the_fade() {
+    for name in ["XRegion", "ZRegion", "ZRegion2"] {
+        let mut fx = load(find(name));
+        for process in [Vst3::process, Vst3::process_f32] {
+            let [zero, near] = [0., f32::EPSILON].map(|depth| {
+                fx.reset();
+                let mut l = std::array::from_fn::<_, 1024, _>(|i| (0.34 * i as f64).sin() * 0.35);
+                let mut r = l.map(|x| -x);
+                let mut p = [0.57, 0.87, 0.75, 1., 0.91];
+                process(&mut fx, 48_000., &p, &mut l[..640], &mut r[..640]);
+                p[3] = depth;
+                process(&mut fx, 48_000., &p, &mut l[640..], &mut r[640..]);
+                l
+            });
+            let peak = zero
+                .iter()
+                .zip(near)
+                .map(|(a, b)| (a - b).abs())
+                .fold(0., f64::max);
+            assert!(peak < 1e-4, "{name} change at zero depth {peak}");
+        }
+    }
+}
+
+#[test]
 fn driven_cutoff_sweeps_smooth_steps_between_submitted_values() {
     for (name, limit) in [
         ("XLowpass", 0.012),
@@ -1013,8 +1038,9 @@ fn a_bypass_edit_cannot_splice_the_two_sides_of_a_rate_converter() {
 fn biquad_plus_type_changes_fade_and_settle_at_the_requested_response() {
     let name = "BiquadPlus";
     // The notch's direct term used to add a 0.228 step in either direction.
-    compare(name, 0, 1, 1280, [0.75097656, 0.75], 0, 0.003);
-    compare(name, 0, 32, 800, [0.75, 0.78125], 0, 0.003);
+    let lag = find(name).latency_at(48_000.) as usize;
+    compare(name, 0, 1, 1280, [0.75097656, 0.75], lag, 0.003);
+    compare(name, 0, 32, 800, [0.75, 0.78125], lag, 0.003);
     let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
     repeated_sweep(name, &[0], &p, 0.01, 48000.);
 
@@ -1129,5 +1155,68 @@ fn menu_and_trim_changes_preserve_the_current_stereo_waveform() {
     ] {
         let lag = find(name).latency_at(48000.) as usize;
         compare(name, id, 32, frame, [a / 32., b / 32.], lag, 0.005);
+    }
+}
+
+// Check the whole response to edits that differ by one Float32 step,
+// including the end of the control ramps and converter latency.
+pub(super) fn neighbor_response(name: &str, index: usize, edge: f32, neighbor: f32, split: bool) {
+    let d = find(name);
+    let mut fx = load(d);
+    let mut params: Vec<_> = d
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if !split || d.menu_steps(i) > 0 {
+                p.default
+            } else {
+                [0.57, 0.87, 0.75, 0.24, 0.91, 0.43][i % 6]
+            }
+        })
+        .collect();
+    for process in [Vst3::process, Vst3::process_f32] {
+        let [exact, near] = [edge, neighbor].map(|value| {
+            fx.reset();
+            let (mut l, mut r): (Vec<_>, Vec<_>) = (0..1408)
+                .map(|i| {
+                    let w = std::f64::consts::TAU * f64::from(i) / 48000.;
+                    (
+                        0.2 * (w * 19780.).sin() + 0.3 * (w * 375.).cos() + 0.4 * (w * 4920.).sin(),
+                        0.29 * (w * 17990.).cos() - 0.43 * (w * 270.).sin(),
+                    )
+                })
+                .unzip();
+            params[index] = if split { 1. - edge } else { edge };
+            process(&mut fx, 48000., &params, &mut l[..640], &mut r[..640]);
+            params[index] = value;
+            for (a, b) in l[640..].chunks_mut(64).zip(r[640..].chunks_mut(64)) {
+                process(&mut fx, 48000., &params, a, b);
+            }
+            [l, r]
+        });
+        let delta = exact
+            .iter()
+            .flatten()
+            .zip(near.iter().flatten())
+            .map(|(a, b)| (a - b).abs())
+            .fold(0., f64::max);
+        assert!(
+            delta < 1e-4,
+            "{name} {} near {edge}: {delta}",
+            d.params[index].name
+        );
+    }
+}
+
+#[test]
+fn vacuum_drive_meets_the_previous_stage_at_every_join() {
+    for count in 0..=4 {
+        let edge = (count as f32).sqrt() * 0.5;
+        for value in [edge.next_down(), edge.next_up().max(f32::MIN_POSITIVE)] {
+            if (0.0..=1.0).contains(&value) {
+                neighbor_response("HardVacuum", 0, edge, value, true);
+            }
+        }
     }
 }

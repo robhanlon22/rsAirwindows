@@ -3,9 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, noise, ramp, resample};
 
-airwindows_dsp::plugin!(stereo, ramp::Continuous<State, 4, 0b1110>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    ramp::Continuous<resample::RampedSplit<State, 4>, 4, 0b1110>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::filters::{classic, sections::RampedSection};
 
@@ -15,6 +19,20 @@ struct State {
     transition: ramp::Control,
     filter: RampedSection,
     noise: noise::Stereo,
+}
+
+// Mapping Q at the corner alone changes the rest of the skirt when
+// the host Nyquist moves. Keep the complete response on its original
+// grid and extend the dry path and the two open responses beyond it.
+impl resample::Balance<4> for State {
+    fn gains(p: &[f32; 4]) -> [f64; 2] {
+        let wet = f64::from(p[3]) * 2. - 1.;
+        let through = matches!(
+            classic::Mode::from_control(p[0]),
+            classic::Mode::Highpass | classic::Mode::Notch
+        );
+        [if through { wet } else { 0. }, 1. - wet.abs()]
+    }
 }
 
 impl Kernel<4> for State {
@@ -31,17 +49,6 @@ impl Kernel<4> for State {
         // The original 0.0001 cycles/sample minimum means 4.41 Hz.
         let frequency = (f64::from(freq * freq * freq) * 20000.0).max(4.41) / rate;
         let resonance = f64::from(q * q * q) * 29.99 + 0.01;
-        // d log(tan(pi*f)) / d log(f) = 2*pi*f / sin(2*pi*f).
-        // Match the bandwidth of the peak/notch at its center. For a
-        // low- or high-pass Q is also the magnitude at the corner.
-        let resonance =
-            if rate != 44_100. && matches!(mode, classic::Mode::Bandpass | classic::Mode::Notch) {
-                let sinc = |x: f64| x.sin() / x;
-                let angle = std::f64::consts::TAU * frequency;
-                resonance * (sinc(angle) / sinc(angle * rate / 44_100.))
-            } else {
-                resonance
-            };
         let wet = f64::from(mix) * 2.0 - 1.0;
         let target = mode.tune(frequency, resonance);
         // Changing the response also changes the direct path. Restart

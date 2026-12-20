@@ -64,20 +64,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             1,
             "biquad[biq_freq] = fmax(4.41/getSampleRate(),biquad[biq_freq]);",
         )?;
-        let guard = "if (biquad[biq_reso] < 0.0001) biquad[biq_reso] = 0.0001;";
-        replace(
-            name,
-            source,
-            guard,
-            1,
-            &format!(
-                "{guard}
-            if(type>2 && getSampleRate()!=44100.) {{
-                double a=2.*M_PI*biquad[biq_freq], b=a*getSampleRate()/44100.;
-                biquad[biq_reso] *= (sin(a)/a)/(sin(b)/b);
-            }}"
-            ),
-        )?;
         // Preserve the C++ coefficient interpolation, using the currently
         // audible taps as its starting point on a response menu edit.
         replace(
