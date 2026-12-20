@@ -8771,5 +8771,146 @@
       "ConsoleMDBuss"
     ],
     "note": "Compare the treble on a driven insert, then its master. Recheck polarity, phase and latency when switching from 48 to 96 kHz."
+  },
+  {
+    "records": [
+      "U369"
+    ],
+    "effects": [
+      "RawGlitters",
+      "RawTimbers",
+      "StudioTan"
+    ],
+    "note": "Comparison taps keep the same spacing in time. Only the neighbors are interpolated. The host compensates one to five frames."
+  },
+  {
+    "records": [
+      "U369"
+    ],
+    "effects": [
+      "DitherMeDiskers",
+      "DitherMeTimbers"
+    ],
+    "note": "Check a rising sine or a bright attack. The host compensates the lookahead and each delivered value is an exact 16- or 24-bit code."
+  },
+  {
+    "records": [
+      "U370"
+    ],
+    "effects": [
+      "Beam",
+      "Dark",
+      "Monitoring2",
+      "Monitoring3",
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "A quiet tail releases over the same time after a word-length change. The final step stays on the selected grid."
+  },
+  {
+    "records": [
+      "U371"
+    ],
+    "effects": [
+      "Monitoring",
+      "Monitoring3",
+      "Mastering",
+      "Mastering2",
+      "MasteringMono",
+      "NotJustAnotherCD",
+      "NotJustAnotherDither",
+      "Righteous4",
+      "StudioTan"
+    ],
+    "note": "The preceding rounding error keeps its original time scale. Stereo redraws still consume the original random sequence and each delivered value uses the native grid."
+  },
+  {
+    "records": [
+      "U372"
+    ],
+    "effects": [
+      "HighGlossDither",
+      "Ditherbox",
+      "SpatializeDither",
+      "VinylDither"
+    ],
+    "note": "Compare the low-level residue at matched elapsed times. Alternating signs and remembered noise keep their timing while quantization stays on the native output grid."
+  },
+  {
+    "records": [
+      "U263"
+    ],
+    "effects": [
+      "AutoPan",
+      "RingModulator",
+      "RingModulatorMono",
+      "SoftClock",
+      "SoftClock2",
+      "SoftClock3",
+      "TremoSquare"
+    ],
+    "note": "Compare the first cycle after starting playback and move Phase Offset between equivalent endpoints. The pan no longer sweeps the whole circle."
+  },
+  {
+    "records": [
+      "U373"
+    ],
+    "effects": [
+      "BiquadPlus"
+    ],
+    "note": "Sweep the four responses in either direction and reverse midway. The current response fades into the new one without restarting the filter."
+  },
+  {
+    "records": [
+      "U313"
+    ],
+    "effects": [
+      "Stonefire",
+      "StoneFireComp"
+    ],
+    "note": "Check the treble on cymbals while varying both trims. The detector and reconstructed bands follow the same input time."
+  },
+  {
+    "records": [
+      "U347"
+    ],
+    "effects": [
+      "C5RawBuss",
+      "C5RawChannel",
+      "Console5Buss",
+      "Console5Channel",
+      "Console5DarkCh"
+    ],
+    "note": "Listen to the attack of a high picked note, then a sustained bass note. Check centering and gain changes together."
+  },
+  {
+    "records": [
+      "U249"
+    ],
+    "effects": [
+      "VariMu"
+    ],
+    "note": "Listen for a change in compression on bright sustained notes when changing the project rate."
+  },
+  {
+    "records": [
+      "U332"
+    ],
+    "effects": [
+      "Pressure5"
+    ],
+    "note": "Compare bright percussion at half mix. The two paths line up even at noninteger rate ratios and the peak ceiling still applies at full dry."
+  },
+  {
+    "records": [
+      "U374"
+    ],
+    "effects": [
+      "Slew",
+      "Sinew",
+      "GuitarConditioner"
+    ],
+    "note": "Check a quiet rimshot and a bright pick attack while raising the slew control. The extra low note on fast reversals is reduced."
   }
 ]
