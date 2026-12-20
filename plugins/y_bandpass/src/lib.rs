@@ -3,6 +3,6 @@
 
 mod metadata;
 
-use airwindows_dsp::filters::{Bandpass, y::Filter};
+use airwindows_dsp::filters::{Bandpass, y};
 
-airwindows_dsp::plugin!(stereo, Filter<Bandpass, true>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, y::Smoothed<Bandpass>, metadata::METADATA);

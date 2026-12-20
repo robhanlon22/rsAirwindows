@@ -678,12 +678,12 @@ fn stationary_clocks_capture_the_same_frame_across_block_sizes() {
         ("DeBez", &[0.234375, 0.5, 1.][..], 44_100., 12, 12, 0),
         ("DeRez3", &[0.875, 1., 1.], 44_100., 540, 30, 511),
         ("Pockey", &[1., 0., 1.], 44_100., 78, 3, 74),
-        // Set the cutoff to a sixth of a cycle per sample.
+        // Cover the non-integral host-to-filter ratio and both return windows.
         (
             "ZAcidLowpass",
             &[0.703125, 0., 1., 1., 0.1, 1.],
             47_933.629_035_869_13,
-            24,
+            192,
             3,
             5,
         ),

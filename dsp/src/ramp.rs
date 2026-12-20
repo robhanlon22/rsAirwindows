@@ -11,6 +11,14 @@ pub struct Ramp {
 }
 
 impl Ramp {
+    /// Use the target directly when a physical-time control trajectory
+    /// has already reached the coefficient stage. A second ramp tied to
+    /// the current slice would make the result depend on partitioning.
+    pub const END: Self = Self {
+        remaining: 0.,
+        partial_end: false,
+    };
+
     /// Evaluate a precomputed difference (previous minus target).
     #[inline]
     pub(crate) fn at_delta(self, target: f64, difference: f64) -> f64 {

@@ -18,7 +18,7 @@ use airwindows_dsp::filters::{
     drive::{ZFilter, ZTuning},
 };
 
-type State = ZFilter<Profile>;
+type State = airwindows_dsp::filters::z::Clocked<ZFilter<Profile>>;
 
 #[derive(Default)]
 struct Profile;

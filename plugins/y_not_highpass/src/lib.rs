@@ -3,10 +3,6 @@
 
 mod metadata;
 
-use airwindows_dsp::filters::{Highpass, y::Filter};
+use airwindows_dsp::filters::{Highpass, y};
 
-airwindows_dsp::plugin!(
-    stereo,
-    airwindows_dsp::ramp::Continuous<Filter<Highpass, false>, 6>,
-    metadata::METADATA
-);
+airwindows_dsp::plugin!(stereo, y::Immediate<Highpass>, metadata::METADATA);

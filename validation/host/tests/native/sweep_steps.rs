@@ -861,6 +861,20 @@ fn coat_changes_follow_the_old_return_until_it_is_silent() {
 }
 
 #[test]
+fn crossing_the_isolator_bypass_and_shelf_knee_avoids_a_single_frame_jump() {
+    // Visit the exact open endpoint for one frame and one 32-frame
+    // interval. The dry gain must not replace a shifted waveform at once.
+    for (name, limit) in [
+        ("Isolator", 0.02),
+        ("Isolator2", 0.04),
+        ("Baxandall2", 0.035),
+    ] {
+        let parameters: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        repeated_sweep(name, &[0], &parameters, limit, 48_000.);
+    }
+}
+
+#[test]
 fn driven_cutoff_sweeps_smooth_steps_between_submitted_values() {
     for (name, limit) in [
         ("XLowpass", 0.012),
@@ -916,4 +930,33 @@ fn overheads_measures_the_waveform_without_detecting_its_own_trim() {
     // The periodic detector has sharp peaks at static settings too.
     // The original automation produced a 0.425 step on this passage.
     repeated_sweep("Overheads", &[0], &[0., 0.5, 1.], 0.065, 48000.);
+}
+
+#[test]
+fn a_bypass_edit_cannot_splice_the_two_sides_of_a_rate_converter() {
+    // At 48 kHz, a one-event excursion from zero would reappear on
+    // the far side of the interpolation window, after the next edit.
+    for (name, control, event) in [("AngleFilter", 3, 1), ("BiquadHiLo", 1, 2048)] {
+        let mut fx = load(find(name));
+        let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        fx.process(48000., &p, &mut [0.; 1], &mut [0.; 1]);
+        let delay = fx.latency() as usize;
+        assert!(delay > 0);
+        for lag in delay - 3..=delay + 3 {
+            compare(name, control, 1, event, [0., 0_f32.next_up()], lag, 0.009);
+        }
+    }
+}
+
+#[test]
+fn filter_sweeps_remain_continuous_through_delayed_reversals() {
+    for (name, control) in [
+        ("AngleFilter", 3),
+        ("BiquadHiLo", 1),
+        ("BiquadOneHalf", 1),
+        ("BiquadPlus", 3),
+    ] {
+        let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        repeated_sweep(name, &[control], &p, 0.015, 48000.);
+    }
 }

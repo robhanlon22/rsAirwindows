@@ -3,6 +3,21 @@
 use super::{Coefficients, MovingSection, Response, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, stages};
 
+/// The first quarter of the squared pole control crossfades between
+/// the direct signal and the entire clipped cascade. The remaining three
+/// quarters engage additional stages inside the wet signal.
+pub type Clocked<T> = crate::resample::Calibrated<T, 4, DepthMix>;
+
+#[derive(Debug, Default)]
+pub struct DepthMix;
+
+impl crate::resample::Direct<4> for DepthMix {
+    fn direct(input: [f64; 2], params: &[f32; 4]) -> [f64; 2] {
+        let [wet, ..] = math::stage_mix::<4>(f64::from(params[3]).powf(2.));
+        input.map(|x| x * (1. - wet))
+    }
+}
+
 pub trait Tuning: Default + Send {
     type Response: Response;
 

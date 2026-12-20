@@ -10,6 +10,29 @@ use crate::{Kernel, Precision, biquad, noise};
 pub type Classic<T, const MIRROR: bool = false> =
     crate::ramp::Continuous<crate::resample::Calibrated<T, 4, Through<MIRROR>>, 4, 0b1000>;
 
+pub type HalfRate = crate::ramp::Continuous<
+    crate::resample::Calibrated<Interleaved, 4, Through<true>>,
+    4,
+    0b1110,
+    ResponseChange,
+>;
+
+/// A different response transfers both residuals to its new pole pair.
+/// Sweeping the new mode through the preceding mode’s frequencies first
+/// can dissipate the tail before either bank reaches its target.
+#[derive(Debug, Default)]
+pub struct ResponseChange;
+impl crate::ramp::Retarget<4> for ResponseChange {
+    const WATCH: u64 = 1;
+    fn retarget(gains: &mut crate::ramp::Gains<4>, old: &[f32; 4], new: &[f32; 4]) {
+        if Mode::from_control(old[0]) != Mode::from_control(new[0]) {
+            for index in [1, 2] {
+                gains.remap(index, |_| f64::from(new[index]));
+            }
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Through<const MIRROR: bool>;
 impl<const MIRROR: bool> crate::resample::Direct<4> for Through<MIRROR> {

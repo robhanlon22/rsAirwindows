@@ -602,7 +602,8 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
                     std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
                 let signal = left;
                 let mut right = [0.; 1024];
-                for _ in 0..5 {
+                let delay = airwindows_dsp::resample::latency_with_lookahead::<44100, 4094>(rate);
+                for _ in 0..1 + delay.div_ceil(1024) {
                     left = signal;
                     right = left.map(|x| -x * 0.5);
                     process(
@@ -613,7 +614,7 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
                         &mut right,
                     );
                 }
-                assert_eq!(effect.latency(), 4094);
+                assert_eq!(effect.latency(), delay);
                 // A zero Mid gain must still leave the high band audible.
                 assert!(left[900..].iter().any(|x| x.abs() > 0.1));
                 left.fill(0.);

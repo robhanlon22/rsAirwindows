@@ -5,6 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel,
+    delay::TapHistory,
     quantize::{self, Benford},
 };
 use metadata::MODES;
@@ -15,9 +16,8 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct Channel {
     harmonic: f64,
     bass: [f64; 26],
-    previous: f64,
-    slope: f64,
-    before_clip: f64,
+    shape: TapHistory<2, 1, 16>,
+    before_clip: TapHistory<1, 1, 8>,
     quantizer: Benford,
 }
 #[derive(Default)]
@@ -29,17 +29,28 @@ struct Settings {
     target: f64,
     decay: f64,
     mid: f64,
-    smoothing: f64,
+    charge: f64,
     ceiling: f64,
 }
 impl Settings {
     fn new(target: f32, rate: f64) -> Self {
         let scale = airwindows_dsp::math::scale(rate);
+        let decay = (1. - 0.0002597_f64).powf(1. / scale);
+        let mid = 20. / 149940.;
         Self {
             target: 10.0_f64.powf((f64::from(target) * 24.0 - 28.0 + 17.0) / 20.0),
-            decay: 1.0 - 0.0002597 / scale,
-            mid: (20.0 / 149940.0) / scale,
-            smoothing: 0.718 - scale * 0.05,
+            decay,
+            // Match both the memory and its steady-state harmonic drive.
+            charge: if rate == 44_100. {
+                0.0009
+            } else {
+                0.0009 * (1. - decay) / 0.0002597
+            },
+            mid: if rate == 44_100. {
+                mid
+            } else {
+                1. - (1. - mid).powf(1. / scale)
+            },
             ceiling: 10.0_f64.powf(-0.0058888),
         }
     }
@@ -52,10 +63,10 @@ impl Channel {
         let bridge =
             (limited * limited.abs()).sin() / if limited == 0.0 { 1.0 } else { limited.abs() };
         if x > bridge {
-            self.harmonic += (x - bridge) * 0.0009;
+            self.harmonic += (x - bridge) * s.charge;
         }
         if x < -bridge {
-            self.harmonic += (x + bridge) * 0.0009;
+            self.harmonic += (x + bridge) * s.charge;
         }
         (bridge, second)
     }
@@ -76,21 +87,27 @@ impl Channel {
         };
         shaped * s.target
     }
-    fn smooth_slope(&mut self, x: f64, s: &Settings) -> f64 {
-        let slope = x - self.previous;
-        let filtered = slope * s.smoothing + self.slope * (1.0 - s.smoothing);
-        self.slope = slope;
-        self.previous = x;
+    fn smooth_slope(&mut self, x: f64) -> f64 {
+        // The original FIR combines the two most recent slopes. Both
+        // intervals must remain 1/44100 second, including fractional lags.
+        self.shape.push([x]);
+        let mut taps = self.shape.frames();
+        let [previous] = taps.next().expect("two slope taps");
+        let [prior] = taps.next().expect("two slope taps");
+        let slope = x - previous;
+        let weight = 0.718 - 0.05;
+        let filtered = slope * weight + (previous - prior) * (1. - weight);
         x - (slope - filtered)
     }
     fn soft_clip(&mut self, x: f64, ceiling: f64) -> f64 {
-        let previous = std::mem::replace(&mut self.before_clip, x);
+        self.before_clip.push([x]);
+        let [previous] = self.before_clip.frames().next().expect("one clip tap");
         airwindows_dsp::clip::soften_pair(previous, x, ceiling, 0.2135, || {}).1
     }
     fn process(&mut self, x: f64, s: &Settings, depth: Option<f64>) -> f64 {
         let (bridge, second) = self.harmonics(x / s.target, s);
         let corrected = self.correct_bass(bridge, second, s);
-        let dry = self.smooth_slope(corrected, s);
+        let dry = self.smooth_slope(corrected);
         let clipped = self.soft_clip(dry, s.ceiling);
         match depth {
             Some(scale) => self.quantizer.shape_legacy(clipped, dry, scale),
@@ -108,6 +125,11 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let settings = Settings::new(params[0], sample_rate);
+        let scale = airwindows_dsp::math::scale(sample_rate);
+        for channel in &mut self.channels {
+            channel.shape.prepare(scale);
+            channel.before_clip.prepare(scale);
+        }
         let depth = match MODES.index(params[1]) {
             0 => Some(quantize::CD),
             1 => Some(quantize::HD),

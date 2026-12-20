@@ -15,6 +15,7 @@ mod dub;
 mod durations;
 mod dynamics;
 mod edits;
+mod filter_rates;
 mod grid;
 mod host_mix;
 mod levels;
@@ -340,6 +341,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     stages::apply(name, source)?;
     angle::apply(name, source)?;
     grid::apply(name, source)?;
+    filter_rates::apply(name, source)?;
     durations::apply(name, source)?;
     cabinets::apply(name, source)?;
     delay_rates::apply(name, source)?;

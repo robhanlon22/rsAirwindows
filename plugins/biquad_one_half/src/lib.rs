@@ -3,6 +3,6 @@
 
 mod metadata;
 
-use airwindows_dsp::filters::classic::{Classic, Interleaved};
+use airwindows_dsp::filters::classic::HalfRate;
 
-airwindows_dsp::plugin!(stereo, Classic<Interleaved,true>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, HalfRate, metadata::METADATA);

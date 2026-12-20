@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, console::purest, guitar, math, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 10>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<guitar::Voiced<State>, 10>,
+    metadata::METADATA
+);
 
 const STAGES: usize = 9;
 #[derive(Debug, Default)]

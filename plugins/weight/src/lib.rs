@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, filters::holt::FixedDepth, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State,2,airwindows_dsp::resample::Unity,44100>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

@@ -817,7 +817,10 @@ fn quiet_returns(
             );
             assert_eq!(&r[..n], &expected[..n], "{name} changed the live side");
             assert!(l[..n].iter().all(|x| x.is_finite()));
-            l[..n].iter().map(|x| x.abs()).fold(0., f64::max)
+            (
+                l[..n].iter().map(|x| x.abs()).fold(0., f64::max),
+                l[n - 1].abs(),
+            )
         };
         block(active, 0.125, prime);
         // Compare the late return after the same duration, including
@@ -826,9 +829,16 @@ fn quiet_returns(
         for pulse in 1..=pulses {
             block(bypass, 0., 1);
             block(bypass, 0., 1023);
-            let peak = block(active, 0., if pulse == pulses { 1024 } else { 1 });
+            let (peak, _) = block(active, 0., if pulse == pulses { 1024 } else { 1 });
             if pulse == 3 {
-                // Check the remaining tail just beyond the silence threshold.
+                // Observe the one-frame pulse after its converter delay,
+                // without holding the reopened section active any longer.
+                let delay = find(name).latency_at(rate) as usize;
+                let peak = if delay == 0 {
+                    peak
+                } else {
+                    block(bypass, 0., delay).1
+                };
                 assert!(third.contains(&peak), "{name} third return {peak}");
             } else if pulse == pulses {
                 assert!(peak < 1e-5, "{name} replayed {peak}");
@@ -839,9 +849,10 @@ fn quiet_returns(
 
 #[test]
 fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
-    // The third return is the first sample of a 384-frame fade.
-    // The corrected C++ renders give 3.02160e-5 in both precisions.
-    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 3.02e-5..3.03e-5);
+    // The independent full-history C++ filter produces both tails
+    // at these positions, including the 96-frame conversion delay.
+    pulsed_filter("BiquadHiLo", 96_000., &[0.01, 0.], 0, 4.11e-5..4.12e-5);
+    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 1.09e-4..1.10e-4);
     // The two millisecond brightness ramp keeps the 25 kHz stage
     // active long enough to drain its tail. Even the third pulse
     // should now be quiet. Check the short return separately in
@@ -892,10 +903,10 @@ fn brief_pole_changes_release_the_idle_z_sections() {
         }
     }
     let region = [0.1, 0., 0., 1., 1.];
-    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.02..0.03);
-    // The first band now stays at 3.969 Hz here too. At 192 kHz
-    // the third return is just over 16 ms into that slower decay.
-    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.0154..0.0155);
+    pulsed_filter("ZRegion2", 44_100., &region, 3, 0.0250..0.0251);
+    // The full-history C++ filter gives 0.00755343 at the delayed
+    // return from the 3.969 Hz pole in both host precisions.
+    pulsed_filter("ZRegion2", 192_000., &region, 3, 0.00755..0.00756);
 }
 
 #[test]

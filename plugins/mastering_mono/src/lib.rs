@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     MonoKernel,
-    mastering::{Channel, Settings},
+    mastering::{Mono, Settings},
 };
 use metadata::MODES;
 
@@ -13,14 +13,14 @@ airwindows_dsp::plugin!(mono, State, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {
-    channel: Channel,
+    channel: Mono,
     seed: u32,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            channel: Channel::default(),
+            channel: Mono::default(),
             seed: airwindows_dsp::noise::Stereo::default().left,
         }
     }

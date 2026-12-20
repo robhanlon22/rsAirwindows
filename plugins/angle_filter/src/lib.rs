@@ -6,27 +6,29 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     filters::angle::{Pole, Tuning},
-    math, noise, ramp,
+    math, noise,
     stages::StereoDepth,
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Switched<State, 4, 3, 44100>,
+        4,
+        0b0111,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
-    block_tail: usize,
     selection: airwindows_dsp::stages::Selection<32>,
     depth: StereoDepth<32>,
-    controls: ramp::Targets<3>,
     poles: [[Pole; 2]; 32],
     noise: noise::Stereo,
 }
 
 impl Kernel<4> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -35,18 +37,15 @@ impl Kernel<4> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [frequency, hardness, resonance, poles] = params.map(f64::from);
         let cutoff = frequency.powf(3.);
-        let controls = self
-            .controls
-            .update_in(span, [cutoff, hardness, (cutoff + resonance).min(1.0)]);
+        let base = cutoff;
+        let resonance = (cutoff + resonance).min(1.);
         let count = (poles * 32.0).ceil() as usize;
         self.depth
             .active(&mut self.poles, count, [left, right], Pole::attenuate);
-        for (l, r, step) in span.frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let [base, hardness, resonance] = controls.at(step);
             // Keep modulation within the range of a full-scale input.
             // Larger values can make the position and angle reinforce one another.
             let limit = (base + 0.5).max(1.0);

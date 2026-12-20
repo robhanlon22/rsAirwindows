@@ -101,32 +101,41 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "LeadAmp"
         | "GrindAmp"
         | "Cabs2"
+        | "BiquadStack"
+        | "Isolator2"
+        | "Isolator3"
+        | "ZRegion2"
+        | "ZAcidLowpass"
         | "FathomFive" => u64::MAX,
+        "ChimeyGuitar" => 0b0100000000,
         "ToTape7" | "ToTape7Mono" => 0b1100111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b100111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
         | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" => 0b1111,
         "Distortion" | "BitGlitter" => 0b1101,
         "XRegion" | "ZRegion" => 0b11111,
-        "SmoothEQ" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix" => 0b111,
+        "AngleFilter" | "Isolator" | "SmoothEQ" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix" => {
+            0b111
+        }
         "BezEQ" => 0b10101,
         "EQ" => 0b10000000,
         "CStrip" => 0b100000000000,
-        "Logical4" | "Biquad" | "BiquadOneHalf" | "BiquadDouble" | "BiquadTriple"
-        | "BiquadStereo" | "kRockstar" | "Chamber2" | "Verbity" | "Verbity2" | "CrunchCoat"
-        | "BrightAmbience2" | "BrightAmbience3" | "Melt" | "Ensemble" | "PocketVerbs"
-        | "DeRez2" => 0b1000,
+        "BiquadOneHalf" | "BiquadPlus" => 0b1110,
+        "Logical4" | "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadStereo" | "kRockstar"
+        | "Chamber2" | "Verbity" | "Verbity2" | "CrunchCoat" | "BrightAmbience2"
+        | "BrightAmbience3" | "Melt" | "Ensemble" | "PocketVerbs" | "DeRez2" => 0b1000,
         "BeziComp" | "BeziCompMono" => 0b101,
         "StoneFireComp" => 0b10001000,
         "Point" | "FastDistance2" => 0b1,
-        "Isolator" | "Pockey2" => 0b110,
+        "Pockey2" => 0b110,
         "TapeDelay" | "Average" | "GrooveWear" | "CrunchyGrooveWear" => 0b11,
         "Texturize" | "kCyberCity" | "StarChild" | "StarChild2" | "Chorus" | "ChorusEnsemble" => {
             0b100
         }
         "TexturizeMS" => 0b100100,
         "AutoPan" => 0b1100,
-        "OrbitKick" | "OrbitKickMono" | "Ultralight" | "TapeDelay2" | "Galactic3" => 0b100000,
+        "YBandpass" | "YHighpass" | "YLowpass" | "YNotch" | "OrbitKick" | "OrbitKickMono"
+        | "Ultralight" | "TapeDelay2" | "Galactic3" => 0b100000,
         "Preponderant" | "Ultralight2" | "kRockstar2" | "Chamber" | "kChamberAR" | "Galactic" => {
             0b10000
         }
@@ -151,5 +160,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 762);
+    assert_eq!(selected, 796);
 }

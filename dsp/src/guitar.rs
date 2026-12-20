@@ -6,6 +6,65 @@ use crate::{
 
 pub mod amp;
 
+/// Each partial sum feeds the next nonlinear stage. Replacing just the
+/// residual poles changes the result again at every stage. The detector,
+/// speaker and clip histories all use the same 44.1 kHz design interval.
+pub type Voiced<T> = crate::resample::Serial<T, 10, 44100>;
+
+/// The gate listens to the original input. The loudspeaker and
+/// distortion stages receive the band-limited signal at the same time.
+/// Otherwise the leading edge of an above-threshold attack can fall
+/// below the threshold, changing the hold for the entire first cycle.
+#[derive(Debug, Default)]
+pub struct Gated<T> {
+    voice: T,
+    clock: crate::resample::Parallel<([f32; 10], [f64; 2])>,
+}
+
+pub trait GatedVoice: Default + Send {
+    fn reset(&mut self);
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        controls: &[f32; 10],
+        left: &mut [f64],
+        right: &mut [f64],
+        detector: Option<[f64; 2]>,
+    );
+}
+
+impl<T: GatedVoice> crate::Kernel<10> for Gated<T> {
+    fn reset(&mut self) {
+        self.voice.reset();
+        self.clock = Default::default();
+    }
+
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        controls: &[f32; 10],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.clock.start_at_zero(rate);
+        if rate == 44_100. {
+            self.voice.render(precision, controls, left, right, None);
+            return;
+        }
+        for (l, r) in left.iter_mut().zip(right) {
+            let raw = [*l, *r];
+            if let Some(([x, y], (p, key))) = self.clock.capture(raw, [0.; 2], (*controls, raw)) {
+                let (mut a, mut b) = ([x], [y]);
+                self.voice
+                    .render(crate::Precision::Double, &p, &mut a, &mut b, Some(key));
+                self.clock.push([a[0], b[0]]);
+            }
+            [*l, *r] = self.clock.frame().0;
+        }
+    }
+}
+
 /// Each stage splits a stereo frame into residual bands. Adjacent poles
 /// use the same tuning with independent signal history.
 #[derive(Debug)]

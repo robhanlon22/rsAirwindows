@@ -26,6 +26,7 @@ mod display;
 mod driven_filters;
 mod dry_paths;
 mod envelopes;
+mod filter_rates;
 mod float_range;
 mod idle_stages;
 mod independent;

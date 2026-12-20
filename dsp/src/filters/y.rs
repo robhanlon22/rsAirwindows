@@ -1,7 +1,13 @@
 //! Y filters compress the signal before the resonant section and expand
-//! it afterward. YNot switches settings immediately at a block boundary.
+//! it afterward. The original Y series interpolates coefficients. The
+//! YNot filters instead follow the normalized control positions directly.
 use super::{Coefficients, MovingSection, Response, tune_pair};
 use crate::{Kernel, Precision, biquad::Stereo, math, noise, ramp};
+
+/// The fixed pair of 20 kHz filters, compander and resonant feedback are
+/// one network. A host-rate dry path avoids filtering the parallel signal.
+pub type Smoothed<R> = ramp::Continuous<crate::resample::Wet<Filter<R, 8>, 6, 5>, 6, 0b100000>;
+pub type Immediate<R> = ramp::Continuous<crate::resample::Wet<Filter<R, 0>, 6, 5>, 6>;
 
 trait YResponse: Response {
     const RESONANCE_FLOOR: f64 = 0.5571;
@@ -37,13 +43,24 @@ impl Settings {
         }
     }
 
-    fn interpolate(self, target: Self, ramp: ramp::Ramp) -> Self {
-        Self {
-            input: ramp.between(self.input, target.input),
-            output: ramp.between(self.output, target.output),
-            power: ramp.between(self.power, target.power),
-            coefficients: self.coefficients.interpolate(target.coefficients, ramp),
+    fn smooth(self, controls: &mut [ramp::Control], rate: f64) -> Self {
+        if controls.is_empty() {
+            return self;
         }
+        let mut settings = self;
+        for (param, state) in [
+            &mut settings.input,
+            &mut settings.output,
+            &mut settings.power,
+        ]
+        .into_iter()
+        .chain(&mut settings.coefficients.feedforward)
+        .chain(&mut settings.coefficients.feedback)
+        .zip(controls)
+        {
+            *param = state.at_rate(*param, rate);
+        }
+        settings
     }
 }
 
@@ -59,17 +76,31 @@ fn shape(sample: f64, power: f64) -> f64 {
     }
 }
 
-#[derive(Debug, Default)]
-pub struct Filter<R, const SMOOTH: bool> {
-    block_tail: usize,
-    previous: Option<Settings>,
+#[derive(Debug)]
+pub struct Filter<R, const N: usize> {
+    controls: [ramp::Control; N],
     ultrasonic: [Stereo; 2],
     resonant: MovingSection,
     noise: noise::Stereo,
     response: std::marker::PhantomData<R>,
 }
 
-impl<R, const SMOOTH: bool> Filter<R, SMOOTH> {
+impl<R, const N: usize> Default for Filter<R, N> {
+    fn default() -> Self {
+        const {
+            assert!(N == 8 || N == 0);
+        }
+        Self {
+            controls: std::array::from_fn(|_| ramp::Control::default()),
+            ultrasonic: Default::default(),
+            resonant: Default::default(),
+            noise: Default::default(),
+            response: std::marker::PhantomData,
+        }
+    }
+}
+
+impl<R, const N: usize> Filter<R, N> {
     fn process(&mut self, dry: [f64; 2], settings: Settings) -> [f64; 2] {
         let [pre, post] = &mut self.ultrasonic;
         let input = pre.frame(dry.map(|x| x * settings.input));
@@ -82,11 +113,7 @@ impl<R, const SMOOTH: bool> Filter<R, SMOOTH> {
     }
 }
 
-impl<R: YResponse, const SMOOTH: bool> Kernel<6> for Filter<R, SMOOTH> {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
+impl<R: YResponse, const N: usize> Kernel<6> for Filter<R, N> {
     #[expect(
         clippy::approx_constant,
         reason = "Preserve the original rounded filter resonance"
@@ -99,18 +126,12 @@ impl<R: YResponse, const SMOOTH: bool> Kernel<6> for Filter<R, SMOOTH> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let target = Settings::new::<R>(rate, params);
-        let previous = span.retarget(&mut self.previous, target, Settings::interpolate);
         let wet = f64::from(params[5]);
         tune_pair(&mut self.ultrasonic, 20000.0 / rate, 0.7071);
-        for (l, r, ramp) in span.frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let settings = if SMOOTH {
-                previous.interpolate(target, ramp)
-            } else {
-                target
-            };
+            let settings = target.smooth(&mut self.controls, rate);
             let processed = self.process(dry, settings);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
         }

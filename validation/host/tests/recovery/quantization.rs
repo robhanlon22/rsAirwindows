@@ -182,9 +182,12 @@ fn righteous4_discards_clipping_error_during_float_output() {
     check_formats("Righteous4", |host| {
         for (depth, step) in [(0., 1. / 32768.), (0.5, 1. / 8388608.)] {
             host.reset();
-            let mut l = [-0.875, 0.875, 0.875];
-            host.render(&[1., depth], &mut l, &mut [0.; 3]);
-            assert!(l[2] > 0.6);
+            // Excite both sides of the clipper across its physical memory.
+            let width = (host.rate / 44100.).ceil() as usize;
+            let mut l = vec![0.875; 3 * width];
+            l[..width].fill(-0.875);
+            host.render(&[1., depth], &mut l, &mut vec![0.; 3 * width]);
+            assert!(l[2 * width] > 0.6, "{} Hz, {l:?}", host.rate);
             for _ in 0..64 {
                 host.render(&[1., 1.], &mut [0.; 1024], &mut [0.; 1024]);
             }
@@ -243,7 +246,15 @@ fn mastering_releases_its_previous_dither() {
                     // and that NJAD cannot round an idle guard up to DC.
                     let mut l = [0.; 768];
                     if mode == 0.25 && block < 256 {
-                        l = std::array::from_fn(|i| wave[i % 6] / 32.);
+                        l = std::array::from_fn(|i| {
+                            // The original six-frame cosine denotes 7350 Hz.
+                            let t = (block * l.len() + i) as f64 / host.rate;
+                            if host.rate == 44100. {
+                                wave[i % 6] / 32.
+                            } else {
+                                (std::f64::consts::TAU * 7350. * t).cos() / 32.
+                            }
+                        });
                     } else if block == 0 && mode == 0. {
                         l[0] = -0.125;
                     }
@@ -288,7 +299,9 @@ fn check_dark_after_drive(host: &mut Offline<'_>, params: &[f32]) {
     for block in 0..16 {
         let mut l = [0.; 1024];
         if block == 0 {
-            l[0] = -0.125;
+            // A single high-rate sample is attenuated by the input
+            // low-pass. Keep the design impulse duration and level.
+            l[..(host.rate / 44100.).round() as usize].fill(-0.125);
         }
         let mut r = l;
         host.render(&controls, &mut l, &mut r);

@@ -182,7 +182,7 @@ fn moving_driven_bands_cannot_feed_a_silent_channel() {
         high[0] = 0.875;
         // Unequal lengths catch moving to the block target before a ramp.
         for (a, b) in [(1, 1), (3, 3), (2, 7)] {
-            quiet_alternation(name, 44_100., (a, &low[..len]), (b, &high[..len]));
+            quiet_alternation(name, 96_000., (a, &low[..len]), (b, &high[..len]));
         }
     }
     for name in ["ConsoleXBuss", "ConsoleXChannel", "ConsoleXPre"] {
@@ -190,23 +190,22 @@ fn moving_driven_bands_cannot_feed_a_silent_channel() {
         low[31] = 0.;
         quiet_alternation(name, 48_000., (32, &low), (32, &[1.; 37]));
     }
-    quiet_alternation("Exciter", 44_100., (1, &[0., 1.]), (1, &[1., 1.]));
+    quiet_alternation("Exciter", 96_000., (1, &[0., 1.]), (1, &[1., 1.]));
 }
 
 #[test]
 fn moving_driven_bands_follow_each_effects_ramp() {
-    // Independent angle reconstruction from the two C++ feedback terms.
-    // BiquadStack ramps its poles and level but drive changes immediately.
-    // Parametric ramps the normalized controls before tuning the section.
-    // Check the first three frames against an independent C++ render.
+    // Both effects ramp the normalized controls before retuning their
+    // driven poles. Check the first three frames after a move against
+    // the independent C++ render at the Console X design rate.
     for (name, expected) in [
         (
             "BiquadStack",
-            [-0.062_217_924, -0.062_349_089, -0.061_586_428],
+            [-0.062_481_983, -0.062_474_921, -0.062_466_501],
         ),
         (
             "Parametric",
-            [-0.007_618_323, -0.018_446_084, -0.040_015_918],
+            [-0.033_467_073, -0.026_947_595, -0.021_499_288],
         ),
     ] {
         let d = find(name);
@@ -218,10 +217,10 @@ fn moving_driven_bands_follow_each_effects_ramp() {
             let settings = &mut c[..d.params.len()];
             settings[..3].copy_from_slice(&[0.25, 0.875, 1.]);
             let mut l = [0.25, -0.125, 0.25, -0.125, 0.25, -0.125, 0.25];
-            render(&mut p, 44_100., settings, &mut l, &mut [0.; 7]);
+            render(&mut p, 96_000., settings, &mut l, &mut [0.; 7]);
             settings[..3].copy_from_slice(&[0.875, 0.25, 0.375]);
             let mut l = [-0.0625; 3];
-            render(&mut p, 44_100., settings, &mut l, &mut [0.; 3]);
+            render(&mut p, 96_000., settings, &mut l, &mut [0.; 3]);
             for (actual, target) in l.into_iter().zip(expected) {
                 assert!(
                     (actual - target).abs() < 1e-7,

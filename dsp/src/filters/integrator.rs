@@ -19,7 +19,7 @@ pub(crate) struct Tuning {
     low: f64,
     drive: [f64; 2],
     mix: [f64; 2],
-    direct: f64,
+    pub(super) direct: f64,
 }
 
 impl Tuning {

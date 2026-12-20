@@ -2,7 +2,10 @@
 //! A different delay in the dry path could turn a boost into a notch.
 #[cfg(test)]
 use super::WetClock;
-use std::{f64::consts::PI, sync::OnceLock};
+use std::{
+    f64::consts::PI,
+    sync::{Mutex, OnceLock},
+};
 
 type Frame = [f64; 2];
 const RADIUS: usize = 24;
@@ -31,11 +34,40 @@ pub fn latency<const HZ: usize>(rate: f64) -> u32 {
     (2 * half.min(HOST / 2 - 2)) as u32
 }
 
+// A contended OnceLock waits through the Rust thread-local runtime. In a
+// process with hundreds of independently loaded macOS plug-ins that wait
+// can abort in dyld. Serialize *construction* before entering OnceLock.
+// Reset and rate changes only read the initialized value, with no mutex.
+struct Table<T> {
+    data: OnceLock<T>,
+    setup: Mutex<()>,
+}
+
+impl<T> Table<T> {
+    const fn new() -> Self {
+        Self {
+            data: OnceLock::new(),
+            setup: Mutex::new(()),
+        }
+    }
+
+    fn load(&self, build: impl FnOnce() -> T) -> &T {
+        if let Some(data) = self.data.get() {
+            return data;
+        }
+        let _setup = self
+            .setup
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        self.data.get_or_init(build)
+    }
+}
+
 // Prepared once before the first render. The audio callback only reads
 // this table, including when the host reconfigures the sample rate.
 fn window() -> &'static [f64] {
-    static TABLE: OnceLock<Box<[f64]>> = OnceLock::new();
-    TABLE.get_or_init(|| {
+    static TABLE: Table<Box<[f64]>> = Table::new();
+    TABLE.load(|| {
         (0..=PHASES * RADIUS + 1)
             .map(|i| {
                 if i == 0 {
@@ -131,16 +163,16 @@ impl Bank {
     fn shared<const HZ: usize>() -> &'static [Self] {
         // A static in a generic function is shared across all instantiations.
         // Keep a separate cache for each design grid.
-        static LEGACY: OnceLock<Vec<Bank>> = OnceLock::new();
-        static STUDIO: OnceLock<Vec<Bank>> = OnceLock::new();
-        static DOUBLE: OnceLock<Vec<Bank>> = OnceLock::new();
+        static LEGACY: Table<Vec<Bank>> = Table::new();
+        static STUDIO: Table<Vec<Bank>> = Table::new();
+        static DOUBLE: Table<Vec<Bank>> = Table::new();
         let banks = match HZ {
             44100 => &LEGACY,
             48000 => &STUDIO,
             96000 => &DOUBLE,
             _ => unreachable!(),
         };
-        banks.get_or_init(|| {
+        banks.load(|| {
             let kernel = window();
             [44100usize, 48000, 88200, 96000, 132300, 176400, 192000]
                 .into_iter()
@@ -310,6 +342,10 @@ impl Detector {
 }
 
 impl<T: Copy, const HZ: usize> Bridge<T, HZ> {
+    pub(super) fn rate(&self) -> f64 {
+        self.source.rate
+    }
+
     pub fn configure(&mut self, rate: f64) {
         if self.source.rate == rate {
             return;
@@ -489,6 +525,32 @@ impl Generator {
 mod tests {
     use super::*;
     use std::f64::consts::TAU;
+
+    #[test]
+    fn concurrent_activation_publishes_one_table_and_reset_never_locks() {
+        use std::sync::{
+            Barrier,
+            atomic::{AtomicUsize, Ordering},
+        };
+        let table = Table::new();
+        let start = Barrier::new(12);
+        let builds = AtomicUsize::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..12 {
+                scope.spawn(|| {
+                    start.wait();
+                    let coefficients = table.load(|| {
+                        builds.fetch_add(1, Ordering::Relaxed);
+                        window().to_vec()
+                    });
+                    assert_eq!(coefficients.as_slice(), window());
+                });
+            }
+        });
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+        let _busy = table.setup.lock().unwrap();
+        assert_eq!(table.load(|| unreachable!()).as_slice(), window());
+    }
 
     #[test]
     fn detectors_sample_the_same_instants_even_at_fractional_rates() {

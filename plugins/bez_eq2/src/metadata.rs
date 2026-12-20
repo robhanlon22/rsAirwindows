@@ -10,4 +10,7 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Bass", 0.5),
     ],
 )
-.with_latency(4094);
+.with_rate_dependent_latency(
+    airwindows_dsp::resample::latency_with_lookahead::<44100, 4094>,
+    4094,
+);

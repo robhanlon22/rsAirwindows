@@ -14,7 +14,7 @@ use airwindows_dsp::filters::{
     drive::{Shape, XFilter, XTuning},
 };
 
-type State = XFilter<Profile>;
+type State = airwindows_dsp::resample::Wet<XFilter<Profile>, 4, 3>;
 
 #[derive(Default)]
 struct Profile;

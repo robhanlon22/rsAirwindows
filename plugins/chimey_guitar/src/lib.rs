@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, bezi, guitar, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    ramp::Continuous<guitar::Voiced<State>, 10, 0b0100000000>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct Channel {
@@ -26,10 +30,8 @@ struct State {
     bands: airwindows_dsp::ramp::Controls<10>,
     levels: airwindows_dsp::ramp::Controls<1>,
     selection: airwindows_dsp::stages::Selection<20>,
-    block_tail: usize,
     eq: guitar::Stack<9>,
     channels: [Channel; 2],
-    speed: ramp::Targets<1>,
     noise: noise::Stereo,
 }
 
@@ -61,10 +63,6 @@ impl State {
     }
 }
 impl Kernel<10> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn reset(&mut self) {
         self.bands = Default::default();
         self.levels = Default::default();
@@ -72,7 +70,6 @@ impl Kernel<10> for State {
         self.eq.clear();
         self.channels = Default::default();
         self.noise = Default::default();
-        self.speed = Default::default();
     }
 
     fn render(
@@ -83,7 +80,6 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let scale = math::scale(rate);
         let settings = Settings {
             gains: guitar::voicing(params),
@@ -109,9 +105,7 @@ impl Kernel<10> for State {
                 .speaker
                 .prepare_at(low, high, left.len(), silent, rate);
         }
-        let speed = self.speed.update_in(span, [step]);
-        for (l, r, ramp) in span.frames(left, right) {
-            let [step] = speed.at_or_hold(ramp);
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.high_gain_input(*l, *r);
             let output = self.compress(input, step, &settings);
             [*l, *r] = self.noise.output(output, precision);

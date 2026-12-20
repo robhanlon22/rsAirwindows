@@ -5,7 +5,13 @@ use super::{
 };
 use crate::{Precision, clip, math, noise, ramp, stages};
 
-pub type Smoothed<T> = ramp::Continuous<T, 5, 0b11111, Depth>;
+/// Keep the five overlapping bandpasses and their saturation on the
+/// same physical timeline. Only the wet signal crosses both filters.
+pub type Clocked<T> = ramp::Continuous<
+    crate::resample::Wet<ramp::Continuous<T, 5, 0b01111, Depth>, 5, 4>,
+    5,
+    0b10000,
+>;
 
 #[derive(Debug, Default)]
 pub struct Depth;
@@ -336,5 +342,41 @@ mod tests {
             std::array::from_fn::<_, 128, _>(|_| active.process([0.; 2]))
         };
         assert_eq!(resume(0.1875), resume(0.3125));
+    }
+}
+
+/// A fully open low-pass explicitly bypasses the original filter. In
+/// gain space that is High=Low=1. Ramp to that equivalent mix before
+/// splitting off the dry branch, so a one-frame visit to the endpoint
+/// cannot insert a single dry sample into a phase-shifted waveform.
+#[derive(Debug, Default)]
+pub struct IsolatorControls<T, const N: usize>(
+    ramp::Continuous<crate::resample::Calibrated<T, N>, N>,
+);
+
+impl<T: crate::Kernel<N> + crate::resample::Direct<N>, const N: usize> crate::Kernel<N>
+    for IsolatorControls<T, N>
+{
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        const { assert!(N == 3 || N == 4) }
+        let mut settings = *params;
+        if settings[0] == 1.
+            && (N == 3 || settings[1] == 0.)
+            && settings[N - 2] == 0.
+            && settings[N - 1] == 1.
+        {
+            settings[N - 2] = 1.;
+        }
+        self.0.render(precision, rate, &settings, left, right);
     }
 }

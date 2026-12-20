@@ -10,7 +10,7 @@ use airwindows_dsp::filters::{
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<Filter<Profile>, 4>,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::filters::z::Clocked<Filter<Profile>>, 4>,
     metadata::METADATA
 );
 

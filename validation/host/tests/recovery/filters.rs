@@ -172,21 +172,39 @@ fn biquad2_sweeps_cannot_excite_resonance_from_silence() {
 fn preponderant_preserves_channel_balance_on_identical_impulses_after_silence() {
     check_formats("Preponderant", |host| {
         for params in [[0.75, 0.25, 0.875, 0., 1.], [0.25, 0.5, 0.75, 0.5, 1.]] {
+            // Use complete 10 ms intervals so the three probes excite
+            // the same fractional position in the analysis window.
+            let delay = host.desc.latency_at(host.rate) as usize;
+            let width = (host.rate / 44_100.).round() as usize;
             let mut first = 0.;
-            for pause in [0, 8, 128] {
+            // A new converter has no preceding analysis taps. Check this
+            // onset too, but compare pauses after the same pre-roll.
+            for pause in [0, 1, 19, 300] {
                 host.reset();
-                for _ in 0..pause {
-                    host.render(&params, &mut [0.; 1024], &mut [0.; 1024]);
+                let quiet = pause * (host.rate as usize / 100);
+                for i in (0..quiet).step_by(1024) {
+                    let n = (quiet - i).min(1024);
+                    host.render(&params, &mut [0.; 1024][..n], &mut [0.; 1024][..n]);
                 }
-                let mut l = [0.125];
+                let mut l = [0.; 256];
+                l[..width].fill(0.125);
                 let mut r = l;
                 host.render(&params, &mut l, &mut r);
-                if pause == 0 {
-                    first = l[0];
+                if pause <= 1 {
+                    first = l[delay];
                 }
-                assert!(first > 0.01);
-                assert!(l[0] > 0.98 * first);
-                assert!((l[0] - r[0]).abs() < 1e-6, "{l:?} {r:?}");
+                assert!(
+                    first > 0.01,
+                    "Preponderant at {} Hz returned {first}",
+                    host.rate
+                );
+                assert!(
+                    l[delay] > 0.98 * first,
+                    "{} Hz, {pause}, {first} vs {}",
+                    host.rate,
+                    l[delay]
+                );
+                assert!(l.into_iter().zip(r).all(|(a, b)| (a - b).abs() < 1e-6));
             }
         }
     });

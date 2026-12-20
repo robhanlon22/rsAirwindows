@@ -373,11 +373,17 @@ fn compare_open_gate(host: &mut super::Offline<'_>, gate: usize, value: f32) {
     let [open, gated] = [0., value].map(|setting| {
         host.reset();
         params[gate] = setting;
-        let mut l = [0.044; 81];
-        l[80] = -0.044;
-        let mut r = l.map(|x| -x);
+        let delay = host.desc.latency_at(host.rate) as usize;
+        let half = if gate == 8 {
+            (80. * host.rate / 44100.).round() as usize
+        } else {
+            80
+        };
+        let mut l = vec![0.044; half + delay + 1];
+        l[half..].fill(-0.044);
+        let mut r: Vec<_> = l.iter().map(|x| -x).collect();
         host.render(&params, &mut l, &mut r);
-        [l, r]
+        [l[delay..].to_vec(), r[delay..].to_vec()]
     });
     assert!(open.iter().flatten().any(|x| x.abs() > 0.001));
     assert_eq!(open, gated, "{} lost part of the attack", host.desc.name);

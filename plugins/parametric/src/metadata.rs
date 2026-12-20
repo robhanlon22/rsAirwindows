@@ -23,4 +23,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Low Mid Resonance", 0.5).short("Low Mid Res"),
         Parameter::percent("Dry/Wet", 1.0),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::latency::<96000>, 48);

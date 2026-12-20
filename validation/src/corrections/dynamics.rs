@@ -80,6 +80,21 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 let detector = if matches!(name, "Dynamics" | "DynamicsMono") {
                     classic(name, source, ch)?;
                     "drySample"
+                } else if matches!(name, "PointyGuitar" | "PunchyGuitar") {
+                    let index = usize::from(*ch == "R");
+                    replace(name,source,&format!("if (inputSample{ch} > 0.0)"),1,
+                        &format!("double key{ch}=guitarSidechain ? guitarDetector[{index}] : inputSample{ch};
+                         if (key{ch} > 0.0)"))?;
+                    for threshold in ["onthreshold", "offthreshold"] {
+                        replace(
+                            name,
+                            source,
+                            &format!("fabs(inputSample{ch}) > {threshold}"),
+                            1,
+                            &format!("fabs(key{ch}) > {threshold}"),
+                        )?;
+                    }
+                    "key"
                 } else {
                     "inputSample"
                 };

@@ -288,6 +288,13 @@ impl RampedSection {
 pub struct IsolatorBank(integrator::Bank<7>);
 
 impl IsolatorBank {
+    /// Lower both integrator coordinates of every section together.
+    pub fn attenuate(&mut self, factor: f64) {
+        for stage in &mut self.0.stages {
+            stage.attenuate(factor);
+        }
+    }
+
     pub fn tune(&mut self, cutoff: f64, boost: f64) {
         self.0.tune(
             cutoff,

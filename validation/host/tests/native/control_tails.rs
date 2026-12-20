@@ -45,7 +45,16 @@ fn check_tail(name: &str, control: &str, limit: f64) {
                 right.fill(0.);
                 values[index] = end;
                 process(&mut plugin, rate, &values, &mut left, &mut right);
-                for sample in left.into_iter().chain(right) {
+                // Frames already queued at the prior gain are not a
+                // filter tail. Check from the first affected output.
+                let mut delay = d.latency_at(rate) as usize;
+                if matches!(name, "Baxandall" | "Baxandall2" | "Baxandall3") {
+                    // At an off-grid edit the next alternating bank sees
+                    // the new shelf setting on the next 44.1 kHz tick.
+                    let first = (left.len() as f64 * 44_100. / rate).ceil();
+                    delay += (first * rate / 44_100.).ceil() as usize - left.len();
+                }
+                for &sample in left[delay..].iter().chain(&right[delay..]) {
                     assert!(
                         sample.abs() < limit,
                         "{name} {control} {start} -> {end} at {rate} Hz returned {sample} on silence"

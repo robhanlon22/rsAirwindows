@@ -11,7 +11,7 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::filters::regions::Smoothed<State>,
+    airwindows_dsp::filters::regions::Clocked<State>,
     metadata::METADATA
 );
 

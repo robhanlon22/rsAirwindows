@@ -3,9 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, guitar, math, noise};
+use airwindows_dsp::{Precision, guitar, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, guitar::Gated<State>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -25,7 +25,7 @@ fn saturate(sample: f64) -> f64 {
     x - (x * (x.abs() * 0.654) * (x.abs() * 0.654)).clamp(-1.0, 1.0)
 }
 
-impl Kernel<10> for State {
+impl guitar::GatedVoice for State {
     fn reset(&mut self) {
         self.bands = Default::default();
         self.levels = Default::default();
@@ -39,11 +39,12 @@ impl Kernel<10> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
         params: &[f32; 10],
         left: &mut [f64],
         right: &mut [f64],
+        detector: Option<[f64; 2]>,
     ) {
+        let rate = 44100.;
         let scale = math::scale(rate);
         let gains = guitar::voicing(params);
         let high = f64::from(params[6]);
@@ -62,7 +63,7 @@ impl Kernel<10> for State {
             let gains = self.bands.follow(gains, rate);
             let [drive, trim] = self.levels.follow([drive, trim], rate);
             let frame = self.noise.high_gain_input(*l, *r);
-            for (gate, x) in self.gate.iter_mut().zip(frame) {
+            for (gate, x) in self.gate.iter_mut().zip(detector.unwrap_or(frame)) {
                 gate.track(x, threshold);
             }
             let frame = self.selection.process(poles, rate, frame, |stage, frame| {

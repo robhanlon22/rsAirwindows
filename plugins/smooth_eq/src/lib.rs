@@ -27,6 +27,9 @@ impl Kernel<5> for State {
         let levels = [treble * 2.0, mid * 2.0];
         let bass = bass * 2.0;
         let scale = 0.25 / math::scale(rate);
+        // Freeze the lower endpoint too. A normalized minimum moves
+        // this crossover from 11 to 48 Hz as the host clock changes.
+        let minimum = 11.025 / rate;
         let crossovers = [high.powf(2.0) * scale, low.powf(4.0) * scale];
         let tuning = [
             (1.9047076123, 1.02331395383),
@@ -35,7 +38,7 @@ impl Kernel<5> for State {
         ]
         .map(|(ratio, q)| {
             Tuning::new(
-                crossovers.map(|f| (f * ratio).clamp(0.00025, 0.4999)),
+                crossovers.map(|f| (f * ratio).clamp(minimum, 0.4999)),
                 [q; 2],
             )
         });

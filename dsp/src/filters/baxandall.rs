@@ -1,6 +1,66 @@
 //! Interleaved treble and bass shelves.
 use super::integrator::{Stereo, Tuning};
 
+/// The two alternating banks have independent memories. A one-frame
+/// shelf edit must only adjust the gain trajectory of the bank that
+/// processed it. Each bank therefore advances at half the design rate.
+pub type Smoothed<T> = crate::resample::Calibrated<T, 2, T, 44100, ShelfMotion>;
+
+#[derive(Debug, Default)]
+pub struct ShelfMotion {
+    primary: ShelfRamp,
+    alternate: ShelfRamp,
+    full_band: crate::ramp::Gains<2>,
+    odd: bool,
+}
+
+#[derive(Debug, Default)]
+struct ShelfRamp {
+    gains: crate::ramp::Gains<2>,
+    previous: [f32; 2],
+}
+impl ShelfRamp {
+    fn follow(&mut self, p: [f32; 2]) -> [f32; 2] {
+        for (i, target) in p.iter().enumerate() {
+            // On a large cut release the previous +24 dB setting
+            // before it can amplify the ringing of that crossover.
+            if self.previous[i] - target > 0.125 {
+                self.gains.remap(i, |v| v.min(f64::from(*target) + 0.125));
+            }
+        }
+        self.previous = p;
+        self.gains
+            .follow(p.map(f64::from), 22050.)
+            .map(|v| v as f32)
+    }
+}
+
+impl crate::resample::Routing<2> for ShelfMotion {
+    const PER_TICK: bool = true;
+    fn controls(&mut self, p: [f32; 2]) -> [f32; 2] {
+        self.odd = !self.odd;
+        if self.odd {
+            self.primary.follow(p)
+        } else {
+            self.alternate.follow(p)
+        }
+    }
+    fn direct<R: crate::resample::Direct<2>>(
+        &mut self,
+        input: [f64; 2],
+        p: &[f32; 2],
+        rate: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        if design {
+            R::direct(input, p)
+        } else {
+            let gain = self.full_band.follow(p.map(f64::from), rate);
+            R::direct(input, &gain.map(|v| v as f32))
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Shelves {
     treble: Tuning,
@@ -10,6 +70,12 @@ pub struct Shelves {
 }
 
 impl Shelves {
+    /// Both low passes include an instantaneous feedthrough term.
+    /// Only the remaining, history-dependent part needs conversion.
+    pub fn direct(&self) -> f64 {
+        self.low * self.bass.direct + self.high * (1. - self.treble.direct)
+    }
+
     pub fn new(treble: [f64; 3], bass: [f64; 3]) -> Self {
         let [high, treble_freq, treble_q] = treble;
         let [low, bass_freq, bass_q] = bass;

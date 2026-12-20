@@ -26,6 +26,10 @@ struct Motion<const N: usize> {
 /// Optional state adjustment on a discrete edit. The ordinary ramp
 /// compiles to a no-op here. No callback or rule object is stored.
 pub(crate) trait Retarget<const N: usize>: Default + Send {
+    /// Extra discrete controls that can change how state is transferred.
+    /// These are observed at an edit but never interpolated.
+    const WATCH: u64 = 0;
+
     fn retarget(_gains: &mut Gains<N>, _old: &[f32; N], _new: &[f32; N]) {}
 }
 impl<const N: usize> Retarget<N> for () {}
@@ -49,7 +53,7 @@ impl<const N: usize> Motion<N> {
         }
         let tail = std::mem::take(&mut self.tail);
         if let Some(old) = self.target {
-            if (0..N).any(|i| MASK & (1 << i) != 0 && params[i] != old[i]) {
+            if (0..N).any(|i| (MASK | R::WATCH) & (1 << i) != 0 && params[i] != old[i]) {
                 R::retarget(&mut self.gains, &old, params);
                 self.moving = true;
                 self.target = Some(*params);

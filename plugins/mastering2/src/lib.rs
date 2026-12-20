@@ -28,11 +28,12 @@ impl Kernel<7> for State {
         right: &mut [f64],
     ) {
         let [sidepass, controls @ ..] = *params;
-        let amount = f64::from(sidepass).powf(3.0) * (0.1 / math::scale(sample_rate));
-        let settings = Settings::new(sample_rate, controls, MODES, precision);
-        self.stereo.process_block(left, right, &settings, |frame| {
-            self.side.filter(frame, amount)
-        });
+        let settings =
+            Settings::new(sample_rate, controls, MODES, precision).with_sidepass(sidepass);
+        self.stereo
+            .process_block(left, right, &settings, |frame, amount| {
+                self.side.filter(frame, amount)
+            });
     }
 }
 

@@ -71,17 +71,61 @@ impl<const MIX: usize, const UNITY_CENTER: bool> Default for Blend<MIX, UNITY_CE
     }
 }
 
-trait PostLevel<const N: usize>: Default + Send {
-    const SEPARATE: bool;
-    fn level(&mut self, p: &[f32; N], indices: (usize, usize)) -> f64;
-}
-impl<const N: usize> PostLevel<N> for () {
+pub(crate) trait Routing<const N: usize>: Default + Send {
     const SEPARATE: bool = false;
+    const PER_TICK: bool = false;
+    fn controls(&mut self, p: [f32; N]) -> [f32; N] {
+        p
+    }
+    fn direct<R: Direct<N>>(
+        &mut self,
+        input: [f64; 2],
+        controls: &[f32; N],
+        _: f64,
+        _: bool,
+    ) -> [f64; 2] {
+        R::direct(input, controls)
+    }
     fn level(&mut self, _: &[f32; N], _: (usize, usize)) -> f64 {
         1.
     }
 }
-impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> PostLevel<N>
+impl<const N: usize> Routing<N> for () {}
+
+/// A zero setting bypasses an entire stage. Its internal fade already
+/// blends the output. Match the amount of input removed before synthesis
+/// to the full-band input restored at the host. A hard split would put a
+/// step through just one of the interpolation filters.
+pub type Switched<T, const N: usize, const SLOT: usize, const HZ: usize> =
+    Calibrated<T, N, (), HZ, Bypass<SLOT>>;
+
+#[derive(Debug, Default)]
+pub struct Bypass<const SLOT: usize> {
+    host: crate::ramp::Switch,
+    design: crate::ramp::Switch,
+}
+impl<const SLOT: usize, const N: usize> Routing<N> for Bypass<SLOT> {
+    fn direct<R: Direct<N>>(
+        &mut self,
+        input: [f64; 2],
+        controls: &[f32; N],
+        rate: f64,
+        design: bool,
+    ) -> [f64; 2] {
+        const {
+            assert!(SLOT < N);
+        }
+        let fade = if design {
+            &mut self.design
+        } else {
+            &mut self.host
+        };
+        let gain = fade.advance(controls[SLOT] == 0., rate);
+        input.map(|x| x * gain)
+    }
+}
+
+impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> Routing<N>
     for Blend<MIX, UNITY_CENTER>
 {
     const SEPARATE: bool = true;
@@ -109,7 +153,7 @@ pub struct Calibrated<T, const N: usize, R = T, const HZ: usize = 44100, P = ()>
     routing: std::marker::PhantomData<R>,
 }
 
-impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>> Kernel<N>
+impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>> Kernel<N>
     for Calibrated<T, N, R, HZ, P>
 {
     fn reset(&mut self) {
@@ -128,7 +172,7 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N
         right: &mut [f64],
     ) {
         self.converter.start_at_zero(rate);
-        if !P::SEPARATE && rate == HZ as f64 {
+        if !P::SEPARATE && !P::PER_TICK && rate == HZ as f64 {
             self.last = Some(*params);
             self.wet.render(precision, rate, params, left, right);
             return;
@@ -148,7 +192,7 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N
     }
 }
 
-impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>> MonoKernel<N>
+impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>> MonoKernel<N>
     for Calibrated<T, N, R, HZ, P>
 {
     fn reset(&mut self) {
@@ -165,7 +209,7 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLev
         samples: &mut [f64],
     ) {
         self.converter.start_at_zero(rate);
-        if !P::SEPARATE && rate == HZ as f64 {
+        if !P::SEPARATE && !P::PER_TICK && rate == HZ as f64 {
             self.last = Some(*params);
             self.wet.render_mono(precision, rate, params, samples);
             return;
@@ -194,7 +238,7 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: PostLev
 const BLOCK: usize = 32;
 const TICKS: usize = (BLOCK * 96000).div_ceil(44100);
 
-fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>>(
+fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>(
     post: &mut P,
     last: &mut Option<[f32; N]>,
     converter: &mut Bridge<[f32; N], HZ>,
@@ -227,8 +271,17 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>>(
         let mut run = *params;
         for (i, (l, r)) in left.iter_mut().zip(right.iter_mut()).enumerate() {
             let raw = R::admit([*l, *r]);
-            let mut tick = converter.capture(R::send(raw), R::direct(raw, params), *params);
+            // A per-bank control can require the tick loop even at
+            // unity rate. There is no resampling to compensate then.
+            let split = !P::PER_TICK || converter.rate() != HZ as f64;
+            let direct = if split {
+                post.direct::<R>(raw, params, converter.rate(), false)
+            } else {
+                [0.; 2]
+            };
+            let mut tick = converter.capture(R::send(raw), direct, *params);
             while let Some((frame, controls)) = tick {
+                let controls = post.controls(controls);
                 if run != controls {
                     if start < count {
                         render(&run, &mut a[start..count], &mut b[start..count]);
@@ -237,8 +290,8 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: PostLevel<N>>(
                     run = controls;
                 }
                 [a[count], b[count]] = frame;
-                if !P::SEPARATE {
-                    subtract[count] = R::direct(frame, &controls);
+                if !P::SEPARATE && split {
+                    subtract[count] = post.direct::<R>(frame, &controls, HZ as f64, true);
                 }
                 count += 1;
                 tick = converter.next();

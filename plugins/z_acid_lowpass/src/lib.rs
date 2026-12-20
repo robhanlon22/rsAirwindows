@@ -3,9 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::drive, math, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, filters::drive, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 6, 44100>, 6>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Clone, Copy)]
 struct Settings {
@@ -35,17 +39,6 @@ impl Settings {
     fn trim(self) -> f64 {
         let half = self.cutoff * 0.5;
         1.0 - half.powf(1.0 / half)
-    }
-
-    fn interpolate(self, target: Self, ramp: ramp::Ramp) -> Self {
-        Self {
-            cutoff: ramp.between_or_hold(self.cutoff, target.cutoff),
-            over: ramp.between(self.over, target.over),
-            under: ramp.between(self.under, target.under),
-            meltdown: ramp.between(self.meltdown, target.meltdown),
-            drive: ramp.between(self.drive, target.drive),
-            output: ramp.between(self.output, target.output),
-        }
     }
 }
 
@@ -107,18 +100,12 @@ impl Split {
 
 #[derive(Debug, Default)]
 struct State {
-    block_tail: usize,
-    previous: Option<Settings>,
     split: Split,
     output: drive::OutputStage,
     noise: noise::Stereo,
 }
 
 impl Kernel<6> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -127,15 +114,11 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
-        let target = Settings::new(params, math::scale(rate));
-        let previous = span.retarget(&mut self.previous, target, Settings::interpolate);
-        let fixed_trim = (previous.cutoff == target.cutoff).then(|| target.trim());
+        let settings = Settings::new(params, math::scale(rate));
+        let trim = settings.trim();
         let tuning = self.output.prepare(rate, (15500.0, 0.935), 1.0);
-        for (l, r, ramp) in span.frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.high_gain_input(*l, *r);
-            let settings = previous.interpolate(target, ramp);
-            let trim = fixed_trim.unwrap_or_else(|| settings.trim());
             let driven = self.split.process(input, settings, trim);
             let shaped = self.output.process(driven, &tuning, drive::quintic);
             [*l, *r] = self

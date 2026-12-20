@@ -1,0 +1,305 @@
+//! Fixed-frequency regressions for filters and their coupled drive stages.
+//! Compare the fundamental, since upper harmonics can exceed host Nyquist.
+use super::{find, load_small};
+use airwindows_host::Vst3;
+use std::f64::consts::TAU;
+
+const RATES: [usize; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
+
+#[derive(Clone, Copy)]
+enum Preset {
+    Default,
+    Uniform(f32),
+    Split,
+}
+use Preset::{Default, Split, Uniform};
+
+// Each tuple pins one high-contrast point on the processor's response
+// at its design rate. Use 100 ms windows and integral cycle counts.
+// The first two windows include startup, conversion and crossover delay.
+fn check(cases: &[(&str, Preset, f64, f64)]) {
+    for &(name, preset, hz, expected) in cases {
+        let d = find(name);
+        let mut fx = load_small(d);
+        let params: Vec<_> = d
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| match preset {
+                Default => p.default,
+                Split if d.menu_steps(i) > 0 => 0.75,
+                _ if d.menu_steps(i) > 0 => p.default,
+                _ if p.name == "Dry/Wet" => 1.,
+                Uniform(value) => value,
+                Split => [0.57, 0.87, 0.75, 0.24, 0.91, 0.43][i % 6],
+            })
+            .collect();
+        for rate in RATES {
+            let n = rate / 10;
+            let phase: Vec<_> = (0..n)
+                .map(|i| (TAU * hz * i as f64 / rate as f64).sin_cos())
+                .collect();
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut l: Vec<_> = phase
+                    .iter()
+                    .cycle()
+                    .take(3 * n)
+                    .map(|p| p.0 * 0.025)
+                    .collect();
+                let mut r: Vec<_> = phase
+                    .iter()
+                    .cycle()
+                    .take(3 * n)
+                    .map(|p| p.1 * 0.013)
+                    .collect();
+                for (a, b) in l.chunks_mut(511).zip(r.chunks_mut(511)) {
+                    process(&mut fx, rate as f64, &params, a, b);
+                }
+                let mut sin = 0.;
+                let mut cos = 0.;
+                for (&x, &(a, b)) in l[2 * n..].iter().zip(&phase) {
+                    sin += x * a;
+                    cos += x * b;
+                }
+                let gain = 20. * (2. * sin.hypot(cos) / (n as f64 * 0.025)).log10();
+                assert!(
+                    (gain - expected).abs() < 0.16,
+                    "{name} at {rate} Hz, {hz} Hz tone gave {gain} dB, expected {expected}"
+                );
+                assert!(r.iter().all(|x| x.is_finite()), "{name} at {rate} Hz");
+            }
+        }
+    }
+}
+
+#[test]
+fn speaker_stack_response_tracks_the_design_grid() {
+    check(&[
+        ("ChimeyDeluxe", Split, 1390., -29.631),
+        ("ChimeyGuitar", Split, 1390., -32.290),
+        ("ChimeyGuitar2", Split, 1390., -15.548),
+        ("PointyDeluxe", Split, 1390., -16.637),
+        ("PointyDeluxe2", Split, 1390., -4.803),
+        ("PointyGuitar", Default, 15070., -37.389),
+        ("PunchyDeluxe", Split, 1390., -16.633),
+        ("PunchyDeluxe2", Split, 1390., -11.489),
+        ("PunchyGuitar", Default, 9870., 10.972),
+    ]);
+}
+
+#[test]
+fn saturated_filters_preserve_their_passbands() {
+    check(&[
+        ("XNotch", Split, 15070., -13.868),
+        ("XRegion", Uniform(0.68), 15070., -9.120),
+        ("YBandpass", Split, 6010., -13.629),
+        ("YHighpass", Split, 6010., -4.028),
+        ("YLowpass", Uniform(0.68), 15070., -12.289),
+        ("YNotBandpass", Split, 6010., -13.629),
+        ("YNotHighpass", Split, 6010., -4.028),
+        ("YNotLowpass", Uniform(0.68), 15070., -12.289),
+        ("YNotNotch", Default, 15070., -1.606),
+        ("YNotch", Default, 15070., -1.606),
+        ("ZAcidLowpass", Default, 6010., -37.746),
+        ("ZBandpass", Uniform(0.32), 9870., -9.429),
+        ("ZBandpass2", Uniform(0.68), 15070., 27.441),
+        ("ZHighpass", Split, 1390., 7.015),
+        ("ZHighpass2", Split, 1390., 7.036),
+        ("ZLowpass", Default, 15070., -30.568),
+        ("ZLowpass2", Default, 15070., -30.568),
+        ("ZNotch", Default, 6010., 7.097),
+        ("ZNotch2", Default, 6010., 7.097),
+        ("ZOutputStage", Default, 6010., 0.374),
+        ("ZRegion", Uniform(0.68), 15070., 4.043),
+        ("ZRegion2", Uniform(0.68), 15070., 4.043),
+        ("XLowpass", Uniform(0.68), 6010., -0.085),
+    ]);
+}
+
+#[test]
+fn crossovers_keep_their_gain_at_fixed_frequencies() {
+    check(&[
+        ("Baxandall", Uniform(0.32), 1390., -5.246),
+        ("Baxandall2", Uniform(0.68), 1390., -4.399),
+        ("Baxandall3", Split, 1390., 8.114),
+        ("BezEQ", Split, 6010., 0.848),
+        ("BezEQ2", Split, 6010., -0.738),
+        ("BezEQ3", Split, 170., -11.840),
+        ("BezEQ4", Split, 1390., 10.873),
+        ("Biquad2", Default, 6010., -31.793),
+        ("BiquadPlus", Uniform(0.68), 6010., -1.563),
+        ("SmoothEQ", Split, 1390., 2.820),
+        ("Isolator", Split, 6010., -0.478),
+        ("Isolator2", Split, 9870., -14.796),
+        ("Isolator3", Split, 9870., -13.069),
+        ("AngleFilter", Split, 1390., -9.306),
+        ("Preponderant", Default, 170., -14.272),
+    ]);
+}
+
+#[test]
+fn console_bands_and_exciter_keep_their_bandwidth() {
+    check(&[
+        ("Parametric", Split, 6010., 2.078),
+        ("BiquadStack", Split, 1390., 0.473),
+        ("BiquadHiLo", Uniform(0.32), 15070., -19.342),
+        ("HipCrush", Uniform(0.68), 15070., -16.736),
+        ("Exciter", Split, 15070., 21.905),
+    ]);
+}
+
+#[test]
+fn forecast_and_adaptive_filters_keep_physical_time() {
+    check(&[
+        ("Lowpass", Default, 15070., -0.000),
+        ("Lowpass2", Split, 1390., -24.293),
+        ("Highpass", Uniform(0.68), 170., -17.795),
+        ("Highpass2", Split, 170., -35.649),
+        ("Holt", Split, 6010., -37.832),
+        ("Holt2", Uniform(0.68), 9870., -35.245),
+        ("Kalman", Default, 15070., -32.806),
+        ("Weight", Uniform(0.68), 170., -0.692),
+        ("Wolfbot", Default, 170., 1.815),
+    ]);
+}
+
+#[test]
+fn driven_stages_keep_their_reference_tone() {
+    check(&[
+        ("Dirt", Uniform(0.32), 9870., -22.183),
+        ("Edge", Uniform(0.32), 9870., -13.931),
+        ("Mackity", Default, 6010., -0.091),
+        ("MackEQ", Split, 1390., 19.003),
+        ("Coils2", Split, 6010., -7.620),
+        ("Mastering", Split, 6010., 6.940),
+        ("Mastering2", Uniform(0.32), 6010., -3.848),
+        ("MasteringMono", Split, 6010., 6.940),
+        ("Righteous4", Default, 6010., 1.308),
+    ]);
+}
+
+#[test]
+fn high_branches_keep_host_bandwidth_and_match_bypass_latency() {
+    for name in [
+        "BiquadStack",
+        "Parametric",
+        "BiquadHiLo",
+        "Exciter",
+        "Highpass",
+        "Highpass2",
+        "Weight",
+    ] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        match name {
+            "Exciter" | "Weight" => params[1] = 0.,
+            "Highpass" | "Highpass2" => params[0] = 0.,
+            _ => {}
+        }
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                // The unmodified Nyquist component would be entirely
+                // lost through a lower-clock converter.
+                let original: [f64; 1024] =
+                    std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+                let mut left = original;
+                let mut right = original.map(|x| -x);
+                process(&mut fx, rate as f64, &params, &mut left, &mut right);
+                let delay = fx.latency() as usize;
+                assert_eq!(delay, d.latency_at(rate as f64) as usize);
+                for (i, (&l, &r)) in left.iter().zip(&right).enumerate() {
+                    let x = i.checked_sub(delay).map_or(0., |i| original[i]);
+                    assert!(
+                        (l - x).abs() < 1e-6 && (r + x).abs() < 1e-6,
+                        "{name} at {rate} Hz frame {i} gave {l}, {r}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn master_limiters_report_the_combined_delay_and_dither_last() {
+    for name in ["Mastering", "Mastering2", "MasteringMono"] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        for rate in [
+            44_100., 47_933.625, 48_000., 88_200., 96_000., 176_400., 192_000.,
+        ] {
+            let mut params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+            if name == "Mastering2" {
+                params[0] = 0.;
+            }
+            let mode = params.len() - 1;
+            let expected =
+                f64::from(airwindows_dsp::resample::parallel_latency(rate)) + rate / 44_100.;
+            for process in [Vst3::process, Vst3::process_f32] {
+                for dither in [1., 0.6] {
+                    fx.reset();
+                    params[mode] = dither;
+                    let mut left: [f64; 1024] = std::array::from_fn(|i| {
+                        let t = (i as f64 - 384.) * 44_100. / rate;
+                        0.125 * (-t * t / 32.).exp()
+                    });
+                    let mut right = left;
+                    for (a, b) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
+                        process(&mut fx, rate, &params, a, b);
+                    }
+                    assert_eq!(fx.latency(), expected.round() as u32);
+                    for output in [left, right] {
+                        if dither == 1. {
+                            let energy = output.iter().map(|x| x * x).sum::<f64>();
+                            let center = output
+                                .iter()
+                                .enumerate()
+                                .map(|(i, x)| i as f64 * x * x)
+                                .sum::<f64>()
+                                / energy;
+                            assert!(
+                                (center - 384. - expected).abs() < 0.02,
+                                "{name} at {rate} Hz, centroid {center}, expected delay {expected}"
+                            );
+                        } else {
+                            assert!(
+                                output.iter().all(|x| (x * 8_388_608.).fract() == 0.),
+                                "{name} at {rate} Hz quantized before reconstruction"
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn minimum_corners_do_not_move_up_into_the_bass() {
+    for (name, knobs, hz) in [
+        ("SmoothEQ", &[0.5, 0.5, 0.9, 0.7, 0.][..], 11.),
+        ("BiquadPlus", &[0., 0., 0.28, 1.][..], 8.),
+    ] {
+        let mut fx = load_small(find(name));
+        let mut reference = None;
+        for rate in RATES {
+            fx.reset();
+            let mut signal: Vec<_> = (0..2 * rate)
+                .map(|i| 0.1 * (TAU * hz * i as f64 / rate as f64).sin())
+                .collect();
+            for block in signal.chunks_mut(1024) {
+                fx.process(rate as f64, knobs, block, &mut [0.; 1024][..block.len()]);
+            }
+            let level = 10.
+                * (signal[rate..].iter().map(|x| x * x).sum::<f64>() / (0.005 * rate as f64))
+                    .log10();
+            let design = *reference.get_or_insert(level);
+            assert!(
+                level.abs() > 1. && (level - design).abs() < 0.02,
+                "{name} at {rate} Hz, got {level} dB vs {design} dB"
+            );
+        }
+    }
+}
