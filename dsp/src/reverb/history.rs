@@ -282,21 +282,6 @@ impl<const ROWS: usize, const TAPS: usize> RoomHistory<ROWS, TAPS> {
         self.lengths = lengths;
     }
 
-    #[inline]
-    pub(super) fn ahead<const MOVING: bool>(
-        &self,
-        row: usize,
-        tap: usize,
-        line: &StereoDelay,
-    ) -> Frame {
-        let length = self.lengths[row][tap];
-        if MOVING {
-            self.recent[row][tap].read(line, line.next(length))
-        } else {
-            line.read_ahead(length)
-        }
-    }
-
     /// Pass the result of [Self::prepare] as the same constant for every tap in a block.
     #[inline]
     pub fn push<const MOVING: bool>(

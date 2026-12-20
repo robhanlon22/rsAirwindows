@@ -86,16 +86,30 @@ fn check_room_history(host: &mut Offline<'_>) {
             );
         }
         let mut peak = 0_f64;
+        let mut returns = Vec::new();
         for _ in 0..16 {
             let mut l = [0.; 1024];
             let mut r = l;
             host.render(&open, &mut l, &mut r);
+            returns.extend(l);
             for x in l.into_iter().chain(r) {
                 peak = peak.max(x.abs());
             }
         }
         if pause == 40 {
-            assert!(peak > 0.3);
+            // The old wrap landed all eight lines on one slot. They
+            // now arrive at their actual lengths. A short tap at age d
+            // spent (80-d) fade steps, leaving this much for the long
+            // tap. Allow the arcsine decoder's small gain above unity.
+            for d in [47, 53, 59, 61, 67, 71, 73, 79] {
+                let start = d * 100 - pause - 1;
+                let area = returns[start..start + 90].iter().sum::<f64>();
+                let expected = (1. - (80 - d) as f64 * 500. / 44100.) / 8.;
+                assert!((area - expected).abs() < 0.0001, "line {d} returned {area}");
+            }
+            let area = returns.iter().sum::<f64>();
+            assert!((area - 1.).abs() < 0.001, "total {area}");
+            assert!((0.045..0.046).contains(&peak));
         } else {
             assert!(peak < 1e-6, "old room returned {peak}");
         }

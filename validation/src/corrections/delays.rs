@@ -215,26 +215,37 @@ fn record_delay(
     replace(name, source, &marker, 1, &record)
 }
 
-// All lines age at the pace of the longest possible line in the room.
-fn room_delays(source: &mut String, name: &str, last: char, longest: &str) -> io::Result<()> {
-    for line in 'A'..=last {
-        record_delay(
-            source,
-            name,
-            &line.to_string(),
-            &format!("delay{line}"),
-            longest,
-            DelayClock::Writes,
-        )?;
-    }
-    Ok(())
-}
-
-// Keep the original damping interpolation. The preceding frame may
-// have borrowed from the next slot, even if an edit changes the wrap.
 fn infinity(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
-    use std::fmt::Write as _;
-    room_delays(source, name, 'L', "7900")?;
+    room_heads(source, name, 'I'..='L')?;
+    for n in 'A'..='H' {
+        let fraction = if lines.contains(n) { "damping" } else { "0." };
+        let advance =
+            format!("count{n}++; if (count{n} < 0 || count{n} > delay{n}) {{count{n} = 0;}}");
+        replace(
+            name,
+            source,
+            &advance,
+            1,
+            &format!(
+                "static InfinityHead head{n};
+        auto tap{n}=head{n}.tick(count{n},delay{n},{fraction},a{n}L,a{n}R);"
+            ),
+        )?;
+        for (ch, side) in ['L', 'R'].into_iter().enumerate() {
+            let x = format!("{n}{side}");
+            let tap = format!("a{x}[count{n}-((count{n} > delay{n})?delay{n}+1:0)]");
+            let primary = if lines.contains(n) {
+                let preview = format!(
+                    "infinite{x} += (a{x}[count{n}+1-((count{n}+1 > delay{n})?delay{n}+1:0)] * ((damping-floor(damping))) );"
+                );
+                replace(name, source, &preview, 1, "")?;
+                format!("({tap} * (1-(damping-floor(damping))) )")
+            } else {
+                tap
+            };
+            replace(name, source, &primary, 1, &format!("tap{n}[{ch}]"))?;
+        }
+    }
     replace(
         name,
         source,
@@ -245,40 +256,22 @@ fn infinity(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
             *gain = std::max(0., *gain);
         feedbackAL = (infiniteAL",
     )?;
-    let mut setup = String::from(
-        r"static double previousDamping=0.;
-    auto adjust = [&](double* left, double* right, int cursor, int length, int& prior) {
-        const int borrowed = cursor < prior ? cursor+1 : 0;
-        const int next = cursor < length ? cursor+1 : 0;
-        const double after = next == borrowed ? damping : 0.;
-        if (previousDamping > after) {
-            for (auto tap : {left+borrowed, right+borrowed}) {
-                *tap *= (1.-previousDamping)/(1.-after);
-                if (fabs(*tap)<1.18e-23) *tap=0.;
-            }
-        }
-        prior=length;
-    };
-    if (sampleFrames>0) {
-    ",
-    );
-    for letter in lines.chars() {
-        writeln!(
-            setup,
-            "static int prior{letter}=0;
-          adjust(a{letter}L,a{letter}R,count{letter},delay{letter},prior{letter});"
-        )
-        .expect("write to string");
-    }
-    setup.push_str("previousDamping=damping; }\n    while (--sampleFrames >= 0)");
-    replace(name, source, "while (--sampleFrames >= 0)", 1, &setup)
+    Ok(())
 }
 
 fn modulated_room(source: &mut String, name: &str) -> io::Result<()> {
     fractional_taps(source, name, "ABCDEFGH")?;
+    room_heads(source, name, 'A'..='M')
+}
+
+fn room_heads(
+    source: &mut String,
+    name: &str,
+    lines: impl Iterator<Item = char>,
+) -> io::Result<()> {
     // Advance the physical recording independently of the selected
     // delay. Both modulation neighbors read the same two room sizes.
-    for n in 'A'..='M' {
+    for n in lines {
         let control = format!("static RoomHeads head{n}; head{n}.follow(delay{n},44100.);");
         let advance =
             format!("count{n}++; if (count{n} < 0 || count{n} > delay{n}) {{count{n} = 0;}}");

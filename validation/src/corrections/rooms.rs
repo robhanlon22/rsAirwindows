@@ -452,22 +452,11 @@ fn matrix(name: &str, source: &mut String) -> io::Result<()> {
         "
         ),
     );
-    if name.starts_with("Infinity") {
-        replace(
-            name,
-            source,
-            "if (sampleFrames>0) {",
-            1,
-            "static WetClock monitor;
-             if (monitor.phase+44100.*sampleFrames>=getSampleRate()) {",
-        )
-    } else {
-        replace(
-            name,
-            source,
-            "while (--sampleFrames >= 0)",
-            1,
-            "static WetClock monitor; while (--sampleFrames >= 0)",
-        )
-    }
+    replace(
+        name,
+        source,
+        "while (--sampleFrames >= 0)",
+        1,
+        "static WetClock monitor; while (--sampleFrames >= 0)",
+    )
 }

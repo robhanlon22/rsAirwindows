@@ -36,37 +36,26 @@ impl Kernel<6> for State {
         let [filter, size, damping, allpass, feedback, wet] = params.map(f64::from);
         let damping = damping.powf(2.0) * 0.5;
         let feedback = 1.0 - (1.0 - feedback).powf(4.0);
-        let moving = self.network.tune(
+        self.network.tune(
             WetClock::BASE,
             filter,
             size.powf(2.0) * 99.0 + 1.0,
             [damping; 8],
             self.clock.ticks(sample_rate, left.len()),
         );
-        if moving {
-            self.process::<true>(
-                precision,
-                sample_rate,
-                [left, right],
-                wet,
-                allpass,
-                feedback,
-            );
-        } else {
-            self.process::<false>(
-                precision,
-                sample_rate,
-                [left, right],
-                wet,
-                allpass,
-                feedback,
-            );
-        }
+        self.process(
+            precision,
+            sample_rate,
+            [left, right],
+            wet,
+            allpass,
+            feedback,
+        );
     }
 }
 
 impl State {
-    fn process<const MOVING: bool>(
+    fn process(
         &mut self,
         precision: Precision,
         rate: f64,
@@ -83,10 +72,10 @@ impl State {
                 // The raw mix takes the original input before the low-pass filter.
                 let [a, b, c, d] = self
                     .network
-                    .diffuse::<MOVING>(input)
+                    .diffuse(input)
                     .map(|tap| math::mix(dry, tap, allpass));
                 let sends = [a, b, c, d, a, b, c, d];
-                let output = self.network.output::<MOVING>(sends, dry, feedback);
+                let output = self.network.output(sends, dry, feedback);
                 self.clock.push(output);
             }
             [*l, *r] = self

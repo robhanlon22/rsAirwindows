@@ -386,6 +386,34 @@ struct ReverseHeads : SettingFade {
     }
 };
 
+// Account for the primary and preview reads from the C++ rings.
+// The two stereo lanes share the same cursor and damping fraction.
+struct InfinityHead : SettingFade {
+    std::vector<double> used;
+    template<class T,size_t N>
+    std::array<double,2> tick(int& pos,int length,double damping,T (&left)[N],T (&right)[N]) {
+        if (used.empty()) used.resize(N);
+        follow(length,44100.);
+        used.at(pos)=0.;
+        std::array<double,2> out{};
+        auto spend=[&](int delay,double amount){
+            size_t slot=(pos+N-delay)%N;
+            auto& total=used.at(slot);
+            double gain=fmin(amount,1.-total);
+            total+=gain;
+            out[0]+=left[slot]*gain; out[1]+=right[slot]*gain;
+        };
+        auto read=[&](int step,double weight){
+            spend(step,(1.-damping)*weight);
+            spend(step-1,damping*weight);
+        };
+        read(a,1.-mix);
+        if (b!=a) read(b,mix);
+        pos=(pos+1)%N;
+        return out;
+    }
+};
+
 struct RoomTape {
     using Frame = std::array<double,2>;
     std::vector<Frame> data;

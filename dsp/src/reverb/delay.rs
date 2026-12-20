@@ -112,25 +112,30 @@ impl Delay {
     }
 }
 
-impl StereoDelay {
+impl<T: Copy + Default> Forward<T> {
     /// Read before the next write. The most recently recorded sample
     /// has age one. Both heads can move on the same continuous history.
     #[inline]
-    pub(super) fn at_age(&self, age: usize) -> Frame {
+    pub(super) fn slot(&mut self, age: usize) -> &mut T {
         let index = if self.write >= age {
             self.write - age
         } else {
             self.write + self.samples.len() - age
         };
-        self.samples[index]
+        &mut self.samples[index]
     }
-
     #[inline]
-    pub(super) fn record(&mut self, input: Frame) {
+    pub(super) fn at_age(&mut self, age: usize) -> T {
+        *self.slot(age)
+    }
+    #[inline]
+    pub(super) fn record(&mut self, input: T) {
         self.samples[self.write] = input;
         self.write = self.next(self.samples.len() - 1);
     }
+}
 
+impl StereoDelay {
     #[inline]
     pub fn allpass(&mut self, input: Frame, delay: usize, coefficient: f64) -> Frame {
         let ahead = self.read_ahead(delay);

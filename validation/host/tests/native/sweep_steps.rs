@@ -420,6 +420,8 @@ fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
 #[test]
 fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
     for (name, param, limit) in [
+        ("Infinity", 2, 0.015),
+        ("Infinity2", 1, 0.022),
         ("MatrixVerb", 4, 0.025),
         ("Reverb", 0, 0.01),
         ("NonlinearSpace", 0, 0.025),
