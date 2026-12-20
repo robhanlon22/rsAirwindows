@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 401 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 406 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 228 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 233 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 67 | Intermediate revisions introduced 54 processor errors, 3 API errors, 3 host errors and 7 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **381 defect families**. The 153 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **386 defect families**. The 153 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -144,6 +144,11 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | RATE-30 | [U227](https://github.com/robhanlon22/rsAirwindows/blob/7add2f091b3d74123aee1cd13b8cd187eaad280f/validation/host/tests/native/rates.rs#L742) | ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre, Discontinuity, Discontapeity, ConsoleXChannel, ConsoleXPre, ConsoleXBuss, Distance3 | The sample rate multiplied the operating gain inside a nonlinear delay. Increasing the rate moved the clipping threshold and shortened the time to travel the line. A head at the far end could wrap to the current input. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleHChannel/ConsoleHChannelProc.cpp) |
 | RATE-30 | [D067](https://github.com/robhanlon22/rsAirwindows/blob/7add2f091b3d74123aee1cd13b8cd187eaad280f/validation/host/tests/native/control_tails.rs#L60) | ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre | After RATE-26 an alternating ±0.125 test drove the tape head above the existing tail bound. ConsoleHChannel peaked at 0.348 on silence at 96 kHz and 0.368 even with no edit. Band-limit the tape input before the head and keep the dry trim unfiltered. |
 | POP-23 | [U228](https://github.com/robhanlon22/rsAirwindows/blob/7add2f091b3d74123aee1cd13b8cd187eaad280f/validation/host/tests/native/sweep_steps.rs#L580) | ConsoleHChannel, ConsoleHPre, ConsoleX2Channel, ConsoleX2Pre | The stepped Trim control and tape bypass changed the path instantly. A 32-frame sweep produced steps up to 0.997 on the two preamps. Bypassing tape could also pause both heads. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ConsoleHChannel/ConsoleHChannelProc.cpp) |
+| RATE-31 | [U229](https://github.com/robhanlon22/rsAirwindows/blob/6cc9845e4145a738d16fe1beb76b2e0419e06c5e/validation/host/tests/native/rates.rs#L765) | BigAmp, MidAmp, LilAmp, FireAmp, LeadAmp, GrindAmp, CrickBass | Integer cabinet cycles and host-rate valve stages changed the sound at different session rates. With gain, tone and output at 0.68 and fully wet, FireAmp varied by 6.09 dB across six rates. Correcting only the speaker taps left 5.43 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BigAmp/BigAmpProc.cpp) |
+| RATE-32 | [U230](https://github.com/robhanlon22/rsAirwindows/blob/6cc9845e4145a738d16fe1beb76b2e0419e06c5e/validation/host/tests/native/rates.rs#L765) | Apicolypse, Calibre, Cider, Crystal, Elation, Luxor, Neverland, Precious, BussColors4 | Fixed or integer-rounded nonlinear filter taps and one-host-frame output feedback moved the sound of these preamps with the session rate. Calibre varied by 2.16 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Apicolypse/ApicolypseProc.cpp) |
+| RATE-33 | [U231](https://github.com/robhanlon22/rsAirwindows/blob/6cc9845e4145a738d16fe1beb76b2e0419e06c5e/validation/host/tests/native/rates.rs#L765) | Cabs, StereoChorus | Integer update periods skipped inputs and moved the amp response and chorus speed across rate boundaries. The alternating Cabs correction also emphasized a component at 22.04 kHz that changed level during conversion. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Cabs/CabsProc.cpp) |
+| RATE-34 | [U232](https://github.com/robhanlon22/rsAirwindows/blob/6cc9845e4145a738d16fe1beb76b2e0419e06c5e/validation/host/tests/native/rates.rs#L765) | StereoEnsemble | The twelve delays changed duration as the integer update period changed. The dry feed also skipped samples. At the 132.3 kHz boundary a one-hertz change moved the measured level by about 3 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/StereoEnsemble/StereoEnsembleProc.cpp) |
+| POP-24 | [U233](https://github.com/robhanlon22/rsAirwindows/blob/6cc9845e4145a738d16fe1beb76b2e0419e06c5e/validation/host/tests/native/sweep_steps.rs#L595) | StereoEnsemble, StereoChorus, Cabs | A control step could splice a different delayed voice or speaker onto the previous output. With 32-frame edits the largest steps were 0.456 for StereoEnsemble Depth, 0.282 for StereoChorus Depth and 0.067 for Cabinet Type. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/StereoEnsemble/StereoEnsembleProc.cpp) |
 
 ### Regressions caught during development of 0.2.0
 
@@ -182,7 +187,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 228 upstream findings, 206 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 233 upstream findings, 211 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

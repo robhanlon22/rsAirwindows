@@ -6123,5 +6123,67 @@
       "ConsoleX2Pre"
     ],
     "note": "Fast Trim edits land on the same gain steps through a short fade. Returning to tape no longer uncovers a paused recording."
+  },
+  {
+    "records": [
+      "U229"
+    ],
+    "effects": [
+      "BigAmp",
+      "MidAmp",
+      "LilAmp",
+      "FireAmp",
+      "LeadAmp",
+      "GrindAmp",
+      "CrickBass"
+    ],
+    "note": "The amplifier and speaker keep their timing at higher rates. Dry audio still follows every host sample."
+  },
+  {
+    "records": [
+      "U230"
+    ],
+    "effects": [
+      "Apicolypse",
+      "Calibre",
+      "Cider",
+      "Crystal",
+      "Elation",
+      "Luxor",
+      "Neverland",
+      "Precious",
+      "BussColors4"
+    ],
+    "note": "The preamp keeps its tone at higher project rates. Muting its color lets recorded samples finish at their original time."
+  },
+  {
+    "records": [
+      "U231"
+    ],
+    "effects": [
+      "Cabs",
+      "StereoChorus"
+    ],
+    "note": "The model keeps its speed when the project rate changes. Above 44.1 kHz the plug-in reports about 1.1 ms of conversion delay for host compensation."
+  },
+  {
+    "records": [
+      "U232"
+    ],
+    "effects": [
+      "StereoEnsemble"
+    ],
+    "note": "Each voice stays at the same distance from the dry signal at higher project rates."
+  },
+  {
+    "records": [
+      "U233"
+    ],
+    "effects": [
+      "StereoEnsemble",
+      "StereoChorus",
+      "Cabs"
+    ],
+    "note": "Changes of speaker or depth overlap for two milliseconds without a sudden cut to another part of the recording."
   }
 ]
