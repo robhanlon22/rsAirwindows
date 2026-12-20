@@ -49,17 +49,54 @@ pub fn quadratic_sum([newest, middle, oldest]: [f64; 3], phase: f64) -> f64 {
 pub struct Settings {
     rate: f64,
     step: f64,
-    soften: f64,
+    elapsed: f64,
+    chase: f64,
 }
 
 impl Settings {
     pub fn new(rate: f32, resolution: f32, sample_rate: f64) -> Self {
-        let rate = (f64::from(rate).powf(3.0) + 0.0005).min(1.0);
+        let elapsed = 44100. / sample_rate;
         Self {
-            rate: rate / crate::math::scale(sample_rate),
+            rate: (f64::from(rate).powf(3.0) + 0.0005).min(1.0),
             step: (1.0 - f64::from(resolution)).powf(3.0) / 3.0,
-            soften: (1.0 + rate) / 2.0,
+            elapsed,
+            chase: if elapsed == 1. {
+                0.001
+            } else {
+                -(0.999_f64.ln() * elapsed).exp_m1()
+            },
         }
+    }
+}
+
+#[derive(Debug)]
+struct Edge {
+    before: [f64; 2],
+    age: f64,
+    soften: f64,
+}
+
+impl Default for Edge {
+    fn default() -> Self {
+        Self {
+            before: [0.; 2],
+            age: 2.,
+            soften: 1.,
+        }
+    }
+}
+
+impl Edge {
+    fn remaining(&self) -> f64 {
+        if self.age < 1. {
+            1. - self.age * self.soften
+        } else {
+            (2. - self.age) * (1. - self.soften)
+        }
+    }
+
+    fn dry(&self) -> f64 {
+        1. - (self.age - 1.).abs()
     }
 }
 
@@ -67,6 +104,7 @@ impl Settings {
 pub struct Reducer {
     previous_input: [f64; 2],
     held: [f64; 2],
+    edges: [Edge; 2],
     position: f64,
     rate: f64,
     step: f64,
@@ -77,26 +115,51 @@ impl Reducer {
         self.previous_input
     }
 
+    /// DeRez2 inserts a dry sample at a transition. A crossing between
+    /// samples shares it across the neighbouring frames.
+    pub fn transition(&self) -> f64 {
+        (self.edges[0].dry() + self.edges[1].dry()).min(1.)
+    }
+
     pub fn sample_and_hold(&mut self, input: [f64; 2], target: &Settings) -> [f64; 2] {
-        self.rate = (self.rate * 999.0 + target.rate) / 1000.0;
-        self.step = (self.step * 999.0 + target.step) / 1000.0;
-        // At full resolution the smoother can settle on a subnormal
-        // indefinitely. Quantization is already bypassed below 0.0005.
+        // Sum the original 0.999 chase over a fractional 44.1 kHz tick.
+        // Over one whole tick this advances by the *new* capture rate.
+        let change = (target.rate - self.rate) * target.chase;
+        let increment = target.rate * target.elapsed - 999. * change;
+        self.rate += change;
+        self.step += (target.step - self.step) * target.chase;
         if self.step < f64::MIN_POSITIVE {
             self.step = 0.0;
         }
-        self.position += self.rate;
+        self.position += increment;
         let previous = std::mem::replace(&mut self.previous_input, input);
-        if self.position <= 1.0 {
+        for edge in &mut self.edges {
+            edge.age = (edge.age + target.elapsed).min(2.);
+        }
+        if self.position >= 1.0 {
+            self.position -= 1.0;
+            // Residual phase is in cycles, not samples. Normalize by this
+            // frame's advance before interpolating the captured input.
+            let after = (self.position / increment).min(1.);
+            self.edges.swap(0, 1);
+            self.edges[0] = Edge {
+                before: self.held,
+                age: after * target.elapsed,
+                soften: (1. + self.rate) * 0.5,
+            };
+            self.held = array::from_fn(|ch| previous[ch] * after + input[ch] * (1. - after));
+        }
+        // Interpolate the two-sample softened step in reference time.
+        // At most two such steps overlap, even at maximum capture rate.
+        let [latest, prior] = &self.edges;
+        let a = latest.remaining();
+        if a == 0. {
             return self.held;
         }
-
-        // Interpolate across the clock crossing and soften only that frame.
-        self.position -= 1.0;
-        let held = self.held;
-        self.held =
-            array::from_fn(|ch| previous[ch] * self.position + input[ch] * (1.0 - self.position));
-        array::from_fn(|ch| held[ch] * (1.0 - target.soften) + self.held[ch] * target.soften)
+        let b = prior.remaining().min(a);
+        array::from_fn(|ch| {
+            self.held[ch] * (1. - a) + latest.before[ch] * (a - b) + prior.before[ch] * b
+        })
     }
 
     pub fn quantize(&self, frame: [f64; 2]) -> [f64; 2] {
@@ -603,7 +666,41 @@ mod tests {
 
         let nearest = Settings::new(1.0, 1.0_f32.next_down(), 48_000.0);
         reducer.sample_and_hold([0.0; 2], &nearest);
-        assert_eq!(reducer.step, nearest.step / 1000.0);
+        assert_eq!(reducer.step, nearest.step * nearest.chase);
+    }
+
+    #[test]
+    fn the_physical_capture_count_and_fraction_survive_rate_and_target_changes() {
+        let mut reducer = Reducer::default();
+        let mut captures = 0;
+        let mut phase = 0.;
+        let mut speed = 0.;
+        let mut resolution = 0.;
+        for (hz, knob) in [
+            (44100, 0.25),
+            (192000, 1.),
+            (48000, 0.625),
+            (176400, 0.),
+            (88200, 0.5),
+            (96000, 0.9),
+        ] {
+            let target = Settings::new(knob, 1. - knob, f64::from(hz));
+            for _ in 0..hz / 100 {
+                let before = reducer.position;
+                reducer.sample_and_hold([0.; 2], &target);
+                captures += i32::from(reducer.position < before);
+            }
+            // Integrate the unscaled recurrence for the same ten ms.
+            for _ in 0..441 {
+                speed = (speed * 999. + target.rate) / 1000.;
+                resolution = (resolution * 999. + target.step) / 1000.;
+                phase += speed;
+            }
+            assert_eq!(captures, phase.floor() as i32);
+            assert!((phase.fract() - reducer.position).abs() < 1e-9);
+            assert!((speed - reducer.rate).abs() < 1e-12);
+            assert!((resolution - reducer.step).abs() < 1e-12);
+        }
     }
 
     #[test]

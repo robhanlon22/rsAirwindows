@@ -488,3 +488,12 @@ fn frequency_gates_open_on_the_trigger_frame_without_erasing_the_tail() {
         }
     }
 }
+
+#[test]
+fn a_fractional_capture_can_move_across_a_host_frame() {
+    for name in ["DeRez", "DeRez2"] {
+        // Check the old boundary and the steepest edge after retiming.
+        adjacent(name, 0, 32, 430, 0.40354413, 1e-5);
+        adjacent(name, 0, 32, 543, 0.49218747, 1e-5);
+    }
+}

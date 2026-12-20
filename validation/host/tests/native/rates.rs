@@ -372,3 +372,36 @@ fn changing_the_host_rate_by_one_hertz_cannot_resize_the_tank() {
     check_first_reflection("Verbity", &[0., 0., 0., 1.], 238000. / 44100.);
     check_first_reflection("Chamber", &[0., 0., 0., 0., 1.], 545000. / 44100.);
 }
+
+#[test]
+fn a_reducer_captures_the_ramp_at_the_clock_crossing() {
+    for name in ["DeRez", "DeRez2"] {
+        let d = find(name);
+        let mut fx = load(d);
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut baseline = Vec::new();
+            for rate in RATES {
+                fx.reset();
+                let mut l: Vec<_> = (1..=rate / 5).map(|i| i as f64 / rate as f64).collect();
+                let mut r: Vec<_> = l.iter().map(|x| -x).collect();
+                let mut observed = Vec::new();
+                for (i, (a, b)) in l
+                    .chunks_mut(rate / 100)
+                    .zip(r.chunks_mut(rate / 100))
+                    .enumerate()
+                {
+                    let p = [if i < 10 { 0.25 } else { 0.5 }, 1., 1., 1.];
+                    process(&mut fx, rate as f64, &p[..d.params.len()], a, b);
+                    observed.push([a[a.len() - 1], b[b.len() - 1]]);
+                }
+                if baseline.is_empty() {
+                    baseline = observed;
+                    continue;
+                }
+                for (a, b) in baseline.iter().flatten().zip(observed.iter().flatten()) {
+                    assert!((a - b).abs() < 2e-7, "{name} {rate} Hz {a} vs {b}");
+                }
+            }
+        }
+    }
+}

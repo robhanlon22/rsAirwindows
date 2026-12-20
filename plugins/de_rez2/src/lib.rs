@@ -14,7 +14,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 #[derive(Debug, Default)]
 struct State {
     reducer: Reducer,
-    last_held: [f64; 2],
+    controls: airwindows_dsp::ramp::Controls<2>,
     noise: noise::Stereo,
 }
 
@@ -30,19 +30,6 @@ fn expand(sample: f64, hard: f64) -> f64 {
     let magnitude = sample.abs().min(1.0);
     let expanded = (256.0_f64.powf(magnitude) - 1.0) / 255.0;
     sample * hard + expanded.copysign(sample) * (1.0 - hard)
-}
-
-impl State {
-    fn soften_transitions(&mut self, held: [f64; 2], previous: [f64; 2], hard: f64) -> [f64; 2] {
-        let last = std::mem::replace(&mut self.last_held, held);
-        std::array::from_fn(|ch| {
-            if held[ch] == last[ch] {
-                held[ch]
-            } else {
-                held[ch] * hard + previous[ch] * (1.0 - hard)
-            }
-        })
-    }
 }
 
 impl Kernel<4> for State {
@@ -62,7 +49,9 @@ impl Kernel<4> for State {
             let dry = [*l, *r];
             let previous = self.reducer.previous_input();
             let held = self.reducer.sample_and_hold(dry, &settings);
-            let softened = self.soften_transitions(held, previous, hard);
+            let [hard, wet] = self.controls.follow([hard, wet], sample_rate);
+            let softened =
+                airwindows_dsp::math::mix(held, previous, self.reducer.transition() * (1. - hard));
             let compressed = softened.map(|x| compress(x, hard));
             let quantized = self.reducer.quantize(compressed);
             let expanded = quantized.map(|x| expand(x, hard));
