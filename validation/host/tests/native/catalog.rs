@@ -322,3 +322,33 @@ fn concurrent_activation_after_loading_the_catalog() {
         assert!(rendered.windows(2).all(|pair| pair[0] == pair[1]));
     });
 }
+
+// A second module can still be rendering through the same 44.1 kHz
+// conversion bank when the host unloads the one that built it.
+#[cfg(target_os = "macos")]
+#[test]
+fn conversion_survives_unloading_the_first_module() {
+    let first = find("Acceleration");
+    let second = find("Air");
+    let defaults = |d: &Metadata| d.params.iter().map(|p| p.default).collect::<Vec<_>>();
+    let p = defaults(first);
+    let mut q = defaults(second);
+    q[0] = 0.75;
+    for rate in [48000., 96000., 192000., 50000.] {
+        let render = |unload| {
+            let mut owner = load_small(first);
+            owner.process(rate, &p, &mut [0.3; 128], &mut [-0.1; 128]);
+            let mut survivor = load_small(second);
+            let mut left = std::array::from_fn::<_, 1024, _>(|n| (n as f64 * 0.041).sin());
+            let mut right = left.map(|v| v * -0.25);
+            survivor.process(rate, &q, &mut left[..301], &mut right[..301]);
+            if unload {
+                drop(owner);
+            }
+            survivor.process(rate, &q, &mut left[301..], &mut right[301..]);
+            assert!(left[640..].iter().any(|v| v.abs() > 0.1));
+            [left.map(f64::to_bits), right.map(f64::to_bits)]
+        };
+        assert_eq!(render(true), render(false), "{rate} Hz");
+    }
+}

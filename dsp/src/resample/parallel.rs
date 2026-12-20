@@ -5,6 +5,11 @@ use super::WetClock;
 use crate::shared::{Cache, Shared};
 use std::{f64::consts::PI, sync::Arc};
 
+#[cfg(all(target_os = "macos", feature = "process-tables"))]
+use airwindows_tables::Coefficients;
+#[cfg(not(all(target_os = "macos", feature = "process-tables")))]
+type Coefficients = Box<[f64]>;
+
 type Frame = [f64; 2];
 const RADIUS: usize = 24;
 const DRIVEN_RADIUS: usize = 28;
@@ -105,14 +110,14 @@ impl Tables {
             }) {
                 Window::empty(high_gain)
             } else {
-                Window::new(high_gain)
+                Window::grid(high_gain, host.is_some())
             };
             let bank = host
                 .map(|idx| HOST_RATES[idx])
                 .filter(|&hz| hz != HZ)
                 .map(|hz| {
                     let bank = Bank::build::<HZ>(&window, hz, direction);
-                    window.samples = Box::default();
+                    window.samples = Coefficients::default();
                     bank
                 });
             Self { window, bank }
@@ -153,22 +158,35 @@ fn high_gain_window(y: f64) -> f64 {
 #[derive(Debug)]
 struct Window {
     radius: usize,
-    samples: Box<[f64]>,
+    samples: Coefficients,
 }
 
 impl Window {
     fn empty(high_gain: bool) -> Self {
         Self {
             radius: if high_gain { DRIVEN_RADIUS } else { RADIUS },
-            samples: Box::default(),
+            samples: Coefficients::default(),
         }
     }
 
+    #[cfg(test)]
     fn new(high_gain: bool) -> Self {
+        Self::grid(high_gain, false)
+    }
+
+    fn grid(high_gain: bool, _temporary: bool) -> Self {
         let mut window = Self::empty(high_gain);
-        window.samples = (0..=PHASES * window.radius + 1)
+        let samples = (0..=PHASES * window.radius + 1)
             .map(|i| window.sample(i))
-            .collect();
+            .collect::<Vec<_>>();
+        // Only the continuous clock keeps this grid. For a known ratio
+        // it is discarded as soon as the phase bank has been built.
+        #[cfg(all(target_os = "macos", feature = "process-tables"))]
+        if _temporary {
+            window.samples = Coefficients::temporary(samples);
+            return window;
+        }
+        window.samples = Coefficients::from(samples);
         window
     }
 
@@ -377,7 +395,7 @@ struct Bank {
 struct Rows {
     width: usize,
     half_band: bool,
-    gains: Box<[f64]>,
+    gains: Coefficients,
     rows: Box<[Row]>,
 }
 #[derive(Debug, Clone, Copy, Default)]
@@ -476,7 +494,7 @@ impl Rows {
         Self {
             width,
             half_band,
-            gains: gains.into_boxed_slice(),
+            gains: Coefficients::from(gains),
             rows: table.into_boxed_slice(),
         }
     }

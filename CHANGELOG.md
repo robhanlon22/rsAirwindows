@@ -1,6 +1,10 @@
 # rsAirwindows changelog
 
-## 0.3.0 (unreleased)
+## 0.4.0 (unreleased)
+
+- On macOS, different AU, CLAP and VST3 plug-ins in the same process can now share identical sample-rate conversion filters. Each plug-in still works on its own. The host can unload them in any order.
+
+## 0.3.0
 
 - Plug-ins prepare their conversion filters and delay buffers for the project sample rate when the host activates them. This reduces the memory used by the first instance and by additional instances.
 - CLAP uses less memory for bypass. With a maximum block size of 2,048 frames, each instance saves 32 KiB.

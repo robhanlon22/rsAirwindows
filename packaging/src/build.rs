@@ -140,7 +140,7 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
         if path.contains("/../") {
             return false;
         }
-        if path.starts_with("dsp/src/") {
+        if path.starts_with("dsp/src/") || path == "dsp/tables/src/lib.rs" {
             continue;
         }
         if let Some(source) = path.strip_prefix(&adapter) {
@@ -247,6 +247,9 @@ mod tests {
         let adapter = r"/plugins/my\ checkout/au/src/lib.rs";
         let deps = format!("out: {lib} {meta} {adapter} /plugins/my\\ checkout/dsp/src/lib.rs");
         assert!(valid(&deps));
+        assert!(valid(&format!(
+            "{deps} /plugins/my\\ checkout/dsp/tables/src/lib.rs"
+        )));
         assert!(!valid(
             "out: plugins/slew4/src/lib.rs plugins/slew4/src/metadata.rs"
         ));
@@ -266,6 +269,7 @@ mod tests {
             "plugins/slew4/examples/vst3.rs",
             "vst3/src/lib.rs",
             "plugins/slew4/src/../../slew3/src/lib.rs",
+            "dsp/tables/tests/other.rs",
             "catalog/src/lib.rs",
             "catalog/tests/catalog.rs",
             "xtask/src/lib.rs",

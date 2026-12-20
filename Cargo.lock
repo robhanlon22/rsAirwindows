@@ -38,6 +38,9 @@ dependencies = [
 [[package]]
 name = "airwindows-dsp"
 version = "0.4.0"
+dependencies = [
+ "airwindows-tables",
+]
 
 [[package]]
 name = "airwindows-host"
@@ -64,6 +67,14 @@ dependencies = [
  "object",
  "xtask",
  "zip",
+]
+
+[[package]]
+name = "airwindows-tables"
+version = "0.4.0"
+dependencies = [
+ "objc2",
+ "objc2-foundation",
 ]
 
 [[package]]

@@ -6,7 +6,7 @@ license.workspace = true
 publish = false
 
 [dependencies]
-airwindows-dsp.workspace = true
+airwindows-dsp = { workspace = true, features = ["process-tables"] }
 clack-plugin = "0.2"
 clack-extensions = { workspace = true, features = ["clack-plugin"] }
 

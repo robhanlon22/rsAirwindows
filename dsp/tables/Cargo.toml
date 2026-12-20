@@ -1,0 +1,13 @@
+[package]
+name = "airwindows-tables"
+edition.workspace = true
+license.workspace = true
+version.workspace = true
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSData", "NSHashTable"] }
+
+[lints]
+workspace = true
