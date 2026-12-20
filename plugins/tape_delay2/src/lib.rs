@@ -6,6 +6,8 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     delay::transport::{Transport, Tuning},
+    ramp::Controls,
+    resample::WetClock,
 };
 use std::f64::consts::TAU;
 
@@ -15,6 +17,7 @@ airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 struct State {
     transport: Transport,
     phase: [f64; 2],
+    motion: Controls<3>,
 }
 
 fn advance_phase(phase: f64, input: f64) -> f64 {
@@ -34,6 +37,7 @@ impl Kernel<6> for State {
     fn reset(&mut self) {
         self.transport.reset();
         self.phase = Default::default();
+        self.motion = Default::default();
     }
 
     fn render(
@@ -55,7 +59,10 @@ impl Kernel<6> for State {
             precision,
             [left, right],
             &tuning,
-            |tracks, _raw, input| {
+            |tracks, _raw, input, setting| {
+                let [base, flutter, feedback] = self
+                    .motion
+                    .follow([base, flutter, feedback], WetClock::BASE);
                 std::array::from_fn(|i| {
                     let track = &mut tracks[i];
                     let input = input[i];
@@ -67,7 +74,7 @@ impl Kernel<6> for State {
                     };
                     *phase = advance_phase(*phase, input);
                     let sample = input + track.read(0.0) * feedback;
-                    track.write(sample, speed, &tuning);
+                    track.write(sample, speed, setting);
                     track.read(0.0)
                 })
             },

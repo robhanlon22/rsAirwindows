@@ -969,6 +969,59 @@ fn phase_nudge_initializes_returning_taps_at_both_ends_of_the_dial() {
 }
 
 #[test]
+fn tape_speed_edits_begin_on_the_existing_waveform() {
+    // A 1x to 26x tape acceleration will eventually produce steep slopes.
+    // Compare against the unedited recording just as the speed starts to
+    // change, then verify the bend does arrive.
+    for (name, motion) in [("PitchDelay", 0.5), ("TapeDelay2", 0.)] {
+        let mut p = load_small(find(name));
+        for render in [Vst3::process, Vst3::process_f32] {
+            for hz in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+                let frames = hz * 2 + hz / 5 + 27;
+                let rate = hz as f64;
+                let mut probe = |time| {
+                    p.reset();
+                    let mut l: Vec<_> = (0..frames + 100 * hz / 44_100)
+                        .map(|i| {
+                            (std::f64::consts::TAU * (i as f64 * 150. / rate + 0.19)).sin() * 0.25
+                        })
+                        .collect();
+                    let mut r = l.clone();
+                    let params = |t| [t, 0., 0.5, 0., motion, 1.];
+                    for (x, y) in l[..frames]
+                        .chunks_mut(1024)
+                        .zip(r[..frames].chunks_mut(1024))
+                    {
+                        render(&mut p, rate, &params(0.), x, y);
+                    }
+                    render(
+                        &mut p,
+                        rate,
+                        &params(time),
+                        &mut l[frames..],
+                        &mut r[frames..],
+                    );
+                    l.split_off(frames)
+                };
+                let held = probe(0.);
+                let moved = probe(1.);
+                let difference = |ticks| {
+                    (0..ticks * hz / 44_100)
+                        .map(|i| (held[i] - moved[i]).abs())
+                        .fold(0., f64::max)
+                };
+                assert!(
+                    difference(4) < 0.008,
+                    "{name} {hz} attack {}",
+                    difference(4)
+                );
+                assert!(difference(100) > 0.1, "{name} {hz} missed speed change");
+            }
+        }
+    }
+}
+
+#[test]
 fn delay_heads_ignore_tuning_between_clock_ticks() {
     for (name, motion) in [("PitchDelay", 0.5), ("TapeDelay2", 0.)] {
         let settings = [1., 0.25, 0.42, 0.75, motion, 1.];
@@ -979,15 +1032,16 @@ fn delay_heads_ignore_tuning_between_clock_ticks() {
             fixed.reset();
             moved.reset();
             let mut peak = 0_f64;
-            // At 192 kHz only the fourth frame clocks the tape.
-            for block in 0..22 {
+            // At 192 kHz, 640 frames land exactly on a tape tick
+            // (147 updates). The first three frames do not reach it.
+            for block in 0..44 {
                 render(&mut fixed, 192_000., &settings, &mut [0.; 3], &mut [0.; 3]);
                 render(&mut moved, 192_000., &between, &mut [0.; 3], &mut [0.; 3]);
-                let mut l = [0.; 1021];
+                let mut l = [0.; 637];
                 let mut r = l;
                 if block == 0 {
-                    l[1020] = 0.5;
-                    r[1020] = -0.25;
+                    l[636] = 0.5;
+                    r[636] = -0.25;
                 }
                 let mut x = l;
                 let mut y = r;

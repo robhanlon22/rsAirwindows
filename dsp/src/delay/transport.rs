@@ -6,7 +6,8 @@ use crate::{
     biquad::TransposedState,
     filters::{Bandpass, Coefficients, Feedback},
     math, noise,
-    resample::Smoothed,
+    ramp::Controls,
+    resample::WetClock,
 };
 
 const LENGTH: usize = 88_200;
@@ -16,7 +17,9 @@ const LENGTH: usize = 88_200;
 #[derive(Debug, Default)]
 pub struct Transport {
     tracks: [Track; 2],
-    playback: Smoothed,
+    playback: WetClock,
+    tone: Controls<2>,
+    mix: Controls<2>,
     noise: noise::Stereo,
 }
 
@@ -25,12 +28,15 @@ impl Transport {
         for track in &mut self.tracks {
             track.reset();
         }
-        self.playback = Smoothed::default();
+        self.playback = WetClock::default();
+        self.tone = Controls::default();
+        self.mix = Controls::default();
         self.noise = noise::Stereo::default();
     }
 
-    /// Each head receives both the raw frame and the guarded dry mix.
-    /// A regenerative head can record true silence without changing the mix.
+    /// Each head receives both the integrated input and its guarded
+    /// counterpart. PitchDelay needs true silence even before regeneration
+    /// opens. The dry mix always sees the original host frame.
     pub fn render(
         &mut self,
         rate: f64,
@@ -38,35 +44,36 @@ impl Transport {
         precision: Precision,
         [left, right]: [&mut [f64]; 2],
         tuning: &Tuning,
-        mut heads: impl FnMut(&mut [Track; 2], [f64; 2], [f64; 2]) -> [f64; 2],
+        mut heads: impl FnMut(&mut [Track; 2], [f64; 2], [f64; 2], &Tuning) -> [f64; 2],
     ) {
-        self.playback.configure(math::scale(rate));
-        // Both heads see the same settings for the whole block. A
-        // change between ticks must leave the stored samples untouched.
-        if self.playback.updates(left.len()).has_tick() {
-            for track in &mut self.tracks {
-                track.record.retune(tuning.record);
-                track.playback.retune(tuning.playback);
-            }
-        }
         let mix = math::WetDry::new(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.playback.advance() {
-                let taps = heads(&mut self.tracks, [*l, *r], dry);
-                let wet = std::array::from_fn(|i| self.tracks[i].play(taps[i], tuning));
+            let raw = [*l, *r].map(noise::flush_tiny);
+            if let Some(input) = self.playback.input(raw, rate) {
+                let guarded = self.noise.input(input[0], input[1]);
+                // Retune both heads together, only on a committed tick.
+                // An edit that ends between two ticks cannot move the poles.
+                let setting = tuning.ramped(&mut self.tone);
+                for track in &mut self.tracks {
+                    track.record.retune(setting.record);
+                    track.playback.retune(setting.playback);
+                }
+                let taps = heads(&mut self.tracks, input, guarded, &setting);
+                let wet = std::array::from_fn(|i| self.tracks[i].play(taps[i], &setting));
                 self.playback.push(wet);
             }
-            [*l, *r] = self
-                .noise
-                .output(mix.mix(self.playback.frame(), dry), precision);
+            let wet = self.playback.smooth();
+            let mix = mix.ramped(&mut self.mix, rate);
+            [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
         }
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Tuning {
     pub frequency: f64,
+    q: f64,
     record: Coefficients,
     playback: Coefficients,
 }
@@ -75,10 +82,25 @@ impl Tuning {
     pub fn new(freq: f32, reso: f32) -> Self {
         let frequency = f64::from(freq).powf(3.0) * 0.4 + 0.0001;
         let q = f64::from(reso).powf(2.0) + 0.01;
+        Self::tune(frequency, q)
+    }
+
+    fn tune(frequency: f64, q: f64) -> Self {
+        let k = (std::f64::consts::PI * frequency).tan();
         Self {
             frequency,
-            record: Coefficients::tune::<Bandpass>(frequency, q),
-            playback: Coefficients::tune::<Bandpass>(frequency, q * 1.618033988749895),
+            q,
+            record: Coefficients::from_warped::<Bandpass>(k, q),
+            playback: Coefficients::from_warped::<Bandpass>(k, q * 1.618033988749895),
+        }
+    }
+
+    fn ramped(&self, tone: &mut Controls<2>) -> Self {
+        let [frequency, q] = tone.follow([self.frequency, self.q], WetClock::BASE);
+        if frequency == self.frequency && q == self.q {
+            *self
+        } else {
+            Self::tune(frequency, q)
         }
     }
 }

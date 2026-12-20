@@ -833,16 +833,37 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         }
         if matches!(name, "PitchDelay" | "TapeDelay2") {
             method.push_str(
-                "while (--sampleFrames >= 0) {
+                "overallscale *= getSampleRate();
+                double K = tan(M_PI * regenFilterR[0]); double vibSpeed = 1.;
+                while (--sampleFrames >= 0) {
+                    double drySampleL = inputSampleL;",
+            );
+            if name == "TapeDelay2" {
+                method.push_str("double drySampleR = inputSampleR;");
+            }
+            if name == "PitchDelay" {
+                method.push_str(
+                    "double speedL = baseSpeed; sweepL*vibDepth sweepOffsetL*vibDepth
+                sweepR*vibDepth sweepOffsetR*vibDepth
+                pos = floor(newTapB); inputSampleL += dL[pos]*tapAmplitudeB;
+                pos = floor(newTapB); inputSampleR += dR[pos]*tapAmplitudeB;",
+                );
+            }
+            method.push_str(
+                "cycle++;
                     double tempSample = (newSample * regenFilterL[2]) + regenFilterL[7];
                     regenFilterL[8] = (newSample * regenFilterL[4]) - (tempSample * regenFilterL[6]);
                     regenFilterR[8] = (newSample * regenFilterR[4]) - (tempSample * regenFilterR[6]);
                     tempSample = (inputSampleL * outFilterL[2]) + outFilterL[7];
                     outFilterL[8] = (inputSampleL * outFilterL[4]) - (tempSample * outFilterL[6]);
                     outFilterR[8] = (inputSampleR * outFilterR[4]) - (tempSample * outFilterR[6]);
+                    if (wet < 1.0) {}
                 }",
             );
             for marker in [
+                "overallscale *= getSampleRate();",
+                "cycle++;",
+                "if (wet < 1.0)",
                 "regenFilterL[7]",
                 "outFilterL[7]",
                 "regenFilterL[6]",

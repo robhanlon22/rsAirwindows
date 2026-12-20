@@ -427,6 +427,10 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Doublelay, StereoDoubler | Scale the eight-head ring, search and fade lengths with sample rate. Run at host rate and compensate the 17/16-sample group delay of the emphasis and unison interpolation. Keep the extra fractional read linear near zero to avoid ringing. |
 | Doublelay | Keep a one-second stereo recording and overlap each channel’s old and new taps independently. Invalidate stored audio on reset without clearing the full recording. |
 | Doublelay, StereoDoubler | Keep the dry and wet signals running independently during a two-millisecond blend. Apply each gain to the corresponding host frame. |
+| TapeDelay2, PitchDelay | Integrate every input phase into a 44.1 kHz tape clock and interpolate playback. Keep the dry path and both mix gains at host rate. |
+| PitchDelay | Crossfade both previous and requested spans at the same oscillator phase before returning the result to the feedback path. |
+| TapeDelay2, PitchDelay | Ramp the shared frequency and Q over two milliseconds of tape time. Commit both sets of coefficients only on tape ticks and preserve the running filter responses. |
+| TapeDelay2, PitchDelay | Slew speed, feedback and modulation on the tape clock. Smooth the mix over two milliseconds at host rate. Preserve the pitch bend as the tape accelerates. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

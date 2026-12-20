@@ -642,3 +642,16 @@ fn doubler_timing_keeps_the_wet_voice_in_phase_at_unison() {
         }
     }
 }
+
+#[test]
+fn tape_heads_keep_their_delay_in_seconds_and_accept_off_tick_impulses() {
+    for (name, motion, short, long, gain) in [
+        ("TapeDelay2", 0., 76.916, 315.172, -4.022),
+        ("PitchDelay", 0.5, 95.215, 379.025, -9.909),
+    ] {
+        let params = |speed| [speed, 0., 0.5, 0.32, motion, 1.];
+        check_first_reflection(name, &params(1.), short);
+        check_first_reflection(name, &params(0.68), long);
+        check_response(name, &params(1.), gain, 0.36);
+    }
+}

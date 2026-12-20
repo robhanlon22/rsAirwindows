@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "PitchDelay" | "TapeDelay2" => transport(name, source),
         "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kChamberAR" | "kCathedral"
         | "kCathedral2" => classic(name, source),
         "Cans" | "CansAW" | "Echojam" | "WoodenBox" | "WoodenChest" => resonator(name, source),
@@ -22,6 +23,133 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
     }
+}
+
+fn transport(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale = 1.;",
+    )?;
+    // Recalculate the original two sets of coefficients on the tape
+    // clock. Leave flutter depth tied to the requested frequency.
+    let start = unique_offset(name, source, "double K = tan(M_PI * regenFilterR[0]);")?;
+    let stop = unique_offset(name, source, "double vibSpeed = ")?;
+    let filters = source
+        .get(start..stop)
+        .ok_or_else(|| io::Error::other("tape filter boundaries"))?;
+    let send = if name == "TapeDelay2" {
+        "feedback"
+    } else {
+        "B"
+    };
+    let tone = format!(
+        "
+        static ControlRamp pitchTone, pitchQ, drive, modulation, send;
+        const double timeTarget=baseSpeed, motionTarget=vibSpeed, sendTarget={send};
+        double baseSpeed=drive.follow(timeTarget,88);
+        double vibSpeed=modulation.follow(motionTarget,88);
+        double {send}=send.follow(sendTarget,88);
+        regenFilterL[0]=regenFilterR[0]=pitchTone.follow(pow(C,3)*0.4+0.0001,88);
+        regenFilterL[1]=regenFilterR[1]=pitchQ.follow(pow(D,2)+0.01,88);
+        {filters}
+        cycle++;"
+    );
+    replace(name, source, "cycle++;", 1, &tone)?;
+    let dry = "double drySampleR = inputSampleR;";
+    let end = "if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;";
+    if name == "TapeDelay2" {
+        replace(
+            name,
+            source,
+            "double drySampleL = inputSampleL;",
+            1,
+            "const double guardL=fpdL*1.18e-17,guardR=fpdR*1.18e-17; double drySampleL = inputSampleL;",
+        )?;
+        replace(
+            name,
+            source,
+            dry,
+            1,
+            &format!(
+                "{dry}
+            if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
+            {end}"
+            ),
+        )?;
+        replace(
+            name,
+            source,
+            "cycle++;",
+            1,
+            "if(fabs(inputSampleL)<1.18e-23) inputSampleL=guardL;
+             if(fabs(inputSampleR)<1.18e-23) inputSampleR=guardR;
+             cycle++;",
+        )?;
+    } else {
+        pitch_span(name, source)?;
+        replace(
+            name,
+            source,
+            "cycle++;",
+            1,
+            "if(fabs(inputSampleL)<1.18e-23) inputSampleL=0.;
+             if(fabs(inputSampleR)<1.18e-23) inputSampleR=0.;
+             cycle++;",
+        )?;
+    }
+    super::automation::smooth(
+        name,
+        source,
+        "double drySampleL = inputSampleL;",
+        &["wet", "dry"],
+    )?;
+    on_clock(name, source, end, "if (wet < 1.0) {")
+}
+
+fn pitch_span(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "double speedL = baseSpeed;",
+        1,
+        "static TapFade span;
+        span.select(vibDepth,0.,44100.);
+        double speedL = baseSpeed;",
+    )?;
+    for ch in ['L', 'R'] {
+        for phase in [format!("sweep{ch}"), format!("sweepOffset{ch}")] {
+            replace(
+                name,
+                source,
+                &format!("{phase}*vibDepth"),
+                1,
+                &format!("{phase}*span.x[span.a]"),
+            )?;
+        }
+        let read = format!("pos = floor(newTapB); inputSample{ch} += d{ch}[pos]*tapAmplitudeB;");
+        replace(
+            name,
+            source,
+            &read,
+            1,
+            &format!(
+                "{read}
+            if(span.a!=span.b) {{
+                auto sample=[&](double phase) {{
+                    double p=delay{ch}-phase*span.x[span.b];
+                    if(p<0.) p=fmin(88200.+p,nextafter(88200.,0.));
+                    return d{ch}[int(p)];
+                }};
+                double next=sample(sweep{ch})*tapAmplitudeA + sample(sweepOffset{ch})*tapAmplitudeB;
+                inputSample{ch}=inputSample{ch}*(1.-span.mix)+next*span.mix;
+            }}"
+            ),
+        )?;
+    }
+    Ok(())
 }
 
 fn classic(name: &str, source: &mut String) -> io::Result<()> {
