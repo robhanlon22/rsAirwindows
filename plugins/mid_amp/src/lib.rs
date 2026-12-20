@@ -137,6 +137,8 @@ struct State {
 }
 
 impl Kernel<4> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,

@@ -92,20 +92,22 @@ impl State {
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
 
-        for (l, r, ramp) in span.frames(left, right) {
-            // The original first design tick commits a changed target.
-            // Every later tick in this run sees the same endpoint.
-            let ramp = if changed { ramp::Ramp::END } else { ramp };
-            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
-            let frame = self.eq.process(input, [*l, *r], &dynamics);
-            // ConsoleH keeps the detector running on the tape signal even at bypass.
-            let compressed = std::array::from_fn(|ch| {
-                let gain = self.detectors[ch].gain(input[ch].abs(), &dynamics);
-                frame[ch] * gain
-            });
-            let output = self.output.preamp(compressed, ramp);
-            [*l, *r] = self.noise.output(output, precision);
-        }
+        self.output.render(
+            span.frames(left, right),
+            changed,
+            precision,
+            &mut self.noise,
+            |guarded, dry| {
+                let input = self.tape.process(guarded, &tape);
+                let frame = self.eq.process(input, dry, &dynamics);
+                // ConsoleH keeps the detector running on the tape signal even at bypass.
+                std::array::from_fn(|ch| {
+                    let gain = self.detectors[ch].gain(input[ch].abs(), &dynamics);
+                    frame[ch] * gain
+                })
+            },
+            x2::Output::finish_preamp,
+        );
     }
 }
 

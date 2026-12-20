@@ -425,12 +425,19 @@ impl IsolatorBank {
 /// The six ultrasonic filters are interleaved with each amp's own nonlinear stages.
 #[derive(Debug, Default)]
 pub struct AmpUltrasonic {
+    cutoff: f64,
     coefficients: [Coefficients; 6],
     stages: [MovingSection; 6],
 }
 
 impl AmpUltrasonic {
     pub fn tune(&mut self, cutoff: f64) {
+        // A gain or blend edit can leave this entire bank unchanged.
+        // Amp cutoffs are strictly positive, so reset also invalidates it.
+        if self.cutoff == cutoff {
+            return;
+        }
+        self.cutoff = cutoff;
         // The amps omit the fifth resonance of the seven-section bank.
         let [a, b, c, d, _, e, f] = super::limits::SEVEN;
         let warped = (std::f64::consts::PI * cutoff).tan();

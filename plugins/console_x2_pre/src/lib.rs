@@ -88,24 +88,27 @@ impl State {
         let dynamics = x2::Dynamics::new(threshold, attack, release, gate, scale);
         self.output.prepare(lowpass, highpass, fader, scale);
 
-        for (l, r, ramp) in span.frames(left, right) {
-            // The original first design tick commits a changed target.
-            // Every later tick in this run sees the same endpoint.
-            let ramp = if changed { ramp::Ramp::END } else { ramp };
-            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
-            let mut frame = self.eq.process(input);
+        self.output.render(
+            span.frames(left, right),
+            changed,
+            precision,
+            &mut self.noise,
+            |guarded, _| {
+                let input = self.tape.process(guarded, &tape);
+                let mut frame = self.eq.process(input);
 
-            // Pre keeps both independent detectors running on bypass.
-            for (sample, detector) in frame.iter_mut().zip(&mut self.detectors) {
-                let gain = detector.gain(sample.abs(), &dynamics);
-                if dynamics.enabled() {
-                    *sample = dynamics.boost(*sample) * gain;
+                // Pre keeps both independent detectors running on bypass.
+                for (sample, detector) in frame.iter_mut().zip(&mut self.detectors) {
+                    let gain = detector.gain(sample.abs(), &dynamics);
+                    if dynamics.enabled() {
+                        *sample = dynamics.boost(*sample) * gain;
+                    }
                 }
-            }
 
-            let output = self.output.preamp(frame, ramp);
-            [*l, *r] = self.noise.output(output, precision);
-        }
+                frame
+            },
+            x2::Output::finish_preamp,
+        );
     }
 }
 

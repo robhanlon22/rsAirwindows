@@ -14,7 +14,9 @@ use crate::{
 #[derive(Debug, Default)]
 struct TapeChannel {
     contour: TapeHack,
-    delay: Box<Discontinuity<256>>,
+    // The strip already runs at its design rate. The moving tape head
+    // spans ages 0 through 255 and its drive always has unit time scale.
+    delay: Box<Discontinuity<256, 1>>,
 }
 
 impl TapeChannel {
@@ -48,6 +50,7 @@ pub struct TapeSettings {
 }
 
 impl TapeSettings {
+    #[inline]
     pub fn new(trim: f64, more: f64, scale: f64) -> Self {
         let gain = match trim_index(trim) {
             0 => 0.5,
@@ -461,14 +464,46 @@ impl Output {
         )
     }
 
+    /// Drive two neighboring design ticks through the same cut bank.
+    /// The dry input and output retain the same dither draw per tick.
+    pub fn render<'a>(
+        &mut self,
+        mut frames: impl Iterator<Item = (&'a mut f64, &'a mut f64, Ramp)>,
+        changed: bool,
+        precision: crate::Precision,
+        noise: &mut crate::noise::Stereo,
+        mut enter: impl FnMut([f64; 2], [f64; 2]) -> [f64; 2],
+        mut finish: impl FnMut([f64; 2], f64, Ramp) -> [f64; 2],
+    ) {
+        let ramp = |r| if changed { Ramp::END } else { r };
+        while let Some((l, r, first)) = frames.next() {
+            let first = ramp(first);
+            let a = enter(noise.high_gain_input(*l, *r), [*l, *r]);
+            let Some((x, y, second)) = frames.next() else {
+                let output = finish(self.filter(a, first), self.gain(first), first);
+                [*l, *r] = noise.output(output, precision);
+                break;
+            };
+            let second = ramp(second);
+            let mut previous = noise.clone();
+            noise.advance();
+            let b = enter(noise.high_gain_input(*x, *y), [*x, *y]);
+            let cuts = [first, second].map(|r| [self.low_freq.at(r), self.high_freq.at(r)]);
+            let [a, b] = self.cuts.console_pair([a, b], cuts, self.mix, self.rate);
+            [*l, *r] = previous.output(finish(a, self.gain(first), first), precision);
+            [*x, *y] = noise.output(finish(b, self.gain(second), second), precision);
+        }
+    }
     /// Standalone preamps keep up to 8x clean trim. Several EQ boosts,
     /// compressor make-up and the fader can stack before the first attack.
-    // The filter and fader share the caller's ramp in this per-frame path.
-    #[inline(always)]
+    #[inline]
     pub fn preamp(&mut self, frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
-        let filtered = self.filter(frame, ramp);
-        let gain = self.gain(ramp);
-        filtered.map(|x| clip::soft_limit(x * gain, 8.0))
+        Self::finish_preamp(self.filter(frame, ramp), self.gain(ramp), ramp)
+    }
+
+    #[inline]
+    pub fn finish_preamp(frame: [f64; 2], gain: f64, _: Ramp) -> [f64; 2] {
+        frame.map(|x| clip::soft_limit(x * gain, 8.))
     }
 
     #[inline]
@@ -480,6 +515,32 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::{Equalizer, Tape, TapeSettings};
+
+    #[test]
+    fn tape_history_covers_the_full_driven_head_and_reset() {
+        use crate::propagation::{Discontinuity, Drive};
+
+        let mut short = Discontinuity::<256, 1>::default();
+        let mut reference = Discontinuity::<256>::default();
+        for pass in 0..2 {
+            for tick in 0..4096 {
+                let control = f64::from((tick * 7 + 3) % 241) / 240.;
+                let drive = Drive::new(control * 0.17 + 1e-5, 1.);
+                let sample = match tick % 500 {
+                    0..=150 => -5.,
+                    151..=200 => 0.,
+                    201..=250 => -0.,
+                    _ => (f64::from(pass + tick) * 0.007).sin() * drive.gain,
+                };
+                assert_eq!(
+                    short.process_scaled(sample, drive).to_bits(),
+                    reference.process_scaled(sample, drive).to_bits()
+                );
+            }
+            short.reset();
+            reference.reset();
+        }
+    }
 
     #[test]
     fn switching_to_the_lowest_cutoff_does_not_pump_silent_eq_stages() {

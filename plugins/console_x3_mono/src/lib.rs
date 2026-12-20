@@ -64,9 +64,6 @@ impl<const N: usize> State<N> {
 
 impl MonoKernel<21> for State {
     const GROUP_TICKS: bool = true;
-    fn render_ticks(&mut self, rate: f64, params: &[f32; 21], samples: &mut [f64], _changed: bool) {
-        self.render_mono(Precision::Double, rate, params, samples);
-    }
 
     fn reset(&mut self) {
         self.clear();
@@ -78,16 +75,6 @@ impl MonoKernel<21> for State {
 
 impl airwindows_dsp::Kernel<21> for State<2> {
     const GROUP_TICKS: bool = true;
-    fn render_ticks(
-        &mut self,
-        rate: f64,
-        params: &[f32; 21],
-        left: &mut [f64],
-        right: &mut [f64],
-        _changed: bool,
-    ) {
-        self.render(Precision::Double, rate, params, left, right);
-    }
 
     fn reset(&mut self) {
         self.clear();

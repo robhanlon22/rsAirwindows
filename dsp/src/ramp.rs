@@ -483,6 +483,13 @@ pub struct Gains<const N: usize> {
 }
 
 impl<const N: usize> Gains<N> {
+    fn stages(&mut self, index: usize) -> (&mut Smoother, &mut Smoother) {
+        (
+            self.first.0[index].0.as_mut().expect("initialized ramp"),
+            self.second.0[index].0.as_mut().expect("initialized ramp"),
+        )
+    }
+
     /// Project both halves of a live ramp into the new working range.
     pub(crate) fn remap(&mut self, index: usize, change: impl Fn(f64) -> f64) {
         for stage in [&mut self.first, &mut self.second] {

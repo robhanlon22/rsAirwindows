@@ -19,9 +19,55 @@ struct State {
     noise: noise::Stereo,
 }
 
+impl State {
+    #[inline]
+    fn process(
+        &mut self,
+        raw: [f64; 2],
+        ramp: ramp::Ramp,
+        block: &x::Block,
+        precision: Precision,
+    ) -> [f64; 2] {
+        let input = self.cuts.process_x(
+            buss::Stage::Input,
+            self.noise.high_gain_input(raw[0], raw[1]),
+            ramp,
+        );
+        let decoded = input.map(|x| curve::power_decode(x) * 1.618033988749895);
+        let mixed = self.mixer.process_buss(decoded, ramp, block, |bands| {
+            self.cuts.process_x(buss::Stage::Middle, bands, ramp)
+        });
+        let filtered = self.cuts.process_x(buss::Stage::Output, mixed, ramp);
+        self.noise.dither_both(filtered, precision)
+    }
+}
+
 impl Kernel<37> for State {
+    const GROUP_TICKS: bool = true;
+
     fn set_block_tail(&mut self, frames: usize) {
         self.block_tail = frames;
+    }
+
+    fn render_ticks(
+        &mut self,
+        rate: f64,
+        params: &[f32; 37],
+        left: &mut [f64],
+        right: &mut [f64],
+        changed: bool,
+    ) {
+        if !changed {
+            return self.render(Precision::Double, rate, params, left, right);
+        }
+        self.cuts.tune_x::<false>(params[0], params[1], rate);
+        let block = self.mixer.prepare(rate, params);
+        for (index, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            if index == 1 {
+                self.cuts.settle_x();
+            }
+            [*l, *r] = self.process([*l, *r], ramp::Ramp::END, &block, Precision::Double);
+        }
     }
 
     fn render(
@@ -33,18 +79,10 @@ impl Kernel<37> for State {
         right: &mut [f64],
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
-        self.cuts.tune_x(params[0], params[1], sample_rate);
+        self.cuts.tune_x::<true>(params[0], params[1], sample_rate);
         let block = self.mixer.prepare(sample_rate, params);
         for (l, r, ramp) in span.frames(left, right) {
-            let input =
-                self.cuts
-                    .process_x(buss::Stage::Input, self.noise.high_gain_input(*l, *r), ramp);
-            let decoded = input.map(|x| curve::power_decode(x) * 1.618033988749895);
-            let mixed = self.mixer.process_buss(decoded, ramp, &block, |bands| {
-                self.cuts.process_x(buss::Stage::Middle, bands, ramp)
-            });
-            let filtered = self.cuts.process_x(buss::Stage::Output, mixed, ramp);
-            [*l, *r] = self.noise.dither_both(filtered, precision);
+            [*l, *r] = self.process([*l, *r], ramp, &block, precision);
         }
     }
 }

@@ -32,10 +32,10 @@ pub enum Stage {
 }
 
 impl Cut {
-    fn tune(&mut self, frequency: f64, distance: f64, pass: Pass, rate: f64) {
+    fn tune<const RAMP: bool>(&mut self, frequency: f64, distance: f64, pass: Pass, rate: f64) {
         self.amount = super::engagement(distance);
         self.rate = rate;
-        self.bank.tune(frequency, THREE, pass);
+        self.bank.retune::<RAMP>(frequency, THREE, pass);
     }
 
     fn process<const LIMIT: u16>(
@@ -65,19 +65,26 @@ pub struct Cuts {
 }
 
 impl Cuts {
-    fn tune(&mut self, highpass: f64, lowpass: f64, lowpass_distance: f64, rate: f64) {
+    fn tune<const RAMP: bool>(
+        &mut self,
+        highpass: f64,
+        lowpass: f64,
+        lowpass_distance: f64,
+        rate: f64,
+    ) {
         let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
         self.highpass
-            .tune(cutoff(highpass), highpass, Pass::High, rate);
+            .tune::<RAMP>(cutoff(highpass), highpass, Pass::High, rate);
         self.lowpass
-            .tune(cutoff(lowpass), lowpass_distance, Pass::Low, rate);
+            .tune::<RAMP>(cutoff(lowpass), lowpass_distance, Pass::Low, rate);
     }
 
     pub fn tune_h(&mut self, highpass: f64, lowpass: f64, rate: f64) {
-        self.tune(highpass, lowpass, 1. - lowpass, rate);
+        self.tune::<true>(highpass, lowpass, 1. - lowpass, rate);
     }
 
-    pub fn tune_x(&mut self, highpass: f32, lowpass: f32, rate: f64) {
+    /// A second equal design tick still retires quiet cut histories.
+    pub fn settle_x(&mut self) {
         // The gates and fader can mute the later sections. A check at
         // the block boundary keeps them from retaining subnormal state.
         for cut in [&mut self.highpass, &mut self.lowpass] {
@@ -87,7 +94,13 @@ impl Cuts {
                 }
             }
         }
-        self.tune(
+    }
+
+    /// One-tick edits reach the new coefficients immediately. Longer
+    /// blocks keep the original interpolation between settings.
+    pub fn tune_x<const RAMP: bool>(&mut self, highpass: f32, lowpass: f32, rate: f64) {
+        self.settle_x();
+        self.tune::<RAMP>(
             f64::from(highpass),
             1.0 - f64::from(lowpass),
             f64::from(lowpass),

@@ -99,8 +99,9 @@ pub trait Kernel<const N: usize>: Default + Send {
     #[doc(hidden)]
     const GROUP_TICKS: bool = false;
 
-    /// A changed control gets one tick before a held tail. Implementations
-    /// that share setup across both parts must preserve that timing.
+    /// Separate an edit from its held tail by default. Grouped kernels
+    /// update controls inside the sample loop or override this method
+    /// to consume the first tick at the original ramp endpoint.
     #[doc(hidden)]
     #[inline]
     fn render_ticks(
@@ -111,7 +112,7 @@ pub trait Kernel<const N: usize>: Default + Send {
         b: &mut [f64],
         changed: bool,
     ) {
-        let start = usize::from(changed && a.len() > 1);
+        let start = usize::from(!Self::GROUP_TICKS && changed && a.len() > 1);
         if start > 0 {
             self.render(Precision::Double, rate, params, &mut a[..1], &mut b[..1]);
         }
@@ -174,12 +175,13 @@ pub trait MonoKernel<const N: usize>: Default + Send {
     #[doc(hidden)]
     const GROUP_TICKS: bool = false;
 
-    /// A changed control gets one tick before a held tail. Implementations
-    /// that share setup across both parts must preserve that timing.
+    /// Separate an edit from its held tail by default. Grouped kernels
+    /// update controls inside the sample loop or override this method
+    /// to consume the first tick at the original ramp endpoint.
     #[doc(hidden)]
     #[inline]
     fn render_ticks(&mut self, rate: f64, params: &[f32; N], a: &mut [f64], changed: bool) {
-        let start = usize::from(changed && a.len() > 1);
+        let start = usize::from(!Self::GROUP_TICKS && changed && a.len() > 1);
         if start > 0 {
             self.render_mono(Precision::Double, rate, params, &mut a[..1]);
         }

@@ -107,6 +107,8 @@ struct State {
 }
 
 impl Kernel<4> for State {
+    const GROUP_TICKS: bool = true;
+
     fn reset(&mut self) {
         for channel in &mut self.channels {
             channel.silence = SilentFrames::default();

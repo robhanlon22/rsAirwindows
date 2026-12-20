@@ -106,27 +106,26 @@ impl State {
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);
 
-        for (l, r, ramp) in span.frames(left, right) {
-            // The original first design tick commits a changed target.
-            // Every later tick in this run sees the same endpoint.
-            let ramp = if changed { ramp::Ramp::END } else { ramp };
-            let input = self.tape.process(self.noise.high_gain_input(*l, *r), &tape);
-            let mut frame = self.eq.process(input);
+        self.output.render(
+            span.frames(left, right),
+            changed,
+            precision,
+            &mut self.noise,
+            |guarded, _| {
+                let input = self.tape.process(guarded, &tape);
+                let mut frame = self.eq.process(input);
 
-            // Channel links the detector and pauses its clock on bypass.
-            if enabled {
-                let peak = frame[0].abs().max(frame[1].abs());
-                let gain = self.detector.gain(peak, &dynamics);
-                frame = frame.map(|x| dynamics.boost(x) * gain);
-            }
+                // Channel links the detector and pauses its clock on bypass.
+                if enabled {
+                    let peak = frame[0].abs().max(frame[1].abs());
+                    let gain = self.detector.gain(peak, &dynamics);
+                    frame = frame.map(|x| dynamics.boost(x) * gain);
+                }
 
-            let filtered = self.output.filter(frame, ramp);
-            let output = self
-                .pan
-                .apply(filtered, self.output.gain(ramp), ramp)
-                .map(curve::power_encode);
-            [*l, *r] = self.noise.output(output, precision);
-        }
+                frame
+            },
+            |frame, gain, ramp| self.pan.apply(frame, gain, ramp).map(curve::power_encode),
+        );
     }
 }
 

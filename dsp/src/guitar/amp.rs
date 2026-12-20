@@ -8,7 +8,7 @@
 use std::mem;
 
 use crate::{
-    convolution::{History, StereoHistory, Tap},
+    convolution::{StereoHistory, Tap},
     math, noise,
     resample::Smoothed,
 };
@@ -54,17 +54,42 @@ pub fn fractions(noise: &noise::Stereo) -> [f64; 2] {
     [noise.left, noise.right].map(|seed| f64::from(seed) / noise::UINT_MAX)
 }
 
-#[derive(Debug, Default)]
+/// CrickBass always drives these cabinets at 48 kHz. The first tap
+/// reads the previous cabinet frame and all tap ages are integral.
+#[derive(Debug)]
 pub struct Cabinet<const N: usize> {
-    history: History<N>,
+    history: [f64; N],
+    newest: usize,
     before: f64,
     after: f64,
 }
 
+impl<const N: usize> Default for Cabinet<N> {
+    fn default() -> Self {
+        const { assert!(N > 0) }
+        Self {
+            history: [0.; N],
+            newest: 0,
+            before: 0.,
+            after: 0.,
+        }
+    }
+}
+
 impl<const N: usize> Cabinet<N> {
+    #[inline]
     pub fn color(&mut self, input: f64, response: &[Tap]) -> f64 {
         let driven = (input + mem::replace(&mut self.before, input)) / 3.0;
-        let colored = self.history.color(driven, 1.0, response);
+        let mut colored = driven;
+        let (older, newer) = self.history.split_at(self.newest);
+        let (near, far) = response.split_at(newer.len().min(response.len()));
+        for (history, taps) in [(newer, near), (older, far)] {
+            for (&sample, &tap) in history.iter().zip(taps) {
+                colored += sample * tap.gain(sample.abs());
+            }
+        }
+        self.newest = self.newest.checked_sub(1).unwrap_or(N - 1);
+        self.history[self.newest] = driven;
         (colored + mem::replace(&mut self.after, colored)) / 3.0 / 4.0
     }
 }
@@ -263,18 +288,25 @@ pub fn saturate(signal: f64, gain: f64) -> f64 {
     if signal > 0.0 { wet } else { -wet }
 }
 
+#[inline]
 pub fn skew(previous: &mut f64, signal: f64) -> f64 {
     let change = signal - mem::replace(previous, signal);
     let magnitude = change.abs().min(3.1415926).sin();
     (if change > 0.0 { magnitude } else { -magnitude }) * signal
 }
 
+#[inline]
 pub fn offset(signal: f64, eq: f64) -> f64 {
     (1.0 - eq + signal.abs() * eq).clamp(0.0, 1.0)
 }
 
 fn bend(x: f64) -> f64 {
-    x.min(LIMIT).sin() * LIMIT
+    // A saturated stage always uses the same rounded sine endpoint.
+    if x < LIMIT {
+        x.sin() * LIMIT
+    } else {
+        LIMIT.sin() * LIMIT
+    }
 }
 
 fn rectify(x: f64, skew: f64, bent: f64) -> f64 {
@@ -283,14 +315,17 @@ fn rectify(x: f64, skew: f64, bent: f64) -> f64 {
     if x > 0.0 { dry + wet } else { dry - wet }
 }
 
+#[inline]
 pub fn single(x: f64, skew: f64) -> f64 {
     rectify(x, skew, bend(x.abs() + skew) + skew)
 }
 
+#[inline]
 pub fn double(x: f64, skew: f64) -> f64 {
     rectify(x, skew, bend(bend(x.abs() + skew) + skew))
 }
 
+#[inline]
 pub fn power(x: f64, skew: f64) -> f64 {
     rectify(x, skew, bend(x.abs() + skew))
 }
@@ -378,6 +413,7 @@ impl Bass {
         lowpass(tone, driven, eq)
     }
 
+    #[inline]
     pub fn power(&mut self, x: f64, bias: &mut Bias, settings: &BassSettings) -> f64 {
         bias.relax();
         let driven = power(x * settings.drive, bias.skew);
@@ -451,6 +487,7 @@ impl Combo {
         (driven + a + b + c) / 4.0
     }
 
+    #[inline]
     pub fn power(&mut self, x: f64, bias: Bias, settings: &ComboSettings) -> f64 {
         let driven = x * settings.drive;
         let clipped = rectify(driven, 0.0, bend(driven.abs() + bias.skew));
@@ -536,6 +573,42 @@ pub fn drives<const N: usize>(mut gain: f64, mut cut: f64, trim: f64) -> [(f64, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cabinet_taps_retain_their_age_and_level_across_wrap() {
+        use crate::convolution::{History, cabinets};
+
+        const N: usize = cabinets::BASS_AMP.len();
+        let mut mono = Cabinet::<N>::default();
+        let mut reference = History::<N>::default();
+        let mut before = 0.;
+        let mut after = 0.;
+        for i in 0..(4 * N + 1) {
+            let t = i as f64;
+            let input = (t * 0.21).sin();
+            let taps = &cabinets::BASS_AMP[..[N, 0, 3, N - 1][i % 4]];
+            let driven = (input + mem::replace(&mut before, input)) / 3.;
+            let colored = reference.color(driven, 1., taps);
+            let expected = (colored + mem::replace(&mut after, colored)) / 3. / 4.;
+            assert_eq!(mono.color(input, taps), expected);
+        }
+    }
+
+    #[test]
+    fn saturated_bend_keeps_the_rounded_endpoint() {
+        for x in [
+            -3.,
+            -0.,
+            0.,
+            LIMIT.next_down(),
+            LIMIT,
+            LIMIT.next_up(),
+            2.,
+            f64::MAX,
+        ] {
+            assert_eq!(bend(x).to_bits(), (x.min(LIMIT).sin() * LIMIT).to_bits());
+        }
+    }
 
     #[test]
     fn quiet_decay_spares_the_initial_tail_and_fast_filters() {
