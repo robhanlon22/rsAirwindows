@@ -1,5 +1,5 @@
 //! The eight moving read heads used by StereoDoubler and Doublelay.
-use crate::delay::{AudioGrid, Recording, modulation::curved_tap};
+use crate::delay::{DelayGrid, Recording, TapBank, modulation::curved_tap};
 
 const WIDTH: usize = 2300;
 const WINDOW: usize = 1100;
@@ -10,7 +10,7 @@ const HEADS: usize = 8;
 /// search duration and crossfade step depend on the host rate.
 #[derive(Debug)]
 pub struct Timing {
-    pub grid: AudioGrid,
+    pub grid: DelayGrid,
     scale: f64,
     window: usize,
 }
@@ -19,7 +19,7 @@ impl Timing {
     pub fn new(rate: f64) -> Self {
         let scale = crate::math::scale(rate);
         Self {
-            grid: AudioGrid::new(rate),
+            grid: DelayGrid::new(rate),
             scale,
             window: (WINDOW as f64 * scale).round() as usize,
         }
@@ -168,6 +168,7 @@ type Samples = Recording<f64, 10024>;
 
 fn tap(
     history: &Samples,
+    bank: &mut TapBank<1, 3>,
     timing: &Timing,
     write: usize,
     position: f64,
@@ -176,10 +177,11 @@ fn tap(
     // Positions just below 1 share their first slot with WIDTH.
     let base = position as usize;
     let age = (write + WIDTH - base) % WIDTH;
-    let at = |i| timing.grid.tap(i).read(|j| history.at(j));
+    let at = |i| history.at(i);
     let fraction = position - base as f64;
-    let read = |age: usize| {
-        let samples = [age, age - 1, age - 2].map(at);
+    let mut read = |age: usize| {
+        let [a, b, c] = bank.sequence(&timing.grid, age - 2);
+        let samples = [c, b, a].map(|k| k.read(at));
         curved_tap(fraction, samples) * 0.5
     };
     if age >= 2 {
@@ -196,16 +198,20 @@ fn tap(
     if *mix == 1.0 {
         return read(WIDTH + age);
     }
-    let recent = curved_tap(0.0, [0, 1, 2].map(at)) * 0.5;
+    let [a, b, c] = bank.sequence(&timing.grid, 0);
+    let recent = curved_tap(0., [a, b, c].map(|k| k.read(at))) * 0.5;
     if *mix == 0.0 {
         return recent;
     }
-    recent * (1.0 - *mix) + read(WIDTH + age) * *mix
+    let older =
+        [WIDTH + age, WIDTH + age - 1, WIDTH + age - 2].map(|i| timing.grid.tap(i).read(at));
+    recent * (1.0 - *mix) + curved_tap(fraction, older) * 0.5 * *mix
 }
 
 #[derive(Debug, Default)]
 pub struct Voice {
     history: Samples,
+    bank: TapBank<1, 3>,
     cursors: Cursors,
 }
 
@@ -241,6 +247,7 @@ impl Voice {
         }
         let current = tap(
             &self.history,
+            &mut self.bank,
             timing,
             *write,
             read[splice.active],
@@ -248,7 +255,14 @@ impl Voice {
         );
         // Candidate heads are always clear of the writer throughout a splice.
         splice.mix(current, timing.window, |i| {
-            tap(&self.history, timing, *write, read[i], &mut None)
+            tap(
+                &self.history,
+                &mut Default::default(),
+                timing,
+                *write,
+                read[i],
+                &mut None,
+            )
         })
     }
 }
@@ -329,7 +343,16 @@ mod tests {
         let timing = super::Timing::new(44100.);
         for write in [1, 11, WIDTH] {
             let mut mix = None;
-            let mut sample = |position| super::tap(&history, &timing, write, position, &mut mix);
+            let mut sample = |position| {
+                super::tap(
+                    &history,
+                    &mut Default::default(),
+                    &timing,
+                    write,
+                    position,
+                    &mut mix,
+                )
+            };
             assert_eq!(sample(write as f64), -1.0);
             let position = super::wrap(write as f64 + 0.001, WIDTH);
             for i in 1..=32 {

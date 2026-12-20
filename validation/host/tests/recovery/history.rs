@@ -417,9 +417,15 @@ fn check_adt_delays(host: &mut Offline<'_>) {
         if host.rate == 44100. {
             assert!(direct[4790] > 0.12);
         }
-        // Each fractional design tap uses three neighbours on either side.
-        // On integer grids only the original three design samples contribute.
-        let margin = if host.rate % 44100. == 0. { 0 } else { 3 };
+        // Check the full interpolation support, including the wider
+        // fractional fit required near Nyquist at low session rates.
+        let margin = if host.rate % 44100. == 0. {
+            0
+        } else if host.rate < 70000. {
+            12
+        } else {
+            3
+        };
         let after = (host.rate * 4792. / 44100.) as usize + margin + 1;
         assert!(glided[1..expected - margin].iter().all(|x| x.abs() < 1e-6));
         assert!(glided[after..].iter().all(|x| x.abs() < 1e-6));

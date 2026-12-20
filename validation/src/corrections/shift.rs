@@ -169,10 +169,10 @@ pub(super) fn grain(source: &mut String) -> io::Result<()> {
                 lag=fmax(0.,fmin(lag,floor(44100.*8./261.6)));
                 double scale=(1./44100.)*rate;
                 auto tap=[&](int k){
-                    return TimedHistory::fractional(k*scale,scale,[&](int age){
+                    return TimedHistory::precise(k*scale,scale,[&](int age){
                         int i=(inCount+10000-age)%10000;
                         return clock-written[i]<valid ? tape[i] : 0.;
-                    },true);
+                    });
                 };
                 int age=int(lag);
                 return tap(age)*(1.-(lag-age))+tap(age+1)*(lag-age);

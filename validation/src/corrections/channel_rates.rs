@@ -36,21 +36,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     }
     if matches!(name, "AtmosphereChannel" | "AtmosphereBuss") {
         super::dynamics_rates::chase(name, source, 44100)?;
-        replace(name, source, " / overallscale;", 13, ";")?;
-        for ch in ['L', 'R'] {
-            let marker = format!("clamp = inputSample{ch} - lastSampleA{ch};");
-            let mut update =
-                format!("static TimedHistory lane{ch};lane{ch}.data.push_back(drySample{ch});\n");
-            for (i, c) in ('A'..='M').enumerate() {
-                writeln!(
-                    update,
-                    "lastSample{c}{ch}=lane{ch}.read({}*overallscale);",
-                    i + 1
-                )
-                .expect("write to String");
-            }
-            replace(name, source, &marker, 1, &format!("{update}{marker}"))?;
-        }
     }
     if matches!(name, "SideDull" | "Sidepass" | "StereoFX" | "DubPlate") {
         side(name, source)?;
@@ -58,8 +43,20 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     if name == "GuitarConditioner" {
         guitar(name, source)?;
     }
-    if name.starts_with("Channel") && applies(name) {
-        desk(name, source)?;
+    if name == "ChannelX" {
+        for ch in ['L', 'R'] {
+            for bank in ['A', 'B'] {
+                let mark = format!("if (fabs(rbSample{ch}{bank})>1.18e-37) {{");
+                let lane = bank.to_ascii_lowercase();
+                replace(name,source,&mark,1,&format!(
+                  "if (fabs(rbSample{ch}{bank})<=1.18e-37) {{
+                    double change=0.;
+                    for(auto prior : {{bip_pr{lane}{ch}A,bip_pr{lane}{ch}B,bip_pr{lane}{ch}C,bip_pr{lane}{ch}D}}) {{
+                        double diff=bip[prior]-change; bip[prior]=change;change=diff;
+                    }}
+                  }} else {{"))?;
+            }
+        }
     }
     if name == "X2Buss" {
         replace(
@@ -191,160 +188,6 @@ fn split(name: &str, source: &mut String) -> io::Result<()> {
     ",
     )?;
     replace(name, source, "//end KalmanR", 1, finish)
-}
-
-fn desk(name: &str, source: &mut String) -> io::Result<()> {
-    let bias = name == "ChannelX";
-    let prefix = if bias { "rb" } else { "iir" };
-    let marker = "overallscale *= getSampleRate();";
-    let mut setup = format!("{marker}\nstatic TimedHistory bassL,bassR;\n");
-    if bias {
-        setup.push_str("static TimedCompensation biasL,biasR,shapeL,shapeR;\n");
-        replace(name, source, "rbAmount /= overallscale;", 1, "")?;
-    } else {
-        replace(name, source, "iirAmount / overallscale;", 1, "iirAmount;")?;
-    }
-    replace(name, source, marker, 1, &setup)?;
-    // Feed the original branch with its two-period-old state, even on
-    // hosts where those periods fall between samples.
-    for ch in ['L', 'R'] {
-        for bank in ['A', 'B'] {
-            let var = format!("{prefix}Sample{ch}{bank}");
-            let key = format!("{var} = ({var} * ");
-            let i = super::unique_offset(name, source, &key)?;
-            let end = i
-                + source[i..]
-                    .find(';')
-                    .ok_or_else(|| super::source_changed(name, &key))?
-                + 1;
-            let value = if name == "Channel5" {
-                format!("fabs({var})<1.18e-23?0.:{var}")
-            } else {
-                var.clone()
-            };
-            let extra = if bias {
-                format!("if(fabs({var})<=1.18e-37) bias{ch}.skip();")
-            } else {
-                String::new()
-            };
-            let flush = if name == "Channel9" {
-                format!("if(fabs({var})<1.18e-37){var}=0.;")
-            } else {
-                String::new()
-            };
-            source.replace_range(i..end,&format!("{var}=bass{ch}.read(2.*overallscale-1.);{flush}\n{}\nbass{ch}.data.push_back({value});{extra}",&source[i..end]));
-        }
-    }
-    if name == "Channel7" {
-        replace(
-            name,
-            source,
-            "double localthreshold = threshold;",
-            1,
-            "double localthreshold=threshold/overallscale;",
-        )?;
-    }
-    if matches!(name, "Channel8" | "Channel9" | "ChannelX") {
-        for ch in ['L', 'R'] {
-            let var = |k: char| {
-                if bias {
-                    format!("lastSample{ch}{k}")
-                } else {
-                    format!("lastSample{k}{ch}")
-                }
-            };
-            let marker = format!(
-                "{}clamp = ({} - {})",
-                if ch == 'L' { "double " } else { "" },
-                var('B'),
-                var('C')
-            );
-            let mut reads =
-                format!("static TimedHistory slope{ch};\nif(!slope{ch}.data.empty()){{");
-            for (i, k) in ['A', 'B', 'C'].into_iter().enumerate() {
-                write!(
-                    reads,
-                    "{}=slope{ch}.read({}*overallscale-1.);",
-                    var(k),
-                    i + 1
-                )
-                .expect("write to String");
-            }
-            replace(name, source, &marker, 1, &format!("{reads}}}\n{marker}"))?;
-            let a = var('A');
-            let marker = format!(
-                "{a} = ({a}*0.381966011250105)+(inputSample{ch}*0.6180339887498948482045);"
-            );
-            replace(
-                name,
-                source,
-                &marker,
-                1,
-                &format!("{marker}slope{ch}.data.push_back({a});"),
-            )?;
-        }
-    }
-    if bias {
-        for ch in ['L', 'R'] {
-            for (key, lane, period, count) in [("drb", "bias", 2, 2), ("dv", "shape", 1, 1)] {
-                let first = format!("bip[bip_{key}{ch}A] = bip_delta - inputSample{ch};");
-                let last = format!("(fabs(bip_{key}E)*0.0206));");
-                super::check_occurrences(name, source, &first, count)?;
-                for _ in 0..count {
-                    let a = source
-                        .find(&first)
-                        .ok_or_else(|| super::source_changed(name, &first))?;
-                    let b = a
-                        + source[a..]
-                            .find(&last)
-                            .ok_or_else(|| super::source_changed(name, &last))?
-                        + last.len();
-                    source.replace_range(a..b,&format!("inputSample{ch}={lane}{ch}.apply(bip_delta,inputSample{ch},overallscale,{period});"));
-                }
-            }
-        }
-    }
-    if name == "Channel9" {
-        let marker = "biquadB[1] = 0.618033988749894848204586;";
-        replace(
-            name,
-            source,
-            marker,
-            1,
-            &format!(
-                "{marker}
-            static DriveMatch matchDrive;
-            matchDrive.tune(getSampleRate(),44100.,cutoff,biquadA[1],biquadB[1]);"
-            ),
-        )?;
-        let marker = "double dielectricScaleL =";
-        replace(
-            name,
-            source,
-            marker,
-            1,
-            &format!(
-                "if(biquadA[0]<0.49999){{
-            inputSampleL=matchDrive.before(0,inputSampleL);
-            inputSampleR=matchDrive.before(1,inputSampleR);
-        }}
-        {marker}"
-            ),
-        )?;
-        let marker = "if (biquadB[0] < 0.49999) {";
-        replace(
-            name,
-            source,
-            marker,
-            1,
-            &format!(
-                "{marker}
-            inputSampleL=matchDrive.after(0,inputSampleL);
-            inputSampleR=matchDrive.after(1,inputSampleR);"
-            ),
-        )?;
-    }
-    Ok(())
 }
 
 fn side(name: &str, source: &mut String) -> io::Result<()> {

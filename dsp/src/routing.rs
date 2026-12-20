@@ -79,7 +79,10 @@ impl SideFilter {
 
 #[derive(Debug, Default)]
 pub struct FlipTimer {
-    tick: u32,
+    elapsed: f64,
+    interval: f64,
+    fade_age: f64,
+    reversed: bool,
 }
 
 impl FlipTimer {
@@ -91,32 +94,41 @@ impl FlipTimer {
         right: &mut [f64],
         alternate: impl Fn([f64; 2]) -> [f64; 2],
     ) {
-        let interval = ((f64::from(minutes) * 9.0 + 1.0) * 60.0 * rate) as u32;
-        let fade = (rate * 0.1) as u32;
+        let interval = (f64::from(minutes) * 9.0 + 1.0) * 60.0 * rate;
+        let fade = rate * 0.1;
+        if interval != self.interval {
+            // Retain the fraction of the current side that has played.
+            // Editing the period must not restart or skip an active fade.
+            if self.interval != 0.0 {
+                self.elapsed *= interval / self.interval;
+            }
+            self.interval = interval;
+        }
         for (l, r) in left.iter_mut().zip(right) {
-            self.tick += 1;
-            if self.tick > interval * 2 {
-                self.tick = 0;
+            self.elapsed += 1.0;
+            self.fade_age += 1.0;
+            if self.elapsed >= interval {
+                self.elapsed -= interval;
+                self.fade_age = self.elapsed;
+                self.reversed = !self.reversed;
             }
             let dry = [*l, *r];
-            [*l, *r] = if self.tick < interval {
-                if self.tick < fade {
-                    crossfade(alternate(dry), dry, self.tick, fade)
-                } else {
-                    dry
-                }
+            [*l, *r] = if self.reversed {
+                crossfade(dry, alternate(dry), self.fade_age, fade)
+            } else if self.fade_age < fade {
+                crossfade(alternate(dry), dry, self.fade_age, fade)
             } else {
-                crossfade(dry, alternate(dry), self.tick - interval, fade)
+                dry
             };
         }
     }
 }
 
-fn crossfade(from: [f64; 2], to: [f64; 2], elapsed: u32, duration: u32) -> [f64; 2] {
+fn crossfade(from: [f64; 2], to: [f64; 2], elapsed: f64, duration: f64) -> [f64; 2] {
     if elapsed >= duration {
         return to;
     }
-    let t = f64::from(elapsed) / f64::from(duration);
+    let t = elapsed / duration;
     // Compute the smaller contribution first, as in the original timers.
     let (a, b, mix) = if t < 0.5 {
         (to, from, t)
@@ -131,14 +143,50 @@ mod tests {
     use super::*;
     #[test]
     fn timer_crossfades_in_both_directions() {
-        let mut timer = FlipTimer { tick: 5998 };
+        let mut timer = FlipTimer {
+            elapsed: 5998.0,
+            interval: 6000.0,
+            fade_age: 5998.0,
+            reversed: false,
+        };
         let mut l = [1.; 13];
         let mut r = [-1.; 13];
         timer.render(100.0, 0.0, &mut l, &mut r, |[l, r]| [r, l]);
         assert_eq!([l[0], l[1], l[6], l[11]], [1.0, 1.0, 0.0, -1.0]);
-        timer.tick = 12000;
-        timer.render(100.0, 0.0, &mut [1.0], &mut [-1.0], |[l, r]| [r, l]);
-        assert_eq!(timer.tick, 0);
+        timer.elapsed = 5999.0;
+        l.fill(1.0);
+        r.fill(-1.0);
+        timer.render(100.0, 0.0, &mut l, &mut r, |[l, r]| [r, l]);
+        assert_eq!([l[0], l[5], l[10]], [-1.0, 0.0, 1.0]);
+        assert_eq!(timer.elapsed, 12.0);
+    }
+
+    #[test]
+    fn edits_preserve_the_current_side_and_fade_time() {
+        for rate in [44100., 48000., 88200., 96000., 176400., 192000.] {
+            let interval = 60.0 * rate;
+            let mut timer = FlipTimer {
+                elapsed: interval - 0.75,
+                interval,
+                fade_age: interval,
+                reversed: false,
+            };
+            let mut sample = |minutes| {
+                let mut l = [1.0];
+                timer.render(rate, minutes, &mut l, &mut [-1.0], |[l, r]| [r, l]);
+                l[0]
+            };
+            for i in 0..=(rate * 0.1) as usize {
+                let x = sample((i % 2) as f32);
+                let expected = 1.0 - 2.0 * ((i as f64 + 0.25) / (0.1 * rate)).min(1.0);
+                assert!((x - expected).abs() < 1e-12);
+            }
+            let half = interval * 0.5;
+            timer.elapsed = half;
+            timer.render(rate, 1.0, &mut [1.], &mut [-1.], |[l, r]| [r, l]);
+            assert!(timer.reversed);
+            assert_eq!(timer.elapsed, 10.0 * half + 1.0);
+        }
     }
 }
 

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{AudioGrid, Recording, TapBank},
+    delay::{DelayGrid, Recording, TapBank},
     noise,
     ramp::{Continuous, Crossfade},
 };
@@ -26,7 +26,7 @@ struct State {
 fn echoes(
     history: &Echoes,
     span: f64,
-    grid: &AudioGrid,
+    grid: &DelayGrid,
     bank: &mut TapBank<4, 3>,
     levels: [f64; 4],
 ) -> [f64; 2] {
@@ -43,10 +43,10 @@ fn echoes(
             continue;
         }
         let fraction = age.fract();
+        let [a, b, c] = [mid, early, late].map(|head| head.stereo(|i| history.at(i)));
         for (ch, total) in sum.iter_mut().enumerate() {
-            let at = |i| history.at(i)[ch];
-            let sides = early.read(at) * (1. - fraction) + late.read(at) * fraction;
-            *total += (mid.read(at) + sides) * level;
+            let sides = b[ch] * (1. - fraction) + c[ch] * fraction;
+            *total += (a[ch] + sides) * level;
         }
     }
     sum
@@ -69,7 +69,7 @@ impl Kernel<5> for State {
     ) {
         let [time, a, b, c, d] = params.map(f64::from);
         let span = metadata::span(time);
-        let grid = AudioGrid::new(rate);
+        let grid = DelayGrid::new(rate);
         let gain = 1.0 / (1.0 + a + b + c + d);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);

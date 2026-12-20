@@ -12,7 +12,7 @@ fn input(i: usize) -> [f64; 2] {
 }
 
 fn adjacent(name: &str, id: usize, stride: usize, frame: usize, lower: f32, limit: f64) {
-    let lag = usize::from(name == "PointyDeluxe");
+    let lag = find(name).latency_at(48_000.) as usize;
     compare(
         name,
         id,
@@ -636,6 +636,23 @@ fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
 
 fn room_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64) {
     repeated_sweep(name, parameters, controls, limit, 48000.);
+}
+
+#[test]
+fn upper_band_controls_have_no_jump_at_the_compensated_edit() {
+    for (name, n) in [
+        ("Acceleration", 2),
+        ("Acceleration2", 2),
+        ("Air3", 2),
+        ("Air4", 4),
+        ("Smooth", 3),
+        ("ToVinyl4", 4),
+    ] {
+        let lag = find(name).latency_at(48000.) as usize;
+        for id in 0..n {
+            compare(name, id, 32, 704, [21. / 32., 22. / 32.], lag, 0.005);
+        }
+    }
 }
 
 #[test]

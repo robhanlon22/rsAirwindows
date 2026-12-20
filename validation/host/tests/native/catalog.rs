@@ -159,15 +159,35 @@ fn sample_delay_range_and_subsample_interpolation_at_high_rates() {
             let mut want = vec![0.; 20_000];
             for (offset, weight) in [(base, 0.75), (base + 1., 0.25)] {
                 let age: f64 = offset * rate / 44100.;
-                let start = age.floor() as usize - 1;
-                for (j, sample) in want.iter_mut().enumerate().skip(start).take(4) {
+                if age.fract() == 0. {
+                    want[age as usize] += weight;
+                    continue;
+                }
+                // Independent cardinal sine product, without the processor's
+                // recurrence or cached basis. Match both DC gain and time.
+                let (radius, hz) = if rate < 70000. {
+                    (12, 1625.)
+                } else {
+                    (3, 6400.)
+                };
+                let omega = std::f64::consts::PI * hz / rate;
+                let start = age as usize - radius;
+                let indices = start..=start + 2 * radius;
+                let mut moment = 0.;
+                for j in indices.clone() {
                     let mut v = weight;
-                    for k in start..start + 4 {
+                    for k in indices.clone() {
                         if j != k {
-                            v *= (age - k as f64) / (j as f64 - k as f64);
+                            v *= ((age - k as f64) * omega).sin()
+                                / ((j as f64 - k as f64) * omega).sin();
                         }
                     }
-                    *sample += v;
+                    moment += v * (j - start) as f64;
+                    want[j] += v;
+                }
+                let correction = (weight * (age - start as f64) - moment) / 32.;
+                for (j, w) in [-1., -4., -5., 0., 5., 4., 1.].into_iter().enumerate() {
+                    want[start + radius - 3 + j] += correction * w;
                 }
             }
             for render in [

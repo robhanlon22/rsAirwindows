@@ -50,7 +50,9 @@ fn doublelay_returns_one_echo_per_channel_at_the_requested_time() {
             // Cover every input phase of the old clock, including a
             // transient just before and just after a block boundary.
             for origin in 125..129 {
-                let mut left = vec![0.; (rate * 0.32) as usize];
+                // Keep the denormal guard from adding DC to the
+                // long tail used for the signed impulse moment.
+                let mut left = vec![1e-16; (rate * 0.32) as usize];
                 left[origin] = 0.25;
                 let mut right = left.clone();
                 render_in_blocks(
@@ -67,14 +69,37 @@ fn doublelay_returns_one_echo_per_channel_at_the_requested_time() {
                     let expected = origin
                         + (((time * 44099.0_f64).floor() + 1.) * rate / 44100.).round() as usize;
                     let radius = (rate * 0.00004).ceil() as usize;
-                    // Up to three samples of support before each read.
-                    assert!(out[..expected - 7].iter().all(|x| x.abs() < 1e-4));
-                    let area = out[expected - 7..expected + (rate * 0.02) as usize]
+                    // A centered delay borrows at most 12 frames at
+                    // 48 kHz. At higher rates there are three per
+                    // read. Also account for the unison head and rounding.
+                    let support = if (44100.0..70000.).contains(&rate) && rate != 44100. {
+                        14
+                    } else {
+                        7
+                    };
+                    assert!(out[..expected - support].iter().all(|x| x.abs() < 1e-4));
+                    let area = out[expected - support..expected + (rate * 0.02) as usize]
                         .iter()
                         .sum::<f64>();
                     assert!(
                         (area - 0.25).abs() < 2e-4,
                         "{rate} Hz phase {origin}, sum {area}"
+                    );
+                    // Curvature contributes 1/2 tick and the air
+                    // correction 9/16 tick to the low-frequency delay.
+                    let exact =
+                        origin as f64 + ((time * 44099.).floor() + 17. / 16.) * rate / 44100.;
+                    let moment = out
+                        .iter()
+                        .enumerate()
+                        .skip(expected - support)
+                        .take((rate * 0.02) as usize)
+                        .map(|(i, x)| (i as f64 - exact) * x)
+                        .sum::<f64>()
+                        / area;
+                    assert!(
+                        moment.abs() < 0.06,
+                        "{rate} Hz, phase {origin}, bias {moment} frames"
                     );
                     let peak = out[expected - radius..=expected + radius]
                         .iter()

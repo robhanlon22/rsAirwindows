@@ -3,13 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision,
-    delay::{Fir, FractionalTap, Interval, Weights},
-    math, noise, vinyl,
-};
+use airwindows_dsp::{Kernel, Precision, math, noise, vinyl};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 4, 44100>, 4>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -21,8 +21,7 @@ struct State {
 
 struct Settings {
     cutoff: [math::Lowpass; 26],
-    weights: Weights<64>,
-    spacing: FractionalTap,
+    weights: [f64; 10],
 }
 
 impl Settings {
@@ -34,8 +33,7 @@ impl Settings {
         });
         Self {
             cutoff,
-            weights: Weights::new(math::scale(rate), vinyl::weights::<10>(width)),
-            spacing: FractionalTap::new(math::scale(rate)),
+            weights: vinyl::weights(width),
         }
     }
 }
@@ -43,7 +41,7 @@ impl Settings {
 #[derive(Default)]
 struct Band {
     bass: [f64; 26],
-    wear: [(Interval, Fir<64, 1>); 2],
+    wear: [vinyl::Groove<10>; 2],
 }
 
 impl Band {
@@ -55,9 +53,8 @@ impl Band {
         // Accumulate the removed signal in the original order.
         let mut removed = input - high;
         let mut sample = input - removed;
-        for (history, average) in &mut self.wear {
-            let delta = sample - history.delay(sample, settings.spacing);
-            let correction = delta - average.process([delta], &settings.weights)[0];
+        for groove in &mut self.wear {
+            let correction = groove.correction(sample, &settings.weights);
             removed += correction;
             sample -= correction;
         }
@@ -75,9 +72,6 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[mid, side, limit, wear] = params;
-        for limiter in &mut self.limiters {
-            limiter.prepare(math::scale(rate));
-        }
         let intensity = f64::from(limit).powf(3.0) * 32.;
         let mid = Settings::new(mid, rate, f64::from(wear) * 9.0 + 1.0);
         let side = Settings::new(side, rate, f64::from(wear) * 4.5 + 1.0);

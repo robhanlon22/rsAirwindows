@@ -12,6 +12,7 @@ struct State {
     // The last curved read uses design tap 4792 at up to 192 kHz.
     line: modulation::ModulatedDelay<20_872>,
     heads: [Crossfade<f64>; 2],
+    banks: [[airwindows_dsp::delay::TapBank<1, 3>; 2]; 2],
     noise: noise::Stereo,
 }
 
@@ -58,7 +59,7 @@ impl Kernel<6> for State {
         let output = output * 2.0;
         let targets = [a, b].map(metadata::delay);
         let scale = math::scale(rate);
-        let grid = airwindows_dsp::delay::AudioGrid::new(rate);
+        let grid = airwindows_dsp::delay::DelayGrid::new(rate);
         let step = 1. - 0.999_f64.powf(1. / scale);
         for (l, r) in left.iter_mut().zip(right) {
             // Headroom divides before recording and multiplies after playback.
@@ -66,19 +67,20 @@ impl Kernel<6> for State {
             let input = [*l, *r].map(|x| drive(noise::flush_tiny(x), gain));
             self.line.record(input);
             let mut sum = [0.; 2];
-            for ((head, target), level) in self
+            for (((head, target), level), [old, new]) in self
                 .heads
                 .iter_mut()
                 .zip(targets)
                 .zip([level_a - 0.5, level_b - 0.5])
+                .zip(&mut self.banks)
             {
                 let (from, to, mix) = head.glide(target, rate, |x, y| approach(x, y, step));
                 if level != 0. {
-                    let first = self.line.tap_on(from, &grid);
+                    let first = self.line.tap_on(from, &grid, old);
                     let tap = if from == to {
                         first
                     } else {
-                        math::mix(first, self.line.tap_on(to, &grid), mix)
+                        math::mix(first, self.line.tap_on(to, &grid, new), mix)
                     };
                     for ch in 0..2 {
                         sum[ch] += tap[ch] * level;

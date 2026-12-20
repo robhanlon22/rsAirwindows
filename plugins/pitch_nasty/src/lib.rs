@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{AudioGrid, History},
+    delay::{DelayGrid, History},
     math, noise, ramp,
 };
 
@@ -16,8 +16,8 @@ type Frame = [f64; 2];
 const MIDDLE_C: f64 = 261.6;
 // At -36 semitones the grain lasts eight middle C cycles.
 const END: usize = (44_100. / MIDDLE_C * 8.) as usize;
-// Three extra host frames on either side of a fractional head.
-const CAPACITY: usize = (192_000.0 / MIDDLE_C * 8.0) as usize + 5;
+// Include the next design tap and the filter support at its far edge.
+const CAPACITY: usize = ((END + 1) * 192000).div_ceil(44100) + 3;
 
 #[derive(Default)]
 struct Tape {
@@ -28,23 +28,20 @@ struct Tape {
 impl Tape {
     fn record(&mut self, frame: Frame, rate: f64) {
         self.line.push(frame);
-        let stored = (rate / MIDDLE_C * 8.) as usize + 5;
+        let stored = ((END + 1) as f64 * math::scale(rate)) as usize + 1 + DelayGrid::support(rate);
         // A higher rate extends the history only with new writes.
         self.valid = (self.valid + 1).min(stored).min(CAPACITY);
     }
 
-    fn read(&self, delay: f64, grid: &AudioGrid) -> Frame {
+    fn read(&self, delay: f64, grid: &DelayGrid) -> Frame {
         let index = delay as usize;
         let sample = |i| {
-            let head = grid.moving(i);
-            std::array::from_fn(|ch| {
-                head.read(|age| {
-                    if age < self.valid {
-                        self.line.at(age)[ch]
-                    } else {
-                        0.
-                    }
-                })
+            grid.tap(i).stereo(|age| {
+                if age < self.valid {
+                    self.line.at(age)
+                } else {
+                    [0.; 2]
+                }
             })
         };
         math::mix(sample(index), sample(index + 1), delay.fract())
@@ -55,7 +52,7 @@ impl Tape {
         phase: &mut f64,
         period: f64,
         speed: f64,
-        grid: &AudioGrid,
+        grid: &DelayGrid,
         rate: f64,
     ) -> Frame {
         // The first tap is one *design* tick into the grain. Then
@@ -122,7 +119,7 @@ impl Kernel<6> for State {
         let speed = 2.0f64.powf(note / 12.0) * 2.0f64.powf(bend / 12.0);
         let semitones = f64::from((grind * 72.0) as i32 - 36);
         let period = (1. / MIDDLE_C) / 2.0f64.powf(semitones / 12.0);
-        let grid = AudioGrid::new(rate);
+        let grid = DelayGrid::new(rate);
         let targets = [speed, f64::from(feedback), f64::from(trim), f64::from(wet)];
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
@@ -156,8 +153,8 @@ mod tests {
     fn the_longest_grain_fits_at_every_supported_rate() {
         let mut tape = Tape::default();
         let mut phase = 0.;
-        for rate in [192_000., 44_100., 192_000.] {
-            let grid = AudioGrid::new(rate);
+        for rate in [192_000., 44_100., 48_000., 69_999., 70_000., 192_000.] {
+            let grid = DelayGrid::new(rate);
             let width = 8. / MIDDLE_C;
             for i in 0..CAPACITY * 2 {
                 tape.record([0.5, -0.5], rate);
@@ -185,7 +182,7 @@ mod tests {
         }
         tape.record([0.5, -0.5], 44100.);
         tape.record([0.5, -0.5], 192000.);
-        let grid = AudioGrid::new(44100.);
+        let grid = DelayGrid::new(44100.);
         let age = tape.valid as f64;
         assert_eq!(tape.read(age - 1., &grid), [0.5, -0.5]);
         assert_eq!(tape.read(age - 0.25, &grid), [0.125, -0.125]);

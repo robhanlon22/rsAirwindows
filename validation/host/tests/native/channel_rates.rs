@@ -76,7 +76,9 @@ fn gain_chase_follows_elapsed_time() {
                         );
                     }
                     if j > 0 {
-                        let current = l[l.len() - 1];
+                        // Read eight milliseconds into the edit after the declared latency.
+                        let lag = find(name).latency_at(rate as f64) as usize;
+                        let current = l[lag + rate * 8 / 1000];
                         if rate == 44_100 {
                             reference[j - 1] = current;
                         }
@@ -160,6 +162,9 @@ fn coarse_edits_stay_smooth_through_reported_latency() {
     // rendering to separate its contribution from the incoming waveform.
     const WARM: usize = 2048;
     for (name, id, edit) in [
+        ("Dynamics4", 0, 1952),
+        ("Dynamics4Mono", 0, 1952),
+        ("Huge", 0, 32),
         ("DustBunny", 0, 1184),
         ("DustBunny", 0, 1312),
         ("Sweeten", 0, 1056),
@@ -417,6 +422,59 @@ fn impact_crosses_a_whole_stage_without_a_step() {
                     assert!((last - start).abs() > 0.03, "{rate} Hz, missing stage");
                 }
                 last = left[1023];
+            }
+        }
+    }
+}
+
+#[test]
+fn driven_desk_references_include_slew_feedback_and_harmonic_control() {
+    // Signals hot enough to cross the limits exercise the reconstructed
+    // waveform, including the clipping sidebands.
+    for (name, controls, frequency, target) in [
+        ("Channel4", &[0., 0.68][..], 15_070., -4.007),
+        ("Channel5", &[0., 0.68, 0.68], 15_070., -7.357),
+        ("Channel6", &[0., 0.68, 0.68], 15_070., -7.973),
+        ("Channel7", &[0., 0.68, 0.68], 15_070., -6.856),
+        ("Channel8", &[0., 0.68, 0.68], 15_070., -3.880),
+        ("Channel9", &[0., 0.68, 0.68], 15_070., -3.880),
+        ("ChannelX", &[0., 0.68, 0.68], 15_070., -3.800),
+        ("ChannelX", &[0.75, 0.87, 0.75], 18_000., -11.206),
+        ("AtmosphereBuss", &[1.], 19_650., -4.828),
+        ("AtmosphereChannel", &[1.], 19_650., -4.984),
+        ("Desk4", &[0.57, 0.87, 0.75, 0.24, 0.91, 1.], 1390., -10.795),
+        ("Huge", &[0.57, 0.87], 9870., 1.307),
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                let level = driven_level(name, controls, frequency, rate, single);
+                assert!(
+                    (level - target).abs() < 0.04,
+                    "{name} at {rate}, single {single}, RMS {level} dB"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn alternating_drive_banks_keep_upper_treble_level() {
+    // At 48 kHz an interpolated feedback value attenuated these
+    // crossover bands even with no added saturation.
+    for (name, controls, target) in [
+        ("DrumSlam", &[0., 1., 1.][..], 2.765),
+        ("Drive", &[0.57, 0.87, 0.75, 1.], -4.194),
+        ("Density", &[0.57, 0.87, 0.75, 1.], 0.966),
+        ("Spiral2", &[0.57, 0.87, 0.75, 0.24, 1.], -20.613),
+        ("HardVacuum", &[0.57, 0.87, 0.75, 0.24, 1.], 11.840),
+    ] {
+        for rate in RATES {
+            for single in [false, true] {
+                let level = driven_level(name, controls, 19650., rate, single);
+                assert!(
+                    (level - target).abs() < 0.04,
+                    "{name} at {rate} Hz, single {single}, {level} dB"
+                );
             }
         }
     }

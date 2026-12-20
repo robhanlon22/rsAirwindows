@@ -307,7 +307,7 @@ fn hombre(source: &mut String) -> io::Result<()> {
         taps.select(floor(offsetA),floor(offsetB),getSampleRate());
         auto tilt=[&](double sample, TimedHistory &track){
             track.data.push_back(sample);
-            auto read=[&](double n){return track.read(n*(getSampleRate()/44100.));};
+            auto read=[&](double n){const double k=(1./44100.)*getSampleRate();return track.preciseHead(n*k,k);};
             auto mix=[&](int i){
                 double a=taps.x[i],b=taps.y[i];
                 double near=read(a)*0.391+read(a+1.)+read(a+2.)*0.391;
@@ -336,8 +336,8 @@ fn averages(name: &str, source: &mut String) -> io::Result<()> {
         l[y].data.push_back(inputSampleL);
         r[y].data.push_back(inputSampleR);
         for(int j=1;j<10;++j){
-            bL[j][y]=l[y].audio(j,getSampleRate());
-            bR[j][y]=r[y].audio(j,getSampleRate());
+            bL[j][y]=l[y].averageTap(j,getSampleRate());
+            bR[j][y]=r[y].averageTap(j,getSampleRate());
         }
         ",
         );
@@ -352,7 +352,7 @@ fn averages(name: &str, source: &mut String) -> io::Result<()> {
                 &format!(
                     "static TimedHistory track{ch};
                 track{ch}.data.push_back(inputSample{ch});
-                for(int i=1;i<10;++i)b{ch}[i]=track{ch}.audio(i,getSampleRate());
+                for(int i=1;i<10;++i)b{ch}[i]=track{ch}.averageTap(i,getSampleRate());
                 "
                 ),
             );
@@ -364,9 +364,9 @@ fn averages(name: &str, source: &mut String) -> io::Result<()> {
             let end = unique_offset(name, source, &format!("{tap}[0] = accumulatorSample{ch}"))?;
             source.replace_range(start..end,&format!("static TimedHistory track{ch};
                 track{ch}.data.push_back(inputSample{ch});
-                {stage}MidPrev{ch}=track{ch}.audio(1,getSampleRate());
+                {stage}MidPrev{ch}=track{ch}.averageTap(1,getSampleRate());
                 for(int i=1;i<20;++i)
-                    {tap}[i]=track{ch}.audio(i,getSampleRate())-track{ch}.audio(i+1,getSampleRate());
+                    {tap}[i]=track{ch}.averageTap(i,getSampleRate())-track{ch}.averageTap(i+1,getSampleRate());
                 "));
         }
     }

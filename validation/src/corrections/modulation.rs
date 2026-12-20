@@ -170,7 +170,7 @@ fn host_voices(name: &str, source: &mut String) -> io::Result<()> {
                 static SettingFade tap{ch};
                 tap{ch}.follow(delay{ch},getSampleRate());
                 auto read{ch}=[&](int age) {{
-                    return TimedHistory::fractional(age*motionScale,motionScale,[&](int i){{
+                    return TimedHistory::precise(age*motionScale,motionScale,[&](int i){{
                         return d{ch}[(count+i-1)%192000+1];
                     }});
                 }};
@@ -218,7 +218,7 @@ const SPLICE: &str = r"
                 static TimedHistory recorded[2];
                 auto &line=recorded[side];
                 line.data.push_back(p[writer]);
-                auto read=[&](int age){return line.head(age*motionScale,motionScale);};
+                auto read=[&](int age){return line.preciseHead(age*motionScale,motionScale);};
                 auto tap = [](double a, double b, double c, double f) {
                     return (a*(1-f)+b+c*f-((a-b)-(b-c))/50)/2;
                 };
@@ -315,7 +315,7 @@ fn physical_air(name: &str, source: &mut String) -> io::Result<()> {
             if(fraction<1./1024.) sample=u[n]*(1.-fraction)+u[n+1]*fraction;
             else {
                 const int k=n-1;
-                const double w=2.*M_PI*10000./getSampleRate(), v=w*1.6;
+                const double w=2.*M_PI*11520./getSampleRate(), v=2.*M_PI*19200./getSampleRate();
                 const double p=sin(w)/tan(w*(motionScale-k)/2.);
                 const double q=sin(v)/tan(v*(motionScale-k)/2.);
                 const double r=(p-q)/(cos(w)-cos(v));

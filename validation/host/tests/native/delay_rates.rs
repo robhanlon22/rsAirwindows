@@ -113,8 +113,10 @@ fn averaging_and_velocity_windows_keep_their_gain_and_phase() {
         ("CrunchyGrooveWear", &[0.49, 0.87]),
     ] {
         let d = find(name);
-        // Include the ten-tap Average notch and an off-grid treble tone.
-        for hz in [4410., 5120., 10240., 14700., 15360.] {
+        // Keep all former test frequencies as off-grid checks. Different
+        // hosts use different stencil sizes but all share the 19.62 kHz
+        // endpoint. Check its complex response to double precision.
+        for hz in [4410., 5120., 10240., 14700., 15360., 19620.] {
             let response = |rate: usize| {
                 assert_eq!(d.latency_at(rate as f64), 0);
                 let mut l = [1e-20; 512];
@@ -136,7 +138,7 @@ fn averaging_and_velocity_windows_keep_their_gain_and_phase() {
             for &rate in &RATES[1..] {
                 let [a, b] = response(rate);
                 let error = (x - a).hypot(y - b);
-                let limit = if hz % 5120. == 0. { 1e-10 } else { 0.015 };
+                let limit = if hz == 19620. { 1e-10 } else { 0.015 };
                 assert!(error < limit, "{name} {rate} {hz}: error {error}");
             }
         }
@@ -703,6 +705,68 @@ fn tape_head_bump_and_speed_edits_start_on_the_active_waveform() {
         let moved = render(stop);
         for (x, y) in steady[4458..].iter().zip(&moved[4458..]) {
             assert!((x - y).abs() < 0.005, "{name} {slot} moved {x} to {y}");
+        }
+    }
+}
+
+#[test]
+fn native_delay_heads_hold_upper_treble_level_and_phase() {
+    use std::f64::consts::TAU;
+    // Carrier phase reveals tap drift even in a cancellation notch.
+    // Align the dry path first, then measure the last 100 ms after
+    // the longest recorded voice has arrived on both channels.
+    let cases = [
+        ("ADT", &[0.5, 0.68, 0.68, 0.32, 0.32, 0.5][..]),
+        ("Vibrato", &[0.5, 0., 0., 0., 1.]),
+        ("Golem", &[0.5, 0.9, 0.45]),
+        ("Hombre", &[0.68, 0.68]),
+        ("StereoEnsemble", &[0.68, 0.68]),
+        ("PurestEcho", &[0.25, 0.68, 0.68, 0.68, 0.68]),
+        ("Doublelay", &[0.5, 0.02, 0.02, 0., 1.]),
+        ("StereoDoubler", &[0.5, 1.]),
+        ("PitchNasty", &[0.5, 0.5, 0.5, 0., 1., 1.]),
+        ("SampleDelay", &[0.57, 0.87, 0.75, 0.24]),
+        ("SampleUndelay", &[0.57, 0.87, 0.75, 0.24]),
+        ("Flutter", &[0.68]),
+        ("Flutter2", &[0.68, 0.68, 1.]),
+        ("GalacticVibe", &[0.68, 0.68]),
+    ];
+
+    for (name, p) in cases {
+        let d = find(name);
+        let emphasis = matches!(name, "Vibrato" | "StereoDoubler" | "Doublelay");
+        for hz in [18470., 19650.] {
+            let mut reference = (0., 0.);
+            for rate in RATES {
+                let n = rate / 10;
+                let lag = d.latency_at(rate as f64) as usize;
+                let omega = TAU * hz / rate as f64;
+                let mut l = (0..3 * n + lag)
+                    .map(|i| 0.025 * (omega * i as f64).sin())
+                    .collect::<Vec<_>>();
+                let mut r = l.clone();
+                render_in_blocks(d, p, false, rate as f64, 113, &mut l, &mut r);
+                let (mut power, mut sine, mut cosine) = (0., 0., 0.);
+                for (i, &x) in l[2 * n + lag..].iter().enumerate() {
+                    let (a, b) = (omega * i as f64).sin_cos();
+                    power += x * x;
+                    sine += x * a;
+                    cosine += x * b;
+                }
+                let level = 10. * (power / n as f64).log10();
+                let phase = cosine.atan2(sine);
+                if rate == 44100 {
+                    reference = (level, phase);
+                }
+                let db = (level - reference.0).abs();
+                let radians = (phase - reference.1 + std::f64::consts::PI).rem_euclid(TAU)
+                    - std::f64::consts::PI;
+                let (gain_limit, phase_limit) = if emphasis { (0.28, 0.09) } else { (0.03, 0.03) };
+                assert!(
+                    db < gain_limit && radians.abs() < phase_limit,
+                    "{name}, {rate} Hz at {hz} Hz, deviation {db} dB, {radians} rad"
+                );
+            }
         }
     }
 }

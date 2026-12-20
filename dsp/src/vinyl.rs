@@ -1,51 +1,39 @@
 //! Fractional moving averages of audio or sample-to-sample velocity.
 use crate::{
     Precision,
-    delay::{Fir, FractionalTap, Interval, TapHistory, Weights},
+    delay::{Fir, Weights},
     noise, stages,
 };
 
-/// Acceleration and ToVinyl4 use the same three-point derivative and
-/// three-sample peak hold. Keep all lags on the design timeline while
-/// processing every host frame, including the final smoothing tap.
+/// Acceleration and ToVinyl4 compare two adjacent slopes, then hold
+/// the peak for exactly three detector ticks. Their coupled nonlinear
+/// histories run at the original 44.1 kHz on every host.
 #[derive(Debug, Default)]
 pub struct Limiter {
-    samples: TapHistory<2, 1, 16>,
-    history: TapHistory<2, 1, 16>,
-    previous: Interval,
-    spacing: FractionalTap,
+    samples: [f64; 2],
+    history: [f64; 2],
+    previous: f64,
 }
 
 impl Limiter {
-    pub fn prepare(&mut self, scale: f64) {
-        self.samples.prepare(scale);
-        self.history.prepare(scale);
-        self.spacing = FractionalTap::new(scale);
-    }
-
     pub fn limit(&mut self, x: f64, intensity: f64) -> (f64, f64) {
-        self.samples.push([x]);
-        let mut taps = self.samples.frames();
-        let [previous] = taps.next().expect("two derivative taps");
-        let [older] = taps.next().expect("two derivative taps");
-        let smooth = (older + previous + x) / 3.0;
+        let [previous, older] = self.samples;
+        self.samples = [x, previous];
+        let smooth = (older + previous + x) / 3.;
         let delta = x - previous;
         let slope = delta / 1.3;
         let acceleration = (delta * slope - (previous - older) * slope).abs();
         let sense = acceleration * (intensity * intensity);
-        self.history.push([sense]);
-        let peak = self
-            .history
-            .frames()
-            .fold(sense, |peak, [level]| peak.max(level))
-            .min(1.);
-        (x * (1.0 - peak) + smooth * peak, peak)
+        let [first, second] = self.history;
+        self.history = [sense, first];
+        let peak = sense.max(first).max(second).min(1.);
+        (x * (1. - peak) + smooth * peak, peak)
     }
 
     pub fn smooth(&mut self, x: f64, sense: f64) -> f64 {
-        let amount = sense / 2.0;
-        let previous = self.previous.delay(x, self.spacing);
-        previous * amount + x * (1.0 - amount)
+        let amount = sense / 2.;
+        let previous = std::mem::replace(&mut self.previous, x);
+        previous * amount + x * (1. - amount)
     }
 }
 

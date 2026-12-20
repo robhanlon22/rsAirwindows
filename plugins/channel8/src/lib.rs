@@ -3,15 +3,17 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console::channel, math, noise};
+use airwindows_dsp::{Kernel, Precision, console::channel, noise};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Clocked = channel::Clocked<State, 3>;
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,3,0b110>,metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    bass: [channel::Bass; 2],
+    bank: usize,
+    bass: [[f64; 2]; 2],
     slew: [channel::Slew; 2],
 }
 
@@ -19,24 +21,25 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let &[desk, drive, output] = params;
         let trim = f64::from(output);
-        let scale = math::scale(rate);
-        let model = channel::Model::new(MODES.index(desk), scale);
+        let model = channel::Model::new(MODES.index(desk));
         let drive = channel::Drive::new(drive);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
+            let bank = self.bank;
+            self.bank ^= 1;
             let output = std::array::from_fn(|i| {
-                let low = self.bass[i]
-                    .process(&model, |bass| drive.track_bass(input[i], bass, model.bass));
+                let bass = &mut self.bass[bank][i];
+                let low = drive.track_bass(input[i], bass, model.bass);
                 let dry = input[i] - low;
                 let driven = drive.saturate(dry);
-                let limited = self.slew[i].limit(driven, &model);
+                let limited = self.slew[i].limit(driven, model.slew);
                 limited * trim
             });
             [*l, *r] = self.noise.output(output, precision);

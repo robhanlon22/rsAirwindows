@@ -154,7 +154,16 @@ fn channel5_cannot_retain_the_previous_rounding_error_when_muted() {
                     &mut r,
                 );
                 if block >= 64 && level == 0. {
-                    assert!(l.into_iter().chain(r).all(|x| x == 0.));
+                    // The output ramp and synthesis filter finish with
+                    // the pre-mute material. A rounding residual must
+                    // never survive beyond that finite interval.
+                    let first = if block == 64 {
+                        2 * host.desc.latency_at(host.rate) as usize + (0.002 * host.rate) as usize
+                    } else {
+                        0
+                    };
+                    assert!(first < l.len());
+                    assert!(l[first..].iter().chain(&r[first..]).all(|&x| x == 0.));
                 } else if block == 127 {
                     assert!(l.into_iter().chain(r).all(|x| x.abs() < 1e-7));
                 }

@@ -310,12 +310,60 @@ fn golem_uses_the_correct_microphone_after_crossing_or_leaving_zero() {
             l.fill(0.);
             r.fill(0.);
             fx.process(44_100., &[0.5, to, phase], &mut l, &mut r);
-            for sample in l.into_iter().chain(r) {
+            // In the first two milliseconds the old endpoint is still
+            // audible. Both heads must read the correct microphone.
+            let old = if from == 0. {
+                -0.0625
+            } else if from == 1. {
+                0.125
+            } else {
+                0.
+            };
+            for (i, sample) in l.into_iter().chain(r).enumerate() {
+                let t = ((i % frames + 1) as f64 * 500. / 44100.).min(1.);
+                let target = old * (1. - t) + expected * t;
                 assert!(
-                    (sample - expected).abs() < 1e-7,
-                    "{from} to {to} gave {sample}"
+                    (sample - target).abs() < 1e-7,
+                    "{from} to {to} gave {sample}, expected {target}"
                 );
             }
+        }
+    }
+}
+
+#[test]
+fn golem_reverses_mode_and_balance_without_rewriting_the_recording() {
+    for rate in [44100., 48000., 96000., 192000.] {
+        for process in [
+            airwindows_host::Vst3::process,
+            airwindows_host::Vst3::process_f32,
+        ] {
+            let mut fx = load(find("Golem"));
+            let mut last = 0.25;
+            // Record the left microphone even while its gain is zero.
+            // Arm the long offset, reverse polarity mid-fade, then
+            // settle with the right microphone completely muted.
+            for (count, params) in [
+                (1024, [1., 1., 0.45]),
+                (1024, [1., 1., 0.45]),
+                (1024, [1., 1., 0.45]),
+                (17, [0., 1., 0.2]),
+                (11, [0., 1., 0.45]),
+                (512, [0., 1., 0.6]),
+            ] {
+                let mut l = vec![0.5; count];
+                let mut r = vec![0.25; count];
+                process(&mut fx, rate, &params, &mut l, &mut r);
+                for (x, y) in l.into_iter().zip(r) {
+                    assert!((x - y).abs() < 1e-6);
+                    assert!(
+                        (x - last).abs() < 1.8 / (rate * 0.002),
+                        "{rate} Hz, {x} from {last}"
+                    );
+                    last = x;
+                }
+            }
+            assert!((last + 0.5).abs() < 1e-6, "{rate} Hz, {last}");
         }
     }
 }

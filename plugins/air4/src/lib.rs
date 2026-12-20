@@ -5,13 +5,19 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, air, console, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 4, air::Foreground, 44100>,
+        4,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    channels: [air::Timed; 2],
-    timing: air::Timing,
+    channels: [air::Predictor; 2],
     previous: [f64; 2],
 }
 
@@ -26,20 +32,18 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = math::scale(rate);
         let gains = air::Gains::new(params[0], params[1], 1.);
-        self.timing.prepare(rate);
-        let threshold = f64::from(params[2]).powf(2.0) / scale;
+        let threshold = f64::from(params[2]).powf(2.0);
         let ratio = f64::from(params[3]);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let output = std::array::from_fn(|i| {
-                let sample = self.channels[i].process(input[i], &gains, &self.timing);
+                let sample = self.channels[i].process(input[i], &gains);
                 darken(sample, &mut self.previous[i], threshold, ratio)
             });
             [*l, *r] = self.noise.output(output, precision);

@@ -1,4 +1,4 @@
-use super::{Offline, check_formats};
+use super::{Offline, check_rates};
 
 // The ramp sums to zero over each period. Its many small upward
 // changes and one large downward change need not sum to zero after
@@ -34,7 +34,10 @@ fn check_ramp(host: &mut Offline<'_>, period: usize, drive: f32) {
         right.fill(0.);
         host.render(&params[..count], &mut left, &mut right);
         let limit = if block == 11 { 1e-6 } else { 0.5 };
-        for sample in left.iter().chain(&right) {
+        // Include any delayed source frames in the driven interval.
+        let lag = host.desc.latency_at(host.rate) as usize;
+        let first = if block == 0 { lag } else { 0 };
+        for sample in left[first..].iter().chain(&right[first..]) {
             assert!(
                 sample.abs() < limit,
                 "{name} period {period} silent block {block} sample {sample}"
@@ -66,10 +69,12 @@ fn check_hidden_slope(host: &mut Offline<'_>) {
     for (drive, level) in [(1., 4096.), (0., 256.)] {
         host.reset();
         host.render(&[drive, 0., 0., 0., 1., 1.], &mut [level], &mut [-level]);
-        let mut left = [0.5; 2];
-        let mut right = [-0.5; 2];
+        // The analysis and synthesis windows can both overlap the impulse.
+        let first = 2 * host.desc.latency_at(host.rate) as usize;
+        let mut left = vec![0.5; first + 2];
+        let mut right = vec![-0.5; first + 2];
         host.render(&[0., 0., 0., 0., 1., 1.], &mut left, &mut right);
-        for (l, r) in left.into_iter().zip(right) {
+        for (l, r) in left.into_iter().zip(right).skip(first) {
             assert!(
                 (0.01..1.).contains(&l) && (0.01..1.).contains(&-r),
                 "{} Hz after {level} at drive {drive}: {l}, {r}",
@@ -82,7 +87,7 @@ fn check_hidden_slope(host: &mut Offline<'_>) {
 // Reversing every step that points away from the input can rectify
 // the small changes from the supply stage. Check the original level
 // over the last quarter second of a 997 Hz square wave.
-fn check_signed_steps(host: &mut Offline<'_>) {
+fn check_signed_steps(host: &mut Offline<'_>, matched: bool) {
     host.reset();
     let mut peak = 0.0_f64;
     let mut energy = 0.;
@@ -92,8 +97,22 @@ fn check_signed_steps(host: &mut Offline<'_>) {
     for start in (0..rate / 2).step_by(left.len()) {
         let count = left.len().min(rate / 2 - start);
         for i in 0..count {
-            let positive = ((start + i) * 1994 / rate).is_multiple_of(2);
-            left[i] = if positive { 1. } else { -1. };
+            left[i] = if matched {
+                // A sampled discontinuity adds a different set of aliases
+                // at every rate. Use the same odd harmonics through 8973 Hz.
+                let angle = std::f64::consts::TAU * 997. * (start + i) as f64 / rate as f64;
+                (1..=9)
+                    .step_by(2)
+                    .map(|j| {
+                        let n = f64::from(j);
+                        (4. / std::f64::consts::PI) * (angle * n).sin() / n
+                    })
+                    .sum()
+            } else if ((start + i) * 1994 / rate).is_multiple_of(2) {
+                1.
+            } else {
+                -1.
+            };
             right[i] = -left[i];
         }
         host.render(&[1.; 6], &mut left[..count], &mut right[..count]);
@@ -107,7 +126,11 @@ fn check_signed_steps(host: &mut Offline<'_>) {
     // A host-frame choke used to reduce the 192 kHz result to 0.011.
     let rms = (energy / (rate / 2) as f64).sqrt();
     assert!(
-        (0.036..0.046).contains(&rms) && peak < 0.08,
+        if matched {
+            (0.0983..0.0994).contains(&rms) && peak < 0.21
+        } else {
+            (0.036..0.046).contains(&rms) && peak < 0.08
+        },
         "RMS {rms}, peak {peak} at {rate}"
     );
 }
@@ -115,7 +138,19 @@ fn check_signed_steps(host: &mut Offline<'_>) {
 #[test]
 fn desk_slew_tracks_asymmetric_changes_without_accumulating_dc() {
     for name in ["Desk", "Desk4", "TransDesk", "TubeDesk"] {
-        check_formats(name, |host| {
+        // Register the AU once for the full set of Desk4 probes.
+        let rates: &[f64] = if name == "Desk4" {
+            &[44100., 48000., 88200., 96000., 176400., 192000.]
+        } else {
+            &[44100., 192000.]
+        };
+        check_rates(name, rates, |host| {
+            if name == "Desk4" {
+                check_signed_steps(host, true);
+            }
+            if host.rate != 44100. && host.rate != 192000. {
+                return;
+            }
             for period in [3, 15, 147] {
                 check_ramp(host, period, 0.);
             }
@@ -123,7 +158,9 @@ fn desk_slew_tracks_asymmetric_changes_without_accumulating_dc() {
                 check_ramp(host, 3, 0.27);
                 check_overload(host);
                 check_hidden_slope(host);
-                check_signed_steps(host);
+                if host.rate == 44100. {
+                    check_signed_steps(host, false);
+                }
             }
         });
     }

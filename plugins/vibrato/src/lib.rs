@@ -17,6 +17,7 @@ struct State {
     // At minimum speed and full depth the design tap reaches 8002.
     line: modulation::ModulatedDelay<34_848>,
     depth: Crossfade<f64>,
+    bank: [airwindows_dsp::delay::TapBank<1, 3>; 2],
     sweep: f64,
     sweep_b: f64,
     emphasis: emphasis::Filter,
@@ -28,6 +29,7 @@ impl Default for State {
         Self {
             line: Default::default(),
             depth: Crossfade::default(),
+            bank: Default::default(),
             sweep: std::f64::consts::FRAC_PI_2,
             sweep_b: std::f64::consts::FRAC_PI_2,
             emphasis: Default::default(),
@@ -77,7 +79,7 @@ impl Kernel<5> for State {
         let mod_speed = (0.1 + mod_speed).powf(6.0);
         let mod_depth = mod_depth.powf(3.0) / mod_speed.sqrt();
         let scale = math::scale(rate);
-        let grid = airwindows_dsp::delay::AudioGrid::new(rate);
+        let grid = airwindows_dsp::delay::DelayGrid::new(rate);
         let tone = emphasis::Tuning::new(rate);
         // The design adds a sampled sine to the main phase. Integrate
         // its fractional interval so the sum still agrees on each design
@@ -90,9 +92,13 @@ impl Kernel<5> for State {
             let dry = self.noise.input(*l, *r);
             self.line.record(self.emphasis.process(dry, &tone));
             let swing = self.sweep.sin();
-            let output = self.depth.render(depth, rate, |d| {
-                self.line.tap_on(d + d * swing, &grid).map(|x| x * 0.5)
-            });
+            let output = self
+                .depth
+                .render_with(depth, rate, &mut self.bank, |d, bank| {
+                    self.line
+                        .tap_on(d + d * swing, &grid, bank)
+                        .map(|x| x * 0.5)
+                });
             self.advance(speed / scale, step, excursion, phase);
             let frame = if wet != 1.0 {
                 std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet.abs()))

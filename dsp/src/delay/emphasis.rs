@@ -3,7 +3,6 @@
 //! upper treble boost as the host rate rises. Instead preserve the
 //! loop gain with an all-pass approximation to the actual delay.
 use crate::noise::flush_tiny;
-use std::f64::consts::TAU;
 
 #[derive(Debug)]
 pub struct Tuning {
@@ -22,22 +21,9 @@ impl Tuning {
         // of a tick directly instead of carrying that recursive state.
         let fraction = scale.fract();
         let allpass = (fraction >= 1. / 1024.).then(|| {
-            // After the integer delay, 1 < d < 2 frames remain.
-            // Match phase at 10 and 16 kHz. For (a + bz + z²) /
-            // (1 + bz + az²), z = exp(-jw), solve
-            // sin(w)/tan(wd/2) = ((1+a) cos(w) + b)/(1-a).
-            let d = 1. + scale.fract();
-            let fit = |hz: f64| {
-                let w = TAU * hz / rate;
-                (w.cos(), w.sin() / (w * d * 0.5).tan())
-            };
-            let (x, p) = fit(10000.);
-            let (y, q) = fit(16000.);
-            let slope = (p - q) / (x - y);
-            (
-                (slope - 1.) / (slope + 1.),
-                2. * (p - slope * x) / (slope + 1.),
-            )
+            // Keep unison phase through the midrange and lock
+            // the high shelf just below the design Nyquist edge.
+            super::phase::second_order(rate, 1. + fraction, 11520., 19200.)
         });
         Self {
             whole,

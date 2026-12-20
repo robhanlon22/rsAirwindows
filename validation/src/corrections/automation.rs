@@ -353,13 +353,9 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
         double subsample=fractionChange.follow(wantedFraction,int({rate}*0.002));
         taps.follow(offset,{rate});
         auto sampleAt = [&](double *p, int at) {{
-            const double age=at*({rate}/44100.);
-            int n=int(age);
+            const double scale=(1./44100.)*{rate};
             auto x=[&](int i){{return p[(gcount+i)%(maxtime+1)];}};
-            double t=age-n;
-            if(!t)return x(n);
-            return x(n-1)*(-t*(1.-t)*(2.-t)/6.)+x(n)*((1.+t)*(1.-t)*(2.-t)*0.5)
-                    +x(n+1)*((1.+t)*t*(2.-t)*0.5)-x(n+2)*((1.+t)*t*(1.-t)/6.);
+            return TimedHistory::precise(at*scale,scale,x);
         }};
         auto readTap = [&](int offset) {{ {read} }};
         readTap(taps.a);

@@ -76,6 +76,31 @@ impl Predictor {
     }
 }
 
+/// The immediate signal is the air branch before subtracting the
+/// predicted ground. Air4's slew mix reduces its unmodified share.
+#[derive(Debug, Default)]
+pub struct Foreground;
+impl<const N: usize> crate::resample::Direct<N> for Foreground {
+    fn direct(input: [f64; 2], params: &[f32; N]) -> [f64; 2] {
+        const {
+            assert!(N == 2 || N == 4);
+        }
+        let dry = if N == 4 {
+            1. - f64::from(params[3])
+        } else {
+            1.
+        };
+        let gain = Gains::new(params[0], params[1], 1.).air * dry;
+        input.map(|x| x * gain)
+    }
+
+    fn finish(output: [f64; 2]) -> [f64; 2] {
+        // Combining the full-band input and the reconstructed correction
+        // can overshoot the soft limiter's +/-16 asymptotes.
+        output.map(|x| x.clamp(-16., 16.))
+    }
+}
+
 /// Alternating resonator. Its phase selects which lower-frequency bank
 /// runs, before the high update in Air and after it in Air2.
 #[derive(Debug, Default)]

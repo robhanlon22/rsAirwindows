@@ -4,8 +4,8 @@ mod wet;
 pub use parallel::{Detector, Generator, Parallel, latency, parallel_latency};
 pub(crate) use wet::Routing;
 pub use wet::{
-    Balance, Blend, Calibrated, Direct, Linear, Lookahead, Ramped, RampedSplit, Return, Serial,
-    Switched, Wet,
+    Balance, Blend, Calibrated, Direct, Linear, Lookahead, MinimumRate, Ramped, RampedSplit,
+    Return, Serial, Switched, Wet, minimum_latency,
 };
 
 /// A parallel correction that adds to or subtracts from the original

@@ -5,30 +5,34 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, air, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 2, air::Foreground, 44100>,
+        2,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    channels: [air::Timed; 2],
-    timing: air::Timing,
+    channels: [air::Predictor; 2],
 }
 
 impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let gains = air::Gains::new(params[0], params[1], 1.);
-        self.timing.prepare(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let output =
-                std::array::from_fn(|i| self.channels[i].process(input[i], &gains, &self.timing));
+            let output = std::array::from_fn(|i| self.channels[i].process(input[i], &gains));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

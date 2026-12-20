@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, sinc::Moving};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State,3,44100>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

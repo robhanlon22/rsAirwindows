@@ -81,13 +81,8 @@ impl Shaper {
 pub const SLEW_LIMIT: f64 = 3.1415926;
 pub const SKEW_GAIN: f64 = 1.557079633;
 
-pub fn skew(
-    previous: &mut crate::delay::Interval,
-    x: f64,
-    aura: f64,
-    window: crate::delay::FractionalTap,
-) -> f64 {
-    let change = x - previous.delay(x, window);
+pub fn skew(previous: &mut crate::delay::PhaseDelay<1>, x: f64, aura: f64, rate: f64) -> f64 {
+    let change = x - previous.delay(x, rate);
     let bend = change.abs().min(SLEW_LIMIT).sin();
     let signed = if change > 0.0 { bend } else { -bend };
     signed * aura * x * SKEW_GAIN

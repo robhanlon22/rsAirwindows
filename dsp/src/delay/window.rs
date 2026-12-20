@@ -20,40 +20,49 @@ impl<const N: usize> Default for Weights<N> {
     }
 }
 
-/// Read a tap set in whole design frames on a native-rate delay.
-/// Keep the original effect's own interpolation as a separate step.
-/// Fit DC, 5.12, 10.24 and 15.36 kHz with seven causal samples. This
-/// also works for very short delays without delaying the dry path.
+/// Trigonometric interpolation through N equally spaced frequency bins.
+/// Grid size and storage are fixed when each caller is compiled.
 #[derive(Debug)]
-pub struct AudioGrid {
+pub struct Grid<const N: usize> {
     scale: f64,
     omega: f64,
     cosine: f64,
-    basis: [f64; 7],
+    basis: [f64; N],
 }
 
-impl AudioGrid {
+impl<const N: usize> Grid<N> {
     pub fn new(rate: f64) -> Self {
         Self::with_scale(rate, crate::math::scale(rate))
     }
 
     pub(crate) fn with_scale(rate: f64, scale: f64) -> Self {
-        let omega = std::f64::consts::PI * 5120. / rate;
+        let spacing = if N == 7 {
+            5120.
+        } else {
+            19500. / (N / 2) as f64
+        };
+        Self::spaced(rate, scale, spacing)
+    }
+    fn spaced(rate: f64, scale: f64, spacing: f64) -> Self {
+        const {
+            assert!(N >= 7 && N % 2 == 1);
+        }
+        let omega = std::f64::consts::PI * spacing / rate;
         let mut grid = Self {
             scale,
             omega,
             cosine: 0.,
-            basis: [0.; 7],
+            basis: [0.; N],
         };
         if scale.fract() != 0. {
-            let mut products = [1.; 7];
-            for j in 1..7 {
+            let mut products = [1.; N];
+            for j in 1..N {
                 products[j] = products[j - 1] * (omega * j as f64).sin();
             }
             grid.cosine = 2. * omega.cos();
             grid.basis = std::array::from_fn(|i| {
                 let sign = if i % 2 == 0 { 1. } else { -1. };
-                sign / (products[i] * products[6 - i])
+                sign / (products[i] * products[N - 1 - i])
             });
         }
         grid
@@ -62,63 +71,71 @@ impl AudioGrid {
     /// A sliding pitch head also needs the exact first moment. Correct
     /// the group delay at DC using a centered difference smoothed by
     /// four two-point averages, so the correction vanishes at Nyquist.
-    pub fn moving(&self, age: usize) -> AudioTap {
-        let mut tap = self.tap(age);
+    pub fn moving(&self, age: usize) -> Kernel<N> {
+        self.shifted(age as f64 * self.scale)
+    }
+    fn shifted(&self, frames: f64) -> Kernel<N> {
+        let mut tap = self.frame(frames);
         if let Some(weights) = &mut tap.weights {
-            let center = age as f64 * self.scale - tap.start as f64;
+            let center = frames - tap.start as f64;
             let moment = weights
                 .iter()
                 .enumerate()
                 .map(|(i, w)| i as f64 * w)
                 .sum::<f64>();
             let shift = (center - moment) / 32.;
-            for (w, derivative) in weights.iter_mut().zip([-1., -4., -5., 0., 5., 4., 1.]) {
+            for (w, derivative) in weights[N / 2 - 3..]
+                .iter_mut()
+                .zip([-1., -4., -5., 0., 5., 4., 1.])
+            {
                 *w += derivative * shift;
             }
         }
         tap
     }
 
-    pub fn tap(&self, age: usize) -> AudioTap {
-        let frames = age as f64 * self.scale;
+    pub fn tap(&self, age: usize) -> Kernel<N> {
+        self.frame(age as f64 * self.scale)
+    }
+    fn frame(&self, frames: f64) -> Kernel<N> {
         if frames.fract() == 0. {
-            return AudioTap {
+            return Kernel {
                 start: frames as usize,
                 weights: None,
             };
         }
-        let start = (frames as usize).saturating_sub(3);
+        let start = (frames as usize).saturating_sub(N / 2);
         let x = (frames - start as f64) * self.omega;
         // Sine recurrence and prefix/suffix products avoid dividing by
         // a small sine as a moving head approaches a whole host frame.
-        let mut factors = [0.; 7];
+        let mut factors = [0.; N];
         factors[0] = x.sin();
         factors[1] = (x - self.omega).sin();
-        for i in 2..7 {
+        for i in 2..N {
             factors[i] = self.cosine * factors[i - 1] - factors[i - 2];
         }
-        let mut weights = [1.; 7];
-        for i in 1..7 {
+        let mut weights = [1.; N];
+        for i in 1..N {
             weights[i] = weights[i - 1] * factors[i - 1];
         }
         let mut suffix = 1.;
-        for i in (0..7).rev() {
+        for i in (0..N).rev() {
             weights[i] *= suffix * self.basis[i];
             suffix *= factors[i];
         }
-        AudioTap {
+        Kernel {
             start,
             weights: Some(weights),
         }
     }
 }
 
-#[derive(Debug, Clone, Copy, Default)]
-pub struct AudioTap {
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct Kernel<const N: usize> {
     start: usize,
-    weights: Option<[f64; 7]>,
+    weights: Option<[f64; N]>,
 }
-impl AudioTap {
+impl<const N: usize> Kernel<N> {
     #[inline]
     pub fn read(&self, at: impl Fn(usize) -> f64) -> f64 {
         let Some(weights) = &self.weights else {
@@ -130,33 +147,147 @@ impl AudioTap {
             .map(|(i, w)| w * at(self.start + i))
             .sum()
     }
+    #[inline]
+    fn stereo(&self, at: impl Fn(usize) -> [f64; 2]) -> [f64; 2] {
+        let Some(weights) = &self.weights else {
+            return at(self.start);
+        };
+        let mut out = [0.; 2];
+        for (i, w) in weights.iter().enumerate() {
+            let [l, r] = at(self.start + i);
+            out[0] += w * l;
+            out[1] += w * r;
+        }
+        out
+    }
 }
 
-/// Cache the two endpoint kernels of a crossfaded delay bank. Only
-/// recompute when a new endpoint is accepted, even during a sweep.
-#[derive(Debug, Clone)]
-pub struct TapBank<const N: usize, const K: usize> {
-    key: Option<(f64, f64)>,
-    taps: [[AudioTap; K]; N],
+/// Causal short-window fit at DC, 5.12, 10.24 and 15.36 kHz.
+pub type AudioGrid = Grid<7>;
+pub type AudioTap = Kernel<7>;
+
+/// A delay line has enough recorded audio to center a longer fit.
+/// The treble of feedback and flanging effects depends on matching
+/// phase as well as magnitude right up to the design Nyquist band.
+/// Near the writer, shorten the fit to avoid extrapolating into
+/// future audio. Direct and integer taps skip reconstruction entirely.
+#[derive(Debug)]
+pub struct DelayGrid {
+    short: AudioGrid,
+    wide: Option<(Grid<11>, Grid<25>)>,
+    lag: usize,
 }
 
-impl<const N: usize, const K: usize> Default for TapBank<N, K> {
+impl Default for DelayGrid {
     fn default() -> Self {
+        Self::new(super::ALIGNMENT_HZ)
+    }
+}
+
+impl DelayGrid {
+    // Seven points suffice above 70 kHz. The longer fit below
+    // that threshold holds the same upper shelf near Nyquist.
+    const WIDE_BELOW: f64 = 70000.;
+    /// Additional support beyond the integer part of a long delay.
+    pub fn support(rate: f64) -> usize {
+        if rate % super::ALIGNMENT_HZ == 0. {
+            0
+        } else if rate < Self::WIDE_BELOW {
+            12
+        } else {
+            3
+        }
+    }
+
+    pub fn new(rate: f64) -> Self {
+        let scale = crate::math::scale(rate);
+        let short = AudioGrid::spaced(rate, scale, 6400.);
+        let wide = (rate < Self::WIDE_BELOW && scale.fract() != 0.)
+            .then(|| (Grid::new(rate), Grid::new(rate)));
         Self {
-            key: None,
-            taps: [[AudioTap::default(); K]; N],
+            short,
+            wide,
+            lag: 0,
+        }
+    }
+
+    pub(super) fn with_lag(mut self, lag: usize) -> Self {
+        self.lag = lag;
+        self
+    }
+    pub fn tap(&self, age: usize) -> DelayTap {
+        let frames = age as f64 * self.short.scale + self.lag as f64;
+        if frames.fract() != 0.
+            && let Some((near, wide)) = &self.wide
+        {
+            if frames < 8. {
+                DelayTap::Causal(near.shifted(frames))
+            } else {
+                DelayTap::Wide(wide.shifted(frames))
+            }
+        } else {
+            DelayTap::Near(self.short.shifted(frames))
         }
     }
 }
-impl<const N: usize, const K: usize> TapBank<N, K> {
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub enum DelayTap {
+    Near(AudioTap),
+    Causal(Kernel<11>),
+    Wide(Kernel<25>),
+}
+
+impl Default for DelayTap {
+    fn default() -> Self {
+        Self::Near(AudioTap::default())
+    }
+}
+
+impl DelayTap {
+    #[inline]
+    pub fn read(&self, at: impl Fn(usize) -> f64) -> f64 {
+        match self {
+            Self::Near(k) => k.read(at),
+            Self::Causal(k) => k.read(at),
+            Self::Wide(k) => k.read(at),
+        }
+    }
+    #[inline]
+    pub fn stereo(&self, at: impl Fn(usize) -> [f64; 2]) -> [f64; 2] {
+        match self {
+            Self::Near(k) => k.stereo(at),
+            Self::Causal(k) => k.stereo(at),
+            Self::Wide(k) => k.stereo(at),
+        }
+    }
+}
+/// Cache the two endpoint kernels of a crossfaded delay bank. Only
+/// recompute when a new endpoint is accepted, even during a sweep.
+#[derive(Debug, Clone)]
+pub struct TapBank<const N: usize, const K: usize, Key = f64> {
+    key: Option<(f64, usize, Key)>,
+    taps: [[DelayTap; K]; N],
+}
+
+impl<const N: usize, const K: usize, Key> Default for TapBank<N, K, Key> {
+    fn default() -> Self {
+        Self {
+            key: None,
+            taps: [[DelayTap::default(); K]; N],
+        }
+    }
+}
+impl<const N: usize, const K: usize, Key: Copy + PartialEq> TapBank<N, K, Key> {
     #[inline]
     pub fn tune(
         &mut self,
-        grid: &AudioGrid,
-        param: f64,
+        grid: &DelayGrid,
+        param: Key,
         ages: impl FnOnce() -> [[usize; K]; N],
-    ) -> &[[AudioTap; K]; N] {
-        let key = Some((grid.scale, param));
+    ) -> &[[DelayTap; K]; N] {
+        let key = Some((grid.short.scale, grid.lag, param));
         if self.key != key {
             self.taps = ages().map(|row| row.map(|i| grid.tap(i)));
             self.key = key;
@@ -165,14 +296,22 @@ impl<const N: usize, const K: usize> TapBank<N, K> {
     }
 }
 
+impl<const K: usize> TapBank<1, K> {
+    /// Reuse the integer part of the trajectory until the next crossing.
+    #[inline]
+    pub fn sequence(&mut self, grid: &DelayGrid, start: usize) -> &[DelayTap; K] {
+        &self.tune(grid, start as f64, || [std::array::from_fn(|i| start + i)])[0]
+    }
+}
+
 impl<const N: usize> Weights<N> {
-    fn paired(&mut self, age: usize, gain: f64, grid: &AudioGrid) {
-        let AudioTap { start, weights } = grid.tap(age);
+    fn paired<const M: usize>(&mut self, age: usize, gain: f64, grid: &Grid<M>) {
+        let Kernel { start, weights } = grid.tap(age);
         if let Some(weights) = weights {
             for (j, w) in weights.into_iter().enumerate() {
                 self.values[start + j] += gain * w;
             }
-            self.length = self.length.max(start + 7);
+            self.length = self.length.max(start + M);
         } else {
             self.values[start] += gain;
             self.length = self.length.max(start + 1);
@@ -188,20 +327,47 @@ impl<const N: usize> Weights<N> {
         Self::project(scale, coeffs, basis.as_ref())
     }
 
-    /// Fit the design response at 0, 5120, 10240 and 15360 Hz. Short
-    /// cascaded windows need the phase as well as the level of each
-    /// tap, particularly at rates just above the design frequency.
-    /// Reserve seven host frames from the start of the last tap.
-    pub fn audio(rate: f64, reference: f64, coeffs: impl IntoIterator<Item = f64>) -> Self {
+    /// A moving average needs the phases of the oldest tap and the
+    /// *first* velocity right up to the top octave. Match both through
+    /// 19.62 kHz. At 48 kHz there are eight positive frequency anchors.
+    /// As the passband narrows, shorten the stencil to avoid amplifying
+    /// ultrasonic input on the first, necessarily one-sided tap.
+    pub fn audio(rate: f64, reference: f64, coeffs: impl IntoIterator<Item = f64> + Clone) -> Self {
         let scale = rate / reference;
-        let basis = (scale.fract() != 0.).then(|| AudioGrid::with_scale(rate, scale));
-        Self::project(scale, coeffs, basis.as_ref())
+        if scale.fract() == 0. {
+            return Self::project::<7>(scale, coeffs, None);
+        }
+        // Overlap orders during tuning. No second filter runs on audio.
+        let short = ((rate - 56000.) / 8000.).clamp(0., 1.);
+        let long = ((50000. - rate) / 2000.).clamp(0., 1.);
+        let mut out = Self::default();
+        out.section::<7>(rate, scale, short, coeffs.clone());
+        out.section::<9>(rate, scale, 1. - long - short, coeffs.clone());
+        out.section::<17>(rate, scale, long, coeffs);
+        out
+    }
+    fn section<const M: usize>(
+        &mut self,
+        rate: f64,
+        scale: f64,
+        blend: f64,
+        coeffs: impl IntoIterator<Item = f64>,
+    ) {
+        if blend == 0. {
+            return;
+        }
+        let basis = Grid::<M>::spaced(rate, scale, 19620. / (M / 2) as f64);
+        for (age, level) in coeffs.into_iter().enumerate() {
+            if level != 0. {
+                self.paired(age, level * blend, &basis);
+            }
+        }
     }
 
-    fn project(
+    fn project<const M: usize>(
         scale: f64,
         coeffs: impl IntoIterator<Item = f64>,
-        basis: Option<&AudioGrid>,
+        basis: Option<&Grid<M>>,
     ) -> Self {
         let mut out = Self::default();
         for (i, gain) in coeffs.into_iter().enumerate() {
@@ -350,5 +516,32 @@ impl MidPeak {
             }
             paired
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn native_delay_reads_preserve_dc_and_group_delay_up_to_the_last_tap() {
+        let mut bank = TapBank::<1, 2>::default();
+        for rate in [
+            44100., 44101., 48000., 69999., 70000., 88199., 88200., 96000., 176400., 192000.,
+        ] {
+            let grid = DelayGrid::new(rate);
+            for age in [0, 1, 4, 7, 8, 16, 23, 66, 147, 4510] {
+                for (i, tap) in bank.sequence(&grid, age).iter().enumerate() {
+                    let ideal = (age + i) as f64 * rate / 44100.;
+                    let [dc, bias] = tap.stereo(|j| {
+                        assert!(j < super::super::CAPACITY);
+                        [1., j as f64 - ideal]
+                    });
+                    assert!(
+                        (dc - 1.).abs() < 1e-10 && bias.abs() < 1e-9,
+                        "{rate} Hz, age {ideal}, dc {dc}, delay error {bias}"
+                    );
+                }
+            }
+        }
     }
 }

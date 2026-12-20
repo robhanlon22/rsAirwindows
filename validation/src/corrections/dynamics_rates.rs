@@ -31,13 +31,8 @@ pub(super) fn applies(name: &str) -> bool {
             | "Thunder"
             | "PodcastDeluxe"
             | "Slew4"
-            | "Acceleration"
-            | "Acceleration2"
-            | "ToVinyl4"
             | "UnBox"
             | "Bite"
-            | "Huge"
-            | "Smooth"
             | "Dynamics"
             | "DynamicsMono"
             | "DigitalBlack"
@@ -158,27 +153,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Pyewacket" | "PyewacketMono" => rectifier(name, source)?,
         "PodcastDeluxe" => podcast_deluxe(name, source)?,
         "Slew4" => slew4(source)?,
-        "Acceleration" | "ToVinyl4" => acceleration(name, source)?,
-        "Acceleration2" => {
-            let start = "sL[0] = inputSampleL; sR[0] = inputSampleR;";
-            replace(
-                name,
-                source,
-                start,
-                1,
-                &format!(
-                    "{start}
-                static TimedHistory flanksL,flanksR;
-                sL[spacing]=flanksL.push(inputSampleL,2.*overallscale);
-                sR[spacing]=flanksR.push(inputSampleR,2.*overallscale);
-                sL[spacing*2]=flanksL.read(4.*overallscale);
-                sR[spacing*2]=flanksR.read(4.*overallscale);"
-                ),
-            )?;
-        }
         "UnBox" => unbox(source)?,
         "Bite" => bite(source)?,
-        "Huge" | "Smooth" => derivative(name, source)?,
         "Dynamics" | "DynamicsMono" | "DigitalBlack" => zero_crossing(name, source)?,
         "ContentHideD" => content_hide(name, source)?,
         "Swell" => swell(name, source)?,
@@ -264,24 +240,19 @@ fn original_peak(name: &str, source: &mut String) -> io::Result<()> {
     )?;
     for side in if mono { "A" } else { "AB" }.chars() {
         let first = format!("bip[bip_dv{side}A] = bip_delta");
-        replace(
-            name,
-            source,
-            &first,
-            1,
-            &format!("static TimedHistory deriv{side}[2][4]; {first}"),
-        )?;
-        for (j, order) in "ABCD".chars().enumerate() {
-            let value = format!("bip[bip_dv{side}{order}]");
-            let expression = format!("bip[bip_pv{side}{order}]-{value}");
-            replace(
-                name,
-                source,
-                &expression,
-                1,
-                &format!("deriv{side}[dChannel][{j}].push({value},overallscale)-{value}"),
-            )?;
-        }
+        let last = "(fabs(bip_dvE)*0.0206));";
+        let i = unique_offset(name, source, &first)?;
+        let end = i
+            + source[i..]
+                .find(last)
+                .ok_or_else(|| super::source_changed(name, last))?
+            + last.len();
+        let x = if side == 'A' {
+            "inputSampleL"
+        } else {
+            "inputSampleR"
+        };
+        source.replace_range(i..end,&format!("static TimedCompensation shape{side}[2]; {x}=shape{side}[dChannel].apply(bip_delta,{x},overallscale);"));
     }
     Ok(())
 }
@@ -469,144 +440,6 @@ fn bite(source: &mut String) -> io::Result<()> {
             .expect("write to string");
         }
         replace(name, source, &start, 1, &format!("{taps}{start}"))?;
-    }
-    Ok(())
-}
-
-fn derivative(name: &str, source: &mut String) -> io::Result<()> {
-    if name == "Smooth" {
-        replace(name, source, "chase /= overallscale;", 1, "")?;
-        replace(
-            name,
-            source,
-            "chase *= 0.083;",
-            1,
-            "chase *= 0.083;
-            if(overallscale!=1.)chase=-expm1(log1p(-chase)/overallscale);",
-        )?;
-    }
-    for ch in ['L', 'R'] {
-        if name == "Smooth" {
-            for stage in 'A'..='E' {
-                let h = format!("history{stage}{ch}");
-                replace(
-                    name,
-                    source,
-                    &format!("clamp = fabs(inputSample{ch} - lastSample{stage}{ch});"),
-                    1,
-                    &format!(
-                        "static TimedHistory {h};
-                        clamp=fabs(inputSample{ch}-{h}.push(inputSample{ch},overallscale));"
-                    ),
-                )?;
-            }
-        } else {
-            for n in (3..=13).step_by(2) {
-                let h = format!("history{n}{ch}");
-                let x = format!("outP{n}{ch}");
-                replace(
-                    name,
-                    source,
-                    &format!("double slew{n}{ch} = fabs({x} - prev{n}{ch});"),
-                    1,
-                    &format!(
-                        "static TimedHistory {h};
-                        double slew{n}{ch}=fabs({x}-{h}.push({x},overallscale));"
-                    ),
-                )?;
-            }
-            replace(name,source,&format!("inputSample{ch} = direct{ch} + ((chebyshev+prevOut{ch})*0.5);"),1,
-                &format!("static TimedHistory sum{ch};
-                    inputSample{ch}=direct{ch}+(chebyshev+sum{ch}.push(chebyshev,overallscale))*0.5;"))?;
-        }
-    }
-    Ok(())
-}
-
-fn acceleration(name: &str, source: &mut String) -> io::Result<()> {
-    replace(name, source, "(32/overallscale)", 1, "32.")?;
-    // The source reuses overallscale for groove width after setup.
-    let setup = "overallscale *= getSampleRate();";
-    replace(
-        name,
-        source,
-        setup,
-        1,
-        &format!("{setup} const double spacing=overallscale;"),
-    )?;
-    for ch in ['L', 'R'] {
-        for (slot, input) in [("s", "inputSample"), ("o", "sense")] {
-            let start = format!("{slot}1{ch} = {input}{ch};");
-            let h = format!("history{slot}{ch}");
-            replace(
-                name,
-                source,
-                &start,
-                1,
-                &format!(
-                    "{start}
-                static TimedHistory {h};
-                {slot}2{ch}={h}.push({input}{ch},spacing); {slot}3{ch}={h}.read(2.*spacing);"
-                ),
-            )?;
-        }
-        let start = format!("accumulatorSample = (ataLastOut{ch}*sense{ch})");
-        replace(
-            name,
-            source,
-            &start,
-            1,
-            &format!(
-                "static TimedHistory output{ch};
-              ataLastOut{ch}=output{ch}.push(inputSample{ch},spacing);
-              {start}"
-            ),
-        )?;
-    }
-    if name == "ToVinyl4" {
-        for band in ["mid", "side"] {
-            replace(
-                name,
-                source,
-                &format!("{band}Amount /= overallscale;"),
-                1,
-                "",
-            )?;
-            for stage in 'A'..='Z' {
-                let state = format!("{band}Sample{stage}");
-                let amount = format!("{band}Amount{stage}");
-                let assignment = format!(
-                    "{state} = ({state} * {band}altAmount{stage}) + (tempSample * {amount}); tempSample -= {state};"
-                );
-                replace(
-                    name,
-                    source,
-                    &assignment,
-                    1,
-                    &format!(
-                        "{{PoleDelay pole({state},tempSample,{amount},getSampleRate()); {assignment} }}"
-                    ),
-                )?;
-            }
-            let suffix = if band == "mid" { "Mid" } else { "Side" };
-            for stage in ['a', 'b'] {
-                let buf = format!("{stage}{suffix}");
-                let line = format!("{buf}[0] = accumulatorSample = ({band}-{buf}Prev);");
-                replace(
-                    name,
-                    source,
-                    &line,
-                    1,
-                    &format!(
-                        "static TimedHistory input{buf},velocity{buf};
-                    {buf}Prev=input{buf}.push({band},spacing);
-                    {line}
-                    velocity{buf}.data.push_back(accumulatorSample);
-                    for(int i=1;i<10;++i){buf}[i]=velocity{buf}.read(i*spacing);"
-                    ),
-                )?;
-            }
-        }
     }
     Ok(())
 }

@@ -3,13 +3,16 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision,
-    delay::{FractionalTap, Interval},
-    math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Compare each harmonic with its predecessor on the chosen design grid.
+impl airwindows_dsp::resample::Direct<2> for State {
+    fn direct(input: [f64; 2], p: &[f32; 2]) -> [f64; 2] {
+        input.map(|x| x * f64::from(p[0]))
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 2>;
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,2>,metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -18,16 +21,16 @@ struct State {
 }
 
 struct Channel {
-    previous: [Interval; 6],
+    previous: [f64; 6],
     limits: [f64; 6],
-    last: Interval,
+    last: f64,
 }
 impl Default for Channel {
     fn default() -> Self {
         Self {
-            previous: Default::default(),
+            previous: [0.0; 6],
             limits: [1.0; 6],
-            last: Default::default(),
+            last: 0.0,
         }
     }
 }
@@ -59,17 +62,12 @@ fn odd_harmonics(dry: f64) -> [f64; 6] {
 }
 
 impl Channel {
-    fn limit_by_slew(
-        &mut self,
-        harmonics: [f64; 6],
-        threshold: f64,
-        step: f64,
-        spacing: FractionalTap,
-    ) {
+    fn limit_by_slew(&mut self, harmonics: [f64; 6], threshold: f64, step: f64) {
         for (i, harmonic) in harmonics.iter().enumerate() {
-            let slew = (*harmonic - self.previous[i].delay(*harmonic, spacing)).abs();
+            let slew = (*harmonic - self.previous[i]).abs();
             self.limits[i] += if slew < threshold { step } else { -step };
         }
+        self.previous = harmonics;
         // A recovered harmonic opens all the lower orders. An overload
         // suppresses that harmonic and every order above it.
         if let Some(i) = self.limits.iter().rposition(|&x| x > 1.0) {
@@ -80,14 +78,14 @@ impl Channel {
         }
     }
 
-    fn enhance(&mut self, dry: f64, threshold: f64, step: f64, spacing: FractionalTap) -> f64 {
+    fn enhance(&mut self, dry: f64, threshold: f64, step: f64) -> f64 {
         let harmonics = odd_harmonics(dry);
-        self.limit_by_slew(harmonics, threshold, step, spacing);
+        self.limit_by_slew(harmonics, threshold, step);
         let mut sum = harmonics[0] * self.limits[0];
         for (value, limit) in harmonics.into_iter().zip(self.limits).skip(1) {
             sum += value * limit;
         }
-        let previous = self.last.delay(sum, spacing);
+        let previous = std::mem::replace(&mut self.last, sum);
         dry + (sum + previous) * 0.5
     }
 }
@@ -96,19 +94,18 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [drive, nasty] = params.map(f64::from);
         let threshold = nasty * 0.05 + 0.05;
-        let spacing = FractionalTap::new(math::scale(rate));
-        let step = threshold * 8.0 / math::scale(rate);
+        let step = threshold * 8.0;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
-                self.channels[i].enhance(input[i] * drive, threshold, step, spacing)
+                self.channels[i].enhance(input[i] * drive, threshold, step)
             });
             [*l, *r] = self.noise.output(frame, precision);
         }

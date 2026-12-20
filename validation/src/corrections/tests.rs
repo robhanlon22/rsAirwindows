@@ -91,7 +91,12 @@ fn soft_clock_recomputes_swing_in_both_precision_paths() {
 
 #[test]
 fn meltdown_interpolates_both_channels_in_both_precision_paths() {
-    let method = "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)
+    let method = "if (highestBufferGainL < 1.0-meltdown) highestBufferGainL = 1.0-meltdown;
+        if (highestBufferGainL > 0.0) highestBufferGainL = 1.0/highestBufferGainL;
+        if (highestBufferGainR < 1.0-meltdown) highestBufferGainR = 1.0-meltdown;
+        if (highestBufferGainR > 0.0) highestBufferGainR = 1.0/highestBufferGainR;
+        double rampGainL = highestBufferGainL;
+        (double)((inFramesToProcess-sampleFrames)/highestGainPosL)
         (double)((inFramesToProcess-sampleFrames)/highestGainPosR)
         prevBufferGainL < fabs(*prescanL)
         prevBufferGainR < fabs(*prescanR)
@@ -1292,7 +1297,15 @@ fn acceleration_retunes_both_channels_in_both_precisions() {
     let mut source = paths(name, block, block);
     apply_corrections(name, &mut source).unwrap();
     assert_eq!(source.matches("retune(0, biquadA[5]").count(), 2);
-    assert_eq!(source.matches("flanksL.read(4.*overallscale)").count(), 2);
+    // Clocking Acceleration2 at 44.1 kHz retains its original
+    // two-period spacing without a second fractional history.
+    assert_eq!(
+        source
+            .matches("sL[0] = inputSampleL; sR[0] = inputSampleR;")
+            .count(),
+        2
+    );
+    assert!(!source.contains("flanksL"));
     let mut broken = paths(name, block, &block.replace("biquadA[9]", "biquadA[8]"));
     assert!(apply_corrections(name, &mut broken).is_err());
 }

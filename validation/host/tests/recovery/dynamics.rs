@@ -196,27 +196,24 @@ fn turning_smooth_down_releases_the_whole_cascade() {
             for level in [0., 0.125] {
                 host.reset();
                 let mut l = std::array::from_fn::<_, 1024, _>(|i| {
-                    // Drive the first stage into its deepest reduction: a
-                    // measured difference near pi/48. At 192 kHz the tap
-                    // is 4.35 frames away on a host-Nyquist square wave.
-                    let level = if host.rate == 44100. {
-                        0.03125
-                    } else {
-                        0.09875
-                    };
-                    if i % 2 == 0 { level } else { -level }
+                    // Adjacent design samples alternate between a zero
+                    // crossing and +/- pi/48. The first stage should
+                    // approach zero gain at either session rate.
+                    let angle = std::f64::consts::TAU * 11025. * i as f64 / host.rate;
+                    angle.sin() * std::f64::consts::PI / 48.
                 });
                 host.render(&[1., 1., 1.], &mut l, &mut [0.; 1024]);
-                assert!(l[1023].abs() < 0.001);
+                assert!(l[896..].iter().all(|x| x.abs() < 0.001));
                 let params = [amount, 1., 1.];
                 for _ in 0..32 {
                     host.render(&params, &mut [level; 1024], &mut [-level; 1024]);
                 }
-                let mut left = [0.125];
-                let mut right = [-0.125];
+                let lag = host.desc.latency_at(host.rate) as usize;
+                let mut left = [0.125; 1024];
+                let mut right = [-0.125; 1024];
                 host.render(&params, &mut left, &mut right);
-                assert!((left[0] - 0.125).abs() < 1e-6);
-                assert!((right[0] + 0.125).abs() < 1e-6);
+                assert!((left[lag] - 0.125).abs() < 1e-6);
+                assert!((right[lag] + 0.125).abs() < 1e-6);
             }
         }
     });

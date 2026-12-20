@@ -3,33 +3,35 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision,
-    delay::{FractionalTap, Interval},
-    linked::pole_rate,
-    math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 3, State, 44100>,
+        3,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug)]
 struct Stage {
-    previous: Interval,
+    previous: f64,
     gain: f64,
 }
 
 impl Default for Stage {
     fn default() -> Self {
         Self {
-            previous: Default::default(),
+            previous: 0.,
             gain: 1.0,
         }
     }
 }
 
 impl Stage {
-    fn process(&mut self, x: f64, ratio: f64, chase: f64, spacing: FractionalTap) -> f64 {
-        let slew = (x - self.previous.delay(x, spacing)).abs();
+    fn process(&mut self, x: f64, ratio: f64, chase: f64) -> f64 {
+        let slew = (x - std::mem::replace(&mut self.previous, x)).abs();
         // Update the previous sample even with the detector disabled
         // so the first slew on reactivation spans just one design period.
         if chase == 0.0 {
@@ -53,11 +55,20 @@ struct State {
     noise: noise::Stereo,
 }
 
+impl airwindows_dsp::resample::Direct<3> for State {
+    fn direct(input: [f64; 2], params: &[f32; 3]) -> [f64; 2] {
+        let gain = 1.
+            + f64::from(params[2])
+                * ((1. + f64::from(params[0]).powi(2) * 1.6) * f64::from(params[1]) - 1.);
+        input.map(|x| x * gain)
+    }
+}
+
 impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
@@ -66,14 +77,13 @@ impl Kernel<3> for State {
         let amount = smooth.powf(2.0);
         let makeup = (1.0 + amount * 1.6) * output;
         let ratio = amount * 24.0;
-        let spacing = FractionalTap::new(math::scale(rate));
-        let chase = pole_rate(amount * 0.083, math::scale(rate));
+        let chase = amount * 0.083;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let mut frame = dry;
             for [left, right] in &mut self.stages {
-                frame[0] = left.process(frame[0], ratio, chase, spacing);
-                frame[1] = right.process(frame[1], ratio, chase, spacing);
+                frame[0] = left.process(frame[0], ratio, chase);
+                frame[1] = right.process(frame[1], ratio, chase);
             }
             let processed = frame.map(|x| x * makeup);
             [*l, *r] = self.noise.output(math::mix(dry, processed, wet), precision);
@@ -87,14 +97,14 @@ mod tests {
 
     #[test]
     fn zero_smooth_releases_all_five_gains_without_forgetting_the_input() {
-        for rate in [44100., 192000.] {
+        let rate = 44100.;
+        {
             for amount in [0., 0.001] {
                 let mut state = State::default();
                 let mut live = std::array::from_fn::<_, 1024, _>(|i| {
                     // Drive the first stage into its deepest reduction: a
-                    // measured difference near pi/48. At 192 kHz the tap
-                    // is 4.35 frames away on a host-Nyquist square wave.
-                    let level = if rate == 44100. { 0.03125 } else { 0.09875 };
+                    // measured difference near pi/48 per design tick.
+                    let level = 0.03125;
                     if i % 2 == 0 { level } else { -level }
                 });
                 state.render(
@@ -117,7 +127,7 @@ mod tests {
                 if amount == 0. {
                     for stages in &mut state.stages {
                         for (stage, level) in stages.iter_mut().zip([0.125, -0.125]) {
-                            assert_eq!(stage.previous.delay(0., FractionalTap::default()), level);
+                            assert_eq!(stage.previous, level);
                             assert_eq!(stage.gain, 1.);
                         }
                     }
@@ -131,15 +141,10 @@ mod tests {
         let mut stage = Stage::default();
         let low = 0.0625 - std::f64::consts::FRAC_PI_2 / 24.;
         for sample in [0.0625, low].into_iter().cycle().take(9000) {
-            stage.process(sample, 24., 0.083, FractionalTap::default());
+            stage.process(sample, 24., 0.083);
             assert!(!stage.gain.is_subnormal());
         }
         assert_eq!(stage.gain, 0.);
-        assert!(
-            stage
-                .process(low, 24., 0.083, FractionalTap::default())
-                .abs()
-                > 0.
-        );
+        assert!(stage.process(low, 24., 0.083).abs() > 0.);
     }
 }

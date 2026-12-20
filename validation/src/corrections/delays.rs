@@ -699,36 +699,44 @@ fn tone_filters(source: &mut String, name: &str) -> io::Result<()> {
 }
 
 fn golem(source: &mut String) -> io::Result<()> {
-    for (old, new) in [
-        ("p[count+2048] = p[count] = inputSampleL;", ""),
-        ("p[count+2048] = p[count] = inputSampleR;", ""),
-        (
-            "if (offset > 0)",
-            r"static TimedHistory a,b;
-        const double spacing=getSampleRate()/44100.;
+    let start = super::unique_offset(
+        "Golem",
+        source,
+        "if (phase == 2) inputSampleL = -inputSampleL;",
+    )?;
+    let end = super::unique_offset("Golem", source, "inputSampleR = inputSampleL;")?;
+    let original = source
+        .get(start..end)
+        .ok_or_else(|| super::source_changed("Golem", "mic order"))?;
+    for marker in [
+        "p[count+2048] = p[count] = inputSampleL;",
+        "p[count+2048] = p[count] = inputSampleR;",
+        "inputSampleL = p[count+near]*nearLevel;",
+        "inputSampleR += p[count+far]*farLevel;",
+    ] {
+        super::check_occurrences("Golem", original, marker, 1)?;
+    }
+    source.replace_range(start..end,r"static TimedHistory a,b;
+        static TapFade position;
+        static ControlRamp balance;
+        const double spacing=(1./44100.)*getSampleRate();
         a.data.push_back(inputSampleL);
         b.data.push_back(inputSampleR);
-        if (offset > 0)",
-        ),
-        (
-            "inputSampleL = p[count+near]",
-            "inputSampleL = a.read(near*spacing)",
-        ),
-        (
-            "inputSampleR = p[count+near]",
-            "inputSampleR = b.read(near*spacing)",
-        ),
-        (
-            "inputSampleL += p[count+far]",
-            "inputSampleL += a.read(far*spacing)",
-        ),
-        (
-            "inputSampleR += p[count+far]",
-            "inputSampleR += b.read(far*spacing)",
-        ),
-    ] {
-        replace("Golem", source, old, 1, new)?;
-    }
+        position.select(offset,phase==2||phase==4,getSampleRate());
+        const double right=balance.follow(gainR,int(getSampleRate()*0.002));
+        auto response=[&](int index){
+            double delay=position.x[index];
+            auto &mic=delay<0.?b:a;
+            int near=int(fabs(delay));
+            double f=fabs(delay)-near;
+            double tap=mic.preciseHead(near*spacing,spacing)*(1.-f)+mic.preciseHead((near+1)*spacing,spacing)*f;
+            double x=delay>0.?tap:inputSampleL;
+            double y=delay<0.?tap:inputSampleR;
+            return (position.y[index]?-x:x)*(1.-right)+y*right;
+        };
+        double first=response(position.a);
+        inputSampleL=position.a==position.b?first:first*(1.-position.mix)+response(position.b)*position.mix;
+        ");
     Ok(())
 }
 fn wider(source: &mut String) -> io::Result<()> {
@@ -795,7 +803,7 @@ fn stereo_ensemble(source: &mut String) -> io::Result<()> {
             &mut sum,
             &old,
             1,
-            &format!("temp {op} ensemble{ch}.head(ages[{i}]*overallscale,overallscale);"),
+            &format!("temp {op} ensemble{ch}.preciseHead(ages[{i}]*overallscale,overallscale);"),
         )?;
     }
     source.replace_range(start..end,&format!(

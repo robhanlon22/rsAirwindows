@@ -19,6 +19,25 @@ pub type Return<
 /// The entire signal passes through a coupled network with no dry term.
 pub type Serial<T, const N: usize, const HZ: usize> = Calibrated<T, N, (), HZ>;
 
+/// Only upsample at hosts slower than the reference. Short averaging
+/// and resonator taps require two quadratures below their design rate.
+/// A native FIR can already project them at or above it.
+pub type MinimumRate<T, const N: usize, const HZ: usize> = Calibrated<T, N, (), HZ, Upscale>;
+
+#[derive(Debug, Default)]
+pub struct Upscale;
+impl<const N: usize> Routing<N> for Upscale {
+    const NATIVE_ABOVE: bool = true;
+}
+
+pub fn minimum_latency<const HZ: usize>(rate: f64) -> u32 {
+    if rate >= HZ as f64 {
+        0
+    } else {
+        super::latency::<HZ>(rate)
+    }
+}
+
 impl<const N: usize> Direct<N> for () {
     fn direct(_: [f64; 2], _: &[f32; N]) -> [f64; 2] {
         [0.; 2]
@@ -80,6 +99,7 @@ pub(crate) trait Routing<const N: usize>: Default + Send {
     const SEPARATE: bool = false;
     const LOOKAHEAD: bool = false;
     const PER_TICK: bool = false;
+    const NATIVE_ABOVE: bool = false;
     fn controls(&mut self, p: [f32; N]) -> [f32; N] {
         p
     }
@@ -331,7 +351,10 @@ impl<T: Kernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>>
         right: &mut [f64],
     ) {
         self.converter.start_at_zero(rate);
-        if !P::SEPARATE && !P::PER_TICK && rate == HZ as f64 {
+        if !P::SEPARATE
+            && !P::PER_TICK
+            && (rate == HZ as f64 || (P::NATIVE_ABOVE && rate > HZ as f64))
+        {
             self.last = Some(*params);
             self.wet.render(precision, rate, params, left, right);
             return;
@@ -368,7 +391,10 @@ impl<T: MonoKernel<N>, const N: usize, R: Direct<N>, const HZ: usize, P: Routing
         samples: &mut [f64],
     ) {
         self.converter.start_at_zero(rate);
-        if !P::SEPARATE && !P::PER_TICK && rate == HZ as f64 {
+        if !P::SEPARATE
+            && !P::PER_TICK
+            && (rate == HZ as f64 || (P::NATIVE_ABOVE && rate > HZ as f64))
+        {
             self.last = Some(*params);
             self.wet.render_mono(precision, rate, params, samples);
             return;

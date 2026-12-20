@@ -2,8 +2,12 @@
 
 pub mod emphasis;
 mod grid;
+pub(crate) mod phase;
+pub use phase::PhaseDelay;
 mod window;
-pub use window::{AudioGrid, AudioTap, Fir, MidPeak, TapBank, Weights, Window};
+pub use window::{
+    AudioGrid, AudioTap, DelayGrid, DelayTap, Fir, MidPeak, TapBank, Weights, Window,
+};
 mod interval;
 pub use interval::Interval;
 mod history;
@@ -23,33 +27,13 @@ const CAPACITY: usize = (4511usize * 192000).div_ceil(44100) + 3;
 /// Include the far support of a fractional tap in the reported tail.
 pub fn alignment_tail(rate: f64, fine: u32) -> u32 {
     let end = f64::from(4410 + fine + 1) * rate / ALIGNMENT_HZ;
-    end as u32 + if rate % ALIGNMENT_HZ == 0. { 0 } else { 2 }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq)]
-struct Position {
-    near: Option<FractionalTap>,
-    far: FractionalTap,
-}
-
-impl Position {
-    fn new(index: usize, scale: f64) -> Self {
-        let tap = |i: usize| FractionalTap::new((i as f64 * scale).min((CAPACITY - 3) as f64));
-        Self {
-            near: (index != 0).then(|| tap(index)),
-            far: tap(index + 1),
-        }
-    }
-
-    fn read(self, read: impl Fn(usize) -> f64 + Copy, blend: f64) -> f64 {
-        let a = self.near.map_or_else(|| read(0), |tap| tap.read(read));
-        a * (1. - blend) + self.far.read(read) * blend
-    }
+    end as u32 + DelayGrid::support(rate) as u32
 }
 
 #[derive(Debug)]
 pub struct Tap {
-    position: Position,
+    position: usize,
+    grid: DelayGrid,
     fraction: f64,
     wet: f64,
     dry_delay: usize,
@@ -63,9 +47,10 @@ impl Tap {
     /// Keep whole-sample edits and fractional blends on the original
     /// grid. Project both read heads onto the host timeline separately.
     pub fn aligned(samples: f64, fraction: f64, wet: f64, rate: f64) -> Self {
-        let offset = (samples as usize).min(CAPACITY - 4);
+        let offset = (samples as usize).min(4510);
         Self {
-            position: Position::new(offset, rate / ALIGNMENT_HZ),
+            position: offset,
+            grid: DelayGrid::new(rate),
             fraction,
             wet,
             dry_delay: 0,
@@ -74,7 +59,19 @@ impl Tap {
 
     /// Read the two neighboring design samples at their physical ages.
     pub fn read(&self, at: impl Fn(usize) -> f64 + Copy) -> f64 {
-        self.position.read(at, self.fraction)
+        self.read_tuned(&mut TapBank::default(), self.position, at, self.fraction)
+    }
+
+    #[inline]
+    fn read_tuned(
+        &self,
+        bank: &mut TapBank<1, 2>,
+        index: usize,
+        at: impl Fn(usize) -> f64 + Copy,
+        fraction: f64,
+    ) -> f64 {
+        let [near, far] = bank.sequence(&self.grid, index);
+        near.read(at) * (1. - fraction) + far.read(at) * fraction
     }
 
     /// Delay the unprocessed signal by the latency reported to the
@@ -89,7 +86,8 @@ impl Tap {
 #[derive(Debug)]
 pub struct Line {
     history: History<f64, CAPACITY>,
-    taps: ramp::Crossfade<Position>,
+    taps: ramp::Crossfade<usize>,
+    banks: [TapBank<1, 2>; 2],
     controls: ramp::Controls<2>,
     seed: u32,
 }
@@ -99,6 +97,7 @@ impl Line {
         Self {
             history: History::default(),
             taps: Default::default(),
+            banks: Default::default(),
             controls: Default::default(),
             seed,
         }
@@ -128,10 +127,11 @@ impl Line {
         self.history.push(noise::denormal(sample, self.seed));
         let [fraction, wet] = self.controls.follow([tap.fraction, tap.wet], rate);
         let (a, b, mix) = self.taps.advance(tap.position, rate);
-        let read = |at: Position| at.read(|i| self.history.at(i), fraction);
-        let mut delayed = read(a);
+        let at = |i| self.history.at(i);
+        let mut delayed = tap.read_tuned(&mut self.banks[0], a, at, fraction);
         if a != b {
-            delayed = delayed * (1. - mix) + read(b) * mix;
+            delayed =
+                delayed * (1. - mix) + tap.read_tuned(&mut self.banks[1], b, at, fraction) * mix;
         }
         let mut output = delayed * wet + self.history.at(tap.dry_delay) * (1. - wet.abs());
         noise::xorshift(&mut self.seed);

@@ -3,6 +3,7 @@
 //! and the unmodified reference retain the original callback timing.
 pub(super) fn control_mask(name: &str) -> u64 {
     match name {
+        "ConsoleMCChannel" | "ConsoleMDChannel" => 0b101001,
         "CStrip2" => 0b1000011111,
         "ConsoleHChannel" => (1 << 26) - 2 - (1 << 18),
         "ConsoleHPre" => (1 << 25) - 2 - (1 << 18),
@@ -134,11 +135,12 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "ToTape7" | "ToTape7Mono" => 0b1101111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b101111111,
         "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
-        | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" => 0b1111,
+        | "ZBandpass" | "SmoothEQ2" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" | "Air4"
+        | "ToVinyl4" => 0b1111,
         "Density3" | "Distortion" | "BitGlitter" => 0b1101,
         "Srsly" | "XRegion" | "ZRegion" | "Cojones" => 0b11111,
         "Hull2" | "AngleFilter" | "Isolator" | "Stonefire" | "SmoothEQ" | "DeRez3" | "DeBez"
-        | "Pockey" | "AverMatrix" | "Dattorro" | "Suzan" => 0b111,
+        | "Pockey" | "AverMatrix" | "Dattorro" | "Suzan" | "Smooth" => 0b111,
         "BezEQ" => 0b10101,
         "EQ" => 0b10110111,
         "CStrip" => 0b100000110111,
@@ -152,10 +154,12 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "DubPlate2" | "Point" | "LRConvolve3" | "Apicolypse" | "Calibre" | "Cider" | "Crystal"
         | "Luxor" | "Neverland" | "Precious" | "FastDistance2" | "TapeFat" | "Silhouette"
         | "VoiceOfTheStarship" | "PurestConsole4" | "PurestConsole4Mono" | "PurestWarm3"
-        | "TapeDustFix" => 0b1,
-        "Pockey2" | "HighImpact" | "EveryConsole" | "IronOxide5" => 0b110,
-        "Hermepass" | "Elliptical" | "Distance" | "ADClip7" | "ADClip8" | "TapeDelay"
-        | "Average" | "ChromeOxide" | "GrooveWear" | "CrunchyGrooveWear" => 0b11,
+        | "Meltdown" | "TapeDustFix" | "ConsoleMCBuss" | "ConsoleMDBuss" => 0b1,
+        "Pockey2" | "HighImpact" | "Channel5" | "Channel6" | "Channel7" | "Channel8"
+        | "Channel9" | "ChannelX" | "EveryConsole" | "IronOxide5" => 0b110,
+        "Dynamics4" | "Dynamics4Mono" | "Hermepass" | "Elliptical" | "Distance" | "ADClip7"
+        | "ADClip8" | "TapeDelay" | "Average" | "ChromeOxide" | "GrooveWear" | "Huge"
+        | "CrunchyGrooveWear" | "Air3" | "Acceleration" | "Acceleration2" => 0b11,
         "Capacitor2" | "Texturize" | "Creature" | "kCyberCity" | "StarChild" | "StarChild2"
         | "Chorus" | "ChorusEnsemble" => 0b100,
         "Focus" | "FromTape" => 0b11011,
@@ -170,8 +174,8 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "Vibrato" | "ElectroHat" => 0b11100,
         "ADT" => 0b110101,
         "Ultralight3" => 0b11110000,
-        "PhaseNudge" | "PDBuss" | "PDChannel" | "GalacticVibe" | "Hombre" | "IronOxideClassic"
-        | "IronOxideClassic2" => 0b10,
+        "PhaseNudge" | "PDBuss" | "PDChannel" | "Channel4" | "GalacticVibe" | "Hombre"
+        | "IronOxideClassic" | "IronOxideClassic2" => 0b10,
         "Noise" => 0b111001,
         "Compresaturator" | "Disintegrate" => 0b11001,
         "Donut" | "Dubly2" => 0b1111111,
@@ -191,5 +195,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 992);
+    assert_eq!(selected, 1037);
 }

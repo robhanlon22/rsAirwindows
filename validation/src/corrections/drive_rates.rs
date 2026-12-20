@@ -1,5 +1,5 @@
 //! Physical feedback intervals in the drive and distortion processors.
-use super::{replace, unique_offset};
+use super::replace;
 use std::io;
 
 pub(super) fn applies(name: &str) -> bool {
@@ -50,7 +50,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 source,
                 &diff,
                 1,
-                &format!("({sample}{ch} - prior{ch}.push({sample}{ch},getSampleRate()/44100.))"),
+                &format!("({sample}{ch} - prior{ch}.update({sample}{ch},1.,getSampleRate(),1))"),
             )?;
         }
         let anchor = "while (--sampleFrames >= 0)";
@@ -59,7 +59,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             source,
             anchor,
             1,
-            &format!("static TimedHistory priorL,priorR;{anchor}"),
+            &format!("static PhaseDelay priorL,priorR;{anchor}"),
         )?;
     }
     if !matches!(name, "Drive" | "Density" | "Spiral2" | "DrumSlam") {
@@ -92,7 +92,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 &marker,
                 1,
                 &format!(
-                    "{marker}static TimedHistory presence{ch};prevSample{ch}=presence{ch}.push(inputSample{ch},overallscale);"
+                    "{marker}static PhaseDelay presence{ch};prevSample{ch}=presence{ch}.update(inputSample{ch},1.,getSampleRate(),1);"
                 ),
             )?;
         }
@@ -114,34 +114,36 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 source,
                 marker,
                 1,
-                &format!("static TimedHistory {history};{marker}"),
+                &format!("static PhaseDelay {history};{marker}"),
             )?;
             for bank in pair.chars() {
                 let cell = format!("iirSample{bank}{ch}");
-                let update = format!("{cell} = ({cell} *");
-                let start = unique_offset(name, source, &update)?;
-                let end = start
-                    + source[start..]
-                        .find(';')
-                        .ok_or_else(|| super::source_changed(name, &update))?
-                    + 1;
-                source.replace_range(
-                    start..end,
-                    &format!(
-                        "{cell}={history}.read(2.*overallscale-1.);
-                            {original}{history}.data.push_back({cell});",
-                        original = &source[start..end]
-                    ),
-                );
-                if !drum {
-                    super::cuts::discharge(
-                        name,
-                        source,
-                        &update,
-                        "iirAmount",
-                        std::iter::once(cell),
-                    )?;
-                }
+                let amount = if !drum {
+                    "iirAmount"
+                } else if stage < 2 {
+                    "iirAmountL"
+                } else {
+                    "iirAmountH"
+                };
+                let input = if stage % 2 == 0 {
+                    format!("inputSample{ch}")
+                } else {
+                    format!("iirSample{}{ch}", char::from(bank as u8 - 1))
+                };
+                let one = if matches!(name, "Drive" | "Density") {
+                    "1.0"
+                } else {
+                    "1"
+                };
+                let update =
+                    format!("{cell} = ({cell} * ({one} - {amount})) + ({input} * {amount});");
+                replace(
+                    name,
+                    source,
+                    &update,
+                    1,
+                    &format!("{cell}={history}.update({input},{amount},getSampleRate());"),
+                )?;
             }
         }
     }

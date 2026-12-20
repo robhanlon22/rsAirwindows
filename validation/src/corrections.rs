@@ -619,6 +619,10 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "MasteringMono" => Some(("long double lastSinewL;", "double lastSinewL;")),
         _ if profile.upstream => None,
+        "LRFlipTimer" | "MSFlipTimer" => Some((
+            "uint32_t tick;",
+            "double tick = 0.0, interval = 0.0, age = 0.0; bool reversed = false;",
+        )),
         "Surge" | "SurgeTide" | "SurgeMono" | "SurgeTideMono" => {
             Some(("double chaseA;", "double chaseA; AnalysisClock detector;"))
         }

@@ -20,6 +20,7 @@ const DELAY_FRAMES: usize = 192_004;
 struct Delay {
     history: Recording<[f64; 2], DELAY_FRAMES>,
     heads: [Crossfade<usize>; 2],
+    banks: [[airwindows_dsp::delay::TapBank<1, 1>; 2]; 2],
 }
 
 impl Delay {
@@ -32,17 +33,18 @@ impl Delay {
         &mut self,
         input: [f64; 2],
         taps: [usize; 2],
-        grid: &airwindows_dsp::delay::AudioGrid,
+        grid: &airwindows_dsp::delay::DelayGrid,
         rate: f64,
     ) -> [f64; 2] {
         self.history.push(input);
         std::array::from_fn(|ch| {
             let (a, b, mix) = self.heads[ch].advance(taps[ch], rate);
-            let read = |d| grid.tap(d).read(|i| self.history.at(i)[ch]);
+            let at = |i| self.history.at(i)[ch];
+            let first = self.banks[ch][0].sequence(grid, a)[0].read(at);
             if a == b {
-                read(a)
+                first
             } else {
-                read(a) * (1. - mix) + read(b) * mix
+                first * (1. - mix) + self.banks[ch][1].sequence(grid, b)[0].read(at) * mix
             }
         })
     }
@@ -132,7 +134,7 @@ impl Kernel<5> for State {
 #[test]
 fn changing_a_tap_keeps_the_other_channel_and_the_recent_lap() {
     let mut delay = Delay::default();
-    let grid = airwindows_dsp::delay::AudioGrid::new(44100.);
+    let grid = airwindows_dsp::delay::DelayGrid::new(44100.);
     for _ in 1..DELAY_FRAMES {
         delay.process([0.; 2], [0, 1], &grid, 44100.);
     }

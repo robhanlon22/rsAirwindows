@@ -3,23 +3,24 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, biquad::Stereo, delay::TapHistory, filters::Lowpass, math, noise,
-};
+use airwindows_dsp::{Kernel, Precision, biquad::Stereo, filters::Lowpass, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 2, 1, 44100>, 2>,
+    metadata::METADATA
+);
 
-// Two design periods separate consecutive slopes, so the full
-// detector window spans four periods. Include cubic support at 192 kHz.
+/// Consecutive slopes each span two periods of the 44.1 kHz
+/// detector. Keep the intervening samples for the opposite phase.
 #[derive(Debug, Default)]
-struct Detector(TapHistory<2, 1, 32>);
+struct Detector([f64; 4]);
 
 impl Detector {
     fn acceleration(&mut self, input: f64) -> f64 {
-        self.0.push([input]);
-        let mut taps = self.0.frames();
-        let [previous] = taps.next().expect("two derivative taps");
-        let [older] = taps.next().expect("two derivative taps");
+        let [_, previous, _, older] = self.0;
+        self.0.rotate_right(1);
+        self.0[0] = input;
         let recent = input - previous;
         let earlier = previous - older;
         (recent * recent.abs() - earlier * earlier.abs()).abs()
@@ -28,7 +29,6 @@ impl Detector {
 
 #[derive(Debug, Default)]
 struct State {
-    spacing: f64,
     detectors: [Detector; 2],
     smoothing: Stereo,
     output: Stereo,
@@ -41,14 +41,6 @@ impl State {
         reason = "The original low-pass response uses a rounded resonance"
     )]
     fn prepare(&mut self, rate: f64, limit: f64) {
-        let spacing = 2. * math::scale(rate);
-        if spacing != self.spacing {
-            for detector in &mut self.detectors {
-                detector.0.reset();
-                detector.0.prepare(spacing);
-            }
-        }
-        self.spacing = spacing;
         // Limit moves the first cutoff even when the detector selects
         // the dry signal. Carry its ringing state before the next attack.
         let cutoff = 20000.0 * (1.0 - limit * 0.6180339887498949);
@@ -112,24 +104,10 @@ mod tests {
     }
 
     #[test]
-    fn a_shorter_detector_cannot_replay_the_distant_sample() {
-        let mut state = State::default();
-        let mut clean = State::default();
-        for processor in [&mut state, &mut clean] {
-            processor.prepare(192000., 1.);
-        }
-        state.detectors[0].acceleration(0.125);
-        for _ in 0..7 {
-            state.detectors[0].acceleration(0.);
-        }
-        for processor in [&mut state, &mut clean] {
-            processor.prepare(44100., 1.);
-            processor.prepare(192000., 1.);
-        }
-        assert_eq!(
-            state.detectors[0].acceleration(0.001),
-            clean.detectors[0].acceleration(0.001)
-        );
+    fn acceleration_reads_only_the_two_even_ages() {
+        let mut detector = Detector::default();
+        let response = [1., 0., 0., 0., 0., 0., 0.].map(|x| detector.acceleration(x));
+        assert_eq!(response, [1., 0., 2., 0., 1., 0., 0.]);
     }
 
     #[test]

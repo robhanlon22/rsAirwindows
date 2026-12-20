@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State,0,State,44100>, metadata::METADATA);
 
 use airwindows_dsp::groove::{Cutter, Settings};
 
@@ -14,6 +14,13 @@ struct State {
     cutter: Cutter,
     noise: noise::Stereo,
 }
+impl airwindows_dsp::resample::Direct<0> for State {
+    fn direct(input: [f64; 2], _params: &[f32; 0]) -> [f64; 2] {
+        let gain = 0.5 * 0.414;
+        input.map(|x| x * gain)
+    }
+}
+
 impl Kernel<0> for State {
     fn render(
         &mut self,

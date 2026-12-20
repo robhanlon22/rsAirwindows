@@ -20,6 +20,8 @@ pub struct Playback<const N: usize> {
     seeds: noise::Stereo,
     previous: [f64; 2],
     current: Option<[f64; 2]>,
+    grid: super::DelayGrid,
+    bank: [super::TapBank<1, 2>; 2],
     aligned: [([f64; 2], f64); 7],
     write: usize,
     rate: f64,
@@ -32,40 +34,6 @@ impl<const N: usize> Playback<N> {
         self.seeds = Default::default();
         self.current = None;
         self.rate = 0.;
-    }
-    // This is an integer tap on the design grid. Avoid adding the
-    // rolloff of a second short interpolator to the tape's deliberate
-    // two-point blur. Keep a centered window for every non-integer age.
-    #[inline]
-    fn at(&self, frames: f64, ch: usize) -> f64 {
-        // Lagrange denominators, (-1)^(15-i) / (i! (15-i)!).
-        const WEIGHTS: [f64; 16] = {
-            let mut w = [0.; 16];
-            w[0] = -1. / 1_307_674_368_000.;
-            let mut i = 1;
-            while i < 16 {
-                w[i] = -w[i - 1] * (16 - i) as f64 / i as f64;
-                i += 1;
-            }
-            w
-        };
-        if frames.fract() == 0. {
-            return self.history.at(frames as usize)[ch];
-        }
-        let first = frames as usize - 7;
-        let x = frames - first as f64;
-        let mut prefix = [1.; 16];
-        for i in 1..16 {
-            prefix[i] = prefix[i - 1] * (x - (i - 1) as f64);
-        }
-        let mut suffix = 1.;
-        let mut sum = 0.;
-        for i in (0..16).rev() {
-            let weight = prefix[i] * suffix * WEIGHTS[i];
-            sum += self.history.at(first + i)[ch] * weight;
-            suffix *= x - i as f64;
-        }
-        sum
     }
     #[inline]
     pub fn process(
@@ -80,6 +48,7 @@ impl<const N: usize> Playback<N> {
             self.aligned.fill(([0.; 2], 0.));
             self.write = 0;
             self.rate = rate;
+            self.grid = super::DelayGrid::new(rate).with_lag(playback_latency(rate) as usize);
         }
         self.history.push(input);
         let mut left = 0.;
@@ -95,7 +64,7 @@ impl<const N: usize> Playback<N> {
             self.seeds.advance();
         }
         let current = self.current.expect("the first frame initializes the head");
-        let scale = rate / 44100.;
+        let grid = &self.grid;
         let lag = playback_latency(rate) as usize;
         let offsets =
             std::array::from_fn(|ch| current[ch] + left * (self.previous[ch] - current[ch]));
@@ -109,9 +78,10 @@ impl<const N: usize> Playback<N> {
         let dry = self.history.at(lag);
         std::array::from_fn(|ch| {
             let age = ages[ch];
-            let point = age.floor();
-            let a = self.at(point * scale + lag as f64, ch);
-            let b = self.at((point + 1.) * scale + lag as f64, ch);
+            let [first, second] = self.bank[ch].sequence(grid, age as usize);
+            let at = |j| self.history.at(j)[ch];
+            let a = first.read(at);
+            let b = second.read(at);
             let fraction = age.fract();
             let out = a * (1. - fraction) + b * fraction;
             dry[ch] * (1. - wet) + out * wet
@@ -141,19 +111,24 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         self.0.push(input);
     }
     pub fn tap(&self, delay: f64) -> [f64; 2] {
-        self.tap_on(delay, &super::AudioGrid::new(44100.))
+        self.tap_on(
+            delay,
+            &super::DelayGrid::new(44100.),
+            &mut Default::default(),
+        )
     }
-    pub fn tap_on(&self, delay: f64, grid: &super::AudioGrid) -> [f64; 2] {
+    pub fn tap_on(
+        &self,
+        delay: f64,
+        grid: &super::DelayGrid,
+        bank: &mut super::TapBank<1, 3>,
+    ) -> [f64; 2] {
         let base = delay.floor();
         let fraction = delay - base;
         let i = base as usize;
-        let [a, b, c] = [i, i + 1, i + 2].map(|index| grid.moving(index));
-        std::array::from_fn(|ch| {
-            curved_tap(
-                fraction,
-                [&a, &b, &c].map(|tap| tap.read(|age| self.0.at(age)[ch])),
-            )
-        })
+        let [a, b, c] = bank.sequence(grid, i);
+        let frames = [a, b, c].map(|tap| tap.stereo(|age| self.0.at(age)));
+        std::array::from_fn(|ch| curved_tap(fraction, frames.map(|frame| frame[ch])))
     }
 }
 

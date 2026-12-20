@@ -16,6 +16,7 @@ struct State {
     history: Recording<[f64; 2], 1600>,
     motion: Interval,
     taps: Crossfade<[usize; 2]>,
+    banks: [airwindows_dsp::delay::TapBank<2, 3, [usize; 2]>; 2],
     slide: f64,
     noise: noise::Stereo,
 }
@@ -25,6 +26,7 @@ impl Default for State {
             history: Default::default(),
             motion: Default::default(),
             taps: Default::default(),
+            banks: Default::default(),
             slide: 0.421,
             noise: Default::default(),
         }
@@ -49,7 +51,7 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         let [voicing, wet] = params.map(f64::from);
-        let scale = rate / 44100.;
+        let grid = airwindows_dsp::delay::DelayGrid::new(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.history.push(dry);
@@ -60,16 +62,25 @@ impl Kernel<2> for State {
             let b = 3.85 * a + 41.;
             // Quantize the original spacings once, before converting the
             // three taps independently. Width does not follow host samples.
-            let read = |i| self.history.at_design(i, scale);
-            let tilted = self.taps.render([a as usize, b as usize], rate, |[a, b]| {
-                let near = [a, a + 1, a + 2].map(read);
-                let far = [b, b + 7, b + 14].map(read);
-                std::array::from_fn(|ch| {
-                    let near = near[0][ch] * 0.391 + near[1][ch] + near[2][ch] * 0.391;
-                    let far = far[0][ch] * 0.918 + far[1][ch] + far[2][ch] * 0.918;
-                    (dry[ch] + near * 0.274 - far * 0.629) / 4.
-                })
-            });
+            let tilted = self.taps.render_with(
+                [a as usize, b as usize],
+                rate,
+                &mut self.banks,
+                |[a, b], bank| {
+                    let [near, far] =
+                        bank.tune(&grid, [a, b], || [[a, a + 1, a + 2], [b, b + 7, b + 14]]);
+                    let read = |row: &[airwindows_dsp::delay::DelayTap; 3]| {
+                        std::array::from_fn::<_, 3, _>(|i| row[i].stereo(|j| self.history.at(j)))
+                    };
+                    let near = read(near);
+                    let far = read(far);
+                    std::array::from_fn(|ch| {
+                        let near = near[0][ch] * 0.391 + near[1][ch] + near[2][ch] * 0.391;
+                        let far = far[0][ch] * 0.918 + far[1][ch] + far[2][ch] * 0.918;
+                        (dry[ch] + near * 0.274 - far * 0.629) / 4.
+                    })
+                },
+            );
             [*l, *r] = self.noise.output(math::mix(dry, tilted, wet), precision);
         }
     }

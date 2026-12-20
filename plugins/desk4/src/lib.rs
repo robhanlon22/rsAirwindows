@@ -5,7 +5,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::desk, math, noise, sag::VariableSupply};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+// Synchronize the sliding power supply with the nonlinear feedback and slew ceiling.
+type Clocked = airwindows_dsp::resample::Wet<State, 6, 5>;
+airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

@@ -6,22 +6,33 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     console::{self, channel},
-    math, noise, stages,
+    noise, stages,
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+impl airwindows_dsp::resample::Direct<3> for State {
+    fn direct(input: [f64; 2], p: &[f32; 3]) -> [f64; 2] {
+        // TEAC and Mackie filter the whole signal below the design Nyquist.
+        if MODES.index(p[0]) >= 3 {
+            [0.; 2]
+        } else {
+            channel::Through::scaled(input, p[2])
+        }
+    }
+}
+type Clocked = airwindows_dsp::resample::Calibrated<State, 3>;
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,3,0b110>,metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    bass: [channel::Bass; 2],
+    bank: usize,
+    bass: [[f64; 2]; 2],
     slew: [channel::Slew; 2],
     silence: stages::StereoSilence,
     filter_idle: stages::DampedIdle,
     pre: console::Lowpass,
     post: console::Lowpass,
-    drive: channel::DriveMatch,
 }
 
 impl Kernel<3> for State {
@@ -35,58 +46,49 @@ impl Kernel<3> for State {
     ) {
         let &[desk, drive, output] = params;
         let trim = f64::from(output);
-        let scale = math::scale(rate);
-        let model = channel::Model::new(MODES.index(desk), scale);
+        let model = channel::Model::new(MODES.index(desk));
         let drive = channel::Drive::new(drive);
         let cutoff = model.cutoff / rate;
         let filter = cutoff < 0.49999;
         // At lower rates some desks bypass both ultrasonic filters.
-        let hold = stages::Hold::new(rate, 44_100.);
-        let quiet = self.silence.count_block_at([left, right], hold);
-        match self.filter_idle.advance_at(filter, left.len(), quiet, hold) {
+        let quiet = self.silence.count_block([left, right]);
+        match self.filter_idle.advance(filter, left.len(), quiet) {
             stages::Resume::Release(missed) => {
-                self.drive.release(missed);
                 self.pre.release(missed);
                 self.post.release(missed);
             }
             stages::Resume::Reset => {
-                self.drive = channel::DriveMatch::default();
                 self.pre = console::Lowpass::default();
                 self.post = console::Lowpass::default();
             }
             _ => {}
         }
         if filter {
-            let [pre, post] = self.drive.tune(
-                rate,
-                44_100.,
-                model.cutoff,
-                [1.618033988749895, 0.6180339887498949],
-            );
-            self.pre.tune(cutoff, pre);
-            self.post.tune(cutoff, post);
+            self.pre.tune(cutoff, 1.618033988749895);
+            self.post.tune(cutoff, 0.6180339887498949);
         }
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let input = if filter {
-                self.drive.before(self.pre.filter_flushed(input))
+                self.pre.filter_flushed(input)
             } else {
                 input
             };
+            let bank = self.bank;
+            self.bank ^= 1;
             let output = std::array::from_fn(|i| {
-                let low = self.bass[i].process(&model, |bass| {
-                    if bass.abs() < 1.18e-37 {
-                        *bass = 0.;
-                    }
-                    drive.track_bass(input[i], bass, model.bass)
-                });
+                let bass = &mut self.bass[bank][i];
+                if bass.abs() < 1.18e-37 {
+                    *bass = 0.0;
+                }
+                let low = drive.track_bass(input[i], bass, model.bass);
                 let dry = input[i] - low;
                 let driven = drive.saturate(dry);
-                let limited = self.slew[i].limit(driven, &model);
+                let limited = self.slew[i].limit(driven, model.slew);
                 limited * trim
             });
             let output = if filter {
-                self.post.filter_flushed(self.drive.after(output))
+                self.post.filter_flushed(output)
             } else {
                 output
             };

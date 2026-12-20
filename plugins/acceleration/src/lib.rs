@@ -5,7 +5,14 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, vinyl};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 2, airwindows_dsp::resample::Unity, 44100>,
+        2,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
@@ -17,16 +24,13 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        _rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [limit, wet] = params.map(f64::from);
         let intensity = limit.powf(3.) * 32.;
-        for channel in &mut self.channels {
-            channel.prepare(math::scale(rate));
-        }
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::{AudioGrid, History, TapBank},
+    delay::{DelayGrid, History, TapBank},
     noise, ramp,
 };
 
@@ -49,7 +49,7 @@ impl State {
         input: Frame,
         depth: f64,
         lengths: &[[usize; 2]; 6],
-        grid: &AudioGrid,
+        grid: &DelayGrid,
         rate: f64,
     ) -> Frame {
         self.history.push(input);
@@ -88,7 +88,7 @@ impl Kernel<2> for State {
     ) {
         let [depth, target] = params.map(f64::from);
         let scale = 0.66 + depth / 3.;
-        let grid = AudioGrid::new(rate);
+        let grid = DelayGrid::new(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let sum = self.ensemble(input, scale, &LENGTHS, &grid, rate);
@@ -103,7 +103,7 @@ impl Kernel<2> for State {
 #[test]
 fn shorter_taps_follow_the_signal_and_do_not_move_the_write_head() {
     let mut state = State::default();
-    let grid = AudioGrid::new(44100.);
+    let grid = DelayGrid::new(44100.);
     // A 500 Hz test clock completes each fade in exactly one frame.
     // Left contributes to both voices, right only to its own.
     let levels = LEVELS.iter().fold([0.; 2], |[l, r], [a, b]| [l + a, r + b]);

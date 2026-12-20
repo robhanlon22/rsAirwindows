@@ -81,6 +81,37 @@ fn check_at(cases: &[(&str, Preset, f64, f64)], level: [f64; 2]) {
 }
 
 #[test]
+fn driven_treble_follows_the_design_level_through_the_upper_octave() {
+    // Distinguish the driven fundamental from harmonics that a slower
+    // session cannot reproduce. PrimeFIR's deep stopband is intentional.
+    check_at(
+        &[
+            ("Acceleration", Uniform(0.32), 15070., -27.95208),
+            ("Acceleration2", Split, 19650., -24.27358),
+            ("Air3", Uniform(0.68), 19650., 10.29919),
+            ("Air4", Uniform(0.68), 19650., 3.17758),
+            ("Average", Uniform(0.32), 19650., -16.33631),
+            ("Console0Buss", Uniform(0.68), 19650., -6.34306),
+            ("Console0Channel", Split, 19650., -13.16926),
+            ("ConsoleMCBuss", Default, 19650., -6.53532),
+            ("ConsoleMCChannel", Uniform(0.32), 19650., -12.53936),
+            ("ConsoleMDBuss", Default, 19650., -6.53533),
+            ("ConsoleMDChannel", Split, 19650., -29.61496),
+            ("CrunchyGrooveWear", Uniform(0.68), 19650., -11.74781),
+            ("DubPlate", Default, 19650., -9.52224),
+            ("PrimeFIR", Default, 19650., -116.47657),
+            ("ResEQ2", Split, 19650., -2.66333),
+            ("Smooth", Uniform(0.68), 6010., -0.09657),
+            ("ToVinyl4", Uniform(0.32), 15070., -27.12007),
+            ("GrooveWear", Split, 19650., -66.06642),
+            ("AverMatrix", Split, 1390., -5.68583),
+            ("Noise", Split, 19650., -33.45440),
+        ],
+        [0.5, 0.41],
+    );
+}
+
+#[test]
 fn speaker_stack_response_tracks_the_design_grid() {
     check(&[
         ("ChimeyDeluxe", Split, 1390., -29.631),

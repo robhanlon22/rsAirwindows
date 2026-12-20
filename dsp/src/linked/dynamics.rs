@@ -4,7 +4,6 @@ use super::{Dynamics, peak};
 use crate::{
     clip,
     console::compressor::{self, Detector, Response},
-    delay::{FractionalTap, Interval},
     math,
 };
 
@@ -206,11 +205,10 @@ impl Dynamics<4> for Dynamics3 {
 #[derive(Debug, Default)]
 pub struct Dynamics4 {
     detector: Detector,
-    shapers: [[Interval; 4]; 2],
+    shapers: [clip::TimedCompensation; 2],
 }
 #[derive(Debug)]
 pub struct Drive {
-    gap: FractionalTap,
     response: Response,
     threshold: f64,
     ratio: f64,
@@ -226,8 +224,10 @@ impl Dynamics<4> for Dynamics4 {
         &[drive, amount, attack, release]: &[f32; 4],
     ) -> Drive {
         let drive = f64::from(drive) * 10.0;
+        for lane in &mut self.shapers[..N] {
+            lane.prepare(rate, 44100.);
+        }
         Drive {
-            gap: FractionalTap::new(math::scale(rate)),
             response: Response::host(rate, attack.into(), release.into()),
             threshold: compressor::threshold(amount.into()),
             ratio: compressor::ratio(amount.into()),
@@ -251,13 +251,7 @@ impl Dynamics<4> for Dynamics4 {
         std::array::from_fn(|i| {
             let driven = mixed[i] * s.drive;
             let shaped = clip::soft_saturate(driven);
-            let [velocity, acceleration, jerk, snap] = &mut self.shapers[i];
-            let error = driven - shaped;
-            let v = velocity.delay(error, s.gap) - error;
-            let a = acceleration.delay(v, s.gap) - v;
-            let j = jerk.delay(a, s.gap) - a;
-            let k = snap.delay(j, s.gap) - j;
-            shaped * (1. + a.abs() * 0.0618 - j.abs() * 0.05982 + k.abs() * 0.0206) * s.output
+            self.shapers[i].apply(driven, shaped) * s.output
         })
     }
 }

@@ -529,7 +529,8 @@ fn delays(name: &str) -> &'static [Edit] {
             (
                 "dL[inCount] = inputSampleL;",
                 "written[inCount] = ++clock;
-             valid = std::min(valid + 1, uint64_t(grindRef * 8.0) + 5);
+             valid = std::min(valid + 1, uint64_t((floor(44100.*8./261.6)+1.)*((1./44100.)*getSampleRate())) +
+                                             (fmod(getSampleRate(),44100.)==0.?1:getSampleRate()<70000.?13:4));
              dL[inCount] = inputSampleL;",
             ),
         ],
@@ -1170,6 +1171,24 @@ fn clock(name: &str) -> &'static [Edit] {
 
 fn timing(name: &str) -> &'static [Edit] {
     match name {
+        "LRFlipTimer" | "MSFlipTimer" => &[
+            ("uint32_t time = (uint32_t)", "double time = "),
+            ("uint32_t transition = (uint32_t)", "double transition = "),
+            (
+                "tick++;\n\t\tif (tick > time*2) tick = 0;",
+                r"if (time != interval) {
+                if (interval > 0) this->tick *= time/interval;
+                interval = time;
+            }
+            age++;
+            if (++this->tick >= time) {
+                this->tick -= time;
+                age = this->tick;
+                reversed = !reversed;
+            }
+            const double tick = (reversed ? time : 0.0) + fmin(age, transition);",
+            ),
+        ],
         "TapeDelay" => &[(
             "maxdelay += 1; delay += 1;",
             "maxdelay += 1; dL[maxdelay] = dR[maxdelay] = 0.0; delay += 1;",
@@ -1368,6 +1387,31 @@ fn timing(name: &str) -> &'static [Edit] {
         ],
         // Interpolate gain with a floating-point fraction up to each peak.
         "Meltdown" => &[
+            (
+                "if (highestBufferGainL < 1.0-meltdown) highestBufferGainL = 1.0-meltdown;",
+                "const double rawPeakL = highestBufferGainL;",
+            ),
+            (
+                "if (highestBufferGainL > 0.0) highestBufferGainL = 1.0/highestBufferGainL;",
+                "",
+            ),
+            (
+                "if (highestBufferGainR < 1.0-meltdown) highestBufferGainR = 1.0-meltdown;",
+                "const double rawPeakR = highestBufferGainR;",
+            ),
+            (
+                "if (highestBufferGainR > 0.0) highestBufferGainR = 1.0/highestBufferGainR;",
+                "",
+            ),
+            (
+                "double rampGainL = highestBufferGainL;",
+                r"meltdown = meltdownMix[inFramesToProcess - sampleFrames - 1];
+            highestBufferGainL = fmax(rawPeakL,1.-meltdown);
+            highestBufferGainR = fmax(rawPeakR,1.-meltdown);
+            if (highestBufferGainL > 0.) highestBufferGainL = 1./highestBufferGainL;
+            if (highestBufferGainR > 0.) highestBufferGainR = 1./highestBufferGainR;
+            double rampGainL = highestBufferGainL;",
+            ),
             (
                 "(double)((inFramesToProcess-sampleFrames)/highestGainPosL)",
                 "((double)(inFramesToProcess-sampleFrames)/highestGainPosL)",

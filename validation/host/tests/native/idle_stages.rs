@@ -861,7 +861,8 @@ fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
     for rate in [44100., 96000., 192000.] {
         pulsed_filter("SlewSonic", rate, &[1., 1.], 1, 0.0..1e-5);
     }
-    pulsed_filter("Channel9", 48_000., &[0.5, 0., 1.], 0, 1e-6..0.0001);
+    // Channel9 engages the pair on Mackie and bypasses it on Neve.
+    pulsed_filter("Channel9", 44_100., &[1., 0., 1.], 0, 1e-6..0.0001);
 }
 
 #[test]

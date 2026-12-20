@@ -6,16 +6,42 @@ pub use drive_match::{DriveMatch, lowpass_pair};
 use super::curve;
 use crate::delay::FractionalTap;
 
+/// The high-pass, nonlinear transfer and slew feedback share the desk
+/// clock. Preserve the through signal up to the original output trim.
+/// Keep pathological overloads out of the parallel high-frequency path.
+#[derive(Debug, Default)]
+pub struct Through;
+impl Through {
+    pub fn scaled(input: [f64; 2], gain: f32) -> [f64; 2] {
+        input.map(|x| crate::clip::soft_limit(x, 4.) * f64::from(gain))
+    }
+}
+impl crate::resample::Direct<2> for Through {
+    fn direct(input: [f64; 2], _: &[f32; 2]) -> [f64; 2] {
+        Self::scaled(input, 1.)
+    }
+}
+impl crate::resample::Direct<3> for Through {
+    fn direct(input: [f64; 2], p: &[f32; 3]) -> [f64; 2] {
+        Self::scaled(input, p[2])
+    }
+}
+impl crate::resample::Direct<1> for Through {
+    fn direct(input: [f64; 2], p: &[f32; 1]) -> [f64; 2] {
+        Self::scaled(input, p[0])
+    }
+}
+pub type Clocked<T, const N: usize> = crate::resample::Calibrated<T, N, Through>;
+
 #[derive(Debug)]
 pub struct Model {
     pub bass: f64,
     pub slew: f64,
     pub cutoff: f64,
-    taps: [FractionalTap; 3],
 }
 
 impl Model {
-    pub fn new(index: usize, scale: f64) -> Self {
+    pub fn new(index: usize) -> Self {
         let (bass, slew, cutoff) = match index {
             1 => (0.004096, 0.59969536, 27216.0), // API
             2 => (0.004913, 0.84934656, 23011.0), // SSL
@@ -23,14 +49,7 @@ impl Model {
             4 => (0.011449, 0.092, 19748.0),      // Mackie
             _ => (0.005832, 0.33362176, 28811.0), // Neve
         };
-        Self {
-            bass,
-            // Feedback reads precede this frame's write. Tap zero is the
-            // preceding host frame, one sample closer than the physical lag.
-            taps: std::array::from_fn(|i| FractionalTap::new((i + 1) as f64 * scale - 1.)),
-            slew,
-            cutoff,
-        }
+        Self { bass, slew, cutoff }
     }
 }
 
@@ -48,9 +67,8 @@ fn constrain(sample: f64, previous: f64, delta: f64, limit: f64) -> f64 {
     }
 }
 
-/// Histories for the two interleaved high-pass lanes and the three-tap
-/// slew detector. At the design rate these read exactly the original
-/// odd/even memories and 1, 2, 3 sample delays.
+/// History for native alternating one-poles whose two design periods
+/// can span a fractional number of host frames.
 #[derive(Debug, Default)]
 struct Feedback {
     previous: [f64; 16],
@@ -71,10 +89,6 @@ impl Feedback {
 #[derive(Debug, Default)]
 pub struct Bass(Feedback);
 impl Bass {
-    #[inline]
-    pub fn process(&mut self, model: &Model, process: impl FnOnce(&mut f64) -> f64) -> f64 {
-        self.process_at(model.taps[1], process)
-    }
     /// Delay of the preceding update on an alternating lane, measured
     /// from the most recent completed host frame.
     #[inline]
@@ -84,30 +98,16 @@ impl Bass {
         self.0.push(state);
         output
     }
-
-    /// Retain the original cutoff and the two-design-tick separation
-    /// of the alternating filter banks while accepting native audio.
-    #[inline]
-    pub fn lowpass_at(&mut self, tap: FractionalTap, input: f64, amount: f64) -> f64 {
-        self.process_at(tap, |state| {
-            *state = crate::math::one_pole(*state, input, amount);
-            *state
-        })
-    }
-
-    pub fn silent(&self) -> bool {
-        self.0.previous.iter().all(|&v| v == 0.)
-    }
 }
 
 #[derive(Debug, Default)]
-pub struct Slew(Feedback);
+pub struct Slew([f64; 3]);
 impl Slew {
-    pub fn limit(&mut self, x: f64, model: &Model) -> f64 {
-        let [a, b, c] = model.taps.map(|tap| self.0.read(&tap));
+    pub fn limit(&mut self, x: f64, threshold: f64) -> f64 {
+        let [a, b, c] = self.0;
         let delta = (b - c) * 0.381966011250105 - (a - b) * 0.6180339887498949 + (x - a);
-        let y = constrain(x, a, delta, model.slew);
-        self.0.push(x * 0.381966011250105 + y * 0.6180339887498949);
+        let y = constrain(x, a, delta, threshold);
+        self.0 = [x * 0.381966011250105 + y * 0.6180339887498949, a, b];
         y
     }
 }
@@ -185,12 +185,8 @@ impl Drive {
 }
 
 #[derive(Debug, Default)]
-pub struct Atmosphere(crate::delay::TapHistory<13, 1, 64>);
+pub struct Atmosphere([f64; 13]);
 impl Atmosphere {
-    pub fn prepare(&mut self, rate: f64) {
-        self.0.prepare(crate::math::scale(rate));
-    }
-
     pub fn thresholds(rate: f64) -> [f64; 13] {
         let scale = crate::math::scale(rate);
         [
@@ -212,10 +208,12 @@ impl Atmosphere {
     }
 
     pub fn constrain(&mut self, dry: f64, mut shaped: f64, thresholds: &[f64; 13]) -> f64 {
-        self.0.push([dry]);
-        for ([previous], &threshold) in self.0.frames().zip(thresholds) {
+        for (&previous, &threshold) in self.0.iter().zip(thresholds) {
             shaped = limit(shaped, previous, threshold);
         }
+        // Store the pre-curve signal even when the current frame was limited.
+        self.0.rotate_right(1);
+        self.0[0] = dry;
         shaped
     }
 }

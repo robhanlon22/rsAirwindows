@@ -9,4 +9,5 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::new("Drive", 0.0).linear(0.0, 200.0).unit("%"),
         Parameter::new("Output", 1.0).decibels(),
     ],
-);
+)
+.with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);
