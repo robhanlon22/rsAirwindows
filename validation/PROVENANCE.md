@@ -1,6 +1,6 @@
 # Fix provenance
 
-[Browse the 408 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 409 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
@@ -8,11 +8,11 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 | --- | ---: | --- |
 | Upstream (U) | 235 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
-| Port · development (D) | 67 | Intermediate revisions introduced 54 processor errors, 3 API errors, 3 host errors and 7 tooling errors. |
+| Port · development (D) | 68 | Intermediate revisions introduced 54 processor errors, 3 API errors, 3 host errors and 8 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **388 defect families**. The 153 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 26 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **389 defect families**. The 154 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -157,6 +157,9 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | RATE-15 | [D064](https://github.com/robhanlon22/rsAirwindows/blob/2b17d9687bbd76d22c0c78881cc8d638d07d08e4/validation/host/tests/native/rates.rs#L515) | CansAW | The shared Cans implementation changed both processors. The first reference update covered Cans alone, leaving a peak error of 0.16131 for CansAW at 96 kHz. Apply the calibrated clock and damping to both. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/CansAW/CansAWProc.cpp) |
 | DSP-01 | [D065](https://github.com/robhanlon22/rsAirwindows/blob/550de9bb85542df76ef79cdc76752cb3bb92c01c/validation/host/tests/native/float_range.rs#L50) | FastDistance, Ultralight, Ultralight2, Ultralight3 | Separating the dry path bypassed rejection of maximum finite spikes. Check the input range before the split and leave normal dry samples unchanged. |
 | POP-09 | [D066](https://github.com/robhanlon22/rsAirwindows/blob/475d696644f85523affa6338ed9806475da98d3a/validation/host/tests/native/envelopes.rs#L284) | BussColors4 | The first calibration fade could carry the old cabinet into the first attack after silence. Use the requested calibration immediately after both channels have been quiet for a millisecond. |
+| POP-25 | [D068](https://github.com/robhanlon22/rsAirwindows/blob/15ab6762163e848fe98f4e511279f10e2f05fc8f/validation/reference.hpp#L850) | ClipOnly | The automation fixture tried to instantiate setParameter on a processor without controls. Compile the setter only for processors that declare parameters. Both ClipOnly renders again match exactly. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ClipOnly/ClipOnlyProc.cpp) |
+| RATE-01 | [U204](https://github.com/robhanlon22/rsAirwindows/blob/15ab6762163e848fe98f4e511279f10e2f05fc8f/dsp/src/filters/angle.rs#L354) | AngleEQ, ChimeyGuitar, ChimeyGuitar2, PointyGuitar, PunchyGuitar | Compute the coefficients shared by a cascade once per tuning. At settled depth only the last low-pass tap contributes, so skip the intermediate tap blends. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/AngleEQ/AngleEQProc.cpp) |
+| RATE-28 | [U225](https://github.com/robhanlon22/rsAirwindows/blob/15ab6762163e848fe98f4e511279f10e2f05fc8f/dsp/src/pear.rs#L116) | PearEQ, PearLiteEQ, DeNoise | Repeatedly solving the same coupled update at each crossover was expensive. Prepare both rows once per tuning and check the result against the original simultaneous equations. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/PearEQ/PearEQProc.cpp) |
 
 ### Continuous automation
 
