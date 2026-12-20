@@ -513,6 +513,7 @@ fn pitch_windows_hold_their_attack_and_unison_phase() {
 
 #[test]
 fn pattern_reverbs_keep_their_first_reflection_and_level() {
+    check_response("CansAW", &[1.], -1.737, 0.06);
     for (name, p, ms, db, tol) in [
         ("WoodenBox", &[0.5, 0.68, 1.][..], 1.451, -1.281, 0.1),
         ("WoodenChest", &[0., 0.68, 1.], 2.857, -2.377, 0.3),

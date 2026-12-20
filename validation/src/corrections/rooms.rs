@@ -6,7 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
-        "Cans" | "Echojam" | "WoodenBox" | "WoodenChest" => resonator(name, source),
+        "Cans" | "CansAW" | "Echojam" | "WoodenBox" | "WoodenChest" => resonator(name, source),
         "Infinity" | "Infinity2" | "MatrixVerb" | "Reverb" => matrix(name, source),
         "VerbThic" | "VerbTiny" => wide(name, source),
         "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
@@ -470,6 +470,20 @@ fn resonator(name: &str, source: &mut String) -> io::Result<()> {
         1,
         "overallscale = 1.;",
     )?;
+    if name == "CansAW" {
+        super::automation::smooth(
+            name,
+            source,
+            "double drySampleL = inputSampleL;",
+            &["wet", "crossfade"],
+        )?;
+        return on_clock(
+            name,
+            source,
+            "double drySampleR = inputSampleR;",
+            "inputSampleL = (inputSampleL*wet)",
+        );
+    }
     let mut select = String::new();
     blocks(
         name,
@@ -616,6 +630,29 @@ fn headphones(source: &mut String, select: &str) -> io::Result<()> {
          monitor.smooth(inputSampleL,inputSampleR);
          inputSampleL*=level; inputSampleR*=level;
          "
+        ),
+    );
+    Ok(())
+}
+
+// The caller leaves the host-rate dry path outside these markers.
+fn on_clock(name: &str, source: &mut String, before: &str, after: &str) -> io::Result<()> {
+    let start = unique_offset(name, source, before)? + before.len();
+    let end = unique_offset(name, source, after)?;
+    let body = source
+        .get(start..end)
+        .ok_or_else(|| io::Error::other(format!("{name}: wet clock bounds")))?;
+    source.replace_range(
+        start..end,
+        &format!(
+            "
+        static WetClock monitor;
+        if(monitor.tick(inputSampleL,inputSampleR,getSampleRate())){{
+            {body}
+            monitor.push(inputSampleL,inputSampleR);
+        }}
+        monitor.smooth(inputSampleL,inputSampleR);
+        "
         ),
     );
     Ok(())

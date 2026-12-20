@@ -492,6 +492,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
                 | "VerbThic"
                 | "VerbTiny"
                 | "Cans"
+                | "CansAW"
                 | "WoodenBox"
                 | "WoodenChest"
         ) || console5_servo(name)
