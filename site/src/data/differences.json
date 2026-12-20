@@ -5869,5 +5869,34 @@
       "kPlateD"
     ],
     "note": "Moving Predelay blends the old and new arrival times without cutting the recording."
+  },
+  {
+    "records": [
+      "U213"
+    ],
+    "effects": [
+      "Doublelay",
+      "StereoDoubler"
+    ],
+    "note": "The attack stays in time at higher sample rates. At unison the dry and shifted signals keep the same phase relationship."
+  },
+  {
+    "records": [
+      "U193"
+    ],
+    "effects": [
+      "Doublelay"
+    ],
+    "note": "Moving one delay blends the previous and requested echo positions. The other tap continues to play."
+  },
+  {
+    "records": [
+      "U215"
+    ],
+    "effects": [
+      "Doublelay",
+      "StereoDoubler"
+    ],
+    "note": "Dry/Wet changes take two milliseconds. The echo continues to run while you listen to the dry sound."
   }
 ]
