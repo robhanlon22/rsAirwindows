@@ -9162,5 +9162,232 @@
       "Monitoring3"
     ],
     "note": "After the last sound dies away in a speaker mode, the filter stops feeding tiny residuals to the output quantizer. Quiet audio still goes through."
+  },
+  {
+    "records": [
+      "U195"
+    ],
+    "effects": [
+      "DeCrackle",
+      "DeNoise"
+    ],
+    "note": "Zero Dry/Wet still solos the removed signal. Small movements toward the normal mix now let the program in gradually."
+  },
+  {
+    "records": [
+      "U288"
+    ],
+    "effects": [
+      "DeCrackle"
+    ],
+    "note": "The detector now moves between adjacent windows without a sudden change in click suppression."
+  },
+  {
+    "records": [
+      "U386"
+    ],
+    "effects": [
+      "BiquadHiLo",
+      "Cabs2"
+    ],
+    "note": "Opening a cut all the way lets the last trace of the filter fade out smoothly."
+  },
+  {
+    "records": [
+      "U387"
+    ],
+    "effects": [
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "PointyGuitar",
+      "PunchyGuitar",
+      "PointyDeluxe",
+      "PunchyDeluxe"
+    ],
+    "note": "The last fraction of each drive or compression stage comes in gradually, including when the loudest EQ band sets the drive."
+  },
+  {
+    "records": [
+      "U187"
+    ],
+    "effects": [
+      "Zoom"
+    ],
+    "note": "Zoom passes smoothly between its hidden waveshaping orders on either side of center."
+  },
+  {
+    "records": [
+      "U391"
+    ],
+    "effects": [
+      "ZAcidLowpass"
+    ],
+    "note": "Tiny cutoff moves no longer swap a whole control point. The narrow overlap keeps the characteristic resonant return."
+  },
+  {
+    "records": [
+      "U392"
+    ],
+    "effects": [
+      "Dubly3",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono"
+    ],
+    "note": "Shape keeps the current gain as it reaches the end of its range while old audio dies away."
+  },
+  {
+    "records": [
+      "U198"
+    ],
+    "effects": [
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono"
+    ],
+    "note": "The last step at maximum Head Bump no longer changes how the low end dies away."
+  },
+  {
+    "records": [
+      "U393"
+    ],
+    "effects": [
+      "ToTape9"
+    ],
+    "note": "At high input levels, turning Flutter up from zero no longer changes the clip thresholds. Driven samples may differ from the original."
+  },
+  {
+    "records": [
+      "U394"
+    ],
+    "effects": [
+      "MidAmp",
+      "BigAmp",
+      "LilAmp"
+    ],
+    "note": "The preamp starts smoothly when Gain leaves zero."
+  },
+  {
+    "records": [
+      "U395"
+    ],
+    "effects": [
+      "SingleEndedTriode"
+    ],
+    "note": "The first movement of Triode now starts at the bypass sound."
+  },
+  {
+    "records": [
+      "U396"
+    ],
+    "effects": [
+      "Density3",
+      "Edge",
+      "Dirt"
+    ],
+    "note": "Closing the high-pass keeps the low end continuous all the way to zero."
+  },
+  {
+    "records": [
+      "U397"
+    ],
+    "effects": [
+      "Huge"
+    ],
+    "note": "Small Slew Threshold edits no longer switch a whole group of harmonics at once."
+  },
+  {
+    "records": [
+      "U398"
+    ],
+    "effects": [
+      "Donut"
+    ],
+    "note": "The detector follows small Attack moves across a whole-sample interval without jumping."
+  },
+  {
+    "records": [
+      "U387"
+    ],
+    "effects": [
+      "Creature",
+      "Hypersoft",
+      "SubTight",
+      "Overheads"
+    ],
+    "note": "The last fraction of a stage now fades in with its associated gain. Exact whole stages retain their original settings."
+  },
+  {
+    "records": [
+      "U399"
+    ],
+    "effects": [
+      "kGuitarHall2",
+      "kCathedral4",
+      "kCathedral5",
+      "kAlienSpaceship",
+      "kBeyond",
+      "kStation",
+      "kWoodRoom",
+      "kCosmos"
+    ],
+    "note": "Early reflections fade in and out even when the room updates slowly."
+  },
+  {
+    "records": [
+      "U400"
+    ],
+    "effects": [
+      "DeBez",
+      "kWoodRoom",
+      "kCathedral5",
+      "kAlienSpaceship",
+      "kStation"
+    ],
+    "note": "Clock changes crossfade the old and new captures. The distinct held levels on either side of the center remain available."
+  },
+  {
+    "records": [
+      "U401"
+    ],
+    "effects": [
+      "StarChild",
+      "StarChild2"
+    ],
+    "note": "Shortening a grain no longer amplifies the last movement of the larger grain."
+  },
+  {
+    "records": [
+      "U402"
+    ],
+    "effects": [
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "Moving the predelay through zero no longer punches holes in the reverb return."
+  },
+  {
+    "records": [
+      "U403"
+    ],
+    "effects": [
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "Reopening a wall after a silent passage no longer brings back sounds from the previous passage."
+  },
+  {
+    "records": [
+      "U404"
+    ],
+    "effects": [
+      "DeRez4",
+      "DeRez5"
+    ],
+    "note": "Shortening the capture clock no longer cuts off the current ramp. Bass Cut changes gain smoothly."
   }
 ]
