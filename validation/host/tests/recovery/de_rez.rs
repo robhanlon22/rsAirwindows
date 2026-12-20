@@ -19,7 +19,9 @@ fn held_input(host: &mut Offline<'_>) {
     let off = [0.01, 1., 0., 1.];
     let on = [0.01, 0., 0., 1.];
     host.reset();
-    constant(host, &[1., 1., 0., 1.], 0.5, 2);
+    // Supply two whole 44.1 kHz captures at any host rate.
+    let frames = (host.rate * 2. / 44100.).ceil() as usize;
+    constant(host, &[1., 1., 0., 1.], 0.5, frames);
     constant(host, &off, 0., 4096);
     // Compare the same point in the fade each time. The brightness
     // filter now advances while bypassed and takes 2 ms to take over.
@@ -46,13 +48,21 @@ fn fresh_interval(host: &mut Offline<'_>) {
         constant(host, &on, 0., 1);
     }
     constant(host, &off, 0., 1023);
-    let mut left = [0.25, 0.125, 0.];
-    let mut right = left.map(|x| -x);
+    // At maximum speed the wet output is delayed by one design
+    // tick. A linear ramp also checks the fractional captures at 192 kHz.
+    let dt = 44100. / host.rate;
+    let frames = (3. / dt).ceil() as usize;
+    let input: Vec<_> = (1..=frames).map(|i| i as f64 * dt / 16.).collect();
+    let mut left = input.clone();
+    let mut right: Vec<_> = input.iter().map(|x| -x).collect();
     host.render(&on, &mut left, &mut right);
-    for ((l, r), expected) in left.into_iter().zip(right).zip([0., 0.25, 0.125]) {
+    for (i, dry) in input.into_iter().enumerate() {
+        let wet = (dry - 1. / 16.).max(0.);
+        let mix = (i + 1) as f64 * 500. / host.rate;
+        let expected = dry * (1. - mix) + wet * mix;
         assert!(
-            (l - expected).abs() < 1e-6 && (r + expected).abs() < 1e-6,
-            "{left:?} {right:?}"
+            (left[i] - expected).abs() < 1e-6 && (right[i] + expected).abs() < 1e-6,
+            "{left:?} {right:?} expected {expected} at {i}"
         );
     }
 }
@@ -163,7 +173,9 @@ fn bass_follows_bright_in_both_passes(host: &mut Offline<'_>) {
     block(&both, 80);
 
     host.reset();
-    constant(host, &[1., 1., 0., 1.], 0.5, 2);
+    // Supply two whole 44.1 kHz captures at any host rate.
+    let frames = (host.rate * 2. / 44100.).ceil() as usize;
+    constant(host, &[1., 1., 0., 1.], 0.5, frames);
     constant(host, &[0.01, 0., 1., 1.], 0., 4096);
     // The reducer stops feeding the second Bright stage before that
     // stage stops feeding Bassis.
@@ -172,7 +184,7 @@ fn bass_follows_bright_in_both_passes(host: &mut Offline<'_>) {
     assert!(
         // Both corrected C++ paths place these samples 34 frames
         // into the closing fade and one frame into its reversal.
-        (tail - 0.08677002).abs() < 1e-6 && (resumed - 0.04122624).abs() < 1e-6,
+        (tail - 0.36516884).abs() < 1e-6 && (resumed - 0.34269421).abs() < 1e-6,
         "{tail} then {resumed}"
     );
 }

@@ -21,6 +21,7 @@ mod poles;
 mod precision;
 mod quantization;
 mod recovery;
+mod reducer;
 mod retuning;
 mod rooms;
 mod shift;

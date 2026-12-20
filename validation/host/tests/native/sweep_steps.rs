@@ -510,3 +510,9 @@ fn a_room_filter_edit_keeps_both_sides_of_the_current_interval() {
         compare(name, 2, 32, 2821, [0.71875, 0.75], 0, 0.005);
     }
 }
+
+#[test]
+fn capture_subdivisions_and_short_bypass_reversals_keep_the_clock_continuous() {
+    adjacent("DeRez4", 0, 32, 835, 0.798969, 1e-5);
+    compare("DeRez5", 1, 32, 1057, [0.96875, 1.], 0, 0.01);
+}

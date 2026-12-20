@@ -18,6 +18,7 @@ struct State {
     filters: Stereo,
     held: [Signal; 2],
     capture: Switch,
+    gain: airwindows_dsp::ramp::Control,
     silence: StereoSilence,
     noise: noise::Stereo,
 }
@@ -35,9 +36,10 @@ impl Kernel<4> for State {
         let scale = math::scale(sample_rate);
         let tone = Tone::new(bright, bass, scale);
         let output = f64::from(output);
-        let clock = Clock::new(f64::from(down_rez).powf(2.0 + scale));
+        let clock = Clock::new(f64::from(down_rez).powf(3.));
         self.filters.prepare(&tone, clock.step > 0., left.len());
         self.silence.visit(left, right, |l, r, quiet| {
+            let output = self.gain.at_rate(output, sample_rate);
             let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
             let level = self.capture.advance(clock.step > 0., sample_rate);
@@ -45,8 +47,8 @@ impl Kernel<4> for State {
                 .filters
                 .process(raw, quiet, dry, &tone, |ch, points, x| {
                     if clock.step > 0. {
-                        points.advance(x, clock.step);
-                        let mut reduced = points.interpolate(clock.trim);
+                        points.advance(x, clock.step, 44100. / sample_rate);
+                        let mut reduced = points.interpolate(clock.trim, clock.step);
                         reduced.sample /= clock.trim;
                         self.held[ch] = reduced;
                     }

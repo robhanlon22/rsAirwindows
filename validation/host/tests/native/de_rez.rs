@@ -37,14 +37,10 @@ fn reactivating_one_section_does_not_restore_stale_audio() {
                         if gap == 2047 && slot != bright {
                             // The slow clocks retain their last capture. The
                             // period-one brightness filter tracks silence.
-                            // DeRez4 and the bass filters open over 2 ms.
-                            // The first retained sample has at least 1/89
-                            // of its original weight at this rate.
-                            let weight = if name == "DeRez5" && slot == 0 {
-                                1.
-                            } else {
-                                1. / 89.
-                            };
+                            // Both reducers and the bass filters open
+                            // over 2 ms. At 44.1 kHz the first nonzero
+                            // retained sample has at least 1/89 weight.
+                            let weight = 1. / 89.;
                             assert!(
                                 peak > 0.1 * weight,
                                 "{name} slot {slot} lost the tail: {peak}"
@@ -79,7 +75,10 @@ fn slow_downrez_still_holds_the_current_capture() {
         let mut left = [0.];
         let mut right = left;
         render(&mut p, 44_100., &active, &mut left, &mut right);
-        assert!((left[0] - 1.).abs() < 1e-6 && (right[0] + 1.).abs() < 1e-6);
+        // The next crossing keeps the accumulated fraction of a cycle.
+        let phase = 4096. / 999999.;
+        let held = 1. - phase;
+        assert!((left[0] - held).abs() < 1e-6 && (right[0] + held).abs() < 1e-6);
     }
 }
 
@@ -113,8 +112,12 @@ fn derez5_resumes_with_a_fresh_capture_interval() {
             &mut left,
             &mut right,
         );
-        assert!(left[0].abs() < 1e-6 && right[0].abs() < 1e-6);
-        assert!((left[1] - 0.25).abs() < 1e-6 && (right[1] + 0.25).abs() < 1e-6);
+        // The resumed wet clock is empty, then plays the first input.
+        for (i, (dry, wet)) in [(0.25, 0.), (0.125, 0.25)].into_iter().enumerate() {
+            let mix = (i + 1) as f64 * 500. / 44100.;
+            let expected = dry * (1. - mix) + wet * mix;
+            assert!((left[i] - expected).abs() < 1e-6 && (right[i] + expected).abs() < 1e-6);
+        }
     }
 }
 
@@ -164,6 +167,72 @@ fn brightness_tracks_polarity_and_bass_can_touch_zero_for_one_frame() {
                 );
                 if slot == bright {
                     assert!(returned.iter().all(|&v| v < -0.2));
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn one_tick_interpolation_keeps_the_same_time_at_every_rate() {
+    for (name, params, gain) in [
+        ("DeRez4", &[1., 1., 0., 1.][..], 2.),
+        ("DeRez5", &[0.875, 1., 0., 1., 0., 1.][..], 1.),
+    ] {
+        let mut fx = load_small(find(name));
+        for hz in [44100., 48000., 88199., 88200., 96000., 176400., 192000.] {
+            for render in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                for i in 1..=256 {
+                    let clock = f64::from(i) * 44100. / hz;
+                    let mut l = [clock / 512.];
+                    let mut r = [-l[0]];
+                    render(&mut fx, hz, params, &mut l, &mut r);
+                    let expected = (clock - 1.).max(0.) * gain / 512.;
+                    for x in [l[0], -r[0]] {
+                        assert!(
+                            (x - expected).abs() < 1e-6,
+                            "{name} {hz} frame {i} got {x} vs {expected}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn adaptive_intervals_count_direction_changes_in_design_samples() {
+    let mut fx = load_small(find("DeRez5"));
+    for rate in [44100., 48000., 88199., 88200., 96000., 176400., 192000.] {
+        for render in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            // A rising ramp sets Trim to five ticks on the first turn.
+            // After that the maximum interval is eight ticks. The
+            // captures at t = 1, 6, 14, 22, ... lie on the ramp.
+            let dt = 44100. / rate;
+            let mut left: Vec<_> = (1..=512).map(|i| f64::from(i) * dt / 512.).collect();
+            let mut right = left.clone();
+            for (a, b) in left.chunks_mut(7).zip(right.chunks_mut(7)) {
+                render(&mut fx, rate, &[0.5, 0.75, 0., 1., 0., 1.], a, b);
+            }
+            for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+                let t = (i + 1) as f64 * dt;
+                let expected = if t < 1. {
+                    0.
+                } else if t < 6. {
+                    (t - 1.) / 5.
+                } else if t < 14. {
+                    1. + (t - 6.) * 5. / 8.
+                } else {
+                    t - 8.
+                };
+                for x in [l, r] {
+                    assert!(
+                        (x - expected / 512.).abs() < 1e-6,
+                        "{rate} Hz at {t} got {}",
+                        x * 512.
+                    );
                 }
             }
         }

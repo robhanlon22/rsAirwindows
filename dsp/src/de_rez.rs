@@ -221,25 +221,18 @@ pub struct Clock {
     pub trim: f64,
 }
 impl Clock {
-    fn from_period(period: f64) -> Self {
-        let step = 0.99999999 / period;
+    pub fn new(frequency: f64) -> Self {
+        // Cycles per design sample. Moving a knob must not discard
+        // a fraction of a period or change gain by a whole division.
+        let step = if frequency == 0. {
+            0.
+        } else {
+            frequency.max(1. / 999999.)
+        };
         Self {
             step,
-            trim: 1.0 - step * (period / (period + 1.0)),
+            trim: 1. / (1. + step),
         }
-    }
-    pub fn new(rate: f64) -> Self {
-        if rate == 0.0 {
-            return Self {
-                step: 0.0,
-                trim: 1.0,
-            };
-        }
-        Self::from_period(if rate > 1e-6 {
-            (1.0 / rate).trunc()
-        } else {
-            999999.0
-        })
     }
 }
 
@@ -251,11 +244,11 @@ pub struct Tone {
 }
 impl Tone {
     pub fn new(bright: f32, bass: f32, scale: f64) -> Self {
-        let period = (1.0 - f64::from(bright).powf(2.0)) * 4.0 * scale;
+        let period = (1.0 - f64::from(bright).powf(2.0)) * 4.0;
         // The highest active brightness is a one-frame period. Keep
         // tracking it across the bypass so a return never plays old audio.
         let bright = if period > 1. { period as usize } else { 0 };
-        let bass = Clock::new(f64::from(bass).powf(4.0) * 0.25 / scale);
+        let bass = Clock::new(f64::from(bass).powf(4.0) * 0.25);
         Self {
             bright,
             bass,
@@ -273,20 +266,28 @@ struct Tick {
     clock: Clock,
     phase: f64,
     crossed: bool,
+    take: f64,
+    carry: f64,
 }
 
 impl Phase {
     #[inline]
-    fn advance(&mut self, clock: &Clock) -> Tick {
-        self.0 += clock.step;
-        let crossed = self.0 > clock.trim;
-        if crossed {
-            self.0 = 0.0;
-        }
+    fn advance(&mut self, clock: &Clock, rate: f64) -> Tick {
+        let step = clock.step * (44100. / rate);
+        self.0 += step;
+        let crossed = self.0 >= 1.;
+        let carry = if crossed {
+            self.0 -= 1.;
+            self.0
+        } else {
+            0.
+        };
         Tick {
             clock: *clock,
             phase: self.0,
             crossed,
+            take: step - carry,
+            carry,
         }
     }
 }
@@ -301,6 +302,14 @@ pub struct Signal {
 }
 
 impl Signal {
+    #[must_use]
+    pub fn mix(self, wet: Self, amount: f64) -> Self {
+        Self {
+            sample: self.sample * (1. - amount) + wet.sample * amount,
+            live: (self.live && amount < 1.) || (wet.live && amount > 0.),
+        }
+    }
+
     fn live_input(sample: f64, raw: f64) -> Self {
         Self {
             sample,
@@ -339,7 +348,7 @@ impl Quadratic {
     #[inline(always)]
     fn filter<const TRACK: bool>(&mut self, input: Signal, tick: &Tick) -> (f64, f64, bool) {
         let step = tick.clock.step;
-        self.sum += input.sample * step;
+        self.sum += input.sample * tick.take;
         if TRACK {
             self.live |= u8::from(input.live) << 3;
         }
@@ -347,14 +356,15 @@ impl Quadratic {
             self.c = self.b;
             self.b = self.a;
             self.a = self.sum * (0.5 - step * 0.082);
-            self.sum = 0.0;
+            self.sum = input.sample * tick.carry;
             if TRACK {
                 self.live >>= 1;
+                self.live |= u8::from(input.live && tick.carry > 0.) << 3;
             }
         }
         let x = tick.phase;
         // At the crossing the newest value has zero weight.
-        let mask = if tick.crossed { 0b011 } else { 0b111 };
+        let mask = if x == 0. { 0b011 } else { 0b111 };
         (
             self.b + self.c * (1.0 - x) * (1.0 - x),
             self.b * 2.0 * (1.0 - x) * x + self.a * x * x,
@@ -371,12 +381,9 @@ struct Bright {
 }
 
 impl Bright {
-    fn tick(&mut self, period: usize) -> (Tick, bool) {
-        (
-            self.phase
-                .advance(&Clock::from_period(period.max(1) as f64)),
-            period > 0,
-        )
+    fn tick(&mut self, period: usize, rate: f64) -> (Tick, bool) {
+        let clock = Clock::new(1. / period.max(1) as f64);
+        (self.phase.advance(&clock, rate), period > 0)
     }
 
     fn process<const PRE: bool>(
@@ -503,6 +510,12 @@ pub struct Stereo {
 }
 
 impl Stereo {
+    /// DeRez5 restarts an expired adaptive clock at full speed.
+    /// A remnant of the old interval would advance its first capture.
+    pub fn restart_interval(&mut self, channel: usize) {
+        self.points[channel] = Interpolator::default();
+    }
+
     /// Only disabled stages release samples. A slow active clock can
     /// legitimately hold one capture for much longer than the bypass.
     /// Return which channels need a fresh capture interval.
@@ -533,9 +546,9 @@ impl Stereo {
             .bright_mix
             .prepare(tone.bright, tone.rate, &mut self.bright);
         let frame = ToneFrame {
-            bright: self.bright[0].tick(a),
-            other: (a != b).then(|| (self.bright[1].tick(b), mix)),
-            bass: (tone.bass.step > 0.).then(|| self.bass.advance(&tone.bass)),
+            bright: self.bright[0].tick(a, tone.rate),
+            other: (a != b).then(|| (self.bright[1].tick(b, tone.rate), mix)),
+            bass: (tone.bass.step > 0.).then(|| self.bass.advance(&tone.bass, tone.rate)),
             bass_mix: self.bass_mix.advance(tone.bass.step > 0., tone.rate),
         };
         let input = array::from_fn(|ch| Signal::live_input(input[ch], raw[ch]));
@@ -543,6 +556,9 @@ impl Stereo {
             .pre
             .process::<true>(input, &mut self.bright, &frame, quiet);
         if !self.reducing {
+            for (point, source) in self.points.iter_mut().zip(filtered) {
+                point.last = source;
+            }
             skipped(&mut self.reducer_idle, quiet, filtered);
         }
         let reduced = array::from_fn(|ch| reduce(ch, &mut self.points[ch], filtered[ch]));
@@ -555,6 +571,7 @@ impl Stereo {
 #[derive(Debug, Default)]
 pub struct Interpolator {
     phase: f64,
+    last: Signal,
     previous: Signal,
     current: Signal,
 }
@@ -564,6 +581,7 @@ impl Interpolator {
         match change {
             Resume::Reset => *self = Self::default(),
             Resume::Release(quiet) if quiet[ch] != 0 => {
+                self.last = Signal::default();
                 self.previous = Signal::default();
                 self.current = Signal::default();
             }
@@ -573,19 +591,41 @@ impl Interpolator {
     }
 
     #[inline]
-    pub fn advance(&mut self, input: Signal, step: f64) -> bool {
+    pub fn advance(&mut self, input: Signal, rate: f64, elapsed: f64) -> bool {
+        let last = std::mem::replace(&mut self.last, input);
+        let step = rate * elapsed;
         self.phase += step;
-        if self.phase <= 0.9999999 {
+        if self.phase < 1. - 1e-12 {
             return false;
         }
+        // Repeated additions of 1/n can miss the boundary on either
+        // side. A rounding residue must not mark a zero-weight sample
+        // as live and keep a bypassed downstream filter charged.
+        self.phase = if self.phase <= 1. + 1e-12 {
+            0.
+        } else {
+            self.phase - 1.
+        };
+        let late = (self.phase / step).min(1.);
         self.previous = self.current;
-        self.current = input;
-        self.phase = 0.0;
+        self.current = Signal {
+            sample: input.sample * (1. - late) + last.sample * late,
+            live: input.live || (late > 0. && last.live),
+        };
         true
     }
+
+    /// Only the time since the crossing belongs to the new interval.
+    pub fn retime(&mut self, old: f64, new: f64) {
+        self.phase = self.phase / old * new;
+    }
+
     #[inline]
-    pub fn interpolate(&self, width: f64) -> Signal {
-        let weight = self.phase * width;
+    pub fn interpolate(&self, width: f64, rate: f64) -> Signal {
+        // Square keeps the previous point up to the last design frame.
+        // At higher rates finish that edge over the intervening samples.
+        let edge = (1. - (1. - self.phase) / rate).max(0.);
+        let weight = self.phase * width + edge * (1. - width);
         Signal {
             sample: self.previous.sample + (self.current.sample - self.previous.sample) * weight,
             live: self.previous.live | (self.current.live & (weight > 0.)),
@@ -600,19 +640,19 @@ mod tests {
     fn bypass_releases_only_the_expired_side_and_preserves_phase() {
         let live = Signal::live_input(1e-20, 1e-20);
         let mut points = Interpolator::default();
-        assert!(points.advance(live, 1.));
-        assert!(!points.advance(live, 0.25));
+        assert!(points.advance(live, 1., 1.));
+        assert!(!points.advance(live, 0.25, 1.));
         let release = Resume::Release([0, 1]);
         assert!(!points.resume(&release, 0));
-        let before = points.interpolate(1.);
+        let before = points.interpolate(1., 0.25);
         assert_eq!(before.sample, 0.25e-20);
         assert!(before.live);
-        assert!(!points.interpolate(0.).live);
+        assert!(!points.interpolate(0., 0.25).live);
         assert!(points.resume(&release, 1));
-        assert_eq!(points.interpolate(1.).sample, 0.);
-        assert!(!points.interpolate(1.).live);
-        assert!(points.advance(live, 0.75));
-        assert!(!points.interpolate(1.).live);
+        assert_eq!(points.interpolate(1., 0.25).sample, 0.);
+        assert!(!points.interpolate(1., 0.25).live);
+        assert!(points.advance(live, 0.75, 1.));
+        assert!(!points.interpolate(1., 0.25).live);
     }
 
     #[test]
@@ -639,7 +679,9 @@ mod tests {
             assert_eq!(filters.bright[0].pre[0].live, 0);
             assert!(filters.bright[0].post[0].a > 0.2);
             assert_ne!(filters.bright[0].post[0].live, 0);
-            assert_eq!(filters.bright[0].phase.0, 0.);
+            // Both paths keep the same fractional progress through
+            // the switch to a one-tick interval and back.
+            assert_eq!(filters.bright[0].phase.0, phase);
         }
     }
 

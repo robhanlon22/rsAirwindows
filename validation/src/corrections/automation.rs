@@ -434,7 +434,7 @@ fn derez(name: &str, source: &mut String, suffix: &str) -> io::Result<()> {
             )?;
         }
     }
-    Ok(())
+    super::reducer::apply(name, source, suffix)
 }
 
 // Continue applying release but do not feed the detector new peaks in

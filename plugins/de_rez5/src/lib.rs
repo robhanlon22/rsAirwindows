@@ -17,6 +17,9 @@ struct State {
     filters: Stereo,
     silence: StereoSilence,
     clocks: [AdaptiveClock; 2],
+    capture: airwindows_dsp::ramp::Switch,
+    controls: airwindows_dsp::ramp::Controls<2>,
+    retiring: f64,
     noise: noise::Stereo,
 }
 
@@ -27,18 +30,20 @@ struct Timing {
     after_turn: f64,
     max_period: f64,
     width: f64,
+    elapsed: f64,
 }
 
 impl Timing {
     fn new(derez: f32, trim: f32, square: f32, scale: f64) -> Self {
-        let rate = 1.0 - f64::from(derez).powf(2.0 + scale);
-        let trim = (1.0 - f64::from(trim)) * 16.0 * scale;
+        let rate = 1.0 - f64::from(derez).powf(3.);
+        let trim = (1.0 - f64::from(trim)) * 16.0;
         let max_period = if rate < 0.999999 {
             (1.0 / (1.0 - rate)).trunc()
         } else {
             999999.0
         };
         Self {
+            elapsed: 1. / scale,
             increment: rate + trim,
             after_turn: trim + 1.0,
             max_period,
@@ -50,6 +55,10 @@ impl Timing {
 struct AdaptiveClock {
     step: f64,
     last: f64,
+    prior: f64,
+    detector_phase: f64,
+    held: Signal,
+    tail: Signal,
     duration: f64,
     rising: bool,
 }
@@ -59,6 +68,10 @@ impl Default for AdaptiveClock {
         Self {
             step: 1.0,
             last: 0.0,
+            prior: 0.,
+            detector_phase: 0.,
+            held: Signal::default(),
+            tail: Signal::default(),
             duration: 1.0,
             rising: false,
         }
@@ -73,25 +86,42 @@ impl AdaptiveClock {
         dry: f64,
         input: Signal,
         timing: &Timing,
+        continuing: f64,
     ) -> Signal {
-        let rising = dry > self.last;
-        // Compute the continuation up front so a direction change
-        // can select the next duration without a branch.
-        let continued = self.duration + timing.increment;
-        self.duration = if rising == self.rising {
-            continued
-        } else {
-            timing.after_turn
-        };
-        self.rising = rising;
-        self.last = dry;
+        // Count turns on the same grid as the original duration law.
+        // The host can supply several subframes per detector tick.
+        self.detector_phase += timing.elapsed;
+        let prior = std::mem::replace(&mut self.prior, dry);
+        if self.detector_phase >= 1. - 1e-12 {
+            self.detector_phase = if self.detector_phase <= 1. + 1e-12 {
+                0.
+            } else {
+                self.detector_phase - 1.
+            };
+            let late = self.detector_phase / timing.elapsed;
+            let level = dry * (1. - late) + prior * late;
+            let rising = level > self.last;
+            self.duration = if rising == self.rising {
+                self.duration + timing.increment
+            } else {
+                timing.after_turn
+            };
+            self.rising = rising;
+            self.last = level;
+        }
         if timing.increment <= 0.0 {
-            return input;
+            self.tail = self.held;
+            return self.held;
         }
-        if points.advance(input, self.step) {
-            self.step = 0.99999999 / timing.max_period.min(self.duration.trunc()).max(1.0);
+        if points.advance(input, self.step, timing.elapsed) {
+            let old = self.step;
+            self.step = 1. / timing.max_period.min(self.duration.trunc()).max(1.0);
+            points.retime(old, self.step);
         }
-        points.interpolate(timing.width)
+        self.held = self
+            .tail
+            .mix(points.interpolate(timing.width, self.step), continuing);
+        self.held
     }
 }
 
@@ -102,6 +132,9 @@ impl Kernel<6> for State {
         self.filters = Stereo::default();
         self.silence = StereoSilence::default();
         self.clocks = Default::default();
+        self.controls = Default::default();
+        self.capture = Default::default();
+        self.retiring = 0.;
         self.noise = Default::default();
     }
 
@@ -117,22 +150,45 @@ impl Kernel<6> for State {
         let scale = math::scale(sample_rate);
         let tone = Tone::new(bright, bass, scale);
         let output = f64::from(output);
-        let timing = Timing::new(derez, trim, square, scale);
+        let mut timing = Timing::new(derez, trim, square, scale);
+        let targets = [output, timing.width];
         let restart = self
             .filters
             .prepare(&tone, timing.increment > 0., left.len());
-        for (clock, expired) in self.clocks.iter_mut().zip(restart) {
+        for (ch, (clock, expired)) in self.clocks.iter_mut().zip(restart).enumerate() {
             if expired {
+                self.filters.restart_interval(ch);
                 clock.step = 1.;
+                clock.tail = Signal::default();
+                clock.held = Signal::default();
             }
         }
         self.silence.visit(left, right, |l, r, quiet| {
+            let [output, width] = self.controls.follow(targets, sample_rate);
+            timing.width = width;
+            // The old capture keeps fading out even if a quick edit
+            // reopens the clock before it reaches complete bypass.
+            let active = timing.increment > 0.;
+            let mix = self.capture.advance(active, sample_rate);
+            self.retiring = if active {
+                (self.retiring - 500. / sample_rate).max(0.)
+            } else {
+                mix
+            };
+            let continuing = if self.retiring > 0. {
+                1. - self.retiring / mix
+            } else {
+                1.
+            };
             let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
             let processed = self
                 .filters
                 .process(raw, quiet, dry, &tone, |ch, points, sample| {
-                    self.clocks[ch].reduce(points, dry[ch], sample, &timing)
+                    sample.mix(
+                        self.clocks[ch].reduce(points, raw[ch], sample, &timing, continuing),
+                        mix,
+                    )
                 })
                 .map(|x| x * output);
             [*l, *r] = self.noise.output_decorrelated(processed, precision);
