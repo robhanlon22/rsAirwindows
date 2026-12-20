@@ -6006,5 +6006,14 @@
       "Energy2"
     ],
     "note": "A treble boost stays a boost at higher rates. The plug-in reports no added delay at 44.1 kHz and about 1.1 ms at higher rates so the host can compensate."
+  },
+  {
+    "records": [
+      "U222"
+    ],
+    "effects": [
+      "Air2"
+    ],
+    "note": "With Air raised, sweeping Hiss through its center no longer abruptly changes the sound of the Air band."
   }
 ]
