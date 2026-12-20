@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 619 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 620 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 389 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 390 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 88 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 99 | Intermediate revisions introduced 83 processor errors, 3 API errors, 3 host errors and 10 tooling errors. |
 | Intentional (I) | 43 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **576 defect families**. The 187 port findings span 96 processor changes, 16 shared API issues, 46 host integration issues and 29 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **577 defect families**. The 187 port findings span 96 processor changes, 16 shared API issues, 46 host integration issues and 29 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -477,6 +477,7 @@ The two measurement columns report the largest absolute difference from the **or
 | RATE-142 | [D078](https://github.com/robhanlon22/rsAirwindows/blob/4aecc3f5b22e120f6a27c46e2306b1558671c93e/validation/host/tests/native/channel_rates.rs#L633) | Slew4Mod | Use the frequency-matched detector and moving windows from the parent in the independent-channel version as well. Preserve the extra anti-alias delay. |
 | POP-65 | [U388](https://github.com/robhanlon22/rsAirwindows/blob/4aecc3f5b22e120f6a27c46e2306b1558671c93e/validation/host/tests/native/pitch.rs#L170) | GlitchShifter, TripleSpread | A one-float upward bend from unison could wrap directly to the oldest crossing. A fast Tightness sweep spliced an unrelated sample and stepped by 0.399 or 0.291 at quarter scale. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/GlitchShifter/GlitchShifterProc.cpp) |
 | POP-66 | [U389](https://github.com/robhanlon22/rsAirwindows/blob/4aecc3f5b22e120f6a27c46e2306b1558671c93e/validation/host/tests/native/pitch.rs#L234) | GlitchShifter, TripleSpread, StereoChorus, Chorus, ChorusEnsemble, Ensemble, ADT, Vibrato, Doublelay, StereoDoubler | The 1/50 curvature term jumped when a moving head passed a whole sample. Adjacent controls on an alternating ±0.125 input differed by up to 0.109. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/GlitchShifter/GlitchShifterProc.cpp) |
+| RATE-144 | [U390](https://github.com/robhanlon22/rsAirwindows/blob/c1a6441a605ff8292de95044c2ea11e122322d00/validation/host/tests/native/mode_changes.rs#L275) | Monitoring, Monitoring2, Monitoring3 | In a speaker mode, a filter tail far below half a 24-bit step can still cause a full code on silence. Monitoring’s digit scorer makes this especially visible. The matched filters can move the exact step between platforms. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Monitoring/MonitoringProc.cpp) |
 
 ## Native IDs and controls
 
@@ -507,7 +508,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 389 upstream findings, 367 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 390 upstream findings, 368 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

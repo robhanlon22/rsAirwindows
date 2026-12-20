@@ -9151,5 +9151,16 @@
       "StereoDoubler"
     ],
     "note": "Sweep the delay or pitch slowly on a bright note. Whole-sample crossings no longer add a separate tick."
+  },
+  {
+    "records": [
+      "U390"
+    ],
+    "effects": [
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "After the last sound dies away in a speaker mode, the filter stops feeding tiny residuals to the output quantizer. Quiet audio still goes through."
   }
 ]
