@@ -53,6 +53,7 @@ fn rejected_spikes_leave_float_histories_identical_to_silence() {
         "ChorusEnsemble",
         "Ensemble",
         "DustBunny",
+        "FastDistance",
         "FastDistance2",
         "Ultralight",
         "Ultralight2",

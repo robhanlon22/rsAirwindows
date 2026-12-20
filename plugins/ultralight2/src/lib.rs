@@ -74,7 +74,8 @@ impl Kernel<6> for State {
         let depth = Depth::new(distance);
         let amount = Distance::coefficient(48000., sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.float_history_input(*l, *r);
+            let admitted = [*l, *r].map(noise::float_history_sample);
+            let input = self.noise.input(admitted[0], admitted[1]);
             if let Some(dry) = self.clock.accumulate(input, step) {
                 // Keep predelay running even when listening to the direct tap.
                 let predelayed = self.predelay.process(dry, lengths);
@@ -92,7 +93,7 @@ impl Kernel<6> for State {
             }
             // Both paths advance the seeds without dither.
             self.noise.advance_decorrelated();
-            let mixed = self.clock.mix([*l, *r], wet);
+            let mixed = self.clock.mix(admitted, wet);
             [*l, *r] = self.distance.process(mixed, &depth, amount, sample_rate);
         }
     }

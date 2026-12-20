@@ -21,6 +21,17 @@ impl Default for Stereo {
     }
 }
 
+/// Retain the exact dry value for valid audio, including zero. The wet
+/// path may add its own denormal floor after this input check.
+#[inline]
+pub fn float_history_sample(sample: f64) -> f64 {
+    if sample.abs() <= f64::from(f32::MAX) / 65536.0 {
+        sample
+    } else {
+        0.0
+    }
+}
+
 impl Stereo {
     #[inline]
     pub fn input(&self, left: f64, right: f64) -> [f64; 2] {
@@ -33,14 +44,7 @@ impl Stereo {
     /// Reject a bad sample before it can poison the delay, one channel at a time.
     #[inline]
     pub fn float_history_input(&self, left: f64, right: f64) -> [f64; 2] {
-        let admit = |sample: f64| {
-            if sample.abs() <= f64::from(f32::MAX) / 65536.0 {
-                sample
-            } else {
-                0.0
-            }
-        };
-        self.input(admit(left), admit(right))
+        self.input(float_history_sample(left), float_history_sample(right))
     }
 
     /// High-gain stages can amplify the usual denormal guard to audible levels.

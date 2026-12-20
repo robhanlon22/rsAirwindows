@@ -615,14 +615,19 @@ fn brief_cutoff_pulses_release_silent_poles_and_preserve_the_live_channel() {
 }
 
 #[test]
-fn distance_reseeds_only_the_stages_that_were_idle() {
+fn distance_tracks_the_input_through_short_and_long_bypasses() {
     for name in ["FastDistance", "Ultralight", "Ultralight2"] {
         let d = find(name);
         for render in [Vst3::process, Vst3::process_f32] {
-            for (rate, gap, expired) in [
-                (44_100., 2047, false),
+            // Active poles keep following the input. Brief reversals
+            // preserve a real tail, but returning just before the idle
+            // timeout must not replay the last sample before bypass.
+            for (rate, gap, quiet) in [
+                (44_100., 1, false),
+                (44_100., 2047, true),
                 (44_100., 2048, true),
                 (192_000., 16, false),
+                (192_000., 2047, true),
                 (192_000., 2048, true),
             ] {
                 for distance in [0.15, 1.] {
@@ -656,7 +661,13 @@ fn distance_reseeds_only_the_stages_that_were_idle() {
                     let mut right = [-0.25; 256];
                     render(&mut p, rate, &controls, &mut left, &mut right);
                     let peak = left.into_iter().map(f64::abs).fold(0., f64::max);
-                    let pass = if expired { peak < 1e-6 } else { peak > 0.20 };
+                    let pass = if quiet {
+                        peak < 1e-6
+                    } else if distance == 1. {
+                        peak > 0.20
+                    } else {
+                        peak > 0.01
+                    };
                     assert!(
                         pass,
                         "{name} at {rate}, distance {distance}, gap {gap} returned {peak}"

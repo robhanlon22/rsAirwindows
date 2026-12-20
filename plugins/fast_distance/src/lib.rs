@@ -29,7 +29,12 @@ impl Kernel<1> for State {
         let depth = Depth::new(params[0]);
         let amount = Distance::coefficient(44100., sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let output = self.distance.process([*l, *r], &depth, amount, sample_rate);
+            let output = self.distance.process(
+                [*l, *r].map(noise::float_history_sample),
+                &depth,
+                amount,
+                sample_rate,
+            );
             [*l, *r] = self.noise.output_decorrelated(output, precision);
         }
     }

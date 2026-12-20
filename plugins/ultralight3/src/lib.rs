@@ -137,7 +137,8 @@ impl Kernel<8> for State {
         let amount = (f64::from(distance) * 8.).min(1.);
         let distance = f64::from(1.0 - distance).powf(scale + 1.0) as f32;
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.float_history_input(*l, *r);
+            let admitted = [*l, *r].map(noise::float_history_sample);
+            let dry = self.noise.input(admitted[0], admitted[1]);
             if let Some(input) = self.clock.accumulate(dry, step) {
                 let mono = (input[0] + input[1]) * 0.5;
                 let [delayed] = self.pre.process([mono], lengths);
@@ -151,15 +152,11 @@ impl Kernel<8> for State {
                 self.clock
                     .push(room.map(|x| (f64::from(input) * blend + x * (1. - blend)) as f32));
             }
-            let mixed = self.clock.mix([*l, *r], wet);
+            let mixed = self.clock.mix(admitted, wet);
             let frame = std::array::from_fn(|ch| {
                 // The distance filter also stores f32 velocities. Keep the
                 // same headroom as the room input, independently per channel.
-                let source = if mixed[ch].abs() <= f64::from(f32::MAX) / 65536. {
-                    mixed[ch]
-                } else {
-                    0.
-                };
+                let source = noise::float_history_sample(mixed[ch]);
                 let point = self.distance[ch].process(source, distance, Precision::Double);
                 point * amount + mixed[ch] * (1. - amount)
             });

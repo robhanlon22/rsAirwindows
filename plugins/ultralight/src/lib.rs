@@ -71,7 +71,8 @@ impl Kernel<7> for State {
         let amount = Distance::coefficient(48000., sample_rate);
 
         for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.float_history_input(*l, *r);
+            let admitted = [*l, *r].map(noise::float_history_sample);
+            let input = self.noise.input(admitted[0], admitted[1]);
             if let Some(down) = self.clock.accumulate(input, step) {
                 let delayed = self.predelay.push(down, length);
                 let sum = self.room.process(delayed, decay, furnished);
@@ -79,7 +80,7 @@ impl Kernel<7> for State {
                 self.room.damp_lows(solid..4, 0.5, 0.0625, highpass_gain);
                 self.clock.push(sum.map(|x| x * 0.0625));
             }
-            let mixed = self.clock.mix([*l, *r], wet);
+            let mixed = self.clock.mix(admitted, wet);
             let frame = self.distance.process(mixed, &depth, amount, sample_rate);
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
