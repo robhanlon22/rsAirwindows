@@ -25,8 +25,32 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
             r"{frame}
         static ControlRamp tone;
         const double speed={bass};
-        const double {bass}=speed>0. ? tone.follow(speed,88) : 0.;
+        static BypassFade selectBass;
+        const double mixBass=selectBass.follow(speed>0.,44100.);
+        const double {bass}=speed>0. ? tone.follow(speed,88) : mixBass>0. ? tone.current : 0.;
         const double bassisTrim=1./(1.+{bass});
+        static double pausedBass[bez_total][2];
+        static bool savedBass=false;
+        if(speed>0.) savedBass=false;
+        else if(mixBass>0. && !savedBass) {{
+            memcpy(pausedBass,bezEQ,sizeof pausedBass);
+            savedBass=true;
+        }} else if(mixBass==0. && savedBass) {{
+            memcpy(bezEQ,pausedBass,sizeof pausedBass);
+            savedBass=false;
+        }}
+        auto pause=[](bool on, double level, auto&... fields) {{
+            static auto saved=std::make_tuple(fields...);
+            static bool pending=false;
+            if(on) pending=false;
+            else if(level>0. && !pending) {{
+                saved=std::make_tuple(fields...);
+                pending=true;
+            }} else if(level==0. && pending) {{
+                std::tie(fields...)=saved;
+                pending=false;
+            }}
+        }};
         struct CaptureChange {{
             double previous=0., oldIncrement=0., oldTrim=0.;
             int total=0, left=0;
@@ -130,23 +154,38 @@ fn capture(source: &mut String) -> io::Result<()> {
     replace(
         NAME,
         source,
+        "const double targetStrim = Strim;",
+        1,
+        r"static BypassFade gate;
+        static double previousSpeed=0.;
+        const double requested=Sderez;
+        const double open=gate.follow(requested>0.,44100.);
+        const double Sderez=requested>0. ? requested : previousSpeed;
+        const double targetStrim=1./(1.+Sderez);",
+    )?;
+    replace(
+        NAME,
+        source,
         "heldL = inputSampleL; heldR = inputSampleR;",
         1,
         "heldL = inputSampleL = shiftL.read(inputSampleL);
          heldR = inputSampleR = shiftR.read(inputSampleR);",
     )?;
+    replace(NAME, source, "if (Sderez > 0.0) {", 1, "if (open > 0.0) {")?;
     let start = unique_offset(NAME, source, "if (Sderez < 1.0)")?;
-    let end = unique_offset(NAME, source, "if (Sderez > 0.0) {")?;
+    let end = unique_offset(NAME, source, "if (open > 0.0) {")?;
     super::check_occurrences(NAME, &source[start..end], "pointCycle += Sderez;", 1)?;
     source.replace_range(
         start..end,
         r"
-        static double beforeL=0.,beforeR=0.,previousSpeed=0.;
+        static double beforeL=0.,beforeR=0.;
+        pause(requested>0.,open,pointAL,pointAR,pointBL,pointBR,pointCycle,
+              shiftL,shiftR,heldL,heldR);
         shiftL.change(heldL,previousSpeed,Sderez);
         shiftR.change(heldR,previousSpeed,Sderez);
-        previousSpeed=Sderez;
+        previousSpeed=open>0. ? Sderez : 0.;
         {
-            const double step=Sderez*(44100./getSampleRate());
+            const double step=previousSpeed*(44100./getSampleRate());
             pointCycle+=step;
             if (pointCycle>=1.-1e-12) {
                 pointCycle=pointCycle<=1.+1e-12 ? 0. : pointCycle-1.;
@@ -176,6 +215,16 @@ fn adaptive(source: &mut String) -> io::Result<()> {
         start..end,
         &format!(
             r"
+        static BypassFade gate;
+        static double lastL=0.,lastR=0.,heldL=0.,heldR=0.,rateBefore=0.,trimBefore=0.;
+        bool active=applyDerez+trimDerez>0.;
+        if(active) {{ rateBefore=applyDerez; trimBefore=trimDerez; }}
+        double mix=gate.follow(active,getSampleRate());
+        pause(active,mix,pointAL,pointBL,pointAR,pointBR,pointCycleL,pointCycleR,
+              heldL,heldR,shiftL,shiftR,sDerezL,sDerezR,goingUpL,goingUpR,
+              lastSampleL,lastSampleR,directionCountL,directionCountR);
+        const double applyDerez=mix>0. ? rateBefore : 0.;
+        const double trimDerez=mix>0. ? trimBefore : 0.;
         static double phase=0., prevL=0.,prevR=0.;
         const double tick=1./overallscale;
         phase+=tick;
@@ -204,13 +253,7 @@ fn adaptive(source: &mut String) -> io::Result<()> {
         1,
         &format!(
             r"
-        static BypassFade gate;
-        static double lastL=0., lastR=0., tailL=0., tailR=0., heldL=0.,heldR=0.,retiring=0.;
         double sourceL=inputSampleL, sourceR=inputSampleR;
-        bool active=applyDerez+trimDerez>0.;
-        double mix=gate.follow(active,getSampleRate());
-        retiring=active ? fmax(0.,retiring-500./getSampleRate()) : mix;
-        double continuing=retiring>0. ? 1.-retiring/mix : 1.;
         {marker}"
         ),
     )?;
@@ -279,11 +322,9 @@ fn adaptive(source: &mut String) -> io::Result<()> {
     source.insert_str(
         place + after,
         r"
-        if (active) {
-            heldL=tailL*(1.-continuing)+shiftL.read(inputSampleL)*continuing;
-            heldR=tailR*(1.-continuing)+shiftR.read(inputSampleR)*continuing;
-        } else {
-            tailL=heldL; tailR=heldR;
+        if (mix>0.) {
+            heldL=shiftL.read(inputSampleL);
+            heldR=shiftR.read(inputSampleR);
         }
         lastL=sourceL; lastR=sourceR;
         inputSampleL=sourceL*(1.-mix)+heldL*mix;

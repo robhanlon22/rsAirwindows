@@ -10,7 +10,8 @@ airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect = airwindows_dsp::ramp::Continuous<
     airwindows_dsp::resample::Calibrated<State, 6, State>,
     6,
-    0b11,
+    0b111,
+    airwindows_dsp::ramp::Reversible<0b100>,
 >;
 
 type Frame = [f64; 2];

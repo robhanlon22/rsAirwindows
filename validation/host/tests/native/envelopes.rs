@@ -61,17 +61,26 @@ fn range_changes_read_the_actual_recent_levels_even_after_overload() {
         let mut left = vec![0.5; 16_384];
         let mut right = vec![-0.25; 16_384];
         render(&mut effect, single, &[0., 1.], &mut left, &mut right);
-        // Each range takes effect on the first new frame.
+        // Both reads use the exact new history immediately. Their sag
+        // transfers fade for two milliseconds rather than jumping by
+        // nearly half scale between the shortest and longest windows.
+        let mut previous = 1.;
         for range in [0.8f32, 1.0, 0.125, 0., 0.5, 0.99999, 1.] {
             let length = (f64::from(range).powf(4.) * 16383.).floor() + 1.;
             let gain = 1. / length.sqrt();
-            let mut l = [0.5];
-            let mut r = [-0.25];
+            let mut l = [0.5; 90];
+            let mut r = [-0.25; 90];
             render(&mut effect, single, &[range, 1.], &mut l, &mut r);
-            assert!(
-                (l[0] - gain.min(0.5)).abs() < 1e-6 && (r[0] + gain.min(0.25)).abs() < 1e-6,
-                "{range}: {l:?} {r:?}"
-            );
+            for (i, (left, right)) in l.into_iter().zip(r).enumerate() {
+                let u = ((i + 1) as f64 / 88.2).min(1.);
+                let mix = u * u * (3. - 2. * u);
+                let expected = |x: f64| x.min(previous) * (1. - mix) + x.min(gain) * mix;
+                assert!(
+                    (left - expected(0.5)).abs() < 1e-6 && (right + expected(0.25)).abs() < 1e-6,
+                    "{range} frame {i}: {left} {right}"
+                );
+            }
+            previous = gain;
         }
         left.fill(f64::from(f32::MAX));
         right.fill(-16.0);

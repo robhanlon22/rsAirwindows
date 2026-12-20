@@ -7,10 +7,7 @@ use airwindows_dsp::{Menu, Metadata, Parameter, biquad};
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "BiquadNonLin",
     &[
-        Parameter::new("Filter Type", 0.0)
-            .menu(Menu::with_selector(&["Lowpass", "Bandpass"], |x, _| {
-                usize::from(x > 0.5)
-            })),
+        Parameter::new("Filter Type", 0.0).menu(MODES),
         Parameter::new("Frequency", 0.5)
             .curve(biquad::cubic_hz)
             .unit("Hz"),
@@ -20,3 +17,6 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
     ],
 )
 .with_rate_dependent_latency(airwindows_dsp::resample::parallel_latency, 0);
+
+pub(super) const MODES: Menu =
+    Menu::with_selector(&["Lowpass", "Bandpass"], |x, _| usize::from(x > 0.5));

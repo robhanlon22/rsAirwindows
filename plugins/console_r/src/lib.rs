@@ -12,7 +12,11 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 18, 48000>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 18, 48000>, 18, 0b1>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {

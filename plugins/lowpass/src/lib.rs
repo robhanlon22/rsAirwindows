@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Wet<State,3,2,44100>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 3, 2, 44100>, 3>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::adaptive_cut::{Filter, Settings};
 

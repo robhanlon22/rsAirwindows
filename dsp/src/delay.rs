@@ -88,7 +88,7 @@ pub struct Line {
     history: History<f64, CAPACITY>,
     taps: ramp::Crossfade<usize>,
     banks: [TapBank<1, 2>; 2],
-    controls: ramp::Controls<2>,
+    controls: ramp::Gains<2>,
     seed: u32,
 }
 

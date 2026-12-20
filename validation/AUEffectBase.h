@@ -58,6 +58,9 @@ struct AUEffectBase : AUBase {
 
 struct AUKernelBase {
     AUEffectBase *host;
+    // One state per AU kernel even when the test host splits an edit
+    // into single-frame calls on the two independent mono channels.
+    BypassFade compressorSwitch, tapeSwitch;
     explicit AUKernelBase(AUEffectBase *host) : host(host) {}
     float GetParameter(unsigned i) const { return host->GetParameter(i); }
     double GetSampleRate() const { return host->GetSampleRate(); }

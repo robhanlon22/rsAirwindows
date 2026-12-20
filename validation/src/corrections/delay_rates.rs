@@ -49,7 +49,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                     "wetness = 1.;",
                 )?;
             }
-            Ok(())
+            pocket_modes(source)
         }
         "SoftClock" | "SoftClock2" | "SoftClock3" => clock(name, source),
         "TremoSquare" => {
@@ -395,4 +395,57 @@ fn averages(name: &str, source: &mut String) -> io::Result<()> {
         }
     }
     Ok(())
+}
+
+// Use both original switch bodies for each mode. Only the cursors, the
+// slots they are about to write and the adjacent taps can change during
+// this frame. Restore them before the second run, then blend the writes.
+fn pocket_modes(source: &mut String) -> io::Result<()> {
+    super::blocks(
+        "PocketVerbs",
+        source,
+        "switch (verbtype)\n\t\t{",
+        2,
+        |side, body| {
+            use std::fmt::Write;
+            let ch = ['L', 'R'][side];
+            let mut cursors = String::new();
+            let mut values = String::new();
+            for letter in 'A'..='Z' {
+                let lane = format!("{letter}{ch}");
+                write!(cursors, "&alp{lane},&out{lane},").expect("write to string");
+                write!(values, "&a{lane}[alp{lane}],&o{lane}[out{lane}],")
+                    .expect("write to string");
+                for tap in 1..=6 {
+                    write!(values, "&d{lane}[{tap}],").expect("write to string");
+                }
+            }
+            Ok(format!(
+                r"{{
+            static SettingFade mode;
+            mode.follow(verbtype,44100.);
+            auto process=[&](int verbtype){{
+                switch(verbtype) {{ {body} }}
+            }};
+            if(mode.a==mode.b) process(mode.a);
+            else {{
+                int* index[] = {{{cursors}}};
+                double* slot[] = {{&inputSample{ch},{values}}};
+                int starts[sizeof(index)/sizeof(*index)];
+                double before[sizeof(slot)/sizeof(*slot)], first[sizeof(slot)/sizeof(*slot)];
+                for(size_t i=0;i<std::size(index);++i)starts[i]=*index[i];
+                for(size_t i=0;i<std::size(slot);++i)before[i]=*slot[i];
+                process(mode.a);
+                for(size_t i=0;i<std::size(index);++i)*index[i]=starts[i];
+                for(size_t i=0;i<std::size(slot);++i){{
+                    first[i]=*slot[i]; *slot[i]=before[i];
+                }}
+                process(mode.b);
+                for(size_t i=0;i<std::size(slot);++i)
+                    *slot[i]=first[i]*(1.-mode.mix)+*slot[i]*mode.mix;
+            }}
+        }}"
+            ))
+        },
+    )
 }

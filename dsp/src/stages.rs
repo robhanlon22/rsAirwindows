@@ -155,7 +155,31 @@ impl<const N: usize> Selection<N> {
         map: impl Fn(usize, [f64; 2]) -> [f64; 2],
     ) -> [f64; 2] {
         self.advance(requested, rate);
-        self.taps(input, |i, frame, _| stage(i, frame), map)
+        self.taps(
+            input,
+            |i, frame, _| stage(i, frame),
+            map,
+            std::convert::identity,
+        )
+    }
+
+    /// Taper cumulative contributions before differencing. The weights
+    /// still telescope to unity during reversals and overlapping fades.
+    #[inline]
+    pub fn process_tapered(
+        &mut self,
+        requested: usize,
+        rate: f64,
+        input: [f64; 2],
+        mut stage: impl FnMut(usize, [f64; 2]) -> [f64; 2],
+    ) -> [f64; 2] {
+        self.advance(requested, rate);
+        self.taps(
+            input,
+            |i, frame, _| stage(i, frame),
+            |_, frame| frame,
+            crate::math::smoothstep,
+        )
     }
 
     /// Process a fractional final stage. A detector shared across
@@ -170,7 +194,7 @@ impl<const N: usize> Selection<N> {
         stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
     ) -> [f64; 2] {
         self.fractional(depth, rate);
-        self.taps(input, stage, |_, frame| frame)
+        self.taps(input, stage, |_, frame| frame, std::convert::identity)
     }
 
     #[inline]
@@ -179,6 +203,7 @@ impl<const N: usize> Selection<N> {
         mut input: [f64; 2],
         mut stage: impl FnMut(usize, [f64; 2], f64) -> [f64; 2],
         map: impl Fn(usize, [f64; 2]) -> [f64; 2],
+        curve: impl Fn(f64) -> f64,
     ) -> [f64; 2] {
         let end = self.end;
         for i in 0..self.full {
@@ -187,10 +212,17 @@ impl<const N: usize> Selection<N> {
         if self.full == end {
             return map(end, input);
         }
-        let mut output = map(self.full, input).map(|x| x * self.weight(self.full));
+        let mut previous = curve(self.through[self.full]);
+        let mut output = map(self.full, input).map(|x| x * (1. - previous));
         for i in self.full..end {
             input = stage(i, input, self.through[i]);
-            let weight = self.weight(i + 1);
+            let next = if i + 1 == end {
+                0.
+            } else {
+                curve(self.through[i + 1])
+            };
+            let weight = previous - next;
+            previous = next;
             if weight > 0. {
                 let tap = map(i + 1, input);
                 for ch in 0..2 {
@@ -265,7 +297,7 @@ impl Hold {
 
 /// Count frames of sustained silence separately for each channel.
 /// Preserve the ordinary tail for the first [`HISTORY_FRAMES`].
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct SilentFrames(usize);
 
 impl SilentFrames {
@@ -375,7 +407,7 @@ fn quiet_tail(mut input: &[f64]) -> usize {
 
 /// Observe both channels before denormal protection adds noise.
 /// Share one count across banks controlled by the same input.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct StereoSilence([SilentFrames; 2]);
 
 impl StereoSilence {
@@ -503,7 +535,7 @@ impl StereoSilence {
 }
 
 /// A single bypassable section, with no other stages in its bank.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Idle(usize);
 
 impl Idle {
@@ -556,7 +588,7 @@ impl TapIdle {
 
 /// A short gap keeps live signal history. Only the portion beyond the
 /// ordinary tail counts toward the quiet channel's release.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct DampedIdle {
     idle: Idle,
     quiet: [usize; 2],
@@ -921,6 +953,18 @@ mod tests {
             }
             assert_eq!(taps.process(0, rate, [0.5; 2], process), [0.5; 2]);
             assert!(taps.settled());
+        }
+    }
+
+    #[test]
+    fn tapered_layers_keep_unit_weight_through_reversals() {
+        let mut layers = super::Selection::<20>::default();
+        for count in [20, 0, 12, 1, 18, 5] {
+            for _ in 0..31 {
+                let frame = layers.process_tapered(count, 44100., [1., -1.], |_, frame| frame);
+                assert!((frame[0] - 1.).abs() < 1e-15);
+                assert!((frame[1] + 1.).abs() < 1e-15);
+            }
         }
     }
 

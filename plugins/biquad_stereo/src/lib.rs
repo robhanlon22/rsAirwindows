@@ -8,11 +8,16 @@ use metadata::MODES;
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Calibrated<State, 4>, 4, 0b1000>,
+    airwindows_dsp::ramp::Continuous<
+        filters::menu::Split<State, 4>,
+        4,
+        0b1110,
+        filters::classic::ResponseChange,
+    >,
     metadata::METADATA
 );
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State(filters::classic::Cascade<1>);
 
 impl airwindows_dsp::resample::Direct<4> for State {
@@ -20,6 +25,10 @@ impl airwindows_dsp::resample::Direct<4> for State {
         let wet = f64::from(p[3]) * 2. - 1.;
         filters::classic::direct(input, wet, matches!(MODES.index(p[0]), 1 | 3))
     }
+}
+
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = metadata::MODES;
 }
 
 impl Kernel<4> for State {

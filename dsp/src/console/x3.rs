@@ -19,9 +19,9 @@ struct Compression {
 }
 
 impl Compression {
-    fn new(scale: f64, [threshold, attack, release, mix]: [f64; 4]) -> Self {
+    fn new(rate: f64, scale: f64, [threshold, attack, release, mix]: [f64; 4]) -> Self {
         Self {
-            response: Response::new(scale, attack, release),
+            response: Response::new(rate, scale, attack, release),
             compress: mix > 0.499999,
             bypass: threshold > 0.9999,
         }
@@ -328,7 +328,7 @@ impl<const N: usize> Strip<N> {
             targets,
             smoothing: Timing::smoothing(scale, smooth),
             crossovers: [top, middle, bottom].map(|x| Timing::new(x / scale)),
-            compression: Compression::new(scale, [threshold, attack, release, mix]),
+            compression: Compression::new(rate, scale, [threshold, attack, release, mix]),
             input: input * 2.0,
             mode,
             tape: tape >= 0.0001,
@@ -363,6 +363,17 @@ impl<const N: usize> Strip<N> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn filter_selection_uses_the_supplied_clock() {
+        // A departure a fraction of a tick early changes the stored
+        // position next time a deeper high-pass stage opens.
+        let mut strip = Strip::<2>::default();
+        for rate in [44100., 48000., 96000., 192000.] {
+            let settings = strip.prepare(rate, &[0.5; 20], [0.5; 2], [&[], &[]]);
+            assert_eq!(settings.compression.response.rate, rate);
+        }
+    }
 
     #[test]
     fn a_reversal_keeps_the_middle_control_point() {

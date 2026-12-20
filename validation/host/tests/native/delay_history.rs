@@ -1006,33 +1006,41 @@ fn maximum_distance_releases_both_position_and_velocity() {
 fn tape_delay_does_not_replay_a_removed_slot_on_growth() {
     for process in [Vst3::process, Vst3::process_f32] {
         let mut fx = load_small(find("TapeDelay"));
-        let mut run = |delay, input, frames| {
-            let mut l = [input; 1024];
-            let mut r = [input * -0.75; 1024];
-            process(
-                &mut fx,
-                44100.,
-                &[0., 1., delay, 0., 0.5, 0.],
-                &mut l[..frames],
-                &mut r[..frames],
-            );
-            [l[frames - 1], r[frames - 1]]
+        let mut run = |delay, input, frames: usize| {
+            let mut peak = 0_f64;
+            for start in (0..frames).step_by(1024) {
+                let n = (frames - start).min(1024);
+                let mut l = [input; 1024];
+                let mut r = [input * -0.75; 1024];
+                process(
+                    &mut fx,
+                    44100.,
+                    &[0., 1., delay, 0., 0.5, 0.],
+                    &mut l[..n],
+                    &mut r[..n],
+                );
+                peak = l[..n]
+                    .iter()
+                    .chain(&r[..n])
+                    .map(|x| x.abs())
+                    .fold(peak, f64::max);
+            }
+            peak
         };
-        // Reach end 4 and prime the chase counter to exactly 9,000.
-        run(1., 0., 4);
-        for n in [1024, 1024, 202] {
-            run(0., 0., n);
-        }
-        run(4. / 44000., 0., 1);
-        run(4. / 44000., 0.25, 1);
-        run(0., 0., 1);
-        // Slot 4 is outside the loop. Grow it again away from the write head.
-        for _ in 0..8 {
-            run(3. / 44000., 0., 1024);
-        }
-        run(1., 0., 1);
-        let sample = run(4. / 44000., 0., 2);
-        assert!(sample.into_iter().all(|x| x.abs() < 1e-6), "{sample:?}");
+        // The chase crosses 9,000 four times at 2,251, 5,252,
+        // 9,753 and 18,754 ticks. At 19,000 it next writes slot 4.
+        run(4. / 44000., 0., 19000);
+        // The two 44-tick control ramps feed integer targets to the
+        // counter. The switch to 3 occurs at tick 2,289, just before
+        // the pulse in slot 4 could have been read.
+        run(0., 0., 2285);
+        run(0., 0.25, 1);
+        run(0., 0., 3);
+        run(3. / 44000., 0., 8200);
+        // Grow away from the write head and test the entire return,
+        // including the first wrap through slot 4 on tick 8,901.
+        let peak = run(4. / 44000., 0., 9000);
+        assert!(peak < 1e-6, "removed slot replayed {peak}");
     }
 }
 

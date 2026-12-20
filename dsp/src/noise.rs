@@ -6,7 +6,7 @@ pub const RESOLUTIONS: crate::Menu = crate::Menu::new(&["16-bit", "24-bit"]);
 
 /// Stereo state shared by the standard paths. Specialized effects also draw
 /// from the individual channels for modulation or noise shaping.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Stereo {
     pub left: u32,
     pub right: u32,

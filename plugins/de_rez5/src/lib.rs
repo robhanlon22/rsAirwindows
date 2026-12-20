@@ -15,18 +15,17 @@ type Effect = airwindows_dsp::resample::Ramped<State, 6, State>;
 
 #[derive(Default)]
 struct State {
-    filters: Stereo,
+    filters: Stereo<AdaptiveClock>,
     silence: StereoSilence,
-    clocks: [AdaptiveClock; 2],
-    capture: airwindows_dsp::ramp::Switch,
+    running: Timing,
     controls: airwindows_dsp::ramp::Controls<2>,
-    retiring: f64,
     direct: airwindows_dsp::ramp::Control,
     noise: noise::Stereo,
 }
 
 /// Parameters held for a block. The input direction and the time
 /// between turns still belong to the individual channel.
+#[derive(Default, Clone, Copy)]
 struct Timing {
     increment: f64,
     after_turn: f64,
@@ -52,12 +51,12 @@ impl Timing {
     }
 }
 
+#[derive(Clone, Copy)]
 struct AdaptiveClock {
     step: f64,
     last_interval: (f64, f64),
     last: f64,
     held: Signal,
-    tail: Signal,
     duration: f64,
     rising: bool,
 }
@@ -69,7 +68,6 @@ impl Default for AdaptiveClock {
             last_interval: (0., 0.),
             last: 0.0,
             held: Signal::default(),
-            tail: Signal::default(),
             duration: 1.0,
             rising: false,
         }
@@ -84,7 +82,6 @@ impl AdaptiveClock {
         dry: f64,
         input: Signal,
         timing: &Timing,
-        continuing: f64,
     ) -> Signal {
         // Detect turns on the same design samples as the capture.
         let rising = dry > self.last;
@@ -96,7 +93,6 @@ impl AdaptiveClock {
         self.rising = rising;
         self.last = dry;
         if timing.increment <= 0.0 {
-            self.tail = self.held;
             return self.held;
         }
         if points.advance(input, self.step) {
@@ -109,8 +105,7 @@ impl AdaptiveClock {
                 self.last_interval = interval;
             }
         }
-        let live = points.transition(points.interpolate(timing.width, self.step));
-        self.held = self.tail.mix(live, continuing);
+        self.held = points.transition(points.interpolate(timing.width, self.step));
         self.held
     }
 }
@@ -126,19 +121,6 @@ impl airwindows_dsp::resample::Balance<6> for State {
 }
 
 impl Kernel<6> for State {
-    fn reset(&mut self) {
-        // Clear the filters in place. Only the clocks and noise seeds
-        // require nonzero initial values.
-        self.filters = Stereo::default();
-        self.silence = StereoSilence::default();
-        self.clocks = Default::default();
-        self.controls = Default::default();
-        self.capture = Default::default();
-        self.retiring = 0.;
-        self.direct = Default::default();
-        self.noise = Default::default();
-    }
-
     fn render(
         &mut self,
         precision: Precision,
@@ -153,45 +135,24 @@ impl Kernel<6> for State {
         let mut timing = Timing::new(derez, trim, square);
         let targets = [output, timing.width];
         let direct = <Self as airwindows_dsp::resample::Balance<6>>::gains(params)[1];
-        let restart = self
-            .filters
-            .prepare(&tone, timing.increment > 0., left.len());
-        for (ch, (clock, expired)) in self.clocks.iter_mut().zip(restart).enumerate() {
-            if expired {
-                self.filters.restart_interval(ch);
-                clock.step = 1.;
-                clock.tail = Signal::default();
-                clock.held = Signal::default();
-            }
+        let active = timing.increment > 0.;
+        if active {
+            self.running = timing;
         }
+        self.filters.prepare(&tone, active, left.len());
         self.silence.visit(left, right, |l, r, quiet| {
             let [output, width] = self.controls.follow(targets, sample_rate);
             timing.width = width;
-            // The old capture keeps fading out even if a quick edit
-            // reopens the clock before it reaches complete bypass.
-            let active = timing.increment > 0.;
-            let mix = self.capture.advance(active, sample_rate);
-            self.retiring = if active {
-                (self.retiring - 500. / sample_rate).max(0.)
-            } else {
-                mix
-            };
-            let continuing = if self.retiring > 0. {
-                1. - self.retiring / mix
-            } else {
-                1.
-            };
+            self.running.width = width;
             let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
             let dry_gain = self.direct.at_rate(direct, sample_rate);
-            let processed = self
-                .filters
-                .process(raw, quiet, dry, &tone, |ch, points, sample| {
-                    sample.mix(
-                        self.clocks[ch].reduce(points, raw[ch], sample, &timing, continuing),
-                        mix,
-                    )
-                });
+            let processed =
+                self.filters
+                    .process(raw, quiet, dry, &tone, |ch, points, clock, sample, mix| {
+                        let current = if mix > 0. { &self.running } else { &timing };
+                        sample.mix(clock.reduce(points, raw[ch], sample, current), mix)
+                    });
             let delta = std::array::from_fn(|ch| processed[ch] * output - dry[ch] * dry_gain);
             [*l, *r] = self.noise.output_decorrelated(delta, precision);
         });

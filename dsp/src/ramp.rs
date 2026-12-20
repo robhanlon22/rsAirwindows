@@ -1,8 +1,14 @@
 //! Parameter ramps over a host block or a specified number of samples.
 //! The first sample takes one step and the last reaches the target.
 mod continuous;
-pub use continuous::Continuous;
-pub(crate) use continuous::Retarget;
+pub use continuous::{AfterQuiet, Continuous, Reversible};
+pub(crate) use continuous::{Level, Retarget};
+
+/// Both ramps turn back together after the first isolated reversal.
+/// Only use where the remaining excursion would change a live detector,
+/// a nonlinear filter or an audible high-gain return.
+pub type Retraced<T, const N: usize, const MASK: u64 = { u64::MAX }> =
+    Continuous<T, N, MASK, Reversible<MASK>>;
 
 /// Taper the active circuit down to bypass inside the first step
 /// of a seven-bit controller. Preserve the full response at every

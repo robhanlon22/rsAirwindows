@@ -9,7 +9,8 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State,3,44100>, metadata::METADATA);
+type Clocked = airwindows_dsp::filters::baxandall::Encoded<State, 0>;
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<Clocked, 3, 0b100>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

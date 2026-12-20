@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, reverb};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Effect,5,0b100>, metadata::METADATA);
 type Effect = airwindows_dsp::resample::Ramped<State, 5, State, airwindows_dsp::reverb::Ceiling<1>>;
 
 #[derive(Default)]

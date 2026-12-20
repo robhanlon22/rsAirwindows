@@ -599,6 +599,23 @@ fn mastering_precision(name: &str, source: &mut String) -> io::Result<()> {
     Ok(())
 }
 
+// The corrected host renders two complete C++ responses during a
+// menu transition, including their independent histories.
+fn filter_adapter(name: &str, ty: String, count: &str, profile: Profile) -> String {
+    if profile.upstream {
+        return ty;
+    }
+    let modes = match name {
+        "Biquad" | "BiquadDouble" | "BiquadTriple" | "BiquadOneHalf" | "BiquadStereo"
+        | "Biquad2" => 4,
+        "BiquadNonLin" => 2,
+        "Channel9" | "UltrasonX" => 5,
+        "HypersonX" => 7,
+        _ => return ty,
+    };
+    format!("FilterMenu<{ty}, ref_{name}::{count}, {modes}>")
+}
+
 fn write_au(
     code: &mut impl Write,
     calls: &mut impl Write,
@@ -653,6 +670,7 @@ fn write_au(
         let sample = if wide { "double" } else { "float" };
         format!("DualMono<{ty}, {ty}::{name}Kernel, {sample}>")
     };
+    let adapter = filter_adapter(name, adapter, "kNumberOfParameters", profile);
     let signal = match name {
         "curvemono" => "curve",
         "DynamicsMono" => "dynamics",
@@ -753,9 +771,15 @@ fn write_vst(
         "PocketVerbs" => "room",
         _ => "signals",
     };
+    let adapter = filter_adapter(
+        name,
+        format!("ref_{name}::{name}"),
+        "kNumParameters",
+        profile,
+    );
     writeln!(
         calls,
-        "render<ref_{name}::{name}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\", {}, {}ULL);",
+        "render<{adapter}, ref_{name}::kNumParameters, {}>(\"{name}\", \"{signal}\", {}, {}ULL);",
         profile.single,
         profile.upstream,
         continuous::control_mask(name)

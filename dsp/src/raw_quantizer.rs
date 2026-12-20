@@ -1,10 +1,7 @@
 //! Three-point rounding on a physical timeline. Only the two neighbors
 //! used to compare slopes can be fractional. The selected code belongs
 //! to an exact input sample, at the latency advertised to the host.
-use crate::{
-    Kernel, noise,
-    quantize::{Scale, upper_step},
-};
+use crate::{Kernel, noise, quantize::upper_step};
 
 pub fn latency(rate: f64) -> u32 {
     (rate / 44_100.).ceil() as u32
@@ -66,6 +63,7 @@ impl Neighborhood {
 
 #[derive(Debug, Default)]
 pub struct Quantizer<R> {
+    resolution: crate::quantize::Resolution,
     channels: [Neighborhood; 2],
     rounding: R,
 }
@@ -99,10 +97,11 @@ impl<R: Rounding> Kernel<2> for Quantizer<R> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = Scale::new(params[0], params[1]);
+        let mut steps = self.resolution.steps(params[0], params[1], rate);
         let space = Spacing::new(rate);
-        let scaled = |x: f64| x * scale.input + 0.381966011250105;
         for (l, r) in left.iter_mut().zip(right) {
+            let scale = steps();
+            let scaled = |x: f64| x * scale.input + 0.381966011250105;
             for (ch, sample) in self.channels.iter_mut().zip([l, r]) {
                 let frame = ch.push(noise::flush_tiny(*sample), space);
                 *sample = match frame {
@@ -267,8 +266,31 @@ mod tests {
                     &mut left[2..],
                     &mut right[2..],
                 );
-                assert_eq!(left[2..], expected_l[2..]);
-                assert_eq!(right[2..], expected_r[2..]);
+                if from[0] == to[0] || to[1] == 0. {
+                    assert_eq!(left[2..], expected_l[2..]);
+                    assert_eq!(right[2..], expected_r[2..]);
+                } else {
+                    // With loss engaged the word changes over 2 ms.
+                    // Both taps must be measured in the current grid,
+                    // even when the center came from the previous block.
+                    for i in 0..2 {
+                        let t = (i + 1) as f64 / 88.2;
+                        let mix = t * t * (3. - 2. * t);
+                        let high = if from[0] == 1. { 1. - mix } else { mix };
+                        let steps = 32768. * (8. * high).exp2() * (1. - f64::from(to[1])).powi(6);
+                        let scale = f64::from((steps as f32).max(0.0001));
+                        for (input, output) in [
+                            ([0.25, 1., 0.5, -0.3], left),
+                            ([-0.125, -1., -0.25, 0.6], right),
+                        ] {
+                            let c = input[i + 1];
+                            let neighbors = input[i] + input[i + 2];
+                            let up = !R::default().round_down(2. * c, neighbors);
+                            let code = (c * scale + 0.381966011250105).floor() + f64::from(up);
+                            assert_eq!(output[i + 2], code / scale.max(8.));
+                        }
+                    }
+                }
                 assert!(left.into_iter().chain(right).all(|s| s.abs() <= 1.125));
             }
         }

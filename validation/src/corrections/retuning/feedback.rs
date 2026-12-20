@@ -94,6 +94,18 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         _ => unreachable!(),
     }
+    if matches!(name, "Channel9" | "BiquadNonLin") {
+        setup=setup.replace(
+            "static bool active[18] = {};",
+            "static FilterHistory<bool[18]> activeState; auto& active=activeState.get();",
+        ).replace(
+            "static double last1[18] = {}, last2[18] = {};",
+            "static FilterHistory<double[18]> d1,d2; auto& last1=d1.get(); auto& last2=d2.get();",
+        ).replace(
+            "static double lastTaps[5][7] = {};",
+            "static FilterHistory<double[5][7]> taps; auto& lastTaps=taps.get();",
+        ).replace("auto retune = []","auto retune = [&]");
+    }
     insert(name, source, "while (--sampleFrames >= 0)", &setup)
 }
 

@@ -31,7 +31,9 @@ mod display;
 mod driven_filters;
 mod dry_paths;
 mod dynamics_rates;
+mod edits;
 mod envelopes;
+mod filter_motion;
 mod filter_rates;
 mod float_range;
 mod idle_stages;
@@ -51,6 +53,7 @@ mod subsonic;
 mod sweep_steps;
 mod tape_decay;
 mod third_rates;
+mod timing_edits;
 #[path = "../support/window.rs"]
 mod window;
 

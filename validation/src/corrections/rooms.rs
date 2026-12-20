@@ -430,8 +430,8 @@ fn mv(name: &str, source: &mut String) -> io::Result<()> {
             &format!("case {n}:"),
             1,
             &format!(
-                "double dark{n} = dark[{n}].follow(damp > {n},44100.);
-             if (double use = active[{n}].follow(stage >= {n},44100.)) {{
+                "double dark{n} = taper(dark[{n}].follow(damp > {n},44100.));
+             if (double use = taper(active[{n}].follow(stage >= {n},44100.))) {{
                 double inL=inputSampleL, inR=inputSampleR;"
             ),
         )?;
@@ -476,6 +476,7 @@ fn mv(name: &str, source: &mut String) -> io::Result<()> {
         &format!(
             "static WetClock clock;
          static BypassFade active[27],dark[27];
+         auto taper=[](double v) {{ return v*v*(3.-2.*v); }};
          static ControlRamp feedbackRamp,gainRamp,mixRamp;
          static bool excited=false;
          if (clock.tick(inputSampleL,inputSampleR,getSampleRate()) && (excited || inputSampleL || inputSampleR)) {{
@@ -1190,12 +1191,12 @@ fn coat(name: &str, source: &mut String) -> io::Result<()> {
             1,
             "overallscale = 1.;",
         )?;
-        let targets = if name == "CloudCoat" {
-            &["wet", "dry", "gaintrim", "sustain"][..]
-        } else {
-            &["wet", "dry"][..]
-        };
-        super::automation::smooth(name, source, "double drySampleL = inputSampleL;", targets)?;
+        super::automation::smooth(
+            name,
+            source,
+            "double drySampleL = inputSampleL;",
+            &["wet", "dry"],
+        )?;
         match name {
             "CrunchCoat" => {
                 replace(

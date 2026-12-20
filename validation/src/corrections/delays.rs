@@ -985,7 +985,11 @@ fn disintegrate(source: &mut String) -> io::Result<()> {
             r"inputSampleR *= topdB;
         static StageFade<20> selection;
         selection.select(layers,getSampleRate());
-        static ControlRamp span,drive;
+        auto weight=[&](int n) {
+            auto taper=[](double x){ return x*x*(3.-2.*x); };
+            return (n?taper(selection.through[n-1]):1.)-(n<selection.end?taper(selection.through[n]):0.);
+        };
+        static GainRamp span,drive;
         int duration=int(getSampleRate()*0.002);
         double positionSpan=span.follow(dscBuf==1 ? 0. : dscBuf,duration);
         double target=boost;
@@ -1033,9 +1037,9 @@ fn disintegrate(source: &mut String) -> io::Result<()> {
         |side, body| {
             let ch = ['L', 'R'][side];
             Ok(format!(
-                "double mixed{ch}=inputSample{ch}*selection.tap(0);
+                "double mixed{ch}=inputSample{ch}*weight(0);
             for(int x=0;x<selection.end;++x){{ {body}
-                mixed{ch}+=inputSample{ch}*selection.tap(x+1);
+                mixed{ch}+=inputSample{ch}*weight(x+1);
             }}
             inputSample{ch}=mixed{ch};"
             ))

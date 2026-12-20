@@ -11,8 +11,12 @@ use airwindows_dsp::{
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 5, 4>, 5, 0b11001>;
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Return<State, 5, 4>,
+    5,
+    0b11001,
+    airwindows_dsp::ramp::Reversible<0b1001>,
+>;
 
 const DESIGN_HZ: f64 = 44100.;
 const LAYERS: usize = 20;
@@ -96,7 +100,7 @@ struct State {
     layers: [Layer; LAYERS],
     silence: StereoSilence,
     selection: airwindows_dsp::stages::Selection<LAYERS>,
-    taps: airwindows_dsp::ramp::Controls<2>,
+    taps: airwindows_dsp::ramp::Gains<2>,
     output: Tap,
     noise: noise::Stereo,
 }
@@ -106,7 +110,7 @@ impl State {
         // Keep each complete cascade live while fading its output.
         // Feeding an interpolated sample into the next nonlinear layer
         // would alter the motion and contents of its delay.
-        let frame = self.selection.process(
+        let frame = self.selection.process_tapered(
             settings.layers,
             DESIGN_HZ,
             input.map(|x| x * settings.gain),

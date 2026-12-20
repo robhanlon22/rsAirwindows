@@ -5,4 +5,8 @@ mod metadata;
 
 use airwindows_dsp::dither::{Dithered, Triangular};
 
-airwindows_dsp::plugin!(stereo, Dithered<Triangular>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Dithered<Triangular>, 2, 0b10>,
+    metadata::METADATA
+);

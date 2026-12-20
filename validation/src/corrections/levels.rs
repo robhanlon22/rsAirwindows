@@ -115,7 +115,9 @@ impl Delays {
                     source,
                     "inputSampleL *= moreTapeHack;",
                     1,
-                    "static ControlRamp trimControl,blendControl;
+                    "static GainRamp trimControl;
+                    static ControlRamp blendControl;
+                    trimControl.retrace(moreTapeHack);
                     double trimGain=trimControl.follow(moreTapeHack,driveFrames);
                     double tapeMix=blendControl.follow(consoleEngagement(MOR),driveFrames);
                     inputSampleL *= trimGain;",

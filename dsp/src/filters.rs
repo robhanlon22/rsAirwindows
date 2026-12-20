@@ -38,6 +38,7 @@ pub(crate) mod integrator;
 pub use integrator::Resonator;
 pub mod kalman;
 pub mod limits;
+pub mod menu;
 pub mod parametric;
 pub(crate) mod power;
 pub mod regions;
@@ -176,7 +177,7 @@ impl CoefficientRamp {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct Section {
     history: [TransposedState; 2],
 }
@@ -196,7 +197,7 @@ impl Section {
 
 /// Keep the last poles with the samples they produced. When a cascade
 /// bypasses a stage, both can be suspended or cleared together.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct MovingSection {
     feedback: Feedback,
     state: Section,

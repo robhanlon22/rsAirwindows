@@ -10,7 +10,8 @@ airwindows_dsp::plugin!(
     airwindows_dsp::ramp::Continuous<
         airwindows_dsp::resample::Calibrated<State, 8, State, 96000>,
         8,
-        0b00001111,
+        0xff,
+        airwindows_dsp::ramp::Reversible<0b1111>,
     >,
     metadata::METADATA
 );

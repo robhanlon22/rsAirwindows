@@ -66,7 +66,7 @@ impl<const N: usize, const HIGH_PASS: bool> Cut<N, HIGH_PASS> {
     }
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct LowpassBank<const N: usize> {
     stages: [Stereo; N],
     frequency: f64,

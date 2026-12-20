@@ -7,7 +7,9 @@ use airwindows_dsp::{Kernel, Precision, math, noise, propagation};
 
 // Each smoothed slope drives a discontinuity delay, then the next two stages.
 type Clocked = airwindows_dsp::resample::Wet<State, 3, 2>;
-airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
+type Effect =
+    airwindows_dsp::ramp::Continuous<Clocked, 3, 0b101, airwindows_dsp::ramp::Reversible<1>>;
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 
 #[derive(Default)]
 struct Stage {

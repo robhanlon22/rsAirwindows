@@ -419,6 +419,26 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
         Some((self.source.downsample(), self.parameters()))
     }
 
+    /// Louder of the raw frame carrying this tick’s controls and, when
+    /// conversion provides lookahead, its immediate successor.
+    /// A reconstruction filter may still ring after the host goes quiet.
+    #[inline]
+    pub(super) fn input_at_tick(&self, direct: Frame) -> Frame {
+        let s = &self.source;
+        if s.delay == 0 {
+            return direct;
+        }
+        let age = s.delay + usize::from(s.phase > 0.);
+        let center = s.host.wrapping_sub(age);
+        let now = s.input[center & (HOST - 1)];
+        let next = s.input[center.wrapping_add(1) & (HOST - 1)];
+        if crate::math::peak(next) > crate::math::peak(now) {
+            next
+        } else {
+            now
+        }
+    }
+
     fn parameters(&self) -> T {
         let age = self.source.delay + usize::from(self.source.phase > 0.);
         self.settings[self.source.host.wrapping_sub(age) & (HOST / 2 - 1)]

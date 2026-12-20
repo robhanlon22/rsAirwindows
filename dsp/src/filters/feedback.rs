@@ -9,7 +9,7 @@
 use super::Coefficients;
 use crate::biquad::TransposedState;
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 /// Last denominator of a filter whose state persists between blocks.
 pub struct Feedback(Option<[f64; 2]>);
 

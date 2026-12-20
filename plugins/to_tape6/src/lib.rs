@@ -13,7 +13,13 @@ use airwindows_dsp::{
 };
 
 type Clocked = airwindows_dsp::resample::Return<State, 6, 5>;
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,6>, metadata::METADATA);
+type Effect = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    6,
+    0b111111,
+    airwindows_dsp::ramp::Reversible<0b11100>,
+>;
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

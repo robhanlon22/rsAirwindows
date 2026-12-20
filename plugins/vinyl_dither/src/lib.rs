@@ -8,7 +8,11 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, Dithered<Vinyl>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Dithered<Vinyl>, 2, 0b10>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct Vinyl([dither::Vinyl; 2]);

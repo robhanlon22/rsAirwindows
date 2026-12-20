@@ -9,7 +9,8 @@ airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect = airwindows_dsp::ramp::Continuous<
     airwindows_dsp::resample::Return<State, 4, 3, false>,
     4,
-    0b1000,
+    0b1111,
+    airwindows_dsp::ramp::Reversible<0b11>,
 >;
 
 // At the maximum Range the last active tap is floor(113 * 141.5) = 15989.

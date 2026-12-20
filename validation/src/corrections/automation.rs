@@ -394,7 +394,7 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
         )?;
         (
             "getSampleRate()",
-            "static SettingFade taps; static ControlRamp fractionChange,phaseChange;",
+            "static SettingFade taps; static GainRamp fractionChange,phaseChange;",
         )
     };
     let start = unique_offset(name, source, "count += offset;")?;
@@ -472,11 +472,9 @@ fn derez(name: &str, source: &mut String, suffix: &str) -> io::Result<()> {
             "{sample}
          static double brightBank[2][bez_total][2] = {{}};
          static SettingFade selectBright;
-         static BypassFade selectBass;
          selectBright.follow(requestedPeriod,overallscale * 44100.);
          if (selectBright.start) memcpy(brightBank[1],brightBank[0],sizeof brightBank[0]);
-         if (selectBright.promote) memcpy(brightBank[0],brightBank[1],sizeof brightBank[0]);
-         double mixBass = selectBass.follow({bass}>0.,overallscale * 44100.);"
+         if (selectBright.promote) memcpy(brightBank[0],brightBank[1],sizeof brightBank[0]);"
         ),
     )?;
     // The originals have separate storage per pass. Keep their filter
@@ -545,9 +543,7 @@ fn derez(name: &str, source: &mut String, suffix: &str) -> io::Result<()> {
             source,
             marker,
             1,
-            "static BypassFade gate;
-             double open = gate.follow(Sderez>0.,getSampleRate());
-             static double heldL = 0., heldR = 0.;
+            "static double heldL = 0., heldR = 0.;
              if (Sderez < 1.0) {",
         )?;
         replace(
@@ -644,6 +640,14 @@ fn compressor(name: &str, source: &mut String) -> io::Result<()> {
             &format!("{mix} }} else {{ {clear} }} //end Weave"),
         )?;
     }
+    if mono {
+        // The AU kernel instance owns the fade. A static here would
+        // advance twice per frame and couple the two mono channels.
+        replace(name, source, "static BypassFade compressorSwitch;", 1, "")?;
+        if console {
+            replace(name, source, "static BypassFade tapeSwitch;", 1, "")?;
+        }
+    }
     Ok(())
 }
 
@@ -723,7 +727,6 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
             )
         }
         "Hypersoft" => {
-            smooth(name, source, frame, &["inputGain", "bright", "outputGain"])?;
             replace(
                 name,
                 source,
@@ -777,6 +780,34 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
     let original = source
         .get(begin..end)
         .ok_or_else(|| source_changed(name, "reordered transfer function"))?;
+    if name == "Fracture2" {
+        source.replace_range(
+            begin..end,
+            &format!(
+                "static SettingFade orderFade;
+             static SettingBlend<double> drive;
+             orderFade.follow({request},getSampleRate());
+             drive.follow(density,getSampleRate());
+             double left=inputSampleL,right=inputSampleR;
+             auto shape=[&](int order) {{
+                {setup}
+                auto wave=[&](double density) {{
+                    double inputSampleL=left,inputSampleR=right;
+                    {original}
+                    return std::array<double,2>{{{{inputSampleL,inputSampleR}}}};
+                }};
+                auto a=wave(drive.a), b=wave(drive.b);
+                double mix=drive.mix*drive.mix*(3.-2.*drive.mix);
+                for(int j=0;j<2;++j) a[j]=a[j]*(1.-mix)+b[j]*mix;
+                return a;
+             }};
+             auto first=shape(orderFade.a),second=shape(orderFade.b);
+             inputSampleL=first[0]*(1.-orderFade.mix)+second[0]*orderFade.mix;
+             inputSampleR=first[1]*(1.-orderFade.mix)+second[1]*orderFade.mix;\n"
+            ),
+        );
+        return Ok(());
+    }
     if name == "Zoom" {
         let mixed = format!(
             "static StageFade<5> taps;

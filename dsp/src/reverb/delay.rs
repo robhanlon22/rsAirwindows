@@ -219,6 +219,27 @@ impl ReverseAllpass {
         }
     }
 
+    /// Observe the next return without advancing the cursor. Several
+    /// candidate routings can then share a single allpass write.
+    #[inline]
+    pub fn peek(&self) -> Frame {
+        self.return_at(reverse_index(self.write, self.delay))
+    }
+
+    #[inline]
+    fn return_at(&self, read: usize) -> Frame {
+        let valid = if self.write == 0 {
+            self.next_prefix
+        } else {
+            self.valid_prefix
+        };
+        if read < valid {
+            self.samples[read]
+        } else {
+            [0.; 2]
+        }
+    }
+
     #[inline]
     pub fn process(&mut self, input: Frame, coefficient: f64) -> Frame {
         self.process_stored(input, coefficient, std::convert::identity)
@@ -234,14 +255,10 @@ impl ReverseAllpass {
         store: impl Fn(f64) -> f64,
     ) -> Frame {
         let read = reverse_index(self.write, self.delay);
+        let delayed = self.return_at(read);
         if self.write == 0 {
             self.valid_prefix = std::mem::replace(&mut self.next_prefix, self.samples.len());
         }
-        let delayed = if read < self.valid_prefix {
-            self.samples[read]
-        } else {
-            [0.0; 2]
-        };
         let stored = std::array::from_fn(|ch| input[ch] - delayed[ch] * coefficient);
         self.samples[self.write] = stored.map(store);
         self.write = read;

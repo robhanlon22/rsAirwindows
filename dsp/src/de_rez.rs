@@ -313,7 +313,7 @@ impl Tone {
 
 // Each tone control advances one phase for all four copies of its
 // filter. Only the accumulated samples differ between passes and sides.
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Phase(f64);
 
 struct Tick {
@@ -372,7 +372,7 @@ impl Signal {
     }
 }
 
-#[derive(Debug, Default, Clone)]
+#[derive(Debug, Default, Clone, Copy)]
 struct Quadratic {
     sum: f64,
     a: f64,
@@ -464,10 +464,31 @@ impl Bright {
     }
 }
 
+/// Keep a single copy at the instant a clock is switched off.
+/// Render its outgoing audio using the live state. Reversing the
+/// edit keeps that state, reaching silence restores the paused copy.
+#[derive(Debug, Default)]
+struct Pause<T>(Option<T>);
+
+impl<T: Copy> Pause<T> {
+    #[inline]
+    fn update(&mut self, enabled: bool, level: f64, state: &mut T) {
+        if enabled {
+            self.0 = None;
+        } else if level > 0. {
+            if self.0.is_none() {
+                self.0 = Some(*state);
+            }
+        } else if let Some(saved) = self.0.take() {
+            *state = saved;
+        }
+    }
+}
+
 #[derive(Debug, Default)]
 struct Filters {
     bass: [Quadratic; 2],
-    correction: [Signal; 2],
+    paused: Pause<[Quadratic; 2]>,
     bass_idle: DampedIdle,
 }
 
@@ -485,6 +506,7 @@ struct ToneFrame {
     other: Option<((Tick, bool), f64)>,
     bass: Option<Tick>,
     bass_mix: f64,
+    bass_active: bool,
 }
 
 impl Filters {
@@ -514,34 +536,21 @@ impl Filters {
                 a.live |= b.live;
             }
         }
+        if !tone.bass_active {
+            skipped(&mut self.bass_idle, quiet, frame);
+        }
+        self.paused
+            .update(tone.bass_active, tone.bass_mix, &mut self.bass);
         if let Some(bass) = &tone.bass {
-            for ((x, filter), correction) in frame
-                .iter_mut()
-                .zip(&mut self.bass)
-                .zip(&mut self.correction)
-            {
+            for (x, filter) in frame.iter_mut().zip(&mut self.bass) {
                 let (a, b, live) = filter.filter::<PRE>(*x, bass);
                 let wet = (x.sample - a * 0.5 - b * 0.5) / bass.clock.trim;
-                *correction = Signal {
-                    sample: wet - x.sample,
-                    live: live || x.live,
-                };
                 x.sample = if tone.bass_mix == 1. {
                     wet
                 } else {
-                    x.sample + correction.sample * tone.bass_mix
+                    x.sample + (wet - x.sample) * tone.bass_mix
                 };
                 x.live |= live;
-            }
-        } else {
-            // A stopped clock retains its phase. Fade its most recent
-            // subtraction rather than resampling or deleting the estimate.
-            skipped(&mut self.bass_idle, quiet, frame);
-            if tone.bass_mix > 0. {
-                for (x, correction) in frame.iter_mut().zip(self.correction) {
-                    x.sample += correction.sample * tone.bass_mix;
-                    x.live |= correction.live;
-                }
             }
         }
         frame
@@ -551,30 +560,26 @@ impl Filters {
 /// Both models share the tone clocks across channels and passes.
 /// The middle stage can take a different path on each side.
 #[derive(Debug, Default)]
-pub struct Stereo {
+pub struct Stereo<T> {
     bright: [Bright; 2],
     bright_mix: Crossfade<usize>,
     bass_mix: Switch,
     bass_speed: Control,
     bass: Phase,
+    bass_pause: Pause<Phase>,
     pre: Filters,
     post: Filters,
-    points: [Interpolator; 2],
+    channels: [(Interpolator, T); 2],
+    paused: Pause<[(Interpolator, T); 2]>,
+    capture: Switch,
     reducer_idle: DampedIdle,
     reducing: bool,
 }
 
-impl Stereo {
-    /// DeRez5 restarts an expired adaptive clock at full speed.
-    /// A remnant of the old interval would advance its first capture.
-    pub fn restart_interval(&mut self, channel: usize) {
-        self.points[channel] = Interpolator::default();
-    }
-
+impl<T: Default + Copy> Stereo<T> {
     /// Only disabled stages release samples. A slow active clock can
     /// legitimately hold one capture for much longer than the bypass.
-    /// Return which channels need a fresh capture interval.
-    pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) -> [bool; 2] {
+    pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) {
         self.reducing = reducing;
         let reset = self.pre.prepare(tone, frames);
         self.post.prepare(tone, frames);
@@ -582,7 +587,11 @@ impl Stereo {
             self.bass = Phase::default();
         }
         let capture = self.reducer_idle.advance(reducing, frames, [0; 2]);
-        array::from_fn(|ch| self.points[ch].resume(&capture, ch))
+        for (ch, (points, clock)) in self.channels.iter_mut().enumerate() {
+            if points.resume(&capture, ch) {
+                *clock = T::default();
+            }
+        }
     }
 
     /// Process one frame. Observe the raw input before the denormal
@@ -595,41 +604,52 @@ impl Stereo {
         quiet: [bool; 2],
         input: [f64; 2],
         tone: &Tone,
-        mut reduce: impl FnMut(usize, &mut Interpolator, Signal) -> Signal,
+        mut reduce: impl FnMut(usize, &mut Interpolator, &mut T, Signal, f64) -> Signal,
     ) -> [f64; 2] {
         let (a, b, mix) = self
             .bright_mix
             .prepare(tone.bright, 44100., &mut self.bright);
+        let bass_active = tone.bass.step > 0.;
+        let bass_mix = self.bass_mix.advance(bass_active, 44100.);
+        self.bass_pause
+            .update(bass_active, bass_mix, &mut self.bass);
         let frame = ToneFrame {
             bright: self.bright[0].tick(a),
             other: (a != b).then(|| (self.bright[1].tick(b), mix)),
-            // The bass clock and its gain appear twice, before and
-            // after capture. Keep both continuous across live edits.
-            // A stopped clock still holds its phase and subtraction.
-            bass: (tone.bass.step > 0.).then(|| {
-                let step = self.bass_speed.at_rate(tone.bass.step, 44100.);
+            bass: (bass_mix > 0.).then(|| {
+                let step = if bass_active {
+                    self.bass_speed.at_rate(tone.bass.step, 44100.)
+                } else {
+                    self.bass_speed.current().unwrap_or_default()
+                };
                 self.bass.advance(&Clock::new(step))
             }),
-            bass_mix: self.bass_mix.advance(tone.bass.step > 0., 44100.),
+            bass_mix,
+            bass_active,
         };
         let input = array::from_fn(|ch| Signal::live_input(input[ch], raw[ch]));
         let filtered = self
             .pre
             .process::<true>(input, &mut self.bright, &frame, quiet);
+        let mix = self.capture.advance(self.reducing, 44100.);
+        self.paused.update(self.reducing, mix, &mut self.channels);
         if !self.reducing {
-            for (point, source) in self.points.iter_mut().zip(filtered) {
-                point.last = source;
-            }
             skipped(&mut self.reducer_idle, quiet, filtered);
         }
-        let reduced = array::from_fn(|ch| reduce(ch, &mut self.points[ch], filtered[ch]));
+        let reduced = array::from_fn(|ch| {
+            let (points, clock) = &mut self.channels[ch];
+            if mix == 0. {
+                points.last = filtered[ch];
+            }
+            reduce(ch, points, clock, filtered[ch], mix)
+        });
         self.post
             .process::<false>(reduced, &mut self.bright, &frame, quiet)
             .map(|x| x.sample)
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone, Copy)]
 pub struct Interpolator {
     phase: f64,
     last: Signal,
@@ -748,11 +768,11 @@ mod tests {
         let on = Tone::new(0., 0.);
         let off = Tone::new(1., 0.);
         let held = Signal::live_input(0.5, 0.5);
-        let render = |filters: &mut Stereo, tone: &Tone, n, quiet| {
+        let render = |filters: &mut Stereo<()>, tone: &Tone, n, quiet| {
             filters.prepare(tone, true, n);
             for _ in 0..n {
                 let raw = if quiet { [0.; 2] } else { [0.5; 2] };
-                filters.process(raw, [quiet; 2], raw, tone, |_, _, _| held);
+                filters.process(raw, [quiet; 2], raw, tone, |_, _, (), _, _| held);
             }
         };
         render(&mut filters, &on, 9, false);

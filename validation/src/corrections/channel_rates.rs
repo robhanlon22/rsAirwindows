@@ -119,6 +119,30 @@ fn split(name: &str, source: &mut String) -> io::Result<()> {
         "const double bassL=stoneL, bassR=stoneR;",
     )?;
     for ch in ['L', 'R'] {
+        // A closed predictor must release its estimate instead of
+        // feeding its old slope and gain back into an unexcited loop.
+        let start = format!("inputSample{ch} *= (1.0-kalman);");
+        replace(
+            name,
+            source,
+            &start,
+            1,
+            &format!(
+                "{start}
+            if (1.-kalman < 1./50000.) {{
+                const double depth=1.-(1.-kalman)/(1./50000.);
+                double &out=kal[kalOut{ch}];
+                out=fabs(out)<1.e-30 ? 0. : out*(1.-depth*depth/128.);
+            }}
+            if (kalman==1.) {{
+                for (auto i : {{prevSamp{ch}1,prevSamp{ch}2,prevSamp{ch}3,
+                                prevSlew{ch}1,prevSlew{ch}2,prevSlew{ch}3,
+                                accSlew{ch}1,accSlew{ch}2,accSlew{ch}3,kalGain{ch}}}) kal[i]=0.;
+            }} else {{"
+            ),
+        )?;
+        let end = format!("double stone{ch} = kal[kalOut{ch}]*0.777;");
+        replace(name, source, &end, 1, &format!("}} {end}"))?;
         let expression = format!("(((1.0-compRatio)*firePad)+(fireComp{ch}*compRatio*fireGain))");
         replace(
             name,

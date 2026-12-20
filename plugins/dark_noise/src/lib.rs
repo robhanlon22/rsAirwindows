@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, vinyl};
 
-airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<State,4,0b1100>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<State,4>, metadata::METADATA);
 
 const BINS: usize = 8192;
 

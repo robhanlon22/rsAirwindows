@@ -6,7 +6,13 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, clip, delay::History, math, noise};
 use metadata::{MAX_EXPAND, expansion_samples};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,5,0b11001>, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    State,
+    5,
+    { u64::MAX },
+    airwindows_dsp::ramp::AfterQuiet<0b10>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

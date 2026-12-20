@@ -115,7 +115,7 @@ pub(crate) trait Routing<const N: usize>: Default + Send {
     ) -> [f64; 2] {
         input
     }
-    fn controls(&mut self, p: [f32; N]) -> [f32; N] {
+    fn controls(&mut self, p: [f32; N], _input: [f64; 2]) -> [f32; N] {
         p
     }
     fn direct<R: Direct<N>>(
@@ -525,7 +525,7 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
             };
             let mut tick = converter.capture(R::send(raw), direct, *params);
             while let Some((frame, controls)) = tick {
-                let controls = post.controls(controls);
+                let controls = post.controls(controls, converter.input_at_tick(frame));
                 if run != controls {
                     if start < count {
                         render(&run, &mut a[start..count], &mut b[start..count]);

@@ -250,11 +250,13 @@ fn gate(name: &str, source: &mut String) -> io::Result<()> {
         .collect::<Vec<_>>()
         .join(",");
     let mut copy = String::new();
+    let mut restore = String::new();
     let saved = fields
         .iter()
         .enumerate()
         .map(|(i, x)| {
             write!(copy, "saved[{i}]={x};").expect("write to string");
+            write!(restore, "{x}=saved[{i}];").expect("write to string");
             format!("saved[{i}]")
         })
         .collect::<Vec<_>>()
@@ -275,6 +277,11 @@ fn gate(name: &str, source: &mut String) -> io::Result<()> {
             releaseBand=currentBand;
             opening=0.;
         }}
+        static bool returning=false;
+        static double previousThreshold=0.;
+        if (triggered) returning=false;
+        else if (opening<1. && highestSample>previousThreshold) returning=true;
+        previousThreshold=threshold;
         previous=triggered;
         auto runGate=[&](History& history,bool open,double &inputSampleL,double &inputSampleR,{args}) {{
             double* lane[]={{&iirLowpassAL,&iirHighpassAL,&iirLowpassAR,&iirHighpassAR,
@@ -299,9 +306,14 @@ fn gate(name: &str, source: &mut String) -> io::Result<()> {
         if (opening<1.) {{
             double oldL=drySampleL,oldR=drySampleR;
             runGate(releaseBand,false,oldL,oldR,{saved});
-            opening=fmin(1.,opening+2000./hz);
+            opening=returning ? fmax(0.,opening-2000./hz) : fmin(1.,opening+2000./hz);
             inputSampleL=inputSampleL*opening+oldL*(1.-opening);
             inputSampleR=inputSampleR*opening+oldR*(1.-opening);
+            if (opening==0.) {{
+                {restore}
+                currentBand=releaseBand;
+                opening=1.;
+            }}
         }}
         static ControlRamp wetRamp;
         const double targetWet=wet;

@@ -127,7 +127,7 @@ pub(crate) fn bound_pair<const LIMIT: u16>(first: &mut f64, second: &mut f64) {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Stereo {
     coefficients: Coefficients,
     history: [TransposedState; 2],

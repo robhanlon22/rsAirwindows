@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, linked::Sidechain, math, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<State, 3, 0b100>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

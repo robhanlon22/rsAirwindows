@@ -9,13 +9,13 @@ use airwindows_dsp::{
     math, noise, vinyl,
 };
 
-airwindows_dsp::plugin!(stereo, Output, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Output,5,2,airwindows_dsp::ramp::Reversible<2>>, metadata::METADATA);
 
 // The moving average spans up to ten *design* samples. Keep the
 // filter and its parameter chases on that grid. Unlike a linear Wet
 // blend, the bipolar mix has memory, starting at +1 even on dry presets.
 struct Output {
-    state: State,
+    state: airwindows_dsp::filters::menu::Crossfade<State>,
     clock: airwindows_dsp::resample::Parallel<[f32; 5]>,
     wet: f64,
 }
@@ -23,11 +23,15 @@ struct Output {
 impl Default for Output {
     fn default() -> Self {
         Self {
-            state: State::default(),
+            state: Default::default(),
             clock: Default::default(),
             wet: 1.,
         }
     }
+}
+
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = airwindows_dsp::biquad::FILTER_TYPES;
 }
 
 impl Kernel<5> for Output {
@@ -56,7 +60,7 @@ impl Kernel<5> for Output {
                 let (mut x, mut y) = ([a], [b]);
                 self.state
                     .render(Precision::Double, 44_100., &controls, &mut x, &mut y);
-                let direct = 1. - self.state.controls.wet.abs();
+                let direct = 1. - self.state.primary().controls.wet.abs();
                 self.clock.push([x[0] - a * direct, y[0] - b * direct]);
             }
             let ([a, b], [dl, dr]) = self.clock.frame();
@@ -65,6 +69,7 @@ impl Kernel<5> for Output {
     }
 }
 
+#[derive(Clone)]
 struct Controls {
     frequency: f64,
     resonance: f64,
@@ -109,7 +114,7 @@ impl Controls {
     }
 }
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State {
     controls: Controls,
     filter: Direct,

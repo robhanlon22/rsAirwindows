@@ -278,7 +278,7 @@ impl Slew {
 
 /// One stage of a ramped stereo cascade. Each effect chooses whether
 /// to limit the integrators after a sample.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct RampedSection {
     coefficients: CoefficientRamp,
     section: MovingSection,

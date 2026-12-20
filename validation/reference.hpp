@@ -4,6 +4,8 @@
 #include <array>
 #include <cstdint>
 #include <type_traits>
+#include <tuple>
+#include <iterator>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -190,6 +192,23 @@ struct ControlRamp {
 
 struct GainRamp {
     ControlRamp first, second;
+    bool armed=false;
+    void retrace(double target) {
+        if (!first.loaded || first.target==target) return;
+        if (!first.left && !second.left) { armed=true; return; }
+        if (!armed) return;
+        armed=false;
+        if (!first.left || !second.left || (first.current-target)*first.increment<=0. ||
+            (second.current-target)*second.increment<=0.) return;
+        const double a=(first.current-target)/first.increment;
+        const double b=(second.current-target)/second.increment;
+        const double frames=ceil(fmax(a,b))+1.;
+        if (frames>=second.left) return;
+        first.follow(target,0);
+        second.target=target;
+        second.left=int(frames);
+        second.increment=(target-second.current)/frames;
+    }
     double follow(double x,int duration) {
         return second.follow(first.follow(x,duration/2),duration/2);
     }
@@ -1333,7 +1352,8 @@ struct ReverseHeads : SettingFade {
     size_t pos=0;
     double tap(int ahead=0) const {
         auto at=[&](int d){return history.at((pos+d-ahead)%history.size());};
-        return at(a)*(1.-mix)+at(b)*mix;
+        const double weight=mix*mix*(3.-2.*mix);
+        return at(a)*(1.-weight)+at(b)*weight;
     }
     void write(double value) {
         history.at(pos)=fabs(value)<1.18e-23 ? 0. : value;
@@ -1590,6 +1610,76 @@ static std::string testCase;
 // distinction even though they share the double-precision file layout.
 template <class T>
 constexpr bool isAudioUnit = requires(double **input) { T::roundInputs(input, 1); };
+
+
+// State introduced by a corrected source is usually static in the source
+// harness. Keep a separate copy for each audible response, just as for
+// the original processor's data members. Evaluate the new route first
+// so its starting point precedes this tick on the existing route.
+inline int filterLane=0;
+inline bool forkFilter=false;
+template<class T> struct FilterHistory {
+    struct Slot { T value{}; } slot[2]{};
+    T& get() {
+        if(forkFilter) slot[filterLane]=slot[1-filterLane];
+        return slot[filterLane].value;
+    }
+};
+
+// Only the named filter adapters use this code. Original references are
+// rendered by the unwrapped plug-in above every correction.
+template<class T,int N,int Modes> struct FilterMenu : T {
+    using T::T;
+    std::unique_ptr<T> voices[2];
+    int live=0;
+    MenuFade fade;
+    std::array<float,N> values{};
+    bool loaded=false;
+    void setParameter(int index,float v) {
+        if(!loaded) for(int j=0;j<N;j++) values[j]=this->getParameter(j);
+        loaded=true;
+        T::setParameter(index,v);
+        values[index]=v;
+    }
+    static int select(float v) {
+        if constexpr (Modes==2) return v>.5f;
+        if constexpr (isAudioUnit<T>) return int(round(float(1.+v*3.)))-1;
+        if constexpr (Modes==4) return int(ceil(3.999*v+1e-5))-1;
+        return int(v*(Modes-.001));
+    }
+    template<typename S> void process(S** src,S** dst,int n) {
+        if(!voices[0]) voices[0]=std::make_unique<T>(static_cast<T&>(*this));
+        if(!loaded) for(int j=0;j<N;j++) values[j]=this->getParameter(j);
+        loaded=true;
+        const int request=select(values[0]);
+        for(int i=0;i<n;i++) {
+            const int a=fade.from,b=fade.to;
+            fade.advance(request,this->sampleRate);
+            if(a>=0 && a!=fade.from) live=1-live;
+            bool fork=fade.from!=fade.to && b!=fade.to;
+            if(fork) voices[1-live]=std::make_unique<T>(*voices[live]);
+            auto run=[&](int lane,int mode) {
+                auto& fx=*voices[lane];
+                filterLane=lane;
+                forkFilter=fork && lane!=live;
+                fx.setParameter(0,mode==request ? values[0] : float(mode)/float(Modes-1));
+                for(int k=1;k<N;k++) fx.setParameter(k,values[k]);
+                S l=src[0][i], r=src[1][i], x=0,y=0;
+                S* in[]={&l,&r}; S* out[]={&x,&y};
+                if constexpr(std::is_same_v<S,float>) fx.processReplacing(in,out,1);
+                else fx.processDoubleReplacing(in,out,1);
+                return MenuFade::Frame{x,y};
+            };
+            MenuFade::Frame second{};
+            if(fade.from!=fade.to) second=run(1-live,fade.to);
+            auto first=run(live,fade.from);
+            auto out=fade.from==fade.to ? first : fade.blend(first,second);
+            dst[0][i]=S(out[0]); dst[1][i]=S(out[1]);
+        }
+    }
+    void processDoubleReplacing(double** x,double** y,int n) { process(x,y,n); }
+    void processReplacing(float** x,float** y,int n) { process(x,y,n); }
+};
 
 template <class T, bool single>
 std::string referenceHeader(const char *name, bool upstream) {
@@ -2029,18 +2119,39 @@ struct DesignClock : ParallelCorrection<37> {
     }
 
     BypassFade hostBypass, designBypass;
+    MenuFade hostMenu,designMenu;
     GainRamp shelves[2][2]{}, directShelf[2]{};
     int shelfPhase=0;
+    Frame shelfRecent[3]{};
+    double shelfLevel() {
+        const int center=int(input.size())-1-half-int(phase>0.);
+        Frame value=center>=0 ? input[center] : Frame{};
+        auto peak=[](Frame x){return fmax(fabs(x[0]),fabs(x[1]));};
+        if(half && center>=-1 && peak(input[center+1])>peak(value)) value=input[center+1];
+        auto energy=[](Frame x,Frame y,Frame z) {
+            return (y[0]*y[0]-x[0]*z[0]) + (y[1]*y[1]-x[1]*z[1]);
+        };
+        auto [a,b,c]=shelfRecent;
+        shelfRecent[0]=b; shelfRecent[1]=c; shelfRecent[2]=value;
+        double level=peak(value)*32768., now=energy(b,c,value);
+        if(now>1e-12) level=fmax(level,1.-8.*fabs(energy(a,b,c)/now-1.));
+        return level<1. ? level*level*(3.-2.*level) : 1.;
+    }
     Frame direct(double l,double r,const Settings &p, BypassFade &fade, double clockRate) {
         if (effect=="Channel4" || effect=="Channel5" || effect=="Channel6" || effect=="Channel7" ||
             effect=="Channel8" || effect=="Channel9" || effect=="ChannelX" ||
             effect=="C5RawBuss" || effect=="C5RawChannel" || effect=="Console5Channel" || effect=="Console5DarkCh" ||
             effect=="Console5Buss" || effect=="AtmosphereChannel" || effect=="AtmosphereBuss") {
-            if (effect=="Channel9" && int(p[0]*4.999)>=3) return {};
             const double gain=effect=="Channel4" ? 1. : effect=="AtmosphereChannel" || effect=="AtmosphereBuss" ? p[0] :
                  effect=="Console5Channel" || effect=="Console5DarkCh" || effect=="Console5Buss" ? -p[0] :
                  effect=="C5RawChannel" || effect=="C5RawBuss" ? -1. : p[2];
             auto through = [&](double x){return gain*(fabs(x)>4.?copysign(8.-16./fabs(x),x):x);};
+            if (effect=="Channel9") {
+                auto& menu= &fade==&hostBypass ? hostMenu : designMenu;
+                return menu.render(int(p[0]*4.999),clockRate,[&](int slot){
+                    return slot>=3 ? Frame{} : Frame{through(l),through(r)};
+                });
+            }
             return {through(l),through(r)};
         }
         if(effect=="GoldenSlew")return {};
@@ -2183,13 +2294,13 @@ struct DesignClock : ParallelCorrection<37> {
         if(effect=="Distance3") {const double gain=1.-p[2];return {l*gain,r*gain};}
         if(effect=="Air") {const double gain=1.-p[5]+p[5]*double(p[4]);return {l*gain,r*gain};}
         if(effect=="Energy") return {l,r};
-        if(effect=="Logical4") {const double gain=(1.-p[4])+p[4]*pow(10.,(p[3]*40.-20.)/20.)*fmax(0.,2.-sqrt((p[1]*p[1])*15.+1.));return {l*gain,r*gain};}
+        if(effect=="Logical4") {const double gain=(1.-p[4])+p[4]*pow(10.,(p[3]*40.-20.)/20.)*fmax(0.,2.-sqrt((float(p[1])*float(p[1]))*15.+1.));return {l*gain,r*gain};}
         if(effect=="BlockParty") {const double gain=1.-p[1];return {std::clamp(l,-.999,.999)*gain,std::clamp(r,-.999,.999)*gain};}
         if(effect=="Slew2") return {l,r};
         if(effect=="Aura") {const double gain=1.-p[1];return {l*gain,r*gain};}
         if(effect=="DeHiss") return {l,r};
         if(effect=="DeEss") return {l,r};
-        if(effect=="DeBess") {const double gain=p[4] > 0.49999 ? 0. : 1.;return {l*gain,r*gain};}
+        if(effect=="DeBess") {const double gain=1.-p[4];return {l*gain,r*gain};}
         if(effect=="EverySlew") {const double gain=fmin(1.,2.-2.*p[3]);return {l*gain,r*gain};}
         if(effect=="PlatinumSlew") return {};
         if(effect=="Slew3") return {};
@@ -2336,10 +2447,15 @@ struct DesignClock : ParallelCorrection<37> {
         if (effect=="BiquadNonLin") dry=1.-fmax(0.,2.*p[4]-1.);
         else if(effect.starts_with("Biquad")) {
             const double wet=2.*p[3]-1.;
-            int mode=effect=="BiquadStereo" ? int(std::round(3.*p[0]))+1 : int(ceil(3.999*p[0]+0.00001));
+            int mode=effect=="BiquadStereo" ? int(std::round(float(1.+3.*p[0]))) : int(ceil(3.999*p[0]+0.00001));
             bool pass=mode==4 || mode==(effect=="BiquadOneHalf" ? 1 : 2);
             if (effect=="BiquadPlus") return smoothed(l,r,pass?wet:0.,1.-fabs(wet),clockRate);
-            dry=1.-fabs(wet)+(pass ? wet : 0.);
+            auto& menu= &fade==&hostBypass ? hostMenu : designMenu;
+            return menu.render(mode,clockRate,[&](int slot) {
+                const bool open=slot==4 || slot==(effect=="BiquadOneHalf" ? 1 : 2);
+                const double gain=1.-fabs(wet)+(open ? wet : 0.);
+                return Frame{l*gain,r*gain};
+            });
         }
         if (effect=="BassKit") dry=1.;
         if (effect=="BassAmp") dry=p[1];
@@ -2416,7 +2532,10 @@ struct DesignClock : ParallelCorrection<37> {
         Frame passthrough=direct(l,r,p,hostBypass,rate);
         if (effect=="Baxandall2") {
             auto gains=p;
-            for (int k : {0,1}) gains[k]=float(directShelf[k].follow(p[k],2*int(rate*.001)));
+            for (int k : {0,1}) {
+                directShelf[k].retrace(p[k]);
+                gains[k]=float(directShelf[k].follow(p[k],2*int(rate*.002)));
+            }
             passthrough=direct(l,r,gains,hostBypass,rate);
         }
         if (effect=="Biquad2") {
@@ -2447,16 +2566,18 @@ struct DesignClock : ParallelCorrection<37> {
             roomLevels.push_back(levels[0]);
         }
         for (bool valid=capture(l,r,passthrough,p);valid;valid=half && tick(l,r)) {
-            if (effect=="Baxandall2" || effect=="DubPlate2") {
-                const int offset=effect=="DubPlate2";
+            if (effect=="Baxandall2" || effect=="DubPlate2" || effect=="Baxandall" || effect=="Baxandall3") {
+                const int offset=effect=="DubPlate2" || effect=="Baxandall3";
+                const double live=effect=="DubPlate2" ? 1. : shelfLevel();
                 for(int k : {0,1}) {
                     auto& control=controls[k+offset];
                     auto& pair=shelves[shelfPhase][k];
                     double ceiling=control+.125;
-                    if(!offset && pair.first.target>ceiling)
+                    if(live<1. && pair.first.target>ceiling)
                         for(auto *r:{&pair.first,&pair.second})
-                            if(r->current>ceiling) r->follow(ceiling,0);
-                    control=float(pair.follow(control,44));
+                            if(r->current>ceiling) r->follow(ceiling+(r->current-ceiling)*live,0);
+                    if(effect!="DubPlate2") pair.retrace(control);
+                    control=float(pair.follow(control,effect=="DubPlate2" ? 44 : 88));
                 }
                 shelfPhase^=1;
             }
@@ -2538,11 +2659,13 @@ struct DesignClock : ParallelCorrection<37> {
             int i=int(settings.size())-1-2*half;
             if(i>=0){
                 double release=8e-5*pow(settings[i][2],3.)*(44100./rate);
-                if(release==0.)peak={1.,1.};
+                static BypassFade gating;
+                const double open=gating.follow(release>0.,rate);
+                if(open==0.)peak={1.,1.};
                 auto gate=[&](double wet,int ch){
                     double raw=input[i][ch];
                     peak[ch]=fmin(1.,fmax(peak[ch]-release,fabs(2.*raw)));
-                    double amount=settings[i][3]*peak[ch];
+                    double amount=settings[i][3]*(peak[ch]*open+1.-open);
                     return wet*amount+raw*(1.-amount);
                 };
                 l=gate(l,0);r=gate(r,1);
@@ -2651,7 +2774,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     std::unique_ptr<MeltdownBlocks<std::conditional_t<single,float,double>>> melt;
     if (!upstream && effect=="Meltdown") melt = std::make_unique<MeltdownBlocks<std::conditional_t<single,float,double>>>();
     guitarSidechain = false;
-    const bool design=!upstream && (rate!=clock.hz || effect=="Baxandall2" || effect=="DubPlate2" || effect=="PocketVerbs" || DesignClock::postMix(effect)>=0);
+    const bool design=!upstream && (rate!=clock.hz || effect=="Baxandall" || effect=="Baxandall2" || effect=="Baxandall3" || effect=="DubPlate2" || effect=="PocketVerbs" || DesignClock::postMix(effect)>=0);
     MidpointInput midpoints;
     const bool halfStep=!upstream && MidpointInput::needed(effect,rate);
     initialRate = halfStep ? 2.*rate : design ? clock.hz : rate;
@@ -2662,15 +2785,35 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     plugin->sampleRate = initialRate;
     if (upstream) mask = 0;
     if (design && DesignClock::region(effect)) mask=1u<<4;
-    const double duration=(effect=="Loud"||effect=="MultiBandDistortion")?0.002:0.001;
-    const bool driven = mask && (effect=="XLowpass" || effect=="XBandpass" ||
+    const bool classic=effect=="Biquad" || effect=="BiquadStereo" || effect=="BiquadDouble" ||
+        effect=="BiquadTriple" || effect=="BiquadOneHalf";
+    const double duration=(effect=="BiquadOneHalf" || effect=="BiquadNonLin") ? .004 :
+        (effect=="Loud"||effect=="MultiBandDistortion")?0.002:0.001;
+    const bool paired=effect=="ConsoleHChannel" || effect=="ConsoleHBuss" || effect=="ConsoleHPre" ||
+        effect=="ConsoleXChannel" || effect=="ConsoleXBuss" || effect=="ConsoleXPre" ||
+        effect=="ConsoleX2Channel" || effect=="ConsoleX2Buss" || effect=="ConsoleX2Pre" ||
+        effect=="Exciter" || effect=="BassAmp";
+    const uint64_t quiet = effect=="Desk4" ? 8 : effect=="PowerSag" ||
+        effect=="BrassRider" || effect=="Compresaturator" ? 2 : 0;
+    const uint64_t reversible=classic || effect=="BiquadNonLin" ? 30 : effect=="Biquad2" ? 2 :
+        effect=="BeziComp" || effect=="BeziCompMono" ? 2 :
+        effect=="Dynamics3" || effect=="Dynamics3Mono" || effect=="PowerSag" || effect=="BlockParty" ? 1 :
+        effect=="Desk4" || effect=="EverySlew" ? 4 : effect=="ADClip7" ? 5 :
+        effect=="Hypersoft" ? 9 : effect=="Point" ? 7 : effect=="Logical4" ? 8 :
+        effect=="StoneFireComp" ? 648 :
+        effect=="Flutter" || effect=="Flutter2" || effect=="Distance3" ? 1 :
+        effect=="ToTape6" ? 28 : effect=="Disintegrate" ? 9 :
+        effect=="CrunchCoat" || effect=="TapeDelay" ? 4 :
+        effect=="Melt" ? 3 : effect=="PocketVerbs" || effect=="CloudCoat" ? 2 :
+        paired ? mask : effect=="Baxandall" ? 4 : effect=="Baxandall3" || effect=="Stonefire" || effect=="DubPlate2" ? 1 :
+        effect=="SmoothEQ" ? 7 : effect=="SmoothEQ2" ? 15 : 0;
+    const bool driven = mask && (effect=="Holt" || effect=="Holt2" || effect=="XLowpass" || effect=="XBandpass" ||
         effect=="XHighpass" || effect=="XNotch" || effect=="ZLowpass" ||
         effect=="ZBandpass" || effect=="ZHighpass" || effect=="ZNotch");
     std::array<GainRamp, count> ramps{};
     std::array<double,3> recentInput{};
     std::array<float, count> targets{};
     float last_active_mute{};
-    int previousResponse=0;
     for (uint32_t b = 0; b < blocks; b++) {
         uint32_t frames;
         std::array<float, 64> params;
@@ -2684,6 +2827,10 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                 targets[j] = value;
                 write(output, &value);
             }
+        }
+        if constexpr(count==5) if (!upstream && effect=="DeBess") {
+            mask|=1u<<4;
+            targets[4]=targets[4]>.49999 ? 1.f : 0.f;
         }
         if constexpr (count==2) if (!upstream && effect=="SlewSonic") {
             if (targets[1]>0.) last_active_mute=targets[0];
@@ -2721,24 +2868,61 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         if (!design && DesignClock::region(effect)) clock.regionEndpoint(targets);
                     }
                     if constexpr (count==4) {
-                        if (effect=="BiquadOneHalf") {
-                            int response=int(ceil(3.999*targets[0]+.00001));
-                            if (response!=previousResponse)
-                                for (int j : {1,2}) ramps[j].follow(targets[j],0);
-                            previousResponse=response;
+                        if (classic && frames) {
+                            const double x=fmax(fabs(src[0][0]),fabs(src[1][0]))*32768.;
+                            if(x<1.) for(int j : {1,2}) {
+                                const double t=targets[j],live=x*x*(3.-2.*x);
+                                auto &r=ramps[j];
+                                if(r.first.loaded && r.first.target!=t) {
+                                    r.retrace(t);
+                                    for(auto *stage : {&r.first,&r.second})
+                                        if(stage->current!=t) stage->follow(t+(stage->current-t)*live,0);
+                                }
+                            }
                         }
+                    }
+                    if constexpr (count==4 || count==5) {
                         if (driven && frames) {
+                            constexpr int slot=count==4 ? 1 : 0;
                             auto peak = [&](uint32_t i) { return fmax(fabs(src[0][i]),fabs(src[1][i])); };
                             const double prior = fmax(recentInput[0],recentInput[1]);
                             const double x = fmax(prior,peak(0))*32768.;
-                            if (x<1. && ramps[1].first.target - targets[1] > 1./16.) {
-                                const double live=x*x*(3.-2.*x), top=double(targets[1])+1./16.;
-                                for(auto *r : {&ramps[1].first, &ramps[1].second})
-                                    if (r->current > top) r->follow(top+(r->current-top)*live, 0);
+                            auto &ramp=ramps[slot];
+                            const double target=targets[slot], change=ramp.first.target-target;
+                            if (x<1. && (change>1./16. || (count==5 && change< -1./16.))) {
+                                const double live=x*x*(3.-2.*x), edge=target+copysign(1./16.,change);
+                                for(auto *r : {&ramp.first, &ramp.second})
+                                    if ((r->current-edge)*change>0.) r->follow(edge+(r->current-edge)*live, 0);
                             }
                             for(uint32_t i=0;i<frames;++i)
                                 recentInput={recentInput[1],recentInput[2],peak(i)};
                         }
+                    }
+                    if constexpr(count==3) if (mask && effect=="Point") {
+                        auto &control=ramps[1];
+                        const double target=targets[1], live=consoleEngagement(fabs(target-.5));
+                        if (live<1. && control.first.loaded && control.first.target!=target) {
+                            for(auto *r : {&control.first,&control.second}) {
+                                const double value=target+(r->current-target)*live;
+                                if (value!=r->current) r->follow(value,0);
+                            }
+                        }
+                    }
+                    if (mask && quiet) {
+                        const double signal=fmax(recentInput[1],recentInput[2])*32768.;
+                        for(uint32_t j=0;j<count;++j) if (quiet&(uint64_t(1)<<j)) {
+                            const double target=targets[j];
+                            auto &control=ramps[j];
+                            if (signal<1. && control.first.loaded && control.first.target!=target) {
+                                const double live=signal*signal*(3.-2.*signal);
+                                for(auto *r : {&control.first,&control.second}) {
+                                    const double value=target+(r->current-target)*live;
+                                    if (value!=r->current) r->follow(value,0);
+                                }
+                            }
+                        }
+                        for(uint32_t i=0;i<frames;++i)
+                            recentInput={recentInput[1],recentInput[2],fmax(fabs(src[0][i]),fabs(src[1][i]))};
                     }
                     for (uint32_t i = 0; i < frames; ++i) {
                         auto current=targets;
@@ -2749,6 +2933,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
                         }
                         for (uint32_t j = 0; j < count; ++j) {
                             if (mask & (uint64_t(1) << j)) {
+                                if(reversible & (uint64_t(1)<<j)) ramps[j].retrace(current[j]);
                                 current[j]=float(ramps[j].follow(current[j], 2 * int(rate * duration)));
                                 if constexpr (count>0) if (!design) plugin->setParameter(j,current[j]);
                             }

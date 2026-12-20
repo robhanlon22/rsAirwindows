@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5, 0b00111>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<State, 5, 0b11111, airwindows_dsp::ramp::Reversible<0b111>>,
+    metadata::METADATA
+);
 
 use airwindows_dsp::filters::crossover::{MovingCrossovers, Tuning};
 

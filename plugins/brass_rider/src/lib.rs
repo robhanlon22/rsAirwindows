@@ -9,7 +9,9 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, delay::History, linked::Sidechain, noise};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Smoothed =
+    airwindows_dsp::ramp::Continuous<State, 2, 0b10, airwindows_dsp::ramp::AfterQuiet<0b10>>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Default)]
 struct Detector {

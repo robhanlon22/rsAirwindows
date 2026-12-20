@@ -34,10 +34,38 @@ impl Scale {
         } else {
             CD
         };
-        let input = f64::from(((base * (1.0 - f64::from(derez)).powf(6.0)) as f32).max(0.0001));
+        Self::from_steps(base * (1.0 - f64::from(derez)).powf(6.0))
+    }
+
+    fn from_steps(steps: f64) -> Self {
+        let input = f64::from((steps as f32).max(0.0001));
         Self {
             input,
             output: input.max(8.0),
+        }
+    }
+}
+
+/// At heavy resolution loss the two nominal word lengths can put the
+/// same signal on opposite sides of the eight-step output floor. Move
+/// between scales in bits while keeping one quantization and one random
+/// draw sequence. At full precision always use the requested code grid.
+#[derive(Debug, Default)]
+pub(crate) struct Resolution(crate::ramp::Switch);
+
+impl Resolution {
+    pub(crate) fn steps(&mut self, word: f32, loss: f32, rate: f64) -> impl FnMut() -> Scale {
+        let high = noise::RESOLUTIONS.index(word) == 1;
+        let factor = (1. - f64::from(loss)).powf(6.);
+        let held = Scale::from_steps(if high { HD } else { CD } * factor);
+        move || {
+            let mix = self.0.advance(high, rate);
+            if mix == f64::from(high) || loss == 0. {
+                held
+            } else {
+                let bits = 8. * crate::math::smoothstep(mix);
+                Scale::from_steps(CD * bits.exp2() * factor)
+            }
         }
     }
 }
@@ -84,6 +112,7 @@ pub trait Rounding: Default + Send {
 /// Stereo word-length reducers that choose codes without random dither.
 #[derive(Debug, Default)]
 pub struct Quantized<R> {
+    resolution: Resolution,
     channels: [R; 2],
 }
 
@@ -96,10 +125,27 @@ impl<R> Quantized<R> {
         round: impl Fn(&mut R, f64) -> f64,
     ) {
         for (l, r) in left.iter_mut().zip(right) {
+            *l = round(&mut self.channels[0], noise::flush_tiny(*l));
+            *r = round(&mut self.channels[1], noise::flush_tiny(*r));
+        }
+    }
+
+    #[inline]
+    pub fn process_at(
+        &mut self,
+        left: &mut [f64],
+        right: &mut [f64],
+        rate: f64,
+        [word, loss]: [f32; 2],
+        round: impl Fn(&mut R, f64, Scale) -> f64,
+    ) {
+        let mut steps = self.resolution.steps(word, loss, rate);
+        for (l, r) in left.iter_mut().zip(right) {
+            let scale = steps();
             let a = noise::flush_tiny(*l);
             let b = noise::flush_tiny(*r);
-            *l = round(&mut self.channels[0], a);
-            *r = round(&mut self.channels[1], b);
+            *l = round(&mut self.channels[0], a, scale);
+            *r = round(&mut self.channels[1], b, scale);
         }
     }
 }
@@ -113,9 +159,8 @@ impl<R: Rounding> Kernel<2> for Quantized<R> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = Scale::new(params[0], params[1]);
         let depth = depth(rate);
-        self.process(left, right, |channel, input| {
+        self.process_at(left, right, rate, *params, |channel, input, scale| {
             channel.output(input, scale, depth)
         });
     }

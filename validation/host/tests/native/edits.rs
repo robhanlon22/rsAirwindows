@@ -1,0 +1,189 @@
+//! A one-frame excursion to the opposite endpoint and back, compared
+//! with an otherwise identical render that holds the initial setting.
+use super::{find, load};
+use airwindows_host::{MAX_FRAMES, Vst3};
+
+/// Largest absolute change at the edit, at reported latency, and over
+/// the entire response through eight milliseconds after that latency.
+pub(super) fn pulse(name: &str, index: usize, rate: f64, from: f32, split: bool) -> [f64; 3] {
+    let d = find(name);
+    let mut fx = load(d);
+    let lag = (d.latency_at(rate) as usize).min(32768);
+    let warm = lag + (rate * 0.019) as usize;
+    let len = warm + lag + (rate * 0.008) as usize;
+    let input: (Vec<_>, Vec<_>) = (0..len)
+        .map(|i| {
+            let w = std::f64::consts::TAU * i as f64 / rate;
+            (
+                0.21 * (w * 133.).sin() + 0.135 * (w * 1601.).cos() + 0.087 * (w * 9793.).sin(),
+                -0.24 * (w * 113.).cos() + 0.133 * (w * 619.).sin(),
+            )
+        })
+        .unzip();
+    let mut p: Vec<_> = d
+        .params
+        .iter()
+        .enumerate()
+        .map(|(i, param)| {
+            if split && d.menu_steps(i) == 0 {
+                [0.57, 0.87, 0.75, 0.24, 0.91, 0.43][i % 6]
+            } else {
+                param.default
+            }
+        })
+        .collect();
+    let mut peaks = [0_f64; 3];
+    for process in [Vst3::process, Vst3::process_f32] {
+        let [held, edited] = [from, 1. - from].map(|value| {
+            fx.reset();
+            let (mut l, mut r) = input.clone();
+            p[index] = from;
+            for (a, b) in l[..warm]
+                .chunks_mut(MAX_FRAMES)
+                .zip(r[..warm].chunks_mut(MAX_FRAMES))
+            {
+                process(&mut fx, rate, &p, a, b);
+            }
+            p[index] = value;
+            process(&mut fx, rate, &p, &mut l[warm..=warm], &mut r[warm..=warm]);
+            p[index] = from;
+            for (a, b) in l[warm + 1..]
+                .chunks_mut(32)
+                .zip(r[warm + 1..].chunks_mut(32))
+            {
+                process(&mut fx, rate, &p, a, b);
+            }
+            [l, r]
+        });
+        for (a, b) in held.iter().zip(&edited) {
+            for (i, (x, y)) in a[warm..].iter().zip(&b[warm..]).enumerate() {
+                let delta = (x - y).abs();
+                assert!(delta.is_finite(), "{name} index {index} at {rate} Hz");
+                if i == 0 {
+                    peaks[0] = peaks[0].max(delta);
+                }
+                if i == lag {
+                    peaks[1] = peaks[1].max(delta);
+                }
+                peaks[2] = peaks[2].max(delta);
+            }
+        }
+    }
+    peaks
+}
+
+#[test]
+fn alternating_shelves_follow_a_single_edit_without_a_gain_step() {
+    for (name, index) in [("Baxandall", 1), ("Baxandall2", 0), ("Baxandall3", 2)] {
+        for rate in [44_100., 48_000., 96_000.] {
+            let [start, delayed, peak] = pulse(name, index, rate, 1., true);
+            assert!(
+                start.max(delayed) < 0.01 && peak < 0.02,
+                "{name} at {rate} Hz: {start}, {delayed}, {peak}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_brief_gain_edit_cannot_leave_a_second_jump() {
+    for (name, index) in [
+        ("Aura", 1),
+        ("BassAmp", 0),
+        ("BezEQ2", 2),
+        ("Bite", 0),
+        ("Coils2", 2),
+        ("Console6Buss", 0),
+        ("ConsoleR", 0),
+        ("ConsoleRMono", 0),
+        ("DarkNoise", 0),
+        ("EdIsDim", 0),
+        ("Exciter", 1),
+        ("Floor", 1),
+        ("HipCrush", 9),
+        ("Mackity", 0),
+        ("Pafnuty2", 9),
+        ("Remap", 1),
+        ("RetroBass", 0),
+        ("Righteous4", 0),
+        ("Silken", 0),
+        ("StereoFX", 0),
+        ("Trianglizer", 0),
+        ("UnBox", 0),
+    ] {
+        for rate in [44100., 48000., 96000.] {
+            for (from, split) in [(0., false), (1., false), (0., true), (1., true)] {
+                let [first, aligned, peak] = pulse(name, index, rate, from, split);
+                assert!(
+                    first.max(aligned) < 0.01 && peak < 0.015,
+                    "{name} control {index} at {rate} Hz from {from} split={split}: {first} {aligned} {peak}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn console_band_and_gate_reversals_cannot_outlive_the_trim() {
+    for (name, index) in [
+        ("ConsoleHChannel", 0),
+        ("ConsoleHBuss", 3),
+        ("ConsoleHPre", 18),
+        ("ConsoleX2Channel", 10),
+        ("ConsoleX2Buss", 8),
+        ("ConsoleX2Pre", 10),
+        ("ConsoleXChannel", 1),
+        ("ConsoleXPre", 1),
+        ("ConsoleXBuss", 1),
+        ("ConsoleXChannel", 14),
+        ("ConsoleXPre", 15),
+        ("ConsoleXBuss", 14),
+        ("ConsoleX3", 12),
+        ("ConsoleX3Mono", 12),
+        ("ConsoleX3Mono", 19),
+    ] {
+        for rate in [44100., 48000., 96000.] {
+            for (from, split) in [(0., false), (1., false), (0., true), (1., true)] {
+                let [first, aligned, peak] = pulse(name, index, rate, from, split);
+                assert!(
+                    first.max(aligned) < 0.01 && peak < 0.03,
+                    "{name} control {index} at {rate} Hz from {from} split={split}: {first} {aligned} {peak}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn changing_word_length_with_loss_engaged_limits_the_first_step() {
+    for name in [
+        "Beam",
+        "Dark",
+        "NotJustAnotherDither",
+        "PaulDither",
+        "PaulWide",
+        "RawGlitters",
+        "RawTimbers",
+        "SpatializeDither",
+        "TPDFDither",
+        "TPDFWide",
+        "TapeDither",
+        "VinylDither",
+    ] {
+        for rate in [44100., 48000., 96000.] {
+            for from in [0., 1.] {
+                // Dark/Beam restart slope history on a new scale. At
+                // maximum loss a single quantization step is 1/8 FS.
+                let [first, aligned, _] = pulse(name, 0, rate, from, true);
+                let limit = match name {
+                    "Beam" | "Dark" | "NotJustAnotherDither" => 0.126,
+                    _ => 0.002,
+                };
+                assert!(
+                    first.max(aligned) < limit,
+                    "{name} at {rate} Hz: {first} {aligned}"
+                );
+            }
+        }
+    }
+}

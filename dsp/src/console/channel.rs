@@ -169,7 +169,7 @@ impl Bass {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Slew([f64; 3]);
 impl Slew {
     pub fn limit(&mut self, x: f64, threshold: f64) -> f64 {

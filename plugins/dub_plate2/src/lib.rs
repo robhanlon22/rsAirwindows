@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, noise};
 
 // The interleaved nonlinear shelves and both cutter limits share a design interval.
 type Clocked = airwindows_dsp::filters::baxandall::Cutter<State>;
-type Processor = airwindows_dsp::ramp::Continuous<Clocked, 3, 1>;
+type Processor = airwindows_dsp::ramp::Retraced<Clocked, 3, 1>;
 airwindows_dsp::plugin!(stereo, Processor, metadata::METADATA);
 
 use airwindows_dsp::{

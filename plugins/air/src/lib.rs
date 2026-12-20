@@ -17,7 +17,11 @@ impl airwindows_dsp::resample::Direct<6> for State {
     }
 }
 type Clocked = airwindows_dsp::resample::Calibrated<State, 6>;
-airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Clocked, 6>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {

@@ -12,7 +12,13 @@ use airwindows_dsp::{
     resample::Parallel,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 10, 0b0010001000>, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    State,
+    10,
+    0b1110001000,
+    airwindows_dsp::ramp::Reversible<0b1010001000>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 type Frame = [f64; 2];
 

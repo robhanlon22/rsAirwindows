@@ -9,7 +9,7 @@ use airwindows_dsp::{
     math, noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 8, { (1 << 8) - 1 - (1 << 3) }>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 8, { u64::MAX }>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

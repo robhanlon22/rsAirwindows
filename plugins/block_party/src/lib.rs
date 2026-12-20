@@ -12,7 +12,13 @@ impl airwindows_dsp::resample::Direct<2> for State {
     }
 }
 type Clocked = airwindows_dsp::resample::Calibrated<State, 2>;
-airwindows_dsp::plugin!(stereo, Limiter, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    Limiter,
+    2,
+    { u64::MAX },
+    airwindows_dsp::ramp::Reversible<0b01>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Default)]
 struct Limiter(Clocked);

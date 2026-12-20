@@ -11,7 +11,8 @@ airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect = airwindows_dsp::ramp::Continuous<
     airwindows_dsp::resample::Return<State, 4, 3, true>,
     4,
-    0b1000,
+    0b1110,
+    airwindows_dsp::ramp::Reversible<0b100>,
 >;
 
 use airwindows_dsp::reverb::four::Coat;

@@ -219,33 +219,39 @@ fn changing_one_threshold_rearms_only_that_corner() {
 #[test]
 fn a_drive_change_follows_elapsed_time_across_blocks() {
     let mut effect = load(find("Fracture2"));
-    let open = [0.125, 0., 0.5, 1., 1.];
-    let mut first = [0.125; 4];
-    effect.process(44_100., &open, &mut first, &mut [-0.125; 4]);
-    let gain = 10. * f64::from(open[0]);
-    assert_eq!(first, [(gain * 0.125).sin(); 4]);
+    for (drive, order) in [(0.125f32, 0), (0.5, 6)] {
+        effect.reset();
+        let open = [drive, order as f32 / 8., 1., 1., 1.];
+        let mut first = [0.125; 4];
+        effect.process(44_100., &open, &mut first, &mut [-0.125; 4]);
+        let mut phase = 10. * f64::from(drive) * 0.125;
+        for _ in 0..order {
+            phase *= phase.abs() + 1.;
+        }
+        assert_eq!(first, [phase.sin(); 4]);
 
-    let mut l = [0.125; 88];
-    let mut r = [-0.125; 88];
-    let muted = [0., 0., 0.5, 1., 1.];
-    for (a, b) in l.chunks_mut(4).zip(r.chunks_mut(4)) {
-        effect.process(44_100., &muted, a, b);
+        let mut l = [0.125; 92];
+        let mut r = [-0.125; 92];
+        let mut muted = open;
+        muted[0] = 0.;
+        for (a, b) in l.chunks_mut(4).zip(r.chunks_mut(4)) {
+            effect.process(44_100., &muted, a, b);
+        }
+        // The recursive phase can spin through many cycles in one
+        // parameter step. Check every frame of the two complete waves'
+        // 2 ms fade, through the last fractional step and the next call.
+        for (i, (&a, &b)) in l.iter().zip(&r).enumerate() {
+            let t = ((i + 1) as f64 / 88.2).min(1.);
+            let remaining = 1. - t * t * (3. - 2. * t);
+            let expected = phase.sin() * remaining;
+            assert!(
+                (a - expected).abs() < 1e-12,
+                "order {order}, frame {i}: {a} vs {expected}"
+            );
+            assert_eq!(b, -a);
+        }
+        assert_eq!(l[88], 0.);
     }
-    // Two 44-frame ramps, retargeting the second while the first
-    // moves. Check every output, including the last fractional step.
-    let mut drive = f64::from(open[0]);
-    for i in 1..=88 {
-        let first = f64::from(open[0]) * (44_usize.saturating_sub(i) as f64 / 44.);
-        drive += (first - drive) / ((88 - i).clamp(1, 44) as f64);
-        let expected = (10. * f64::from(drive as f32) * 0.125).sin();
-        assert!(
-            (l[i - 1] - expected).abs() < 1e-8,
-            "{i}: {} vs {expected}",
-            l[i - 1]
-        );
-        assert_eq!(r[i - 1], -l[i - 1]);
-    }
-    assert_eq!(l[87], 0.);
 }
 
 #[test]

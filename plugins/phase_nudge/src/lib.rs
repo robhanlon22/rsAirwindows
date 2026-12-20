@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise, ramp::Switch};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect =
@@ -12,6 +12,7 @@ type Effect =
 const MAX_DELAY: usize = 1501;
 // Tap zero is a real setting. Only startup and reset lack a target.
 const UNTUNED: i32 = -1;
+const GAIN: f64 = 0.6180339887498949;
 
 #[derive(Debug)]
 struct State {
@@ -19,6 +20,8 @@ struct State {
     right: Box<[f64]>,
     cursor: i32,
     last: i32,
+    zero: [f64; 2],
+    delayed: Switch,
     noise: noise::Stereo,
 }
 
@@ -29,6 +32,8 @@ impl Default for State {
             right: vec![0.0; MAX_DELAY + 1].into_boxed_slice(),
             cursor: 1,
             last: UNTUNED,
+            zero: [0.; 2],
+            delayed: Switch::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -57,7 +62,6 @@ impl State {
     }
 
     fn allpass(&mut self, input: [f64; 2]) -> [f64; 2] {
-        const GAIN: f64 = 0.6180339887498949;
         let write = self.cursor as usize;
         self.cursor -= 1;
         if self.cursor < 0 || self.cursor > self.last {
@@ -96,13 +100,15 @@ impl Kernel<2> for State {
         self.right.fill(0.0);
         self.cursor = 1;
         self.last = UNTUNED;
+        self.zero = [0.; 2];
+        self.delayed = Switch::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -111,8 +117,28 @@ impl Kernel<2> for State {
         let target = delay_tap(phase);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            self.retune(target);
-            let output = self.allpass(dry.map(drive)).map(restore);
+            // At zero the read aliases this sample's write, changing
+            // the allpass equation. Keep its one-pole history live and
+            // blend only that boundary. Longer taps still walk by one.
+            let input = dry.map(drive);
+            let level = self
+                .delayed
+                .advance(target > 0 || self.last > 1, sample_rate);
+            if self.last == 1 && level == 0. {
+                self.cursor = 0;
+                [self.left[0], self.right[0]] = self.zero;
+            }
+            self.retune(target.max(i32::from(level > 0.)));
+            let mut frame = self.allpass(input);
+            if self.last == 0 {
+                self.zero = [self.left[0], self.right[0]];
+            } else {
+                self.zero = std::array::from_fn(|ch| input[ch] - self.zero[ch] * GAIN);
+                if level < 1. {
+                    frame = math::mix(self.zero.map(|x| x * (1. + GAIN)), frame, level);
+                }
+            }
+            let output = frame.map(restore);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

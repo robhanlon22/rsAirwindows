@@ -77,6 +77,9 @@ impl Delay {
             return left;
         }
         let right = taps(b);
+        // The rate menu moves all 26 combs together. A linear
+        // endpoint can add coherently through both nonlinear stages.
+        let weight = math::smoothstep(weight);
         array::from_fn(|i| left[i] * (1. - weight) + right[i] * weight)
     }
     #[inline]
@@ -369,6 +372,7 @@ mod tests {
             let input = f64::from(seed) / f64::from(u32::MAX) - 0.5;
             comb.process(input, 0.48);
             let (a, b, weight) = heads.advance(length, WetClock::BASE);
+            let weight = weight * weight * (3. - 2. * weight);
             for (i, tap) in comb.taps.into_iter().rev().enumerate() {
                 let read = |n: usize| {
                     history
@@ -485,10 +489,12 @@ mod tests {
         assert_eq!(line.push(1.), 0.);
         assert_eq!(line.push(2.), 0.);
         line.end = 2;
-        assert_eq!(line.push(3.), 500. / 44100.);
-        assert_eq!(line.push(4.), 2000. / 44100.);
+        let step = 500. / 44100.;
+        let fade = |x: f64| x * x * (3. - 2. * x);
+        assert_eq!(line.push(3.), fade(step));
+        assert_eq!(line.push(4.), 2. * fade(step * 2.));
         line.end = 5;
-        assert_eq!(line.push(5.), 3. * (500. / 44100.));
+        assert_eq!(line.push(5.), 3. * fade(step));
         assert_eq!(line.push(6.), 1.);
         line.reset();
         assert_eq!(storage, line.line.as_ptr());

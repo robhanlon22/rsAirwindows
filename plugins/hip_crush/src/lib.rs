@@ -5,7 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, filters::crush, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Wet<State,10,9,96000>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 10, 9, 96000>, 10>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {

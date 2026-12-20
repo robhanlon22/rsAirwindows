@@ -72,6 +72,7 @@ pub(super) fn neighbor_at(
 #[test]
 fn zero_drive_and_closed_filters_are_limits_of_their_neighbours() {
     for (name, id) in [
+        ("ADClip7", 2),
         ("BigAmp", 0),
         ("LilAmp", 0),
         ("MidAmp", 0),
@@ -123,6 +124,103 @@ fn the_restoration_monitor_and_window_have_no_hidden_switch() {
         }
         for edge in [0.25_f32, 0.50, 0.75, 1.0] {
             neighbor_response("DeCrackle", 1, edge, edge.next_down(), split);
+        }
+    }
+}
+
+#[test]
+fn one_frame_extreme_edits_do_not_kick_the_detector_or_gate() {
+    // Use the same signal and processor history for both runs. A return
+    // on the next frame can leave a much larger late error than the onset.
+    for (name, index, split) in [
+        ("ADClip7", 3, true),
+        ("BeziComp", 1, true),
+        ("BlockParty", 0, false),
+        ("ButterComp", 0, false),
+        ("DeBess", 4, false),
+        ("Desk4", 4, false),
+        ("Dynamics3", 0, true),
+        ("EverySlew", 2, true),
+        ("Fracture2", 0, true),
+        ("Gatelinked", 0, true),
+        ("Gatelope", 0, true),
+        ("Hypersoft", 0, false),
+        ("Logical4", 3, false),
+        ("Point", 1, false),
+        ("PowerSag", 1, true),
+        ("PowerSag2", 0, true),
+        ("Slew4", 0, false),
+        ("StoneFireComp", 9, true),
+    ] {
+        let desc = find(name);
+        let mut effect = load(desc);
+        let mut settings: Vec<_> = desc
+            .params
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                if split && desc.menu_steps(i) == 0 {
+                    [0.57, 0.87, 0.75, 0.24, 0.91, 0.43][i % 6]
+                } else {
+                    p.default
+                }
+            })
+            .collect();
+        for rate in [44100., 48000., 96000., 192000.] {
+            let lag = desc.latency_at(rate) as usize;
+            let pre = lag + (rate * 0.019) as usize;
+            let end = pre + lag + (rate * 0.008) as usize;
+            let input: (Vec<_>, Vec<_>) = (0..end)
+                .map(|i| {
+                    let t = std::f64::consts::TAU * i as f64 / rate;
+                    (
+                        0.21 * (t * 133.).sin()
+                            + 0.135 * (t * 1601.).cos()
+                            + 0.087 * (t * 9793.).sin(),
+                        -0.24 * (t * 113.).cos() + 0.133 * (t * 619.).sin(),
+                    )
+                })
+                .unzip();
+            for process in [Vst3::process, Vst3::process_f32] {
+                for start in [0., 1.] {
+                    let [baseline, pulse] = [start, 1. - start].map(|target| {
+                        let (mut l, mut r) = input.clone();
+                        effect.reset();
+                        settings[index] = start;
+                        process(&mut effect, rate, &settings, &mut l[..pre], &mut r[..pre]);
+                        settings[index] = target;
+                        process(
+                            &mut effect,
+                            rate,
+                            &settings,
+                            &mut l[pre..=pre],
+                            &mut r[pre..=pre],
+                        );
+                        settings[index] = start;
+                        process(
+                            &mut effect,
+                            rate,
+                            &settings,
+                            &mut l[pre + 1..],
+                            &mut r[pre + 1..],
+                        );
+                        [l, r]
+                    });
+                    for (held, changed) in baseline.into_iter().zip(pulse) {
+                        let mut last = 0.;
+                        for i in pre..end {
+                            let delta = changed[i] - held[i];
+                            let limit = if i == pre { 0.01 } else { 0.03 };
+                            assert!(
+                                delta.abs() < limit && (delta - last).abs() < 0.03,
+                                "{name} {index} from {start} at {rate} frame {}: {delta} after {last}",
+                                i - pre
+                            );
+                            last = delta;
+                        }
+                    }
+                }
+            }
         }
     }
 }

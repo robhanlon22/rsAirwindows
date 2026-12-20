@@ -7,7 +7,13 @@ use airwindows_dsp::{Kernel, Precision, console::desk, math, noise, sag::Variabl
 
 // Synchronize the sliding power supply with the nonlinear feedback and slew ceiling.
 type Clocked = airwindows_dsp::resample::Wet<State, 6, 5>;
-airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    6,
+    { u64::MAX },
+    airwindows_dsp::ramp::AfterQuiet<0b1000, 0b100>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {

@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, math, noise};
 
-airwindows_dsp::plugin!(stereo, Voice, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Voice, 1>, metadata::METADATA);
 
 // The two half-step clipping calls, six-tap interpolator and cancellation
 // feedback share the same design frame. Guard reconstruction overshoot

@@ -437,6 +437,7 @@ fn pocket_verbs_advances_the_oldest_feedback_tap_in_all_six_modes() {
     }
     method.push_str(&room_delay_markers());
     method.push_str("wetness *= peakL; wetness *= peakR;");
+    method.push_str("switch (verbtype)\n\t\t{}\nswitch (verbtype)\n\t\t{}\n");
     for mode in 0..6 {
         for ch in ['L', 'R'] {
             if matches!(mode, 0 | 1 | 5) {
@@ -885,6 +886,9 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
         }
         if name == "DigitalBlack" {
             method.push_str("if (inputSampleL > 0) { } ZeroCrossL += 1; ZeroCrossR += 1;");
+        }
+        if name.starts_with("ButterComp") {
+            method.push_str("if (inputSampleL > 0) if (inputSampleR > 0)");
         }
         if name == "ButterComp2" {
             method.push_str("lastOutputL = inputSampleL; lastOutputR = inputSampleR;");

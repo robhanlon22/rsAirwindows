@@ -433,11 +433,17 @@ fn reopening_the_desk_retires_only_long_idle_filters() {
             left.fill(0.);
             right.fill(0.);
             process(&mut fx, 44100., on, &mut left, &mut right);
-            for lane in [&left, &right] {
+            for (lane, level) in [(&left, 0.25), (&right, 0.125)] {
                 assert!(lane.iter().all(|sample| sample.is_finite()), "{name}");
                 let peak = lane.iter().copied().map(f64::abs).fold(0., f64::max);
                 if gap < 2048 {
-                    assert!(peak > 0.01, "{name} lost a short tail at {gap}: {peak}");
+                    // The incoming filter is audible at 1/88.2 on its
+                    // first frame. Its clipped impulse previously passed
+                    // at full gain. Check the retained and faded tail.
+                    assert!(
+                        (0.05..0.065).contains(&(peak / level)),
+                        "{name} short tail at {gap}: {peak}"
+                    );
                 } else {
                     assert!(peak < 1e-5, "{name} returned stale audio at {gap}: {peak}");
                 }
@@ -738,44 +744,59 @@ fn holt_releases_bypassed_forecasts_only_on_the_quiet_channel() {
     for name in ["Holt", "Holt2"] {
         let d = find(name);
         for render in [Vst3::process, Vst3::process_f32] {
-            let mut p = load_small(d);
-            let mut live = load_small(d);
-            for _ in 0..16 {
-                for instance in [&mut p, &mut live] {
+            // One frame only opens the first fraction of a pole.
+            // Also allow the 2 ms depth ramp to reach the full forecast.
+            for active in [1, 88] {
+                let rest = 1024 - active;
+                let mut p = load_small(d);
+                let mut live = load_small(d);
+                for _ in 0..16 {
+                    for instance in [&mut p, &mut live] {
+                        render(
+                            instance,
+                            44_100.,
+                            &on,
+                            &mut [0.25; 1024],
+                            &mut [-0.25; 1024],
+                        );
+                    }
+                }
+                // Only the left channel has gone quiet. Compare the entire
+                // active interval on the other side against a live reference.
+                for pulse in 1..=16 {
                     render(
-                        instance,
+                        &mut p,
+                        44_100.,
+                        &off,
+                        &mut vec![0.; rest],
+                        &mut vec![-0.25; rest],
+                    );
+                    render(
+                        &mut live,
+                        44_100.,
+                        &off,
+                        &mut vec![0.25; rest],
+                        &mut vec![-0.25; rest],
+                    );
+                    let mut left = vec![0.; active];
+                    let mut right = vec![-0.25; active];
+                    let mut reference = vec![-0.25; active];
+                    render(&mut p, 44_100., &on, &mut left, &mut right);
+                    render(
+                        &mut live,
                         44_100.,
                         &on,
-                        &mut [0.25; 1024],
-                        &mut [-0.25; 1024],
+                        &mut vec![0.25; active],
+                        &mut reference,
                     );
-                }
-            }
-            // One active frame every 1,024 keeps all the poles from
-            // expiring together. Only the left channel has gone quiet.
-            for pulse in 1..=16 {
-                render(&mut p, 44_100., &off, &mut [0.; 1023], &mut [-0.25; 1023]);
-                render(
-                    &mut live,
-                    44_100.,
-                    &off,
-                    &mut [0.25; 1023],
-                    &mut [-0.25; 1023],
-                );
-                let mut left = [0.];
-                let mut right = [-0.25];
-                let mut reference = [-0.25];
-                render(&mut p, 44_100., &on, &mut left, &mut right);
-                render(&mut live, 44_100., &on, &mut [0.25], &mut reference);
-                assert_eq!(right, reference, "{name} live channel at pulse {pulse}");
-                if pulse <= 2 {
-                    assert!(left[0] > 0.15, "{name} lost the tail at pulse {pulse}");
-                } else if pulse >= 4 {
-                    assert!(
-                        left[0].abs() < 1e-6,
-                        "{name} replayed {} at pulse {pulse}",
-                        left[0]
-                    );
+                    assert_eq!(right, reference, "{name} live channel at pulse {pulse}");
+                    let peak = left.iter().map(|x| x.abs()).fold(0_f64, f64::max);
+                    if pulse <= 2 {
+                        let lower = if active == 1 { 4e-5 } else { 0.15 };
+                        assert!(peak > lower, "{name} lost the tail at pulse {pulse}");
+                    } else if pulse >= 4 {
+                        assert!(peak < 1e-6, "{name} replayed {} at pulse {pulse}", peak);
+                    }
                 }
             }
         }

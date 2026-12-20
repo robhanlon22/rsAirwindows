@@ -10,14 +10,18 @@ use airwindows_dsp::{
 use std::array;
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::resample::Ramped<State, 3, airwindows_dsp::resample::Linear<2, true>>;
+type Effect = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Ramped<State, 3, airwindows_dsp::resample::Linear<2, true>>,
+    3,
+    0b10,
+    airwindows_dsp::ramp::Reversible<0b10>,
+>;
 
 type Frame = [f64; 2];
 
 #[derive(Default)]
 struct State {
     room: CoatReflections,
-    intensity: airwindows_dsp::ramp::Controls<2>,
     noise: noise::Stereo,
     feedback: Lines,
     previous: Lines,
@@ -40,7 +44,6 @@ impl State {
 impl Kernel<3> for State {
     fn reset(&mut self) {
         self.room.reset();
-        self.intensity = Default::default();
         self.noise = Default::default();
         self.feedback = Lines::default();
         self.previous = Lines::default();
@@ -64,7 +67,6 @@ impl Kernel<3> for State {
                 self.feedback = Lines::default();
                 self.previous = Lines::default();
             }
-            let [trim, sustain] = self.intensity.follow([trim, sustain], sample_rate);
             let output = self.reflect(sample.map(|x| x / trim), sustain);
             let mixed = output.map(|x| x * trim.sqrt() * level);
             [*l, *r] = self.noise.output(mixed, precision);

@@ -9,7 +9,14 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Calibrated<State, 9, airwindows_dsp::resample::Unity, 48000>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<State, 9, airwindows_dsp::resample::Unity, 48000>,
+        9,
+    >,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {

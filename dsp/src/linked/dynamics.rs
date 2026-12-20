@@ -7,6 +7,25 @@ use crate::{
     math,
 };
 
+/// Point's center is an immediate, transparent detector reset. Ease
+/// the two ramps toward that exact setting inside the first MIDI step
+/// on either side, including when a host lands a float short of center.
+#[derive(Debug, Default)]
+pub struct PointMotion(crate::ramp::Reversible<7>);
+
+impl crate::ramp::Retarget<3> for PointMotion {
+    fn retarget(&mut self, gains: &mut crate::ramp::Gains<3>, old: &[f32; 3], new: &[f32; 3]) {
+        if old[1] != new[1] {
+            let target = f64::from(new[1]);
+            let live = crate::ramp::engagement((target - 0.5).abs());
+            if live < 1. {
+                gains.remap(1, |value| target + (value - target) * live);
+            }
+        }
+        self.0.retarget(gains, old, new);
+    }
+}
+
 #[derive(Debug, Default)]
 struct History {
     newest: f64,

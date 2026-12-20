@@ -191,10 +191,17 @@ impl Cascade {
         {
             let n = STAGES - 1 - index;
             let before = frame;
-            let through = self.depth.through(n);
+            // Up to 26 simultaneous fades multiply in this cascade.
+            // Ease both ends before applying the same weight on the
+            // write and read paths. Retirement still uses elapsed ticks.
+            let through = math::smoothstep(self.depth.through(n));
             frame = stage.allpass(frame, through);
             if index >= settings.first_damped {
-                frame = math::mix(frame, stage.damp(frame), self.damping.through(n));
+                frame = math::mix(
+                    frame,
+                    stage.damp(frame),
+                    math::smoothstep(self.damping.through(n)),
+                );
             }
             frame = math::mix(before, frame, through);
         }

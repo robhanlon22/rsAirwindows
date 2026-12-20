@@ -10,7 +10,7 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State, 3, 0b101>, metadata::METADATA);
+airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State, 3, { u64::MAX }, airwindows_dsp::ramp::Reversible<0b010>>, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {

@@ -2,7 +2,7 @@
 use crate::{
     Kernel, Precision,
     noise::{self, Stereo},
-    quantize::Scale,
+    quantize::Resolution,
 };
 
 fn uniform(seed: u32) -> f64 {
@@ -17,6 +17,7 @@ pub trait Dither: Default + Send {
 #[derive(Debug, Default)]
 pub struct Dithered<D> {
     generator: D,
+    resolution: Resolution,
     rng: Stereo,
 }
 
@@ -30,8 +31,9 @@ impl<D: Dither> Kernel<2> for Dithered<D> {
         right: &mut [f64],
     ) {
         self.generator.prepare(rate);
-        let scale = Scale::new(params[0], params[1]);
+        let mut steps = self.resolution.steps(params[0], params[1], rate);
         for (l, r) in left.iter_mut().zip(right) {
+            let scale = steps();
             let scaled = self.rng.input(*l, *r).map(|x| x * scale.input);
             let dithered = self.generator.add(scaled, &mut self.rng);
             [*l, *r] = dithered.map(|x| x.floor() / scale.output);

@@ -144,7 +144,8 @@ const SOLVE: &str = r"
             b = band*x2 + low*y2;
         }
     };
-    static Shape previous;
+    static FilterHistory<Shape> priorShape;
+    auto& previous=priorShape.get();
 ";
 
 // Independently solve both trapezoidal sections at each sample. Interpolate

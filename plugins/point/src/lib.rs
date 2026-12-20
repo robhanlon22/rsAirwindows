@@ -5,7 +5,13 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, delay::History, math, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b001>, metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    State,
+    3,
+    { u64::MAX },
+    airwindows_dsp::linked::dynamics::PointMotion,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Debug)]
 struct Settings {

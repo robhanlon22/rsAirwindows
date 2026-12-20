@@ -7,7 +7,6 @@ use airwindows_dsp::{
     Kernel, Precision,
     de_rez::{Clock, Signal, Stereo, Tone},
     noise,
-    ramp::Switch,
     stages::StereoSilence,
 };
 
@@ -16,9 +15,7 @@ type Effect = airwindows_dsp::resample::Serial<State, 4, 44100>;
 
 #[derive(Default)]
 struct State {
-    filters: Stereo,
-    held: [Signal; 2],
-    capture: Switch,
+    filters: Stereo<Signal>,
     controls: airwindows_dsp::ramp::Controls<2>,
     previous: f64,
     silence: StereoSilence,
@@ -40,30 +37,36 @@ impl Kernel<4> for State {
         let clock = Clock::new(f64::from(down_rez).powf(3.));
         self.filters.prepare(&tone, clock.step > 0., left.len());
         self.silence.visit(left, right, |l, r, quiet| {
-            let [output, trim] = self.controls.follow([output, clock.trim], sample_rate);
+            let speed = if clock.step == 0. {
+                self.previous
+            } else {
+                clock.step
+            };
+            let [output, trim] = self
+                .controls
+                .follow([output, Clock::new(speed).trim], sample_rate);
             let raw = [*l, *r];
             let dry = self.noise.input(*l, *r);
-            let level = self.capture.advance(clock.step > 0., sample_rate);
             let processed = self
                 .filters
-                .process(raw, quiet, dry, &tone, |ch, points, x| {
-                    if clock.step > 0. {
-                        points.shorten(self.held[ch], self.previous, clock.step);
-                        points.advance(x, clock.step);
-                        let mut reduced = points.interpolate(trim, clock.step);
-                        reduced.sample /= trim;
-                        self.held[ch] = points.transition(reduced);
-                    }
+                .process(raw, quiet, dry, &tone, |_, points, held, x, level| {
                     if level == 0. {
-                        Signal::default()
-                    } else {
-                        let mut grain = self.held[ch];
-                        grain.sample *= level;
-                        grain
+                        self.previous = 0.;
+                        return Signal::default();
                     }
+                    points.shorten(*held, self.previous, speed);
+                    points.advance(x, speed);
+                    let mut reduced = points.interpolate(trim, speed);
+                    reduced.sample /= trim;
+                    *held = points.transition(reduced);
+                    let mut grain = *held;
+                    grain.sample *= level;
+                    grain
                 })
                 .map(|x| x * output);
-            self.previous = clock.step;
+            if clock.step > 0. {
+                self.previous = clock.step;
+            }
             [*l, *r] = self.noise.output_decorrelated(processed, precision);
         });
     }

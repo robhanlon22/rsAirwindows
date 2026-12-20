@@ -9,7 +9,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, biquad, noise};
 
-airwindows_dsp::plugin!(stereo, Output, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<Output, 2>, metadata::METADATA);
 
 #[derive(Default)]
 struct Output(

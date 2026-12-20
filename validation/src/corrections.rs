@@ -706,7 +706,7 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "SampleUndelay" => Some((
             "double p[16386];",
-            "double p[19643]; SettingFade taps; ControlRamp fractionChange,phaseChange;",
+            "double p[19643]; SettingFade taps; GainRamp fractionChange,phaseChange;",
         )),
         "ADClip8" => Some((
             "double lastSampleL[8];",

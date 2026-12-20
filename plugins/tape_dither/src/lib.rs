@@ -8,7 +8,11 @@ use airwindows_dsp::{
     noise::Stereo,
 };
 
-airwindows_dsp::plugin!(stereo, Dithered<Tape>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Dithered<Tape>, 2, 0b10>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct Tape(DrawHistory<[f64; 2], 32>);

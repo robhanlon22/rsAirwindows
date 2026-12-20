@@ -17,9 +17,9 @@ pub mod x3;
 
 /// H, X and X2 have feedback spanning multiple sections. Ramp edits
 /// before sampling those controls on the common 96 kHz grid, leaving
-/// discrete trims and detector thresholds on their own clocks.
+/// discrete trims on a separate gain ramp.
 pub type Strip<T, const N: usize, const MASK: u64, R = ()> =
-    crate::ramp::Continuous<crate::resample::Calibrated<T, N, R, 96000>, N, MASK>;
+    crate::ramp::Retraced<crate::resample::Calibrated<T, N, R, 96000>, N, MASK>;
 
 use crate::ramp::engagement;
 
@@ -183,7 +183,7 @@ impl<const MINIMUM: u16> Chase<MINIMUM> {
 
 /// Direct form I retains the input and output delays. Transposed form II
 /// has different rounding.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Lowpass {
     coefficients: crate::filters::Coefficients,
     history: crate::filters::limits::Direct,

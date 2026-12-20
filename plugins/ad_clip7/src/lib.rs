@@ -15,7 +15,9 @@ use airwindows_dsp::{
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4, 0b11>, metadata::METADATA);
+type Smoothed =
+    airwindows_dsp::ramp::Continuous<State, 4, 0b0111, airwindows_dsp::ramp::Reversible<0b0101>>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 // The enhancement network has 70 stereo taps per visit. Bound
 // visits per second, not per host sample. Thirteen phases support
@@ -31,7 +33,7 @@ struct Settings {
     gain: f64,
     softness: f64,
     mode: (usize, usize, f64),
-    enhance: bool,
+    enhance: f64,
     adjust: f64,
     calibration: f64,
     subs: f64,
@@ -73,7 +75,7 @@ impl Channel {
         signed_sine(high, 1.0 - s.softness)
     }
     fn bass(&mut self, s: &Settings) {
-        if !s.enhance {
+        if s.enhance == 0. {
             // The input weights are zero. Only the second filter reaches
             // Clips and feeds the next frame when Enhance reopens.
             self.filters = self.filters.map(math::release);
@@ -100,15 +102,18 @@ impl Channel {
     fn process(&mut self, input: f64, s: &Settings, taps: &[Frame; 6], channel: usize) -> [f64; 2] {
         let mut x = input * s.gain;
         let excess = (x.abs() - self.ceiling).max(0.0);
-        let high = if s.enhance {
+        let high = if s.enhance > 0. {
             self.treble(s, taps, channel)
         } else {
             0.
         };
         self.bass(s);
-        if s.enhance {
+        if s.enhance > 0. {
             x += high * (1.0 - (x * (1.0 - s.softness)).abs());
-            x += self.low * (1.0 - (x * s.softness).abs());
+            // The bass filter can still hold a large signal when
+            // Enhance reaches zero. Join its limiter feed to bypass,
+            // retaining the decay in the separate Clips output.
+            x += self.low * s.enhance * (1.0 - (x * s.softness).abs());
         }
         let limited = self.limit(x, s.softness);
         let route = |mode| match mode {
@@ -149,7 +154,7 @@ impl Taps {
 
     #[inline]
     fn read(&self, history: &Excess, channels: &mut [Channel; 2], s: &Settings) -> [Frame; 6] {
-        if !s.enhance {
+        if s.enhance == 0. {
             return [[0.; 2]; 6];
         }
         // Add both sides while the tap is in cache. Retain the original
@@ -227,7 +232,7 @@ impl Kernel<4> for State {
             gain: input_gain,
             softness,
             mode: (0, 0, 0.),
-            enhance: lift > 0.0,
+            enhance: airwindows_dsp::ramp::engagement(f64::from(control_enhance)),
             adjust: lift.powf(3.0) * 0.416,
             calibration,
             subs: 0.81 + calibration * 2.0,

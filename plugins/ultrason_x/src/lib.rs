@@ -6,14 +6,22 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, biquad, filters, noise};
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 1, 96000>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::resample::Serial<airwindows_dsp::filters::menu::Crossfade<State>, 1, 96000>,
+    metadata::METADATA
+);
 
-#[derive(Default)]
+#[derive(Default, Clone)]
 struct State {
     filter: biquad::Stereo,
     rate: f64,
     noise: noise::Stereo,
 }
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = metadata::MODES;
+}
+
 impl Kernel<1> for State {
     fn render(
         &mut self,

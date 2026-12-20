@@ -8,7 +8,11 @@ use airwindows_dsp::{
     noise,
 };
 
-airwindows_dsp::plugin!(stereo, Dithered<Spatialize>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Dithered<Spatialize>, 2, 0b10>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct Spatialize {

@@ -74,7 +74,7 @@ impl<const N: usize> Block<N> {
         Self {
             mode,
             smoothing: Timing::smoothing(scale, smooth),
-            compression: Response::new(scale, attack, release),
+            compression: Response::new(rate, scale, attack, release),
             highpass: (highpass * 0.5).powf(2.0) / scale,
             drive: drive * 10.0,
             threshold: compressor::threshold(comp),

@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, console::channel::Atmosphere, math, nois
 
 // Keep the thirteen limiting references and the offset-corrected feedback in sync.
 type Clocked = airwindows_dsp::resample::Wet<State, 3, 2>;
-airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,3>, metadata::METADATA);
 
 #[derive(Debug)]
 struct Settings {

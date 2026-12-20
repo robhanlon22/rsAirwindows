@@ -11,7 +11,16 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(
     stereo,
-    ramp::Continuous<airwindows_dsp::resample::Calibrated<State, 5>, 5, 0b11110>,
+    ramp::Continuous<
+        airwindows_dsp::resample::Calibrated<
+            airwindows_dsp::filters::menu::Crossfade<State>,
+            5,
+            State,
+        >,
+        5,
+        0b11110,
+        airwindows_dsp::filters::classic::ResponseChange<4>,
+    >,
     metadata::METADATA
 );
 
@@ -22,18 +31,17 @@ impl airwindows_dsp::resample::Direct<5> for State {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 struct State {
-    block_tail: usize,
     noise: noise::Stereo,
     filter: RampedSection,
 }
 
-impl Kernel<5> for State {
-    fn set_block_tail(&mut self, frames: usize) {
-        self.block_tail = frames;
-    }
+impl airwindows_dsp::filters::menu::Select for State {
+    const MODES: airwindows_dsp::Menu = metadata::MODES;
+}
 
+impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
@@ -42,7 +50,6 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let span = ramp::Span::take(&mut self.block_tail, left.len());
         let &[mode, frequency, q, drive, mix] = params;
         let bandpass = mode > 0.5;
         // Cube in the parameter's original precision before scaling.
@@ -58,10 +65,10 @@ impl Kernel<5> for State {
         };
         self.filter.retune(target);
 
-        for (l, r, ramp) in span.frames(left, right) {
+        for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let filtered = self.filter.filter_with(input, ramp, |x, taps| {
-                // Both outside taps follow the ramp when changing mode.
+            let filtered = self.filter.filter_with(input, ramp::Ramp::END, |x, taps| {
+                // Both outside taps belong to this response.
                 let scale = (1.0 + x * drive).abs();
                 for i in [0, 2] {
                     taps[i] = (taps[i] * scale).clamp(-1.0, 1.0);

@@ -138,6 +138,8 @@ pub struct Gate<const ALWAYS_DITHER: bool> {
     current: Envelope,
     release: Envelope,
     opening: f64,
+    threshold: f64,
+    returning: bool,
     triggered: bool,
     mix: ramp::Control,
     noise: noise::Stereo,
@@ -148,6 +150,8 @@ impl<const ALWAYS_DITHER: bool> Default for Gate<ALWAYS_DITHER> {
             current: Default::default(),
             release: Default::default(),
             opening: 1.,
+            threshold: 0.,
+            returning: false,
             triggered: false,
             mix: Default::default(),
             noise: Default::default(),
@@ -235,12 +239,31 @@ impl<const ALWAYS_DITHER: bool> Kernel<5> for Gate<ALWAYS_DITHER> {
                 self.release = self.current;
                 self.opening = 0.;
             }
+            // The first attack must reach the output immediately. If an
+            // edit closes the gate again during the attack, retrace the
+            // fade into its live release. A natural drop in input level
+            // still gets the full response to a short transient.
+            if trigger {
+                self.returning = false;
+            } else if self.opening < 1. && peak > self.threshold {
+                self.returning = true;
+            }
+            self.threshold = s.threshold;
             self.triggered = trigger;
             let mut gated = self.current.advance(dry, &s, trigger.then_some(peak));
             if self.opening < 1. {
-                self.opening = (self.opening + 2000. / rate).min(1.);
+                let step = 2000. / rate;
+                self.opening = if self.returning {
+                    (self.opening - step).max(0.)
+                } else {
+                    (self.opening + step).min(1.)
+                };
                 let tail = self.release.advance(dry, &s, None);
                 gated = math::mix(tail, gated, self.opening);
+                if self.opening == 0. {
+                    self.current = self.release;
+                    self.opening = 1.;
+                }
             }
             let wet = math::mix(dry, gated, self.mix.at_rate(s.wet, rate));
             [*l, *r] = self.noise.output(wet, precision);

@@ -266,6 +266,13 @@ fn adclip7(name: &str, source: &mut String) -> io::Result<()> {
     replace(name, source, "gcount--;", 1, "")?;
     for ch in ["L", "R"] {
         replace(name, source, &format!("b{ch}[count+11020] = "), 1, "")?;
+        replace(
+            name,
+            source,
+            &format!("inputSample{ch} += (lows{ch} *"),
+            1,
+            &format!("inputSample{ch} += (lows{ch} * consoleEngagement(C) *"),
+        )?;
     }
     let a = super::unique_offset(name, source, "if (inputGain != 1.0)")?;
     let b = super::unique_offset(name, source, "switch (mode)")?;

@@ -3,7 +3,10 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, math, noise, ramp::Chase};
+use airwindows_dsp::{
+    Kernel, Precision, clip, math, noise,
+    ramp::{Chase, Control},
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -11,6 +14,7 @@ struct State {
     phase: f64,
     speed: Chase,
     depth: Chase,
+    edge: Control,
     noise: noise::Stereo,
 }
 
@@ -20,6 +24,7 @@ impl Default for State {
             phase: std::f64::consts::FRAC_PI_2,
             speed: Chase::default(),
             depth: Chase::default(),
+            edge: Control::default(),
             noise: Default::default(),
         }
     }
@@ -52,7 +57,11 @@ impl Modulation {
 impl State {
     fn advance(&mut self, scale: f64) -> Modulation {
         let speed = self.speed.advance();
-        let depth = self.depth.advance();
+        // A full turn sets the fastest chase. Soften its first tick before
+        // the fifth and ninth powers, without altering the chase speed.
+        let depth = self
+            .edge
+            .follow(self.depth.advance(), (11. * scale) as usize);
         let offset = self.phase.sin().abs();
         self.phase += (0.0001 + speed / 1000.0) / scale;
         if self.phase > std::f64::consts::PI {

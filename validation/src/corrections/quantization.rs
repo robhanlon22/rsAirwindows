@@ -6,26 +6,40 @@ use std::{fmt::Write as _, io};
 
 const GUARD: &str = "std::nextafter(float(UINT32_MAX*1.18e-17),1.f)";
 
-pub(super) fn applies(name: &str) -> bool {
+fn custom_resolution(name: &str) -> bool {
     matches!(
         name,
-        "DitherMeDiskers"
-            | "DitherMeTimbers"
+        "Beam"
+            | "Dark"
+            | "NotJustAnotherDither"
+            | "PaulDither"
+            | "PaulWide"
             | "RawGlitters"
             | "RawTimbers"
-            | "Dark"
-            | "Beam"
-            | "StudioTan"
-            | "Monitoring"
-            | "Monitoring2"
-            | "Monitoring3"
-            | "Mastering"
-            | "Mastering2"
-            | "MasteringMono"
-            | "NotJustAnotherDither"
-            | "NotJustAnotherCD"
-            | "Righteous4"
+            | "SpatializeDither"
+            | "TPDFDither"
+            | "TPDFWide"
+            | "TapeDither"
+            | "VinylDither"
     )
+}
+
+pub(super) fn applies(name: &str) -> bool {
+    custom_resolution(name)
+        || matches!(
+            name,
+            "DitherMeDiskers"
+                | "DitherMeTimbers"
+                | "StudioTan"
+                | "Monitoring"
+                | "Monitoring2"
+                | "Monitoring3"
+                | "Mastering"
+                | "Mastering2"
+                | "MasteringMono"
+                | "NotJustAnotherCD"
+                | "Righteous4"
+        )
 }
 
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
@@ -34,6 +48,28 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     }
     if !applies(name) {
         return Ok(());
+    }
+    // The selected loss control runs the reference one sample at a
+    // time. Leave both endpoints and the unaltered word lengths exact.
+    if custom_resolution(name) {
+        replace(
+            name,
+            source,
+            "if (derez > 0.0) scaleFactor *= pow(1.0-derez,6);",
+            1,
+            "static BypassFade resolution;
+            double codeMix=resolution.follow(highres ? 1. : 0.,getSampleRate());
+            if (derez>0.) {
+                double bits=8.*(codeMix*codeMix*(3.-2.*codeMix));
+                scaleFactor=float(32768.*exp2(bits)*pow(1.0-derez,6));
+            }",
+        )?;
+        if !matches!(
+            name,
+            "Dark" | "Beam" | "NotJustAnotherDither" | "RawGlitters" | "RawTimbers"
+        ) {
+            return Ok(());
+        }
     }
     let mastering = matches!(name, "Mastering" | "Mastering2" | "MasteringMono");
     let channels = if name == "MasteringMono" { "L" } else { "LR" };

@@ -46,11 +46,14 @@ impl Response {
         }
     }
 
-    pub(crate) fn new(scale: f64, attack: f64, release: f64) -> Self {
-        let rate = 2.0 / scale.powf(0.5 - (scale - 1.0) * 0.0375);
-        let speed = |x: f64, floor: f64| (((1.0 - x) * 0.4).powf(4.0) / scale).max(floor) / rate;
+    // A strip's ratio may be relative to 48 kHz. Even at a 44.1 kHz
+    // ratio origin, the round trip can move the final active pole by
+    // one frame at 96 kHz. Keep the clock used for fades exact.
+    pub(crate) fn new(rate: f64, scale: f64, attack: f64, release: f64) -> Self {
+        let divisor = 2.0 / scale.powf(0.5 - (scale - 1.0) * 0.0375);
+        let speed = |x: f64, floor: f64| (((1.0 - x) * 0.4).powf(4.0) / scale).max(floor) / divisor;
         Self {
-            rate: scale * 44100.,
+            rate,
             attack: Timing::new(speed(attack, 0.0001)),
             release: speed(release, 1e-5),
         }

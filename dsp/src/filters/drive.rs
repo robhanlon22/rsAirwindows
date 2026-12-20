@@ -10,15 +10,17 @@ use crate::{Kernel, Precision, clip, math, noise, stages};
 use history::{History, Levels};
 use std::marker::PhantomData;
 
-pub type Smoothed<T> = crate::ramp::Continuous<T, 4, 0b1111, Cutoff>;
+pub type Smoothed<T> = crate::ramp::Continuous<T, 4, 0b1111, Cutoff<1>>;
 
 #[derive(Debug, Default)]
-pub struct Cutoff {
+pub struct Cutoff<const INDEX: usize, const BIDIRECTIONAL: bool = false> {
     recent: [f64; 3],
     surrounding: f64,
 }
 
-impl crate::ramp::Retarget<4> for Cutoff {
+impl<const N: usize, const INDEX: usize, const BIDIRECTIONAL: bool> crate::ramp::Retarget<N>
+    for Cutoff<INDEX, BIDIRECTIONAL>
+{
     fn observe(&mut self, left: &[f64], right: &[f64]) {
         if left.is_empty() {
             return;
@@ -35,14 +37,25 @@ impl crate::ramp::Retarget<4> for Cutoff {
         }
     }
 
-    fn retarget(&self, gains: &mut crate::ramp::Gains<4>, old: &[f32; 4], new: &[f32; 4]) {
-        // Suppress a high-drive tail following an isolated impulse.
+    fn retarget(&mut self, gains: &mut crate::ramp::Gains<N>, old: &[f32; N], new: &[f32; N]) {
+        // On a quiet tail, move to within 1/16 of the requested cutoff.
+        // A short upward pulse on a high-Q Holt forecast must also be
+        // honored. Averaging it out can strand all poles at the same
+        // resonance for the entire release.
+        // A slow descent would drain a Holt forecast before the cut
+        // or sustain a high-drive X/Z stage after the cut.
         // Projecting the cutoff on live input would splice two
         // responses at the very first sample of a large downward edit.
-        if old[1] - new[1] > 0.0625 && self.surrounding < 1. / 32768. {
-            let top = f64::from(new[1]) + 0.0625;
+        if self.surrounding < 1. / 32768. {
+            let target = f64::from(new[INDEX]);
             let live = math::smoothstep(self.surrounding * 32768.);
-            gains.remap(1, |v| v.min(top) + (v - top).max(0.) * live);
+            if old[INDEX] - new[INDEX] > 0.0625 {
+                let top = target + 0.0625;
+                gains.remap(INDEX, |v| v.min(top) + (v - top).max(0.) * live);
+            } else if BIDIRECTIONAL && new[INDEX] - old[INDEX] > 0.0625 {
+                let bottom = target - 0.0625;
+                gains.remap(INDEX, |v| v.max(bottom) + (v - bottom).min(0.) * live);
+            }
         }
     }
 }

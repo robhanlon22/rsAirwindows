@@ -3,15 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+type Smoothed = ramp::Continuous<State, 4, 0b1101, ramp::Reversible<0b1001>>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    depth: airwindows_dsp::ramp::Crossfade<f64>,
-    levels: airwindows_dsp::ramp::Controls<3>,
+    depth: ramp::Crossfade<f64>,
     previous: [[[f64; 2]; 6]; 2],
 }
 
@@ -63,7 +63,6 @@ impl Kernel<4> for State {
         let brightness = (1.0 - bright) * 0.15;
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
-            let [gain, brightness, trim] = self.levels.follow([gain, brightness, trim], rate);
             let shaped =
                 self.depth
                     .render_with(stages, rate, &mut self.previous, |count, previous| {

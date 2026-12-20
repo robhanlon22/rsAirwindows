@@ -7,7 +7,7 @@ use airwindows_dsp::quantize::{Dark32, Quantized};
 
 type State = Quantized<Dark32>;
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2, 0b10>, metadata::METADATA);
 
 #[test]
 fn an_isolated_step_does_not_repeat_forever() {

@@ -22,6 +22,7 @@ pub(super) fn applies(name: &str) -> bool {
             | "curvemono"
             | "Pop3"
             | "Pop3Mono"
+            | "ButterComp"
             | "ButterComp2"
             | "Point"
             | "Pressure6"
@@ -115,7 +116,41 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 ),
             )?;
         }
-        "ButterComp2" => {
+        "ButterComp" | "ButterComp2" => {
+            for (ch, input) in [('L', "in1"), ('R', "in2")] {
+                let marker = format!("if (inputSample{ch} > 0)");
+                let gain = |polarity| {
+                    if name == "ButterComp2" {
+                        format!("(flip ? controlA{polarity}{ch} : controlB{polarity}{ch})")
+                    } else {
+                        format!("controlA{polarity}{ch}")
+                    }
+                };
+                replace(
+                    name,
+                    source,
+                    &marker,
+                    1,
+                    &format!(
+                        "static uint64_t quiet{ch}=0;
+                     quiet{ch}=fabs(*{input})<1.18e-23 ? quiet{ch}+1 : 0;
+                     if (A==0.) {{
+                         for (double *value : {{&targetpos{ch}, &targetneg{ch}, &{pos}, &{neg}}}) {{
+                             const double diff=*value-1.;
+                             *value=fabs(diff)<1.e-12 ? 1. : 1.+diff*pow(127./128.,1./overallscale);
+                         }}
+                     }} else if (quiet{ch}>uint64_t(2048*overallscale)) {{
+                         {pos}={pos}*divisor+fmin(1.,calcpos{ch})*remainder;
+                         {neg}={neg}*divisor+fmin(1.,calcneg{ch})*remainder;
+                     }} else {marker}",
+                        pos = gain("pos"),
+                        neg = gain("neg")
+                    ),
+                )?;
+            }
+            if name == "ButterComp" {
+                return Ok(());
+            }
             for ch in ['L', 'R'] {
                 replace(
                     name,
@@ -870,12 +905,31 @@ fn supply_two(source: &mut String) -> io::Result<()> {
     replace(
         name,
         source,
+        "int offset = (int)(depth * 16383) + 1;",
+        1,
+        "const int request = (int)(depth * 16383) + 1;",
+    )?;
+    replace(
+        name,
+        source,
         "dL[gcount] = fabs(inputSampleL);",
         1,
         "static WetClock supplyClock;
-        static double heldL=1.,heldR=1.;
+        static MenuFade window;
+        static double heldL=1.,heldR=1.,nextL,nextR;
         double incomingL=fabs(inputSampleL),incomingR=fabs(inputSampleR);
         if(supplyClock.tick(incomingL,incomingR,getSampleRate())) {
+            window.advance(request,44100.);
+            const int offset=window.from;
+            if(window.from!=window.to) {
+                nextL=incomingL; nextR=incomingR;
+                for(int i=1;i<window.to;++i) {
+                    nextL+=dL[(gcount+i)%16385];
+                    nextR+=dR[(gcount+i)%16385];
+                }
+                nextL=fmin(nextL,window.to)/sqrt(window.to);
+                nextR=fmin(nextR,window.to)/sqrt(window.to);
+            }
             dL[gcount]=incomingL;",
     )?;
     replace(
@@ -902,7 +956,35 @@ fn supply_two(source: &mut String) -> io::Result<()> {
             &format!("held{ch}"),
         )?;
     }
-    Ok(())
+    replace(
+        name,
+        source,
+        "double burst = inputSampleL * heldL;",
+        1,
+        "auto read=[&](double heldL,double heldR){
+            double inputSampleL=drySampleL,inputSampleR=drySampleR;
+            double drySampleL=inputSampleL,drySampleR=inputSampleR;
+            double burst = inputSampleL * heldL;",
+    )?;
+    let end = "inputSampleR = drySampleR - (difference * wet);";
+    replace(
+        name,
+        source,
+        end,
+        1,
+        &format!(
+            "{end}
+            return MenuFade::Frame{{inputSampleL,inputSampleR}};
+        }};
+        auto frame=read(heldL,heldR);
+        if (window.from!=window.to) {{
+            const auto other=read(nextL,nextR);
+            const double mix=window.mix*window.mix*(3.-2.*window.mix);
+            for(int ch=0;ch<2;++ch) frame[ch]=frame[ch]*(1.-mix)+other[ch]*mix;
+        }}
+        inputSampleL=frame[0]; inputSampleR=frame[1];"
+        ),
+    )
 }
 
 fn desk(name: &str, source: &mut String) -> io::Result<()> {

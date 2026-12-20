@@ -62,5 +62,17 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     }
     let start = unique_offset(name, source, render)?;
     source.insert_str(start, "chaseReady = chaseReady || sampleFrames > 0;\n    ");
+    if name == "Tremolo" {
+        super::replace(
+            name,
+            source,
+            "speed = 0.0001+(speedAmount/1000.0);",
+            1,
+            "static ControlRamp depthEdge;
+             const double latest=depthAmount;
+             const double depthAmount=depthEdge.follow(latest,int(11.*overallscale));
+             speed = 0.0001+(speedAmount/1000.0);",
+        )?;
+    }
     Ok(())
 }

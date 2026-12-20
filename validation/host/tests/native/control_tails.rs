@@ -111,6 +111,42 @@ fn a_shelf_boost_does_not_retroactively_boost_the_other_bank() {
 }
 
 #[test]
+fn a_shelf_cut_at_a_shared_zero_crossing_keeps_the_live_ramp() {
+    for name in ["Baxandall", "Baxandall2", "Baxandall3"] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        for process in [Vst3::process, Vst3::process_f32] {
+            for rate in [44_100., 48_000., 96_000.] {
+                let offset = d.latency_at(rate) as usize;
+                for i in 0..d.params.len() {
+                    let [held, cut] = [1., 0.].map(|end| {
+                        fx.reset();
+                        let mut p = vec![0.5; d.params.len()];
+                        p[i] = 1.;
+                        let mut l: Vec<_> = (0..1024)
+                            .map(|j| {
+                                0.125
+                                    * ((f64::from(j) - 640.) * std::f64::consts::TAU * 9970. / rate)
+                                        .sin()
+                            })
+                            .collect();
+                        let mut r = l.clone();
+                        process(&mut fx, rate, &p, &mut l[..640], &mut r[..640]);
+                        p[i] = end;
+                        process(&mut fx, rate, &p, &mut l[640..], &mut r[640..]);
+                        l[640 + offset]
+                    });
+                    assert!(
+                        (held - cut).abs() < 0.02,
+                        "{name} control {i} at {rate}: {held} -> {cut}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn purest_gain_and_fade_return_to_bit_exact_unity() {
     for name in ["PurestGain", "PurestFade"] {
         let mut p = load_small(find(name));

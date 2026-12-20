@@ -8,7 +8,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, noise, slew};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 1>, metadata::METADATA);
 
 // Preserve Airwindows' rounded reciprocals for the 2, 4, …, 18 tap windows.
 const GAINS: [f64; slew::MAX_DEPTH] = [

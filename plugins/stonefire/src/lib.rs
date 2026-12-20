@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, air, filters::kalman, noise, ramp, resam
 
 airwindows_dsp::plugin!(
     stereo,
-    ramp::Continuous<resample::Calibrated<State, 4>, 4, 0b111>,
+    ramp::Continuous<resample::Calibrated<State, 4>, 4, 0b1111, ramp::Reversible<1>>,
     metadata::METADATA
 );
 

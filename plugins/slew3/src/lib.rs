@@ -7,7 +7,7 @@ use airwindows_dsp::{Kernel, Precision, math, noise};
 
 // The weighted prediction feeds its clipped result back into the three-tap history.
 type Clocked = airwindows_dsp::resample::Serial<State, 1, 44100>;
-airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 1>, metadata::METADATA);
 
 use airwindows_dsp::slew;
 

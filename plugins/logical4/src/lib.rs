@@ -21,7 +21,13 @@ impl airwindows_dsp::resample::Direct<5> for State {
     }
 }
 type Clocked = airwindows_dsp::resample::Calibrated<State, 5>;
-airwindows_dsp::plugin!(stereo,airwindows_dsp::ramp::Continuous<Clocked,5,0b01000>,metadata::METADATA);
+type Smoothed = airwindows_dsp::ramp::Continuous<
+    Clocked,
+    5,
+    { u64::MAX },
+    airwindows_dsp::ramp::Reversible<0b01000>,
+>;
+airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 // All three supplies truncate the original 2.42-frame window at unity scale.
 const SPAN: usize = 2;

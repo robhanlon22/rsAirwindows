@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, ramp};
 
-type Effect = ramp::Continuous<State, 5, 0b11101>;
+type Effect = ramp::Continuous<State, 5, 0b11100>;
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 
 // Each stage roughly squares the phase. Retain the last representable
@@ -44,6 +44,7 @@ impl Controls {
 #[derive(Debug, Default)]
 struct State {
     stages: ramp::Crossfade<i32>,
+    drive: ramp::Crossfade<f64>,
     noise: noise::Stereo,
 }
 
@@ -66,9 +67,26 @@ impl Kernel<5> for State {
         };
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let shaped = self
-                .stages
-                .render(stages, rate, |count| dry.map(|x| controls.apply(x, count)));
+            // At high orders even adjacent f32 drive values can differ by
+            // millions of folds. Blend the two complete waves, not their phases.
+            let (a, b, weight) = self.drive.advance(controls.density, rate);
+            let shaped = self.stages.render(stages, rate, |count| {
+                let wave = |density| {
+                    dry.map(|x| {
+                        Controls {
+                            density,
+                            ..controls
+                        }
+                        .apply(x, count)
+                    })
+                };
+                let start = wave(a);
+                if a == b {
+                    start
+                } else {
+                    math::mix(start, wave(b), weight * weight * (3. - 2. * weight))
+                }
+            });
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, shaped, controls.wet), precision);

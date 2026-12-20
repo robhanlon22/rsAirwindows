@@ -5,10 +5,10 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    quantize::{Dark32, Quantized, Scale, SlopeWindow},
+    quantize::{Dark32, Quantized, SlopeWindow},
 };
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3, 0b100>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State(Quantized<Dark32>);
@@ -24,14 +24,19 @@ impl Kernel<3> for State {
     ) {
         let &[quant, focus, derez] = params;
         let sonority = (f64::from(focus) * 1.618033988749895) as f32;
-        let scale = Scale::new(quant, derez);
         let depth = SlopeWindow::beam(rate);
-        self.0.process(left, right, |history, sample| {
-            let limit = sonority.min((sample * scale.input).abs() as f32);
-            history.choose(sample, scale, depth, |delta, slew| {
-                (f64::from(slew + delta).abs() - f64::from(limit)).abs() as f32
-            })
-        });
+        self.0.process_at(
+            left,
+            right,
+            rate,
+            [quant, derez],
+            |history, sample, scale| {
+                let limit = sonority.min((sample * scale.input).abs() as f32);
+                history.choose(sample, scale, depth, |delta, slew| {
+                    (f64::from(slew + delta).abs() - f64::from(limit)).abs() as f32
+                })
+            },
+        );
     }
 }
 

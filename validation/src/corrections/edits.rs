@@ -121,7 +121,9 @@ fn feedback(name: &str) -> &'static [Edit] {
                 "static const double initial = frequencytarget;
                  static bool swept = false;
                  swept |= frequencytarget != initial;
-                 static int previous = type;
+                 static FilterHistory<int> priorMode;
+                 int& previous=priorMode.get();
+                 if(!previous) previous=type;
                  if (previous != type) {
                      // Resolve the outgoing filter into its next two residuals
                      // at the old cutoff, then set up the new input/output pairs.
@@ -534,10 +536,30 @@ fn delays(name: &str) -> &'static [Edit] {
              dL[inCount] = inputSampleL;",
             ),
         ],
-        "PhaseNudge" => &[(
-            "if (fabs(maxdelay - maxdelayTarget) > 1500) maxdelay = maxdelayTarget;",
-            "if (maxdelay == 9001) maxdelay = maxdelayTarget;",
-        )],
+        "PhaseNudge" => &[
+            (
+                "if (fabs(maxdelay - maxdelayTarget) > 1500) maxdelay = maxdelayTarget;",
+                r"static BypassFade phaseGate;
+                 static double zeroL=0.,zeroR=0.;
+                 const int requested=maxdelayTarget;
+                 const double moving=phaseGate.follow(requested>0 || (maxdelay>1 && maxdelay!=9001),44100.);
+                 if(maxdelay==1 && !moving) { one=0;dL[0]=zeroL;dR[0]=zeroR; }
+                 const int maxdelayTarget=std::max(requested,int(moving>0.));
+                 if (maxdelay == 9001) maxdelay = maxdelayTarget;
+                 const double nextL=inputSampleL-zeroL*outallpass;
+                 const double nextR=inputSampleR-zeroR*outallpass;",
+            ),
+            (
+                "inputSampleR += (dR[one]);",
+                r"inputSampleR += (dR[one]);
+                 if(maxdelay==0) { zeroL=dL[0];zeroR=dR[0]; }
+                 else {
+                     zeroL=nextL; zeroR=nextR;
+                     inputSampleL=inputSampleL*moving+nextL*(1.+outallpass)*(1.-moving);
+                     inputSampleR=inputSampleR*moving+nextR*(1.+outallpass)*(1.-moving);
+                 }",
+            ),
+        ],
         "BrightAmbience" => &[(
             "if (gcount < 0 || gcount > 12680) {gcount = 12680;}",
             "if (gcount < 0 || gcount >= 12680) {gcount = 12679;}",
@@ -1110,6 +1132,15 @@ fn channels(name: &str) -> &'static [Edit] {
             "int console = (int)(A*11.999);",
         )],
         "DeBess" => &[
+            ("if (monitoring > 0.49999) {", "if (monitoring > 0.) {"),
+            (
+                "inputSampleL = *in1 - inputSampleL;",
+                "inputSampleL = inputSampleL*(1.-monitoring)+(*in1-inputSampleL)*double(monitoring);",
+            ),
+            (
+                "inputSampleR = *in2 - inputSampleR;",
+                "inputSampleR = inputSampleR*(1.-monitoring)+(*in2-inputSampleR)*double(monitoring);",
+            ),
             // Retain all 40 samples and explicitly terminate the
             // current window. Keep the upstream slope calculations.
             (

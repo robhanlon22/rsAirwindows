@@ -67,12 +67,14 @@ impl TapeSettings {
 
 #[derive(Debug, Default)]
 pub struct Tape {
-    controls: Controls<3>,
+    trim: crate::ramp::Level,
+    controls: Controls<2>,
     channels: [TapeChannel; 2],
 }
 
 impl Tape {
     pub fn reset(&mut self) {
+        self.trim = crate::ramp::Level::default();
         self.controls = Controls::default();
         for channel in &mut self.channels {
             channel.reset();
@@ -83,10 +85,11 @@ impl Tape {
     /// bypass so that returning to tape cannot replay an old transient.
     #[inline(always)]
     pub fn process(&mut self, input: [f64; 2], settings: &TapeSettings) -> [f64; 2] {
-        let [trim, wet, gain] = self.controls.follow(
-            [settings.trim, settings.wet, settings.drive.gain],
-            settings.scale * 44100.,
-        );
+        let rate = settings.scale * 44100.;
+        let trim = self.trim.follow(settings.trim, rate);
+        let [wet, gain] = self
+            .controls
+            .follow([settings.wet, settings.drive.gain], rate);
         let mut drive = settings.drive;
         drive.gain = gain;
         let frame = input.map(|x| x * trim);

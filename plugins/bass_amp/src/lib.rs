@@ -15,7 +15,7 @@ use airwindows_dsp::{
 };
 
 type Clocked = airwindows_dsp::resample::Calibrated<State, 4>;
-airwindows_dsp::plugin!(stereo, Clocked, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<Clocked, 4>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
