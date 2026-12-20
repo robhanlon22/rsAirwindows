@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision,
     distance::{Depth, Distance},
-    math, noise,
+    noise,
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -27,14 +27,15 @@ impl Kernel<1> for State {
         right: &mut [f64],
     ) {
         let depth = Depth::new(params[0]);
-        let step = (1.0 / math::scale(sample_rate)) as f32;
+        let amount = Distance::coefficient(44100., sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            if self.distance.advance(step) {
-                self.distance.push(self.noise.input(*l, *r), &depth);
-            }
-            [*l, *r] = self
-                .noise
-                .output_decorrelated(self.distance.frame(), precision);
+            let output = self.distance.process([*l, *r], &depth, amount, sample_rate);
+            [*l, *r] = self.noise.output_decorrelated(output, precision);
         }
     }
+}
+
+#[test]
+fn zero_distance_keeps_the_dry_signal_at_host_rate() {
+    airwindows_validation::checks::assert_direct_path(&DESCRIPTOR);
 }

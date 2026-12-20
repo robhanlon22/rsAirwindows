@@ -95,6 +95,40 @@ fn check_automation_prefix(
     }
 }
 
+/// Exercise every input phase on either side of a tank clock change.
+/// Both channels should null at zero distance and zero wet gain.
+///
+/// # Panics
+/// Panics if a frame is lost or delayed.
+pub fn assert_direct_path(desc: &Descriptor) {
+    let mut effect = (desc.create)();
+    let controls = vec![0.; desc.params.len()];
+    for rate in [
+        44100., 44101., 47999., 48000., 48001., 88199., 88200., 88201., 96000., 132300., 192000.,
+    ] {
+        for single in [false, true] {
+            effect.reset();
+            let mut a = std::array::from_fn::<_, 257, _>(|i| if i % 2 == 0 { 0.25 } else { -0.25 });
+            let mut b = std::array::from_fn::<_, 257, _>(|i| (i as f64 - 128.) / 512.);
+            let expected = [a, b];
+            if single {
+                effect.process_f32(rate, &controls, &mut a, &mut b);
+            } else {
+                effect.process(rate, &controls, &mut a, &mut b);
+            }
+            for (actual, reference) in [a, b].iter().zip(expected) {
+                for (i, (&x, y)) in actual.iter().zip(reference).enumerate() {
+                    assert!(
+                        (x - y).abs() < 1e-7,
+                        "{} {rate} Hz frame {i} returned {x} for {y}",
+                        desc.name
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// Excite the ConsoleX output high-pass, close the fader, and check
 /// the last block before host conversion can hide a stalled filter.
 ///

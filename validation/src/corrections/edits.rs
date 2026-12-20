@@ -894,13 +894,6 @@ fn signal_history(name: &str) -> &'static [Edit] {
                 "for (int i = 87; i > 82; --i) bR[i] = bR[i-1]; bR[82] = bR[81];",
             ),
         ],
-        "Ultralight3" => &[
-            ("if (bypassVerb) inputSampleL = inputSampleR = oQ;", ""),
-            (
-                "//dry/wet is not part of the game engine reverb node",
-                "if (bypassVerb) inputSampleL = inputSampleR = oQ;",
-            ),
-        ],
         "Slew4" => &[
             ("slewCount > 619315200", "slewCount >= 619315200"),
             (

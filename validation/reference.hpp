@@ -27,6 +27,87 @@ namespace reference_random {
     }
 }
 
+// A moving target starts its next ramp at the last rendered value.
+struct ControlRamp {
+    double current = 0., target = 0., increment = 0.;
+    int left = 0;
+    bool loaded = false;
+    double follow(double x, int length) {
+        if (!loaded || !length) {
+            loaded = true;
+            current = target = x;
+            left = 0;
+        }
+        if (target != x) {
+            target = x;
+            left = length;
+            increment = (target-current)/length;
+        }
+        if (left > 0) current = --left ? current+increment : target;
+        return current;
+    }
+};
+
+// Prefix outputs of the same cascade meet at integer distances. The
+// fractional pole is a real stage with a history, including its idle time.
+struct DistancePoles {
+    float memory[53] = {};
+    unsigned age[53] = {};
+    bool active[53] = {};
+    ControlRamp ramp;
+    double filter(double x, int steps, double fraction, double amount, double rate) {
+        const double pos = ramp.follow(steps+fraction, int(0.002*rate));
+        steps = int(pos);
+        fraction = float(pos-steps);
+        double selected = x;
+        for (int i = 0; i < 53; ++i) {
+            if (i > steps || (i == steps && fraction == 0.)) {
+                if (!active[i] || ++age[i] >= 2048) {
+                    active[i] = false;
+                    continue;
+                }
+            } else age[i] = 0;
+            const double prior = x;
+            if (active[i]) x = amount*x + (1.-amount)*memory[i];
+            memory[i] = x;
+            active[i] = true;
+            if (i < steps) selected = x;
+            if (i == steps) selected = prior+(x-prior)*fraction;
+        }
+        return selected;
+    }
+};
+
+// Split the integral of a host frame across the two adjacent room periods.
+// A dry frame never goes through this sampler.
+struct RoomInput {
+    double phase = 0., sumL = 0., sumR = 0., monitor = -1.;
+    template<class T> bool tick(T& left, T& right, double rate) {
+        const double step = fmin(1.,48000./rate);
+        phase += step;
+        double carry = fmax(0.,phase - 1.);
+        sumL += left * (step - carry);
+        sumR += right * (step - carry);
+        if (phase < 1.) return false;
+        phase = carry;
+        double x = sumL, y = sumR;
+        sumL = left * carry;
+        sumR = right * carry;
+        left = float(x);
+        right = float(y);
+        return true;
+    }
+    double listen(bool direct, double rate) {
+        if (monitor < 0.) monitor = direct ? 1. : 0.;
+        const double step = 500. / fmin(48000., rate);
+        monitor = direct ? fmin(1.,monitor+step) : fmax(0.,monitor-step);
+        return monitor;
+    }
+    double mix(double dry, double a, double b, double wet) {
+        return dry*(1.-wet)+(a+(b-a)*phase)*wet;
+    }
+};
+
 // The original gain law can stop advancing at the bottom of its range.
 // Compare the level reaching the detector with its compression threshold.
 // A room return also needs the unattenuated tail and the source level.

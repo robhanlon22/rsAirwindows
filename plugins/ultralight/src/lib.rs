@@ -7,9 +7,8 @@ use airwindows_dsp::{
     Kernel, Precision,
     distance::{Depth, Distance},
     noise,
-    reverb::ultralight::{Delay, Room},
+    reverb::ultralight::{Delay, Room, RoomClock},
 };
-use std::array;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -21,6 +20,7 @@ const LENGTHS: [[usize; 4]; 4] = [
 ];
 
 struct State {
+    clock: RoomClock,
     predelay: Delay,
     room: Room,
     distance: Distance,
@@ -30,6 +30,7 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            clock: RoomClock::default(),
             predelay: Delay::new(4096),
             room: Room::new(LENGTHS),
             distance: Distance::default(),
@@ -38,28 +39,9 @@ impl Default for State {
     }
 }
 
-impl State {
-    // Single precision rounds the wet contribution before adding the dry
-    // signal and uses a float accumulator in the distance filter.
-    fn mix(&mut self, dry: [f64; 2], sum: [f32; 2], wet: f32, depth: &Depth, precision: Precision) {
-        if precision.is_single() {
-            let mixed = array::from_fn(|ch| {
-                let reverb = (f64::from(sum[ch]) * 0.0625) as f32;
-                (f64::from(reverb * wet) + f64::from(dry[ch] as f32) * (1.0 - f64::from(wet)))
-                    as f32
-            });
-            self.distance.push_f32(mixed, depth);
-        } else {
-            let wet = f64::from(wet);
-            let mixed =
-                array::from_fn(|ch| f64::from(sum[ch]) * 0.0625 * wet + dry[ch] * (1.0 - wet));
-            self.distance.push(mixed, depth);
-        }
-    }
-}
-
 impl Kernel<7> for State {
     fn reset(&mut self) {
+        self.clock = RoomClock::default();
         self.predelay.reset();
         self.room.reset();
         self.distance = Distance::default();
@@ -75,7 +57,7 @@ impl Kernel<7> for State {
         right: &mut [f64],
     ) {
         let [rt60, furnish, solid, reflect, predelay, wet, distance] = *params;
-        let step = (1.0 / ((1.0 / 48_000.0) * sample_rate)) as f32;
+        let step = RoomClock::step(sample_rate);
         let decay = 0.0625 - ((f64::from(rt60) * 9.99) as i32) as f32 * 0.003_125;
         // The high-pass peaks at Nyquist with gain (1+a)/(1+a-a*b),
         // where a=1/2, b=1/16. At RT60 zero the loop has no other
@@ -86,19 +68,25 @@ impl Kernel<7> for State {
         let reflect = (f64::from(reflect) * 4.99) as usize;
         let length = (f64::from(predelay) * 64.0 * (f64::from(predelay) * 64.0)) as usize;
         let depth = Depth::new(distance);
+        let amount = Distance::coefficient(48000., sample_rate);
 
         for (l, r) in left.iter_mut().zip(right) {
-            if self.distance.advance(step) {
-                let dry = self.noise.float_history_input(*l, *r);
-                let delayed = self.predelay.push(dry.map(|x| x as f32), length);
+            let input = self.noise.float_history_input(*l, *r);
+            if let Some(down) = self.clock.accumulate(input, step) {
+                let delayed = self.predelay.push(down, length);
                 let sum = self.room.process(delayed, decay, furnished);
                 self.room.damp_highs(reflect..4);
                 self.room.damp_lows(solid..4, 0.5, 0.0625, highpass_gain);
-                self.mix(dry, sum, wet, &depth, precision);
+                self.clock.push(sum.map(|x| x * 0.0625));
             }
-            [*l, *r] = self
-                .noise
-                .output_decorrelated(self.distance.frame(), precision);
+            let mixed = self.clock.mix([*l, *r], wet);
+            let frame = self.distance.process(mixed, &depth, amount, sample_rate);
+            [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
     }
+}
+
+#[test]
+fn zero_distance_keeps_the_dry_signal_at_host_rate() {
+    airwindows_validation::checks::assert_direct_path(&DESCRIPTOR);
 }

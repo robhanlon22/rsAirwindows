@@ -7,9 +7,8 @@ use airwindows_dsp::{
     Kernel, Precision,
     distance::{Depth, Distance},
     noise,
-    reverb::ultralight::{Predelay, Room, delay_lengths},
+    reverb::ultralight::{Predelay, Room, RoomClock, delay_lengths},
 };
-use std::array;
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -21,6 +20,8 @@ const LENGTHS: [[usize; 4]; 4] = [
 ];
 
 struct State {
+    clock: RoomClock,
+    monitor: airwindows_dsp::ramp::Switch,
     predelay: Predelay<2>,
     room: Room,
     distance: Distance,
@@ -30,6 +31,8 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            clock: RoomClock::default(),
+            monitor: Default::default(),
             predelay: Predelay::default(),
             room: Room::new(LENGTHS),
             distance: Distance::default(),
@@ -40,6 +43,8 @@ impl Default for State {
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
+        self.clock = RoomClock::default();
+        self.monitor = Default::default();
         self.predelay.reset();
         self.room.reset();
         self.distance = Distance::default();
@@ -55,7 +60,7 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let [damping, solid, reflect, predelay, wet, distance] = *params;
-        let step = 1.0 / ((1.0_f32 / 48_000.0) * sample_rate as f32);
+        let step = RoomClock::step(sample_rate);
         let bypass_predelay = if precision.is_single() {
             predelay * 998.0 < 1.0
         } else {
@@ -67,13 +72,10 @@ impl Kernel<6> for State {
         let solid = (solid * 4.99) as usize;
         let reflect = (reflect * 4.99) as usize;
         let depth = Depth::new(distance);
+        let amount = Distance::coefficient(48000., sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            if self.distance.advance(step) {
-                // This version uses float audio even on the double host path.
-                let dry = self
-                    .noise
-                    .float_history_input(f64::from(*l as f32), f64::from(*r as f32))
-                    .map(|x| x as f32);
+            let input = self.noise.float_history_input(*l, *r);
+            if let Some(dry) = self.clock.accumulate(input, step) {
                 // Keep predelay running even when listening to the direct tap.
                 let predelayed = self.predelay.process(dry, lengths);
                 let source = if bypass_predelay { dry } else { predelayed };
@@ -83,17 +85,20 @@ impl Kernel<6> for State {
                 let sum = self.room.process(send, decay, 0);
                 self.room.damp_lows(4 - solid..4, 0.25, 0.125, 1.);
                 self.room.damp_highs(0..reflect);
-                let tail = if damping == 0 {
-                    source
-                } else {
-                    sum.map(|x| x * 0.0625)
-                };
-                let mixed = array::from_fn(|ch| tail[ch] * wet + dry[ch] * (1.0 - wet));
-                self.distance.push_f32(mixed, &depth);
+                let blend = self.monitor.advance(damping == 0, sample_rate.min(48000.)) as f32;
+                self.clock.push(std::array::from_fn(|i| {
+                    source[i] * blend + sum[i] * 0.0625 * (1. - blend)
+                }));
             }
             // Both paths advance the seeds without dither.
             self.noise.advance_decorrelated();
-            [*l, *r] = self.distance.frame();
+            let mixed = self.clock.mix([*l, *r], wet);
+            [*l, *r] = self.distance.process(mixed, &depth, amount, sample_rate);
         }
     }
+}
+
+#[test]
+fn zero_distance_keeps_the_dry_signal_at_host_rate() {
+    airwindows_validation::checks::assert_direct_path(&DESCRIPTOR);
 }

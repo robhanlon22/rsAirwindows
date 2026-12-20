@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, noise, propagation,
-    reverb::ultralight::{FixedDelay, Predelay, delay_lengths, feedback},
+    reverb::ultralight::{FixedDelay, Predelay, RoomClock, delay_lengths, feedback},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -46,12 +46,11 @@ impl Feedback {
 }
 
 struct State {
+    clock: RoomClock,
+    monitor: airwindows_dsp::ramp::Switch,
     pre: Predelay<1>,
     network: [[FixedDelay<1>; 4]; 4],
     feedback: Feedback,
-    previous: [f32; 2],
-    current: [f32; 2],
-    phase: f32,
     distance: [propagation::FastDistance; 2],
     noise: noise::Stereo,
 }
@@ -59,12 +58,11 @@ struct State {
 impl Default for State {
     fn default() -> Self {
         Self {
+            clock: RoomClock::default(),
+            monitor: Default::default(),
             pre: Predelay::default(),
             network: LENGTHS.map(|row| row.map(FixedDelay::new)),
             feedback: Default::default(),
-            previous: [0.0; 2],
-            current: [0.0; 2],
-            phase: 0.0,
             distance: Default::default(),
             noise: Default::default(),
         }
@@ -105,15 +103,14 @@ fn position([floor, top]: [Row; 2], back: f32, ceiling: f32) -> [f64; 2] {
 
 impl Kernel<8> for State {
     fn reset(&mut self) {
+        self.clock = RoomClock::default();
+        self.monitor = Default::default();
         self.pre.reset();
         self.network
             .iter_mut()
             .flatten()
             .for_each(FixedDelay::reset);
         self.feedback = Default::default();
-        self.previous = [0.0; 2];
-        self.current = [0.0; 2];
-        self.phase = 0.0;
         self.distance = Default::default();
         self.noise = Default::default();
     }
@@ -128,41 +125,50 @@ impl Kernel<8> for State {
     ) {
         let &[damping, solid, reflect, pre, wet, back, ceiling, distance] = params;
         let scale = (1.0 / 48000.0) * sample_rate;
-        let step = (1.0 / scale) as f32;
+        let step = RoomClock::step(sample_rate);
         let lengths = delay_lengths(pre);
         let bypass_pre = pre * 998.0 < 1.0;
         let damping = (damping * 9.99) as usize;
         let decay = 0.0625 - damping.max(1) as f32 * 0.003125;
         let solid = (solid * 4.99) as usize;
         let reflect = (reflect * 4.99) as usize;
+        // FastDistance2 colors even its nearest setting. Introduce it
+        // continuously over the first eighth of the knob's travel.
+        let amount = (f64::from(distance) * 8.).min(1.);
         let distance = f64::from(1.0 - distance).powf(scale + 1.0) as f32;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.float_history_input(*l, *r);
-            self.phase += step;
-            if self.phase > 0.999_999_9 {
-                let mono = ((dry[0] + dry[1]) * 0.5) as f32;
+            if let Some(input) = self.clock.accumulate(dry, step) {
+                let mono = (input[0] + input[1]) * 0.5;
                 let [delayed] = self.pre.process([mono], lengths);
                 let input = if bypass_pre { mono } else { delayed };
                 // Damping zero auditions the predelay. Drain the old room
                 // at the longest finite decay without charging it again.
                 let room = self.reflect(if damping == 0 { 0. } else { input }, decay);
                 self.feedback.damp(solid, reflect);
-                let output = if damping == 0 {
-                    [f64::from(input); 2]
-                } else {
-                    position(room, back, ceiling)
-                };
-                self.previous = self.current;
-                self.current = std::array::from_fn(|ch| {
-                    (output[ch] * f64::from(wet) + f64::from(dry[ch] as f32 * (1.0 - wet))) as f32
-                });
-                self.phase = 0.0;
+                let room = position(room, back, ceiling);
+                let blend = self.monitor.advance(damping == 0, sample_rate.min(48000.));
+                self.clock
+                    .push(room.map(|x| (f64::from(input) * blend + x * (1. - blend)) as f32));
             }
+            let mixed = self.clock.mix([*l, *r], wet);
             let frame = std::array::from_fn(|ch| {
-                let point = self.previous[ch] + (self.current[ch] - self.previous[ch]) * self.phase;
-                self.distance[ch].process(f64::from(point), distance, Precision::Double)
+                // The distance filter also stores f32 velocities. Keep the
+                // same headroom as the room input, independently per channel.
+                let source = if mixed[ch].abs() <= f64::from(f32::MAX) / 65536. {
+                    mixed[ch]
+                } else {
+                    0.
+                };
+                let point = self.distance[ch].process(source, distance, Precision::Double);
+                point * amount + mixed[ch] * (1. - amount)
             });
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
     }
+}
+
+#[test]
+fn zero_distance_keeps_the_dry_signal_at_host_rate() {
+    airwindows_validation::checks::assert_direct_path(&DESCRIPTOR);
 }

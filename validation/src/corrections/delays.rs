@@ -64,6 +64,7 @@ pub(super) fn for_processor(name: &str) -> Option<Correction> {
         }),
         "Ultralight3" => Some(|source| {
             distance(source, "Ultralight3", ['L', 'R'])?;
+            distance_steps(source, "Ultralight3")?;
             predelay_monitor(source, "Ultralight3", &[""])
         }),
         "ChorusEnsemble" => Some(chorus_ensemble),
@@ -303,19 +304,103 @@ fn fractional_taps(source: &mut String, name: &str, lines: &str) -> io::Result<(
     Ok(())
 }
 
-// Reuse upstream's first-use initialization. The reference counts each
-// missed update separately, including host frames between internal ticks.
+// Integrate every incoming sample into the wet path. Reconstruct the wet
+// pair before adding the same-frame dry signal and filtering the mix.
 fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
-    let marker = "pointCycle += pointDerez;";
-    let update = r"pointCycle += pointDerez;
-        static unsigned idle[52] = {};
-        for (int index = 0; index < 52; ++index) {
-            if (pointCycle > 0.9999999f && index < distanceSteps) {
-                if (idle[index] == 2048 && index < prevDistance) prevDistance = index;
-                idle[index] = 0;
-            } else if (idle[index] < 2048) ++idle[index];
-        }";
-    replace(name, source, marker, 1, update)
+    let before = super::unique_offset(name, source, "pointCycle += pointDerez;")?;
+    let end = super::unique_offset(
+        name,
+        source,
+        "//this is the linear interpolation between reverb points",
+    )?;
+    let mut update = String::new();
+    if name != "FastDistance" {
+        let open = source[before..end]
+            .find('{')
+            .ok_or_else(|| super::source_changed(name, "missing clock"))?
+            + before
+            + 1;
+        let close = super::unique_offset(
+            name,
+            source,
+            "//dry/wet is not part of the game engine reverb node",
+        )?;
+        let mut tank = source[open..close].to_owned();
+        if name == "Ultralight2" {
+            replace(
+                name,
+                &mut tank,
+                "if (bypassVerb) {inputSampleL = oQL; inputSampleR = oQR;}",
+                1,
+                "float direct = resample.listen(bypassVerb,getSampleRate());
+                 inputSampleL = oQL*direct + inputSampleL*(1.f-direct);
+                 inputSampleR = oQR*direct + inputSampleR*(1.f-direct);",
+            )?;
+        }
+        if name == "Ultralight3" {
+            replace(
+                name,
+                &mut tank,
+                "if (bypassVerb) inputSampleL = inputSampleR = oQ;",
+                1,
+                "",
+            )?;
+            replace(
+                name,
+                &mut tank,
+                "float inputSample = (inputSampleL + inputSampleR) * 0.5f;",
+                1,
+                "float inputSample = (float(inputSampleL)+float(inputSampleR))*0.5f;",
+            )?;
+            tank.push_str(
+                "double direct = resample.listen(bypassVerb,getSampleRate());
+                 inputSampleL = oQ*direct + inputSampleL*(1.-direct);
+                 inputSampleR = oQ*direct + inputSampleR*(1.-direct);",
+            );
+        }
+        update = format!(
+            "static RoomInput resample;
+            if (resample.tick(inputSampleL,inputSampleR,getSampleRate())) {{
+                {tank}
+                pointAL=pointBL; pointBL=inputSampleL;
+                pointAR=pointBR; pointBR=inputSampleR;
+            }}
+            double mixedL = resample.mix(*in1,pointAL,pointBL,wet);
+            double mixedR = resample.mix(*in2,pointAR,pointBR,wet);
+        "
+        );
+    } else {
+        update.push_str("double mixedL = *in1, mixedR = *in2;\n");
+    }
+    if name == "Ultralight3" {
+        update.push_str("inputSampleL = mixedL; inputSampleR = mixedR;\n");
+    } else {
+        let nominal = if name == "FastDistance" { 44100 } else { 48000 };
+        update.push_str("static DistancePoles polesL, polesR;\n");
+        let filter = format!(
+            "double alpha = 1.-pow(0.5, fmin(1.,{nominal}./getSampleRate()));
+            inputSampleL = polesL.filter(mixedL,distanceSteps,distance,alpha,getSampleRate());
+            inputSampleR = polesR.filter(mixedR,distanceSteps,distance,alpha,getSampleRate());\n"
+        );
+        update.push_str(&filter);
+    }
+    source.replace_range(before..end, &update);
+    if name == "Ultralight3" {
+        for ch in ['L', 'R'] {
+            let final_mix = format!("inputSample{ch} = fd{ch}C+fd{ch}D;");
+            replace(
+                name,
+                source,
+                &final_mix,
+                1,
+                &format!(
+                    "{final_mix}
+                inputSample{ch} = inputSample{ch}*fmin(1.,H*8.) + mixed{ch}*(1.-fmin(1.,H*8.));"
+                ),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 fn distance(source: &mut String, name: &str, lanes: [char; 2]) -> io::Result<()> {

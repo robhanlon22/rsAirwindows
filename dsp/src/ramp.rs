@@ -219,6 +219,24 @@ impl Chase {
     }
 }
 
+/// A linear control ramp with an immediate first value. A new edit starts
+/// from the last rendered value, even when it arrives mid-transition.
+#[derive(Debug, Default)]
+pub struct Control(Option<Smoother>);
+
+impl Control {
+    #[inline]
+    pub fn follow(&mut self, value: f64, frames: usize) -> f64 {
+        let smoother = self.0.get_or_insert(Smoother {
+            current: value,
+            target: value,
+            ..Smoother::default()
+        });
+        smoother.set(value, frames);
+        smoother.advance()
+    }
+}
+
 /// Ramps span block boundaries. Repeated values must not restart them.
 #[derive(Debug, Default)]
 pub struct Smoother {

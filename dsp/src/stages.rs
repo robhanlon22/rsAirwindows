@@ -398,7 +398,7 @@ impl<const N: usize> Depth<N> {
         stages[..end].split_at_mut(count)
     }
 
-    fn recent_end(&self) -> usize {
+    pub(crate) fn recent_end(&self) -> usize {
         (self.active..N)
             .find(|&i| self.frame.wrapping_sub(self.idle_since[i]) >= HISTORY_FRAMES)
             .unwrap_or(N)

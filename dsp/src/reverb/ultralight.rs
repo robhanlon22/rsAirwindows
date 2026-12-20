@@ -5,6 +5,51 @@ use std::{array, ops::Range};
 type Frame = [f32; 2];
 type Lanes = [Frame; 4];
 
+/// The tank runs at up to 48 kHz. Only its input and return cross the
+/// rate boundary. Account for every sample and split boundary samples
+/// between both integration windows instead of skipping a host frame.
+#[derive(Debug, Default)]
+pub struct RoomClock {
+    phase: f64,
+    sum: [f64; 2],
+    previous: Frame,
+    current: Frame,
+}
+
+impl RoomClock {
+    pub fn step(rate: f64) -> f64 {
+        (48000. / rate).min(1.)
+    }
+
+    pub fn accumulate(&mut self, input: [f64; 2], step: f64) -> Option<Frame> {
+        self.phase += step;
+        let carry = (self.phase - 1.).max(0.);
+        for (sum, x) in self.sum.iter_mut().zip(input) {
+            *sum += x * (step - carry);
+        }
+        if self.phase < 1. {
+            return None;
+        }
+        self.phase = carry;
+        let integrated = std::mem::replace(&mut self.sum, input.map(|x| x * carry));
+        Some(integrated.map(|x| x as f32))
+    }
+
+    pub fn push(&mut self, wet: Frame) {
+        self.previous = std::mem::replace(&mut self.current, wet);
+    }
+
+    pub fn mix(&self, dry: [f64; 2], wet: f32) -> [f64; 2] {
+        let wet = f64::from(wet);
+        array::from_fn(|i| {
+            let previous = f64::from(self.previous[i]);
+            let current = f64::from(self.current[i]);
+            let room = previous + (current - previous) * self.phase;
+            dry[i] * (1. - wet) + room * wet
+        })
+    }
+}
+
 /// Predelay with a variable length. The room uses fixed lines.
 pub type Delay<const CHANNELS: usize = 2> = super::VariableDelay<[f32; CHANNELS]>;
 
@@ -225,6 +270,26 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_room_integrates_every_host_frame_and_keeps_fractional_time() {
+        for rate in [48000., 48001., 88200., 96000., 132300., 192000.] {
+            let step = RoomClock::step(rate);
+            let mut clock = RoomClock::default();
+            let mut ticks = 0;
+            let mut sum = 0.;
+            for i in 0..16384 {
+                let x = if i % 2 == 0 { 1. } else { -1. };
+                if let Some([dc, ac]) = clock.accumulate([1., x], step) {
+                    assert_eq!(dc, 1.);
+                    ticks += 1;
+                    sum += f64::from(ac);
+                }
+            }
+            assert!((f64::from(ticks) + clock.phase - 16384. * step).abs() < 1e-8);
+            assert!((sum + clock.sum[1]).abs() < 1e-3);
+        }
+    }
 
     #[test]
     fn predelay_taps_follow_q_r_s_t_order() {
