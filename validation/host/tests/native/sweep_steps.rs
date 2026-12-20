@@ -212,6 +212,29 @@ fn channel_strip_cuts_ramp_past_the_engage_threshold() {
 }
 
 #[test]
+fn large_echo_and_strip_edits_cannot_splice_the_recording() {
+    let strip: Vec<_> = find("CStrip").params.iter().map(|p| p.default).collect();
+    for rate in [44100., 48000., 96000.] {
+        repeated_sweep("CStrip", &[10], &strip, 0.012, rate);
+        repeated_sweep(
+            "PurestEcho",
+            &[0, 1, 2, 3, 4],
+            &[0.7, 1., 0.3, 0.25, 0.5],
+            0.015,
+            rate,
+        );
+        repeated_sweep(
+            "Vibrato",
+            &[0, 1, 2, 3, 4],
+            &[0.3, 0.45, 0.4, 0.3, 1.],
+            0.022,
+            rate,
+        );
+        repeated_sweep("ADT", &[1, 3], &[1., 0.5, 0.9, 0.4, 0.5, 0.5], 0.018, rate);
+    }
+}
+
+#[test]
 fn sample_delay_edits_do_not_splice_the_two_taps() {
     adjacent("SampleUndelay", 0, 32, 1856, 0.20499998, 0.006);
     compare("SampleDelay", 0, 32, 3232, [0.875, 0.84375], 0, 0.006);

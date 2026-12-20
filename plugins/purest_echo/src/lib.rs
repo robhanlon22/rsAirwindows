@@ -3,54 +3,42 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::Recording,
+    math, noise,
+    ramp::{Continuous, Crossfade},
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Continuous<State, 5, 0b11110>, metadata::METADATA);
 
-// Keep the original time mapping. The furthest center is 32668 samples
-// back, with a fractional contribution from the sample on either side.
-type Echoes = History<[f64; 2], 32_768>;
+// 32668 design samples plus both neighboring taps at 192 kHz.
+type Echoes = Recording<[f64; 2], 142_240>;
 
 #[derive(Debug, Default)]
 struct State {
     history: Echoes,
+    span: Crossfade<f64>,
     noise: noise::Stereo,
 }
 
-struct Tap {
-    position: usize,
-    level: f64,
-    before: f64,
-    after: f64,
-}
-
-impl Tap {
-    fn new(offset: f64, level: f64) -> Self {
-        let position = offset as usize;
-        let fraction = offset - position as f64;
-        Self {
-            position,
-            level,
-            before: (1.0 - fraction) * level,
-            after: fraction * level,
+fn echoes(history: &Echoes, span: f64, scale: f64, levels: [f64; 4]) -> [f64; 2] {
+    let mut sum = [0.; 2];
+    for (part, level) in [0.25, 0.5, 0.75, 1.].into_iter().zip(levels) {
+        if level == 0. {
+            continue;
         }
-    }
-}
-
-fn echoes(history: &Echoes, taps: &[Tap; 4]) -> [f64; 2] {
-    let mut sum = [0.0; 2];
-    let mut add = |delay, level| {
-        let [left, right] = history.at(delay);
-        sum[0] += left * level;
-        sum[1] += right * level;
-    };
-    // Accumulate side samples first, then centers, from longest to shortest.
-    for tap in taps {
-        add(tap.position.saturating_sub(1), tap.before);
-        add(tap.position + 1, tap.after);
-    }
-    for tap in taps {
-        add(tap.position, tap.level);
+        let age = span * part;
+        let i = age as usize;
+        let center = history.at_design(i, scale);
+        let sides = math::mix(
+            history.at_design(i.saturating_sub(1), scale),
+            history.at_design(i + 1, scale),
+            age.fract(),
+        );
+        for ch in 0..2 {
+            sum[ch] += (center[ch] + sides[ch]) * level;
+        }
     }
     sum
 }
@@ -58,30 +46,28 @@ fn echoes(history: &Echoes, taps: &[Tap; 4]) -> [f64; 2] {
 impl Kernel<5> for State {
     fn reset(&mut self) {
         self.history.reset();
+        self.span = Crossfade::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [time, a, b, c, d] = params.map(f64::from);
         let span = metadata::span(time);
-        let taps = [
-            Tap::new(span, d),
-            Tap::new(span * 0.75, c),
-            Tap::new(span * 0.5, b),
-            Tap::new(span * 0.25, a),
-        ];
+        let scale = math::scale(rate);
         let gain = 1.0 / (1.0 + a + b + c + d);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             self.history.push(dry.map(|sample| sample * (gain * 0.5)));
-            let wet = echoes(&self.history, &taps);
+            let wet = self.span.render(span, rate, |s| {
+                echoes(&self.history, s, scale, [a, b, c, d])
+            });
             let frame = std::array::from_fn(|i| dry[i] * gain + wet[i]);
             [*l, *r] = self.noise.output(frame, precision);
         }

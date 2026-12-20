@@ -317,6 +317,25 @@ impl<T: PartialEq + Copy> Crossfade<T> {
     }
 
     #[inline]
+    /// Follow nearby edits directly when a single head is audible.
+    /// A discontinuous jump (None) uses the ordinary two-head fade.
+    pub fn glide(
+        &mut self,
+        requested: T,
+        rate: f64,
+        slide: impl FnOnce(T, T) -> Option<T>,
+    ) -> (T, T, f64) {
+        if let Some((a, b)) = self.endpoints
+            && a == b
+            && let Some(v) = slide(a, requested)
+        {
+            self.endpoints = Some((v, v));
+            return (v, v, 0.);
+        }
+        self.advance(requested, rate)
+    }
+
+    #[inline]
     pub fn advance(&mut self, requested: T, rate: f64) -> (T, T, f64) {
         let (a, b) = self.endpoints.get_or_insert((requested, requested));
         if a == b {

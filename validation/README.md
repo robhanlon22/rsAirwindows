@@ -119,7 +119,7 @@ Five more 48 kHz signals exercise recovery.
 - curve, curvemono and Recurve get a single sample at 4 followed by 0.03125. At index 2,053 the left input rises to 0.6 for one frame. The [native tests](host/tests/recovery/dynamics.rs) also check opposite polarities.
 - kCathedral gets a stereo impulse at 128 and 8,192 frames of silence. A 997 Hz sine at 0.0625 starts under the tail and continues to the end of the 32,769-frame case. Use full wet gain.
 
-At 96 kHz, ADT starts at 1, 0.95, 1, 0, 0.5 and 0.5. Delay A moves to its maximum after the first frame. A 0.25 impulse follows 32,768 frames later on the left. The case lasts 38,913 frames.
+At 96 kHz, ADT starts at 1, 0.95, 1, 0, 0.5 and 0.5. Delay A moves to its maximum after the first frame. A 0.25 impulse follows 71,680 frames later on the left. The case lasts 83,969 frames.
 
 At 48 kHz, the three Console5 servos get 3,200 frames at opposite levels of +4 and −4 followed by silence. Each case lasts 8,559 frames. Infinity and Infinity2 get opposite peaks of ±8 at frames 0 and 129 with the smallest room, Damping off and full wet gain. BrightAmbience2 gets a small impulse before Length starts switching. ADT changes Headroom on silence. Echojam starts at full Feedback on silence. Channel5 mutes a repeating pattern of positive and negative pairs. Dark and Beam get one coarse step on the left and silence on the right.
 
@@ -351,7 +351,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | PowerSag, Desk4, TransDesk and TubeDesk | When the averaging window changes, subtract the old mean and add the retained samples at the new weight. Skip the usual retirement on this frame because the retained sum already excludes it. |
 | PowerSag | Wrap the supply detector after exactly 4,000 steps. |
 | PowerSag2 | Sum the selected number of recent magnitudes directly and apply the detector ceiling only to the result. |
-| PurestEcho | Wrap the write cursor after exactly 32,701 frames. The previous extra step overwrote the first frame at startup and once per revolution. |
+| PurestEcho | Retain every frame across wraps. A continuous history replaces the mirrored write cursor, which overwrote the first sample and one sample per revolution. |
 | PhaseNudge | Use the initial delay sentinel for the startup jump. A later sweep across all 1,501 steps still initializes each returning tap. |
 | RawGlitters and RawTimbers | Use the current quantizer scale for all three samples, preventing spikes when Bit Depth or Resolution Loss changes. |
 | PurestWarm2 and Shape | Initialize the low-pass filter history to zero on construction and carry it across block boundaries. |
@@ -470,6 +470,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ToneSlant | Retain the original triangular response. Read each delayed term on the fractional 44.1 kHz grid. |
 | ResEQ2, ConsoleMCChannel, ConsoleMDChannel, ToneSlant | Record the entire history and interpolate the direct and delayed weights together over two milliseconds. Retarget from the last rendered response. |
 | BitShiftGain, Balanced | Track the exponent through five short ramps totalling at most two milliseconds. Return the exact power of two when settled. |
+| CStrip, PurestEcho, ADT | Index the original weighted taps in 44.1 kHz samples on a continuous stereo recording. Scale the ADT glide by elapsed time. Exercise both voices and all four echoes at eleven rates. |
+| Vibrato | Read the original curved tap at fractional ages on the same 44.1 kHz grid. Correct emphasis and the advances of both oscillators, including the fractional integral of the FM sweep. |
+| CStrip, PurestEcho, ADT, Vibrato | Overlap both read positions on a shared history. Keep small ADT moves gliding, and ramp the echo levels and Vibrato FM and mix settings independently. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

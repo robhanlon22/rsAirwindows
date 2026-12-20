@@ -201,6 +201,10 @@ fn allpass_echoes_keep_their_spacing_and_accept_every_input_phase() {
 /// Locate an isolated tap by its peak. An extra two wet samples cover the
 /// fractional input window and interpolation without hiding period jumps.
 fn check_tap(name: &str, params: &[f32], expected_seconds: f64, tolerance: f64) {
+    check_arrival(name, params, expected_seconds, tolerance, 0);
+}
+
+fn check_arrival(name: &str, params: &[f32], expected_seconds: f64, tolerance: f64, skip: usize) {
     let mut fx = load(find(name));
     for rate in RATES
         .into_iter()
@@ -218,6 +222,7 @@ fn check_tap(name: &str, params: &[f32], expected_seconds: f64, tolerance: f64) 
             let (i, x) = left
                 .iter()
                 .enumerate()
+                .skip(skip)
                 .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
                 .expect("nonempty tap search");
             let t = i as f64 / hz;
@@ -226,6 +231,31 @@ fn check_tap(name: &str, params: &[f32], expected_seconds: f64, tolerance: f64) 
                 "{name} at {rate}, {x} at {t} s, expected {expected_seconds} s"
             );
         }
+    }
+}
+
+#[test]
+fn echo_doubling_and_strip_delays_keep_their_time_in_seconds() {
+    let mut p: Vec<_> = find("CStrip").params.iter().map(|p| p.default).collect();
+    p[10] = 1.;
+    check_tap("CStrip", &p, 700. / 44100., 0.51 / 44100.);
+    check_response("Vibrato", &rate_controls("Vibrato"), -1.18549, 0.022);
+    check_response("ADT", &rate_controls("ADT"), 2.57109, 0.024);
+    // Discard the undelayed input only. Every other echo must
+    // arrive at the expected time even across a fractional tap.
+    for i in 1..=4 {
+        let mut settings = [1., 0., 0., 0., 0.];
+        settings[i] = 1.;
+        check_arrival(
+            "PurestEcho",
+            &settings,
+            32668.299 * i as f64 / 4. / 44100.,
+            1.5 / 44100.,
+            1,
+        );
+    }
+    for p in [[1., 1., 1., 0., 0.5, 0.5], [1., 0., 0.5, 1., 1., 0.5]] {
+        check_arrival("ADT", &p, 4790. / 44100., 1.5 / 44100., 1);
     }
 }
 

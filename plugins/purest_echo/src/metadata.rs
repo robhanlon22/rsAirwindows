@@ -9,8 +9,8 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
     "PurestEcho",
     &[
         Parameter::new("Tap 4 Delay", 1.0)
-            .curve(span)
-            .unit("samples"),
+            .curve(|x| span(x) / 44.1)
+            .unit("ms"),
         Parameter::percent("Tap 1 Level", 1.0),
         Parameter::percent("Tap 2 Level", 0.0),
         Parameter::percent("Tap 3 Level", 0.0),

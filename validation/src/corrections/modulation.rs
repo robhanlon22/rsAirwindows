@@ -31,6 +31,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             replace(name, source, &old, 1, &new)?;
         }
     }
+    if name == "Vibrato" {
+        return vibrato(name, source);
+    }
     if name == "StereoChorus" {
         stereo_chorus(source)?;
     }
@@ -257,19 +260,7 @@ const SPLICE: &str = r"
                 if (side) inputSampleR = y; else inputSampleL = y;
             }";
 
-pub(super) fn chorus(name: &str, source: &mut String) -> io::Result<()> {
-    let ensemble = name == "Ensemble";
-    let mut ramp = String::from(
-        "static TapFade motion;
-         static ControlRamp first,second;
-         int span=int(0.002*getSampleRate());
-         double tone=first.follow(",
-    );
-    ramp.push_str(if ensemble {
-        "brighten,span),level=second.follow(wet,span); double brighten=tone,wet=level;"
-    } else {
-        "speed,span),level=second.follow(wet,span); double speed=tone,wet=level;"
-    });
+fn emphasis(name: &str, source: &mut String, mut ramp: String) -> io::Result<()> {
     ramp.push_str(
         "double gain=(9.*overallscale)/(8.+overallscale);
                    double decay=(8.-overallscale)/(8.+overallscale);",
@@ -286,6 +277,58 @@ pub(super) fn chorus(name: &str, source: &mut String) -> io::Result<()> {
         )?;
     }
     replace(name, source, "*= 7.0/9.0;", 4, "*= decay;")?;
+    Ok(())
+}
+
+fn vibrato(name: &str, source: &mut String) -> io::Result<()> {
+    emphasis(
+        name,
+        source,
+        "double overallscale=(1./44100.)*getSampleRate();".into(),
+    )?;
+    let start = unique_offset(
+        name,
+        source,
+        "if (gcount < 1 || gcount > 8192) {gcount = 8192;}",
+    )?;
+    let end = unique_offset(name, source, "if (sweep > tupi)")?;
+    let old = source
+        .get(start..end)
+        .ok_or_else(|| source_changed(name, "Vibrato sweep"))?;
+    for marker in ["pL[count+2] *", "pR[count+2] *", "sweepB += speedB;"] {
+        check_occurrences(name, old, marker, 1)?;
+    }
+    source.replace_range(start..end,"static TapFade depthFade;
+        static TimedHistory motionL,motionR;
+        depthFade.select(depth,0.,getSampleRate());
+        auto readVibrato = [&](TimedHistory &history, double x) {
+            history.data.push_back(x);
+            return depthFade.blend([&](double d) {
+                return history.curved(d+d*sin(sweep),overallscale)*0.5;
+            });
+        };
+        inputSampleL=readVibrato(motionL,inputSampleL);
+        inputSampleR=readVibrato(motionR,inputSampleR);
+        const double step=speedB/overallscale;
+        sweep += speed/overallscale + speedB*depthB*(sin(step/2)/sin(speedB/2))*sin(sweepB+(step-speedB)/2);
+        sweepB += step; ");
+    Ok(())
+}
+
+pub(super) fn chorus(name: &str, source: &mut String) -> io::Result<()> {
+    let ensemble = name == "Ensemble";
+    let mut ramp = String::from(
+        "static TapFade motion;
+         static ControlRamp first,second;
+         int span=int(0.002*getSampleRate());
+         double tone=first.follow(",
+    );
+    ramp.push_str(if ensemble {
+        "brighten,span),level=second.follow(wet,span); double brighten=tone,wet=level;"
+    } else {
+        "speed,span),level=second.follow(wet,span); double speed=tone,wet=level;"
+    });
+    emphasis(name, source, ramp)?;
     if ensemble {
         return voices(name, source);
     }

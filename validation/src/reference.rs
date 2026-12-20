@@ -334,7 +334,7 @@ fn input_sample(prefix: &str, rate: u32, block: u16, i: u32, channel: u32) -> f6
             _ => 0.0625 * (phase * 997.).sin(),
         },
         _ if prefix == "headroom" && rate == 96_000 => {
-            f64::from(i == 32_769 && channel == 0) * 0.25
+            f64::from(i == 71_681 && channel == 0) * 0.25
         }
         _ if prefix == "type" && rate == 48_000 => f64::from(i == 2414 && channel == 1) * 0.125,
         _ if prefix == "space" && rate == 48_000 => f64::from(i == 2 && channel == 0),
@@ -478,7 +478,7 @@ fn write_signals(path: &Path, prefix: &str, tail_blocks: usize, fixed: &[f32]) -
         } else if prefix == "headroom" && rate == 96_000 {
             // Let ADT settle on its last tap before the impulse.
             let mut blocks = vec![1];
-            blocks.extend(std::iter::repeat_n(2048, 16 + 3));
+            blocks.extend(std::iter::repeat_n(2048, 35 + 6));
             blocks
         } else {
             block_sizes(rate, tail_blocks)

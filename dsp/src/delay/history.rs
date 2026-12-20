@@ -101,6 +101,20 @@ impl<T: Copy + Default, const N: usize> Recording<T, N> {
     }
 }
 
+impl<const N: usize> Recording<[f64; 2], N> {
+    /// Read an integer tap from the 44.1 kHz design on the continuous
+    /// host timeline. A zero age always refers to the current input.
+    #[inline]
+    pub fn at_design(&self, age: usize, scale: f64) -> [f64; 2] {
+        let frames = age as f64 * scale;
+        if frames.fract() == 0. {
+            return self.at(frames as usize);
+        }
+        let tap = super::FractionalTap::new(frames);
+        std::array::from_fn(|ch| tap.read(|i| self.at(i)[ch]))
+    }
+}
+
 impl<const CHANNELS: usize, const N: usize> History<[f64; CHANNELS], N>
 where
     [f64; CHANNELS]: Default,

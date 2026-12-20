@@ -38,6 +38,9 @@ pub(super) fn applies(name: &str) -> bool {
                 | "ResEQ"
                 | "ResEQ2"
                 | "ToneSlant"
+                | "PurestEcho"
+                | "ADT"
+                | "CStrip"
                 | "Pear"
                 | "Pear2"
                 | "PearEQ"
@@ -87,6 +90,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Hull2" => hull(name, source),
         "ResEQ2" => peak(name, source),
         "ToneSlant" => tone_slant(name, source),
+        "PurestEcho" => echo(name, source),
+        "ADT" => doubling(name, source),
+        "CStrip" => strip_shift(name, source),
         "ResEQ" => {
             replace(name, source, "/= overallscale;", 8, "/= 1.;")?;
             for ch in ["L", "R"] {
@@ -170,6 +176,96 @@ fn span(name: &str, source: &mut String, start: &str, end: &str, code: &str) -> 
     }
     source.replace_range(i..j + end.len(), code);
     Ok(())
+}
+
+fn strip_shift(name: &str, source: &mut String) -> io::Result<()> {
+    blocks(name, source, "if (engageTiming)\n\t\t{", 1, |_, body| {
+        for ch in ["L", "R"] {
+            check_occurrences(name, body, &format!("p{ch}[count+far]*farLevel"), 1)?;
+        }
+        Ok("static TimedHistory timingL,timingR;
+            static TapFade lag;
+            lag.select(offset,0.,getSampleRate());
+            auto shiftInput = [&](TimedHistory &history, double x) {
+                history.data.push_back(x);
+                return lag.blend([&](double distance) {
+                    double n=floor(distance), f=distance-n;
+                    return history.read(n*compscale)*(1.-f)+history.read((n+1)*compscale)*f;
+                });
+            };
+            inputSampleL=shiftInput(timingL,inputSampleL);
+            inputSampleR=shiftInput(timingR,inputSampleR);"
+            .into())
+    })
+}
+
+fn echo(name: &str, source: &mut String) -> io::Result<()> {
+    for ch in ["L", "R"] {
+        for tap in 1..=4 {
+            check_occurrences(name, source, &format!("d{ch}[gcount+position{tap}]"), 1)?;
+        }
+    }
+    span(
+        name,
+        source,
+        "if (gcount < 0 || gcount > loopLimit) gcount = loopLimit;",
+        "gcount--;",
+        "static TimedHistory echoL,echoR;
+         static TapFade heads;
+         heads.select(loopLimit*time,0.,getSampleRate());
+         const double taps[4]={tap1,tap2,tap3,tap4};
+         const double scale=(1./44100.)*getSampleRate();
+         auto echoes=[&](TimedHistory &history,double x) {
+            history.data.push_back(x*tapsTrim);
+            return gainTrim*x+heads.blend([&](double span) {
+                double sum=0.;
+                for (int i=3; i>=0; --i) {
+                    double age=span*(i+1)/4., center=floor(age), f=age-center;
+                    double sides=history.read(fmax(0.,center-1)*scale)*(1.-f)
+                                +history.read((center+1)*scale)*f;
+                    sum += (history.read(center*scale)+sides)*taps[i];
+                }
+                return sum;
+            });
+         };
+         inputSampleL=echoes(echoL,inputSampleL);
+         inputSampleR=echoes(echoR,inputSampleR);",
+    )
+}
+
+fn doubling(name: &str, source: &mut String) -> io::Result<()> {
+    for voice in ["A", "B"] {
+        check_occurrences(
+            name,
+            source,
+            &format!("offset{voice} = ((offset{voice}*999.0)+target{voice})/1000.0;"),
+            1,
+        )?;
+        check_occurrences(name, source, &format!("floor(offset{voice})"), 2)?;
+    }
+    span(
+        name,
+        source,
+        "if (fabs(offsetA - targetA) > 1000) offsetA = targetA;",
+        "minusB = 1.0 - fractionB;",
+        "static TapFade headA,headB;
+         headA.chase(targetA,getSampleRate()); headB.chase(targetB,getSampleRate());",
+    )?;
+    span(
+        name,
+        source,
+        "if (gcount < 1 || gcount > 4800) {gcount = 4800;}",
+        "gcount--;",
+        "static TimedHistory adtL,adtR;
+         const double scale=(1./44100.)*getSampleRate();
+         auto returnVoices=[&](TimedHistory &history,double sample) {
+            history.data.push_back(sample);
+            auto tap=[&](double age){return history.curved(age,scale);};
+            return headA.blend(tap)*intensityA+headB.blend(tap)*intensityB;
+         };
+         double totalL=returnVoices(adtL,inputSampleL);
+         double totalR=returnVoices(adtR,inputSampleR);",
+    )
 }
 
 fn curvature(name: &str, source: &mut String) -> io::Result<()> {

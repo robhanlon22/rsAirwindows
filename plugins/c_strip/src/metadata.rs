@@ -1,5 +1,9 @@
 use airwindows_dsp::{Metadata, Parameter};
 
+pub(super) fn shift(x: f64) -> f64 {
+    x.powf(5.) * 700.
+}
+
 pub(super) const METADATA: Metadata = Metadata::stereo(
     "CStrip",
     &[
@@ -22,7 +26,9 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::percent("Gate", 0.0),
         Parameter::percent("Compression", 0.0),
         Parameter::percent("Compressor Speed", 0.0).short("Comp Speed"),
-        Parameter::percent("Time Shift", 0.0),
+        Parameter::new("Time Shift", 0.0)
+            .curve(|x| shift(x) / 44.1)
+            .unit("ms"),
         Parameter::new("Output Gain", 0.5)
             .linear(-18.0, 18.0)
             .unit("dB"),

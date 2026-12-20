@@ -280,9 +280,16 @@ fn c_strip_lag_uses_recent_input_even_after_a_zero_setting() {
     fx.process(44_100., &p, &mut left, &mut [0.; 700]);
     assert_eq!(left[0], 0.25);
     p[10] = 1.;
-    let mut now = [0.];
+    let mut now = [-0.125];
     fx.process(44_100., &p, &mut now, &mut [0.]);
-    assert_eq!(now, [0.25]);
+    // The incoming head reads the retained impulse on its first
+    // frame. It reaches full level after the two-ms overlap.
+    let fade = 500. / 44100.;
+    assert_eq!(now, [0.25 * fade - 0.125 * (1. - fade)]);
+    let mut after = [0.; 701];
+    after[0] = 0.25;
+    fx.process(44_100., &p, &mut after, &mut [0.; 701]);
+    assert_eq!(after[700], 0.25);
 }
 
 #[test]

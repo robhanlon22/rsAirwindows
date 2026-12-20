@@ -828,6 +828,9 @@ fn timing_and_detector_changes_require_both_paths_and_preserve_the_raw_profile()
             strip_markers(name, &mut method);
         }
         if name == "CStrip" {
+            method.push_str(
+                "if (engageTiming)\n\t\t{ pL[count+far]*farLevel pR[count+far]*farLevel }",
+            );
             for suffix in ["L", "R"] {
                 use std::fmt::Write as _;
                 writeln!(

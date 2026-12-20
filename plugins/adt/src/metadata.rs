@@ -8,9 +8,13 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
     "ADT",
     &[
         Parameter::new("Headroom", 0.5).linear(0.0, 1.272).unit("×"),
-        Parameter::new("Delay A", 0.5).curve(delay).unit("samples"),
+        Parameter::new("Delay A", 0.5)
+            .curve(|x| delay(x) / 44.1)
+            .unit("ms"),
         Parameter::new("Level A", 0.5).linear(-50.0, 50.0).unit("%"),
-        Parameter::new("Delay B", 0.5).curve(delay).unit("samples"),
+        Parameter::new("Delay B", 0.5)
+            .curve(|x| delay(x) / 44.1)
+            .unit("ms"),
         Parameter::new("Level B", 0.5).linear(-50.0, 50.0).unit("%"),
         Parameter::new("Output", 0.5)
             .curve(|x| (x * 200.0).min(100.0))

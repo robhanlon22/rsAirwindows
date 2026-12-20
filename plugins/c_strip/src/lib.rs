@@ -7,9 +7,10 @@ airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 12, 0b10
 
 use airwindows_dsp::{
     Kernel, Precision,
-    delay::History,
+    delay::Recording,
     gate::ZeroCrossing,
-    noise,
+    math, noise,
+    ramp::Crossfade,
     stages::{DampedIdle, Resume, StereoSilence},
     strip::{Alternation, Compression, Compressor, Cuts, Filters, Tone},
 };
@@ -23,7 +24,9 @@ struct State {
     filters: Filters,
     compressor: Compressor,
     gain_banks: Alternation,
-    lag: History<[f64; 2], 1024>,
+    // 700 design samples at 192 kHz, plus interpolation support.
+    lag: Recording<[f64; 2], 3056>,
+    shift: Crossfade<f64>,
     bank: usize,
     noise: noise::Stereo,
 }
@@ -38,6 +41,7 @@ impl Kernel<12> for State {
         self.compressor = Default::default();
         self.gain_banks = Alternation::default();
         self.lag.reset();
+        self.shift = Crossfade::default();
         self.bank = 0;
         self.noise = Default::default();
     }
@@ -68,7 +72,8 @@ impl Kernel<12> for State {
         let cuts = Cuts::new(rate, lowpass, highpass, output);
         let compression = Compression::new(rate, amount, speed);
         let threshold = f64::from(gate).powf(4.0) / 3.0 + 0.00018;
-        let offset = f64::from(lag).powf(5.0) * 700.0;
+        let offset = metadata::shift(f64::from(lag));
+        let scale = math::scale(rate);
         let gate_active = threshold > 0.00018;
         let (input_quiet, quiet) = if gate_active {
             (self.silence.count_block([left, right]), [0; 2])
@@ -127,7 +132,15 @@ impl Kernel<12> for State {
                 sample
             });
             // Zero lag still records audio for future delay changes.
-            let frame = self.lag.push_delayed(frame, offset);
+            self.lag.push(frame);
+            let frame = self.shift.render(offset, rate, |age| {
+                let i = age as usize;
+                let a = self.lag.at_design(i, scale);
+                if age.fract() == 0. {
+                    return a;
+                }
+                math::mix(a, self.lag.at_design(i + 1, scale), age.fract())
+            });
             let output = std::array::from_fn(|i| channels[i].lowpass(frame[i], self.bank, &cuts));
             [*l, *r] = self.noise.output(output, precision);
         }

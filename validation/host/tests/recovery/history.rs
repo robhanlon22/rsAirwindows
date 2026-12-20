@@ -302,24 +302,31 @@ fn adt_never_replays_input_noise_and_both_voices_reach_their_taps() {
 }
 
 fn check_adt_headroom(host: &mut Offline<'_>) {
+    let expected = (host.rate * 4790. / 16. / 44100.) as usize;
+    let length = expected + 20;
     for headroom in [1e-4, 1e-8, 1e-30] {
         for impulse_amplitude in [0., 1e-4] {
             host.reset();
-            let mut l = [0.; 512];
-            let mut r = l;
+            let mut l = vec![0.; length];
+            let mut r = l.clone();
             l[0] = impulse_amplitude;
-            for (gain, range) in [(headroom, 0..64), (1., 64..512)] {
-                host.render(
-                    &[gain, 0.5, 1., 0.5, 0.5, 0.5],
-                    &mut l[range.clone()],
-                    &mut r[range],
-                );
+            for (gain, range) in [(headroom, 0..64), (1., 64..length)] {
+                for (a, b) in l[range.clone()]
+                    .chunks_mut(1024)
+                    .zip(r[range].chunks_mut(1024))
+                {
+                    host.render(&[gain, 0.5, 1., 0.5, 0.5, 0.5], a, b);
+                }
             }
             assert!(r.iter().all(|x| x.abs() < 1e-7));
             if impulse_amplitude == 0. {
                 assert!(l.iter().all(|x| x.abs() < 1e-7));
             } else {
-                assert!(l[298..302].iter().any(|x| x.abs() > 0.1));
+                assert!(
+                    l[expected - 3..=expected + 10]
+                        .iter()
+                        .any(|x| x.abs() > 0.1)
+                );
             }
         }
     }
@@ -338,20 +345,46 @@ fn check_adt_delays(host: &mut Offline<'_>) {
             };
             host.render(&controls(start), &mut [0.], &mut [0.]);
             let end = controls(1.);
-            for _ in 0..32 {
+            for _ in 0..(32. * host.rate / 44100.).ceil() as usize {
                 host.render(&end, &mut [0.; 1024], &mut [0.; 1024]);
             }
-            let mut samples = vec![0.; 5120];
+            let mut samples = vec![0.; (host.rate * 4790. / 44100.) as usize + 32];
             samples[0] = 0.25;
             for block in samples.chunks_mut(1024) {
-                host.render(&end, block, &mut [0.; 1024]);
+                host.render(&end, block, &mut [0.; 1024][..block.len()]);
             }
             samples
         };
         let direct = run(1.);
         let glided = run(0.95);
-        assert!(direct[4790] > 0.12);
-        assert!(glided[4789].abs() < 1e-6);
+        let expected = (host.rate * 4790. / 44100.) as usize;
+        // Reverse the output arcsine before measuring the integrated
+        // impulse. The three design weights at integer delay are
+        // 0.98, 1.04 and -0.02. Their center is half a tick after the dial.
+        let input = 0.25_f64 / 1.272;
+        let drive = (input * input).sin() / input;
+        let mut total = 0.;
+        let mut moment = 0.;
+        for (i, &sample) in direct.iter().enumerate().skip(1) {
+            let x = (sample / 1.272).sin();
+            total += x;
+            moment += (i as f64 - expected as f64) * x;
+        }
+        assert!(
+            (total - drive).abs() < 1e-7,
+            "total {total} expected {drive}"
+        );
+        let center = expected as f64 + moment / total;
+        assert!(
+            (center - 4790.5 * host.rate / 44100.).abs() < 1e-5,
+            "center {center}"
+        );
+        if host.rate == 44100. {
+            assert!(direct[4790] > 0.12);
+            assert!(glided[4789].abs() < 1e-6);
+        } else {
+            assert!(glided[1..expected - 1].iter().all(|x| x.abs() < 1e-6));
+        }
         assert!(direct == glided);
     }
 }

@@ -598,35 +598,14 @@ fn delays(name: &str) -> &'static [Edit] {
 
 fn quiet_inputs(name: &str) -> &'static [Edit] {
     match name {
-        "ADT" => &[
-            QUIET_LEFT,
-            QUIET_RIGHT,
-            (
-                "offsetA = ((offsetA*999.0)+targetA)/1000.0;",
-                "if (offsetA != targetA) {
-                  const double before = offsetA;
-                  offsetA = ((offsetA*999.0)+targetA)/1000.0;
-                  if (offsetA == before) offsetA = targetA;
-              }
-             if (offsetA < 2*std::numeric_limits<double>::min()/1.18e-23) offsetA = 0.;",
-            ),
-            (
-                "offsetB = ((offsetB*999.0)+targetB)/1000.0;",
-                "if (offsetB != targetB) {
-                  const double before = offsetB;
-                  offsetB = ((offsetB*999.0)+targetB)/1000.0;
-                  if (offsetB == before) offsetB = targetB;
-              }
-             if (offsetB < 2*std::numeric_limits<double>::min()/1.18e-23) offsetB = 0.;",
-            ),
-        ],
         "BrightAmbience3" | "MV" | "MV2" | "PitchDelay" | "Echojam" => &[(
             "double drySampleR = inputSampleR;",
             "double drySampleR = inputSampleR;
              if (fabs(*in1) < 1.18e-23) inputSampleL = 0.0;
              if (fabs(*in2) < 1.18e-23) inputSampleR = 0.0;",
         )],
-        "Dark"
+        "ADT"
+        | "Dark"
         | "Beam"
         | "NotJustAnotherDither"
         | "RawGlitters"
@@ -1315,10 +1294,6 @@ fn timing(name: &str) -> &'static [Edit] {
                 "swagger = pow((0.5-fabs(step-0.5))*2.0,1.618033988749894) * 0.5 * accent;\n\tdouble swing = (triplet+swagger)*bpmTarget*0.33333;",
             ),
         ],
-        "PurestEcho" => &[(
-            "if (gcount < 0 || gcount > loopLimit) gcount = loopLimit;",
-            "if (gcount < 0 || gcount >= loopLimit) gcount = loopLimit - 1;",
-        )],
         "Melt" => &[
             // The mirrored writes are 16,000 samples apart. Slot 16,000
             // belongs to slot zero, so it cannot be the next write head.

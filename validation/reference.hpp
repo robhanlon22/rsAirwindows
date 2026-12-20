@@ -132,6 +132,19 @@ struct TapFade : SettingFade {
         follow(x[slot]==u && y[slot]==v ? slot:1-slot,rate);
         if (start) { x[b]=u; y[b]=v; }
     }
+    void chase(double target, double rate) {
+        if (a >= 0 && a == b && fabs(x[a]-target) <= 1000.) {
+            double step = 1.-pow(0.999, 1./((1./44100.)*rate));
+            double next = x[a]+(target-x[a])*step;
+            if (next == x[a]) next = target;
+            x[a] = next < 2*std::numeric_limits<double>::min()/1.18e-23 ? 0. : next;
+        } else select(target, 0., rate);
+    }
+    template<class Read>
+    double blend(Read read) const {
+        double first = read(x[a]);
+        return a == b ? first : first*(1.-mix)+read(x[b])*mix;
+    }
 };
 
 // A moving target starts its next ramp at the last rendered value.
@@ -330,6 +343,11 @@ struct TimedHistory {
     double push(double input,double age) {
         data.push_back(input);
         return read(age);
+    }
+    double curved(double delay,double scale) const {
+        double n = floor(delay), f = delay-n;
+        double a = read(n*scale), b = read((n+1.)*scale), c = read((n+2.)*scale);
+        return a*(1.-f) + b + c*f - ((a-b)-(b-c))/50.;
     }
     double hull(double input,double age) {
         double recent = input*0.5 + push(input,age)*0.5;

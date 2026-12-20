@@ -3,13 +3,20 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::modulation, noise};
+use airwindows_dsp::{
+    Kernel, Precision,
+    delay::modulation,
+    math, noise,
+    ramp::{Continuous, Crossfade},
+};
 
-airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Continuous<State, 5,0b11100>, metadata::METADATA);
 
 #[derive(Debug)]
 struct State {
-    line: modulation::ModulatedDelay<8192>,
+    // At minimum speed and full depth the design tap reaches 8002.
+    line: modulation::ModulatedDelay<34_848>,
+    depth: Crossfade<f64>,
     sweep: f64,
     sweep_b: f64,
     emphasis: modulation::Emphasis,
@@ -20,6 +27,7 @@ impl Default for State {
     fn default() -> Self {
         Self {
             line: Default::default(),
+            depth: Crossfade::default(),
             sweep: std::f64::consts::FRAC_PI_2,
             sweep_b: std::f64::consts::FRAC_PI_2,
             emphasis: Default::default(),
@@ -29,9 +37,9 @@ impl Default for State {
 }
 
 impl State {
-    fn advance(&mut self, speed: f64, fm_speed: f64, fm_depth: f64) {
+    fn advance(&mut self, speed: f64, fm_speed: f64, excursion: f64, phase: f64) {
         use std::f64::consts::TAU;
-        self.sweep += speed + fm_speed * self.sweep_b.sin() * fm_depth;
+        self.sweep += speed + excursion * (self.sweep_b + phase).sin();
         self.sweep_b += fm_speed;
         if self.sweep > TAU {
             self.sweep -= TAU;
@@ -43,18 +51,12 @@ impl State {
             self.sweep_b -= TAU;
         }
     }
-
-    fn modulate(&mut self, dry: [f64; 2], depth: f64) -> [f64; 2] {
-        let input = self.emphasis.process(dry);
-        self.line.record(input);
-        let offset = depth + depth * self.sweep.sin();
-        self.line.tap(offset).map(|x| x * 0.5)
-    }
 }
 
 impl Kernel<5> for State {
     fn reset(&mut self) {
         self.line.reset();
+        self.depth = Crossfade::default();
         self.sweep = std::f64::consts::FRAC_PI_2;
         self.sweep_b = std::f64::consts::FRAC_PI_2;
         self.emphasis = Default::default();
@@ -64,7 +66,7 @@ impl Kernel<5> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
@@ -74,17 +76,53 @@ impl Kernel<5> for State {
         let depth = depth.powf(3.0) / speed.sqrt() * 4.0;
         let mod_speed = (0.1 + mod_speed).powf(6.0);
         let mod_depth = mod_depth.powf(3.0) / mod_speed.sqrt();
+        let scale = math::scale(rate);
+        // The design adds a sampled sine to the main phase. Integrate
+        // its fractional interval so the sum still agrees on each design
+        // tick, even when the FM rate is close to Nyquist.
+        let step = mod_speed / scale;
+        let phase = (step - mod_speed) * 0.5;
+        let excursion = mod_speed * mod_depth * ((0.5 * step).sin() / (0.5 * mod_speed).sin());
         let wet = mix * 2.0 - 1.0;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let output = self.modulate(dry, depth);
-            self.advance(speed, mod_speed, mod_depth);
+            self.line.record(self.emphasis.apply(dry, 1., scale));
+            let swing = self.sweep.sin();
+            let output = self.depth.render(depth, rate, |d| {
+                self.line
+                    .tap_at_scale(d + d * swing, scale)
+                    .map(|x| x * 0.5)
+            });
+            self.advance(speed / scale, step, excursion, phase);
             let frame = if wet != 1.0 {
                 std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet.abs()))
             } else {
                 output
             };
             [*l, *r] = self.noise.output(frame, precision);
+        }
+    }
+}
+
+#[test]
+fn both_oscillators_reach_the_same_phase_after_ten_ms() {
+    for controls in [[0., 1., 0., 1., 1.], [0.4, 0.6, 0.58, 0.8, 1.], [1.; 5]] {
+        let phases = |frames: usize| {
+            let mut state = State::default();
+            state.render(
+                Precision::Double,
+                frames as f64 * 100.,
+                &controls,
+                &mut vec![0.; frames],
+                &mut vec![0.; frames],
+            );
+            [state.sweep, state.sweep_b]
+        };
+        let expected = phases(441);
+        for n in [480, 882, 960, 1323, 1764, 1920] {
+            for (a, b) in phases(n).into_iter().zip(expected) {
+                assert!((a - b).abs() < 1e-9, "after {n} frames, {a} vs {b}");
+            }
         }
     }
 }

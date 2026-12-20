@@ -3,27 +3,16 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::modulation, noise};
+use airwindows_dsp::{Kernel, Precision, delay::modulation, math, noise, ramp::Crossfade};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 6, 0b110101>, metadata::METADATA);
 
-#[derive(Debug)]
+#[derive(Debug, Default)]
 struct State {
-    line: modulation::ModulatedDelay<4800>,
-    offset_a: f64,
-    offset_b: f64,
+    // The last curved read uses design tap 4792 at up to 192 kHz.
+    line: modulation::ModulatedDelay<20_872>,
+    heads: [Crossfade<f64>; 2],
     noise: noise::Stereo,
-}
-
-impl Default for State {
-    fn default() -> Self {
-        Self {
-            line: Default::default(),
-            offset_a: 9001.0,
-            offset_b: 9001.0,
-            noise: noise::Stereo::default(),
-        }
-    }
 }
 
 fn drive(input: f64, gain: f64) -> f64 {
@@ -33,34 +22,33 @@ fn drive(input: f64, gain: f64) -> f64 {
     (sample * magnitude).sin() / if magnitude == 0.0 { 1.0 } else { magnitude }
 }
 
-fn approach(delay: &mut f64, target: f64) {
-    if *delay == target || (*delay - target).abs() > 1000.0 {
-        *delay = target;
-        return;
+fn approach(mut delay: f64, target: f64, step: f64) -> Option<f64> {
+    if (delay - target).abs() > 1000. {
+        return None;
     }
-    // A glide to a whole sample can stall just below it. The tap
-    // would then apply its curvature correction one sample early.
-    let next = (*delay * 999.0 + target) / 1000.0;
-    *delay = if next == *delay { target } else { next };
+    // A glide can stall just below a whole sample, moving the
+    // three-point curvature correction to the preceding tap.
+    let next = delay + (target - delay) * step;
+    delay = if next == delay { target } else { next };
     // Leave exponent headroom for a quiet sample multiplied by
     // this fraction, even before the offset itself becomes subnormal.
-    if *delay < 2.0 * f64::MIN_POSITIVE / noise::DENORMAL_THRESHOLD {
-        *delay = 0.;
+    if delay < 2.0 * f64::MIN_POSITIVE / noise::DENORMAL_THRESHOLD {
+        delay = 0.;
     }
+    Some(delay)
 }
 
 impl Kernel<6> for State {
     fn reset(&mut self) {
         self.line.reset();
-        self.offset_a = 9001.0;
-        self.offset_b = 9001.0;
+        self.heads = Default::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -69,21 +57,28 @@ impl Kernel<6> for State {
         let gain = headroom * 1.272;
         let output = output * 2.0;
         let targets = [a, b].map(metadata::delay);
+        let scale = math::scale(rate);
+        let step = 1. - 0.999_f64.powf(1. / scale);
         for (l, r) in left.iter_mut().zip(right) {
             // Headroom divides before recording and multiplies after playback.
             // Raising it can bring the input noise guard back as a loud echo.
             let input = [*l, *r].map(|x| drive(noise::flush_tiny(x), gain));
-            approach(&mut self.offset_a, targets[0]);
-            approach(&mut self.offset_b, targets[1]);
             self.line.record(input);
-            let voices = [
-                (self.offset_a, level_a - 0.5),
-                (self.offset_b, level_b - 0.5),
-            ];
-            let mut sum = [0.0; 2];
-            for (offset, level) in voices {
-                if level != 0.0 {
-                    let tap = self.line.tap(offset);
+            let mut sum = [0.; 2];
+            for ((head, target), level) in self
+                .heads
+                .iter_mut()
+                .zip(targets)
+                .zip([level_a - 0.5, level_b - 0.5])
+            {
+                let (from, to, mix) = head.glide(target, rate, |x, y| approach(x, y, step));
+                if level != 0. {
+                    let first = self.line.tap_at_scale(from, scale);
+                    let tap = if from == to {
+                        first
+                    } else {
+                        math::mix(first, self.line.tap_at_scale(to, scale), mix)
+                    };
                     for ch in 0..2 {
                         sum[ch] += tap[ch] * level;
                     }
@@ -107,22 +102,48 @@ mod tests {
         let delay = |x: f32| f64::from(x).powf(4.0) * 4790.;
         let held = delay(0.83879);
         let mut offset = held;
-        approach(&mut offset, held);
+        offset = approach(offset, held, 0.001).unwrap();
         assert_eq!(offset, held);
         for target in [4790., delay(0.9885033)] {
             let mut offset = delay(0.95);
             let previous = offset;
-            approach(&mut offset, target);
+            offset = approach(offset, target, 0.001).unwrap();
             assert!(previous < offset && offset < target);
             for _ in 0..32768 {
-                approach(&mut offset, target);
+                offset = approach(offset, target, 0.001).unwrap();
             }
             assert_eq!(offset, target);
             if target < 4790. {
                 let next = delay(0.9293715);
                 assert!(target - next > 1000.);
-                approach(&mut offset, next);
-                assert_eq!(offset, next);
+                assert_eq!(approach(offset, next, 0.001), None);
+            }
+        }
+    }
+
+    #[test]
+    fn jumping_a_voice_overlaps_the_two_recordings() {
+        for rate in [44100., 96000., 192000.] {
+            let mut state = State::default();
+            let mut run = |time: f32, frame: f64, n: usize| {
+                let mut l = vec![frame; n];
+                state.render(
+                    Precision::Double,
+                    rate,
+                    &[1., time, 1., 0., 0.5, 0.5],
+                    &mut l,
+                    &mut vec![frame; n],
+                );
+                l
+            };
+            run(0., 0.125, (rate * 0.12) as usize);
+            run(0., -0.125, 16);
+            let change = run(1., -0.125, (rate * 0.003) as usize);
+            let reference = drive(0.125, 1.272);
+            for (i, v) in change.into_iter().enumerate() {
+                let weight = (500. * (i + 1) as f64 / rate).min(1.);
+                let expected = 2. * reference * (weight - 1.);
+                assert!(((v / 1.272).sin() - expected).abs() < 1e-12);
             }
         }
     }
@@ -155,7 +176,7 @@ mod tests {
     #[test]
     fn the_last_step_to_a_zero_delay_settles() {
         let mut delay = f64::MIN_POSITIVE / super::noise::DENORMAL_THRESHOLD;
-        approach(&mut delay, 0.);
+        delay = approach(delay, 0., 0.001).unwrap();
         assert_eq!(delay, 0.);
     }
 }

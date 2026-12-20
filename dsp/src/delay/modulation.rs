@@ -15,7 +15,7 @@ pub fn advance_phase(phase: &mut f64, speed: f64) {
 /// Double-precision delay for ADT and Vibrato. Both read the same
 /// curved tap. ADT applies voice levels and Vibrato halves the result.
 #[derive(Default, Debug)]
-pub struct ModulatedDelay<const SPAN: usize>(History<[f64; 2], SPAN>);
+pub struct ModulatedDelay<const SPAN: usize>(super::Recording<[f64; 2], SPAN>);
 
 impl<const SPAN: usize> ModulatedDelay<SPAN> {
     pub fn reset(&mut self) {
@@ -25,10 +25,13 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         self.0.push(input);
     }
     pub fn tap(&self, delay: f64) -> [f64; 2] {
+        self.tap_at_scale(delay, 1.)
+    }
+    pub fn tap_at_scale(&self, delay: f64, scale: f64) -> [f64; 2] {
         let base = delay.floor();
         let fraction = delay - base;
         let i = base as usize;
-        let [a, b, c] = [i, i + 1, i + 2].map(|index| self.0.at(index));
+        let [a, b, c] = [i, i + 1, i + 2].map(|index| self.0.at_design(index, scale));
         std::array::from_fn(|ch| curved_tap(fraction, [a[ch], b[ch], c[ch]]))
     }
 }
@@ -67,7 +70,7 @@ impl Emphasis {
         self.apply(dry, 1.0, 1.0)
     }
 
-    fn apply(&mut self, dry: [f64; 2], brightness: f64, scale: f64) -> [f64; 2] {
+    pub fn apply(&mut self, dry: [f64; 2], brightness: f64, scale: f64) -> [f64; 2] {
         // At full brightness, gain ranges from 1 at DC to (1+a)/(1-a)
         // at Nyquist. Limit the signal entering the delay line to 8x.
         // Bilinear rate conversion of (z^-1 - 1) / (1 + 7/9 z^-1).
