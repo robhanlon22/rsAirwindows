@@ -50,7 +50,8 @@ fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
                     let mut l = [0.; 16];
                     let mut r = l;
                     if i == 0 {
-                        l[0] = impulse_amplitude;
+                        // Give the room the same impulse area at both rates.
+                        l[0] = impulse_amplitude * host.rate / 44100.;
                     }
                     let size = if i == 0 || i % 2 == 1 { length } else { 0. };
                     let feedback = if i == 0 { 0. } else { 1. };
@@ -284,19 +285,32 @@ fn echojam_needs_a_source_for_a_sustained_return() {
 fn shortening_a_cluster_preserves_the_polarity_of_the_first_echo(host: &mut Offline<'_>) {
     for input_level in [0.75, 0.875, -0.875, 1.25] {
         host.reset();
-        host.render(
-            &[0., 0.185, 0., 0.],
-            &mut [input_level; 300],
-            &mut [0.; 300],
-        );
-        host.render(&[0., 0.185, 1., 0.], &mut [0.], &mut [0.]);
-        let mut right = [0.; 8];
-        host.render(&[0., 0., 1., 1.], &mut [0.; 8], &mut right);
-        let expected = (input_level * 17_f64.sqrt()).sin() / 18_f64.sqrt();
+        // The first left tap arrives on tick six. Use a single pulse with
+        // the same angle as the sum of 17 equal contributions, so we can
+        // observe the first return with the feedback already fully open.
+        let rate = host.rate as usize;
+        let frames = |ticks: usize| (ticks * rate).div_ceil(44100);
+        let mut input = vec![0.; frames(6)];
+        let whole = host.rate as usize / 44100;
+        input[..whole].fill(input_level * 17. * host.rate / (44100 * whole) as f64);
+        host.render(&[0., 0.185, 1., 1.], &mut input, &mut vec![0.; frames(6)]);
+        let mut right = vec![0.; frames(16) - frames(6)];
+        host.render(&[0., 0., 1., 1.], &mut vec![0.; right.len()], &mut right);
+        // At high rates the output tap reads four ticks early to pay for
+        // conversion. The feedback angle still uses the full delay.
+        let step = 44100. / host.rate;
+        let mix = if host.rate == 44100. { 8. } else { 4. } * 500. / 44100.;
+        let echo = (input_level * 17_f64.sqrt()).sin() / 18_f64.sqrt();
+        let tick = 13. + 0.5 * (1. - step);
+        let frame = (tick / step).round();
+        // Central lobe of the isolated six-point pulse.
+        let x = (frame * step - tick).abs();
+        let weight = (1. - x * x) * (4. - x * x) * (3. - x) / 12.;
+        let expected = echo * ((1. - mix) / 17_f64.sqrt() + mix) * weight;
+        let actual = right[frame as usize - frames(6)];
         assert!(
-            (right[7] - expected).abs() < 1e-7,
-            "{input_level} produced {}",
-            right[7]
+            (actual - expected).abs() < 1e-7,
+            "{input_level} produced {actual} vs {expected}"
         );
     }
 }

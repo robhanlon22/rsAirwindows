@@ -179,7 +179,7 @@ fn allpass_echoes_keep_their_spacing_and_accept_every_input_phase() {
                             .iter()
                             .enumerate()
                             .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
-                            .unwrap();
+                            .expect("nonempty tap search");
                         assert!(
                             x.abs() > 0.01 && i.abs_diff(radius) <= 3 * rate.div_ceil(44100),
                             "{name} at {rate}, phase {phase}, echo {echo} at {} with {x}",
@@ -188,6 +188,75 @@ fn allpass_echoes_keep_their_spacing_and_accept_every_input_phase() {
                     }
                 }
             }
+        }
+    }
+}
+
+/// Locate an isolated tap by its peak. An extra two wet samples cover the
+/// fractional input window and interpolation without hiding period jumps.
+fn check_tap(name: &str, params: &[f32], expected_seconds: f64, tolerance: f64) {
+    let mut fx = load(find(name));
+    for rate in RATES
+        .into_iter()
+        .chain([88199, 95999, 132299, 132300, 176399])
+    {
+        let hz = rate as f64;
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = vec![0.; ((expected_seconds + 0.01) * hz).ceil() as usize];
+            let mut right = left.clone();
+            left[0] = 0.5;
+            for (l, r) in left.chunks_mut(511).zip(right.chunks_mut(511)) {
+                process(&mut fx, hz, params, l, r);
+            }
+            let (i, x) = left
+                .iter()
+                .enumerate()
+                .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
+                .expect("nonempty tap search");
+            let t = i as f64 / hz;
+            assert!(
+                x.abs() > 1e-4 && (t - expected_seconds).abs() <= tolerance,
+                "{name} at {rate}, {x} at {t} s, expected {expected_seconds} s"
+            );
+        }
+    }
+}
+
+#[test]
+fn bright_ambience_delays_keep_their_time_in_seconds() {
+    check_tap(
+        "BrightAmbience2",
+        &[0., 0., 0., 1.],
+        5. / 44100.,
+        2. / 44100.,
+    );
+    check_tap(
+        "BrightAmbience3",
+        &[1., 0., 0., 1.],
+        32537. / 44100.,
+        3. / 44100.,
+    );
+}
+
+#[test]
+fn bright_ambience_keeps_the_mixed_treble_response() {
+    let mut fx = load(find("BrightAmbience2"));
+    for rate in RATES {
+        let hz = rate as f64;
+        let input: Vec<_> = (0..rate / 5)
+            .map(|i| 0.125 * (TAU * 11030. * i as f64 / hz).sin())
+            .collect();
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = input.clone();
+            let mut right = vec![0.; input.len()];
+            for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                process(&mut fx, hz, &[0.2, 0.2, 0., 0.5], l, r);
+            }
+            let half = rate / 10;
+            let db = level(&left[half..]) - level(&input[half..]);
+            assert!((db + 4.589).abs() < 0.8, "{rate} Hz gave {db} dB");
         }
     }
 }

@@ -3,14 +3,21 @@
 
 mod taps;
 
-use crate::delay::History;
+use crate::{delay::History, math, resample::WetClock};
 use taps::TAPS;
 
 pub type Delay<T> = History<[T; 2], 32_768>;
 
 /// Consecutive stereo taps selected by the Start and Length controls.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub struct Cluster(&'static [[u16; 2]]);
+
+impl PartialEq for Cluster {
+    fn eq(&self, other: &Self) -> bool {
+        // Every cluster is a slice of the same static tap table.
+        std::ptr::eq(self.0, other.0)
+    }
+}
 
 impl Cluster {
     /// Slide the entire cluster earlier if its end would run past the table.
@@ -24,21 +31,45 @@ impl Cluster {
         self.0.len()
     }
 
-    /// Record one stereo frame and accumulate taps in the original order.
+    /// Read both ends of a transition from the same write cursor.
     #[inline]
-    pub fn reflect<T: Copy + Default + Into<f64>>(
+    fn read<T: Copy + Default + Into<f64>>(
         &self,
-        delay: &mut Delay<T>,
-        frame: [T; 2],
+        delay: &Delay<T>,
+        divisor: f64,
+        advance: usize,
     ) -> [f64; 2] {
-        delay.push(frame);
         let mut sum = [0.; 2];
         for &[l, r] in self.0 {
-            sum[0] += delay.at(usize::from(l))[0].into();
-            sum[1] += delay.at(usize::from(r))[1].into();
+            sum[0] += delay.at(usize::from(l).saturating_sub(advance))[0].into();
+            sum[1] += delay.at(usize::from(r).saturating_sub(advance))[1].into();
         }
-        sum
+        sum.map(|x| x / divisor)
     }
+}
+
+/// Record once and compute the actual feedback and the aligned wet return
+/// from that same history. Moving the feedback taps would retune the room.
+pub fn reflect<T: Copy + Default + Into<f64>>(
+    delay: &mut Delay<T>,
+    frame: [T; 2],
+    clock: &mut WetClock,
+    [(a, scale_a), (b, scale_b)]: [(Cluster, f64); 2],
+    fraction: f64,
+) -> [f64; 2] {
+    delay.push(frame);
+    let read = |advance| {
+        let first = a.read(delay, scale_a, advance);
+        if fraction == 0. {
+            first
+        } else {
+            math::mix(first, b.read(delay, scale_b, advance), fraction)
+        }
+    };
+    let echoes = read(0);
+    let advance = clock.lookahead();
+    clock.push(if advance == 0 { echoes } else { read(advance) });
+    echoes
 }
 
 #[cfg(test)]
@@ -64,7 +95,8 @@ mod tests {
             } else {
                 [0.; 2]
             };
-            let result = cluster.reflect(&mut history, input);
+            history.push(input);
+            let result = cluster.read(&history, 1., 0);
             let expected = match frame % 32768 {
                 5 => [1., 0.],
                 7 => [0., -0.5],

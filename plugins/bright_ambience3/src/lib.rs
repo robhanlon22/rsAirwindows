@@ -7,8 +7,9 @@ use airwindows_dsp::{
     Kernel, Precision,
     biquad::TransposedState,
     filters::{Bandpass, Coefficients},
-    math, noise, resample,
-    reverb::ambience::{Cluster, Delay},
+    math, noise, ramp,
+    resample::WetClock,
+    reverb::ambience::{self, Cluster, Delay},
     stages::SilentFrames,
 };
 
@@ -20,53 +21,62 @@ struct State {
     feedback: [f64; 2],
     filters: [TransposedState; 2],
     quiet: [SilentFrames; 2],
-    interpolation: resample::Smoothed,
+    clock: WetClock,
+    fade: ramp::Crossfade<Reflections>,
+    feedback_level: ramp::Control,
+    mix: ramp::Control,
     noise: noise::Stereo,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq)]
 struct Reflections {
     cluster: Cluster,
     normalizer: f64,
-    amount: f64,
-    tuning: Coefficients,
 }
 
 impl Reflections {
-    fn new(start: f32, length: f32, feedback: f32, rate: f64) -> Self {
+    fn new(start: f32, length: f32) -> Self {
         // Only the Start multiplication rounds to Float32.
         let start = (start * 400.0) as usize + 88;
         let length = (f64::from(length).powf(2.0) * 487.0) as usize + 1;
         let cluster = Cluster::new(start, length);
         let count = cluster.count() as f64;
-        let amount = f64::from(feedback) * 0.25;
-        let resonance = (count * 0.037 * amount).powf(2.0) + 0.01;
         Self {
             cluster,
-            amount,
             normalizer: count.cbrt(),
-            tuning: Coefficients::tune::<Bandpass>(1000.0 / rate, resonance),
         }
     }
 }
 
 impl State {
-    fn reflect(&mut self, dry: [f64; 2], settings: &Reflections) {
+    fn reflect(&mut self, dry: [f64; 2], settings: Reflections, target: f64) {
+        let (a, b, fraction) = self.fade.advance(settings, WetClock::BASE);
+        let amount = self.feedback_level.at_rate(target, WetClock::BASE);
         let input = [dry[0] + self.feedback[1], dry[1] + self.feedback[0]];
-        let sum = settings.cluster.reflect(&mut self.delay, input);
-        let echoes = sum.map(|x| x / settings.normalizer);
+        let echoes = ambience::reflect(
+            &mut self.delay,
+            input,
+            &mut self.clock,
+            [(a.cluster, a.normalizer), (b.cluster, b.normalizer)],
+            fraction,
+        );
+        // The filter runs once per cluster update, even at high host rates.
+        let count =
+            a.cluster.count() as f64 * (1. - fraction) + b.cluster.count() as f64 * fraction;
+        let resonance = (count * 0.037 * amount).powf(2.0) + 0.01;
+        let tuning = Coefficients::tune::<Bandpass>(1000.0 / WetClock::BASE, resonance);
         self.feedback = std::array::from_fn(|ch| {
             // A closed feedback filter can outlive the entire cluster.
             // Count silent echoes at the filter's rate, not input frames.
             // Keep both the early reflections and any active drone.
-            let quiet = settings.amount == 0. && echoes[ch].abs() < noise::DENORMAL_THRESHOLD;
+            let quiet = amount == 0. && echoes[ch].abs() < noise::DENORMAL_THRESHOLD;
             if self.quiet[ch].advance_while(quiet) > 0 {
                 self.filters[ch] = TransposedState::default();
                 return 0.;
             }
-            let band = self.filters[ch].feedback_bandpass(echoes[ch], settings.tuning);
-            noise::flush_tiny(band.sin() * settings.amount)
+            let band = self.filters[ch].feedback_bandpass(echoes[ch], tuning);
+            noise::flush_tiny(band.sin() * amount)
         });
-        self.interpolation.push(echoes);
     }
 }
 
@@ -76,7 +86,10 @@ impl Kernel<4> for State {
         self.feedback = [0.; 2];
         self.filters = Default::default();
         self.quiet = Default::default();
-        self.interpolation = resample::Smoothed::default();
+        self.clock = WetClock::default();
+        self.fade = ramp::Crossfade::default();
+        self.feedback_level = ramp::Control::default();
+        self.mix = ramp::Control::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -89,17 +102,18 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[start, length, feedback, mix] = params;
-        let settings = Reflections::new(start, length, feedback, sample_rate);
-        self.interpolation.configure(math::scale(sample_rate));
-        let wet = f64::from(mix);
+        let settings = Reflections::new(start, length);
+        let target = f64::from(feedback) * 0.25;
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                // A resonant cluster can sustain a drone. Only external
-                // audio should excite it, even before Feedback comes up.
-                self.reflect([*l, *r].map(noise::flush_tiny), &settings);
+            if let Some(input) = self
+                .clock
+                .input([*l, *r].map(noise::flush_tiny), sample_rate)
+            {
+                self.reflect(input, settings, target);
             }
-            let mixed = math::mix(dry, self.interpolation.frame(), wet);
+            let wet = self.mix.at_rate(f64::from(mix), sample_rate);
+            let mixed = math::mix(dry, self.clock.aligned(), wet);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
@@ -122,7 +136,7 @@ mod tests {
     }
 
     #[test]
-    fn three_frame_reconstruction_suppresses_both_images_of_a_tone() {
+    fn reconstruction_suppresses_images_at_both_old_and_fractional_clock_rates() {
         for rate in [132_300, 144_000] {
             for single in [false, true] {
                 let mut effect = (DESCRIPTOR.create)();
@@ -145,7 +159,7 @@ mod tests {
                 for tail in [&left[rate..], &right[rate..]] {
                     let tone = amplitude(tail, 1_000., hz);
                     assert!((0.49..0.51).contains(&tone));
-                    for image in [hz / 3. - 1_000., hz / 3. + 1_000.] {
+                    for image in [hz / 3. - 1_000., hz / 3. + 1_000., 43_100., 45_100.] {
                         let relative = amplitude(tail, image, hz) / tone;
                         assert!(relative < 0.0003, "{rate} Hz, {image} Hz image {relative}");
                     }

@@ -10,8 +10,7 @@ pub struct WetClock {
     rate: f64,
     position: f64,
     sum: [f64; 2],
-    previous: [f64; 2],
-    current: [f64; 2],
+    returns: [[f64; 2]; 8],
 }
 
 impl WetClock {
@@ -50,25 +49,67 @@ impl WetClock {
 
     #[inline]
     pub fn push(&mut self, wet: [f64; 2]) {
-        self.previous = std::mem::replace(&mut self.current, wet);
+        self.returns.copy_within(..7, 1);
+        self.returns[0] = wet;
+    }
+
+    /// For a wet-only read from a delay of at least four samples, read
+    /// ahead by this much to pay for the converter's group delay. Never
+    /// advance the signal returned to the feedback path.
+    pub fn lookahead(&self) -> usize {
+        if self.rate <= Self::BASE { 0 } else { 4 }
+    }
+
+    /// Match the dry frame's clock. An integrated input frame is centered
+    /// (1 - step) / 2 samples after its index. Use the six neighboring
+    /// returns on that time grid for fifth-order Lagrange interpolation.
+    pub fn aligned(&self) -> [f64; 2] {
+        let head = self.lookahead();
+        if head == 0 {
+            return self.returns[0];
+        }
+        let age = head as f64 - (self.position + (self.rate - Self::BASE) * 0.5) / self.rate;
+        let n = age as usize;
+        let x = age - n as f64;
+        let y = 1. - x;
+        let a = y * (y + 1.) * (y + 2.);
+        let b = x * (x + 1.) * (x + 2.);
+        let weights = [
+            a * x * (x + 1.) / 120.,
+            -a * x * (x + 2.) / 24.,
+            a * (x + 1.) * (x + 2.) / 12.,
+            b * (y + 1.) * (y + 2.) / 12.,
+            -b * y * (y + 2.) / 24.,
+            b * y * (y + 1.) / 120.,
+        ];
+        let mut output = [0.; 2];
+        for (weight, tap) in weights.into_iter().zip(&self.returns[n - 2..]) {
+            for ch in 0..2 {
+                output[ch] += tap[ch] * weight;
+            }
+        }
+        output
     }
 
     /// Interpolate after the tick. At the tuning rate use the original
     /// same-frame signal, with no interpolation or additional latency.
     #[inline]
     pub fn output(&self) -> [f64; 2] {
-        if self.rate == Self::BASE && self.position == 0. {
-            return self.current;
+        if self.rate <= Self::BASE && self.position == 0. {
+            return self.returns[0];
         }
         self.interpolate()
     }
 
     #[inline]
     pub fn interpolate(&self) -> [f64; 2] {
+        if self.rate == 0. {
+            return [0.; 2];
+        }
         let fraction = self.position / self.rate;
         std::array::from_fn(|ch| {
-            let a = self.previous[ch];
-            a + (self.current[ch] - a) * fraction
+            let a = self.returns[1][ch];
+            a + (self.returns[0][ch] - a) * fraction
         })
     }
 }

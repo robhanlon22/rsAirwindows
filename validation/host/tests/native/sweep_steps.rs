@@ -351,3 +351,27 @@ fn depth_fades_the_recording_as_well_as_the_monitor() {
         }
     }
 }
+
+#[test]
+fn bright_ambience_edits_blend_the_complete_cluster() {
+    for (name, id, stride, frame, lower) in [
+        ("BrightAmbience2", 1, 1, 2002, 4.5643546e-2_f32),
+        ("BrightAmbience2", 0, 32, 1856, 1.9364916e-1),
+        ("BrightAmbience2", 1, 32, 2176, 1.118034e-1),
+        ("BrightAmbience3", 0, 32, 96, 8.999999e-2),
+        ("BrightAmbience3", 1, 32, 3072, 9.9071664e-1),
+    ] {
+        // Check through the first fresh wet sample as well as the edit.
+        for lag in 0..=3 {
+            compare(
+                name,
+                id,
+                stride,
+                frame,
+                [lower, lower.next_up()],
+                lag,
+                0.012,
+            );
+        }
+    }
+}

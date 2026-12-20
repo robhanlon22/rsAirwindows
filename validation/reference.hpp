@@ -268,7 +268,7 @@ struct DistancePoles {
 // A dry frame never goes through this sampler.
 struct WetClock {
     double phase = 0., host = 0., l = 0., r = 0.;
-    double priorL = 0., priorR = 0., wetL = 0., wetR = 0.;
+    double histL[8]={},histR[8]={};
     template<class T> bool tick(T& left, T& right, double rate, double freq=44100.) {
         if (host && host != rate) phase *= rate/host;
         host = rate;
@@ -287,15 +287,33 @@ struct WetClock {
         return true;
     }
     void push(double left, double right) {
-        priorL = wetL; priorR = wetR;
-        wetL = left; wetR = right;
+        for (int i=7; i>0; --i) {
+            histL[i]=histL[i-1]; histR[i]=histR[i-1];
+        }
+        histL[0]=left; histR[0]=right;
+    }
+    template<class T> void aligned(T& left, T& right) {
+        if (host == 44100.) {
+            left=histL[0]; right=histR[0]; return;
+        }
+        double age=4.-(phase+(host-44100.)*0.5)/host;
+        int start=int(age)-2;
+        // Evaluate the six Lagrange basis polynomials independently.
+        double l=0.,r=0.;
+        for (int i=start;i<start+6;++i) {
+            double weight=1.;
+            for (int k=start;k<start+6;++k) if (k!=i) weight*=(age-k)/(i-k);
+            l+=histL[i]*weight;
+            r+=histR[i]*weight;
+        }
+        left=l; right=r;
     }
     template<class T> void output(T& left, T& right, bool direct=true) {
         if (direct && host == 44100. && phase == 0.) {
-            left = wetL; right = wetR;
+            left=histL[0]; right=histR[0];
         } else {
-            left = priorL+(wetL-priorL)*(phase/host);
-            right = priorR+(wetR-priorR)*(phase/host);
+            left=histL[1]+(histL[0]-histL[1])*(phase/host);
+            right=histR[1]+(histR[0]-histR[1])*(phase/host);
         }
     }
 };

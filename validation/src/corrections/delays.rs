@@ -559,8 +559,6 @@ fn bright_ambience2(source: &mut String) -> io::Result<()> {
         "double wet = D;",
         1,
         r"double wet = D;
-    const double scale = sqrt(length+1);
-    if (sampleFrames > 0) previousScale = std::max(scale, previousScale);
     auto record = [](double value) {
         const double top = std::numeric_limits<float>::max();
         if (fabs(value) >= top + 0x1p103) return 0.0f;
@@ -570,7 +568,7 @@ fn bright_ambience2(source: &mut String) -> io::Result<()> {
     };",
     )?;
     // The input guard still feeds the dry mix.
-    for (channel, input, feedback) in [("L", 1, "A"), ("R", 2, "B")] {
+    for (channel, feedback) in [("L", "A"), ("R", "B")] {
         let echo = format!("((sin(feedback{feedback})/sqrt(length+1))*feedbackAmount)");
         replace(
             name,
@@ -578,7 +576,7 @@ fn bright_ambience2(source: &mut String) -> io::Result<()> {
             &format!("p{channel}[count] = inputSample{channel} + {echo};"),
             1,
             &format!(
-                "p{channel}[count] = record(*in{input} + (sin(feedback{feedback})/previousScale)*feedbackAmount);"
+                "p{channel}[count] = record(inputSample{channel} + (sin(feedback{feedback})/previousScale)*feedbackAmount);"
             ),
         )?;
     }

@@ -6,6 +6,7 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
     }
 }
@@ -91,6 +92,111 @@ fn mv(name: &str, source: &mut String) -> io::Result<()> {
          }}
          clock.output(inputSampleL,inputSampleR);
          double wet=mixRamp.follow(E,int(0.002*getSampleRate()));
+        "
+        ),
+    );
+    Ok(())
+}
+
+fn ambience(name: &str, source: &mut String) -> io::Result<()> {
+    let third = name == "BrightAmbience3";
+    let (input, setup, norm) = if third {
+        // Recalculate the original bandpass with the actual update
+        // frequency and the effective number of active taps.
+        let i = unique_offset(
+            name,
+            source,
+            "figureL[0] = figureR[0] = 1000.0/getSampleRate();",
+        )?;
+        let j = unique_offset(name, source, "while (--sampleFrames")?;
+        let mut filter = source[i..j].to_owned();
+        replace(
+            name,
+            &mut filter,
+            "1000.0/getSampleRate()",
+            1,
+            "1000.0/44100.",
+        )?;
+        replace(
+            name,
+            &mut filter,
+            "length*0.037",
+            1,
+            "((1.-m)*na+m*nb)*0.037",
+        )?;
+        source.replace_range(i..j, "");
+        ("", filter, "cbrt")
+    } else {
+        (
+            "inputSampleL=*in1; inputSampleR=*in2;",
+            String::from(
+                "double scale = sqrt(na+1)*(1.-m)+sqrt(nb+1)*m;
+                       previousScale=std::max(scale,previousScale);",
+            ),
+            "sqrt",
+        )
+    };
+
+    let step = unique_offset(
+        name,
+        source,
+        if third {
+            "cycle++;"
+        } else {
+            "double tempL = 0.0;"
+        },
+    )?;
+    let begin = unique_offset(name, source, "double tempL = 0.0;")?;
+    let end = unique_offset(name, source, "gcount--;")? + "gcount--;".len();
+    let mix = unique_offset(name, source, "if (wet != 1.0) {")?;
+    let mut body = source[begin..end].to_owned();
+
+    // Execute the unchanged summation loop on each selected range.
+    // Both read the same cursor after the single write for this tick.
+    let i = unique_offset(name, &body, "for(int offset = start;")?;
+    let last = format!("inputSampleR = tempR/{norm}(length);");
+    let j = unique_offset(name, &body, &last)? + last.len();
+    let sum = &body[i..j];
+    let blend = format!(
+        "auto reflect = [&](int count) {{
+          auto read = [&](int start,int length) {{
+            tempL=tempR=0.;
+            {sum}
+        }};
+        read(fade.a/512,na);
+        if (m>0.) {{
+            double a=inputSampleL,b=inputSampleR;
+            read(fade.b/512,nb);
+            inputSampleL=inputSampleL*m + a*(1.-m);
+            inputSampleR=inputSampleR*m + b*(1.-m);
+          }}
+        }};
+        if (getSampleRate()!=44100.) {{
+            reflect((count-4+32768)%32768);
+            clock.push(inputSampleL,inputSampleR);
+        }}
+        reflect(count);
+        if (getSampleRate()==44100.) clock.push(inputSampleL,inputSampleR);"
+    );
+    body.replace_range(i..j, &blend);
+    source.replace_range(
+        step..mix,
+        &format!(
+            "static WetClock clock;
+         static SettingFade fade;
+         static ControlRamp returnRamp,wetRamp;
+         {input}
+         if (clock.tick(inputSampleL,inputSampleR,getSampleRate())) {{
+             fade.follow(start*512+length,44100.);
+             int na=fade.a%512,nb=fade.b%512;
+             double m=fade.mix;
+             double level=returnRamp.follow(feedbackAmount,88);
+             double feedbackAmount=level;
+             {setup}
+             {body}
+         }}
+         clock.aligned(inputSampleL,inputSampleR);
+         double wet=wetRamp.follow(D,int(getSampleRate()*0.002));
         "
         ),
     );
