@@ -525,6 +525,9 @@ impl Feedback {
 #[derive(Debug)]
 pub struct Modulated<T> {
     sampler: Resampler,
+    monitor: crate::resample::WetClock,
+    random: noise::Stereo,
+    mix: crate::ramp::Controls<2>,
     frames: usize,
     input: BassDelay,
     tank: Tank,
@@ -538,6 +541,9 @@ impl<T: ModulatedTuning> Default for Modulated<T> {
     fn default() -> Self {
         Self {
             sampler: Resampler::default(),
+            random: Default::default(),
+            monitor: Default::default(),
+            mix: Default::default(),
             frames: 0,
             input: BassDelay::new(T::BASS_DELAY),
             tank: Tank::new(T::TAIL),
@@ -563,8 +569,8 @@ impl<T: ModulatedTuning> Modulated<T> {
         allpass[0][0] = 0.6180339887498949;
         allpass[1][4] = 0.6180339887498949;
         self.tank.delays.stage(4, &mut taps, allpass);
-        taps[0][0] = self.vibrato.process(0, taps[0][0], self.noise.left);
-        taps[1][4] = self.vibrato.process(1, taps[1][4], self.noise.right);
+        taps[0][0] = self.vibrato.process(0, taps[0][0], self.random.left);
+        taps[1][4] = self.vibrato.process(1, taps[1][4], self.random.right);
         let tail = self.tank.return_signal(taps, 5);
         for (state, value) in self
             .feedback
@@ -581,6 +587,9 @@ impl<T: ModulatedTuning> Modulated<T> {
 impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
     fn reset(&mut self) {
         self.sampler = Resampler::default();
+        self.random = Default::default();
+        self.monitor = Default::default();
+        self.mix = Default::default();
         self.frames = 0;
         self.input.reset();
         self.tank.reset();
@@ -604,22 +613,25 @@ impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
         let bass_delay = (T::BASS_DELAY as f64 * clock.step) as usize;
         let mut mix = Mix::new(wet);
         mix.wet *= mix.wet;
-        let start = self.frames;
-        self.frames = self.frames.wrapping_add(left.len());
-        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+        for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let padded = dry.map(|x| x * f64::from(pad));
-            if let Some(input) = self.sampler.accumulate(padded, &clock) {
-                let delayed =
-                    self.input
-                        .process(input, predelay, bass_delay, start.wrapping_add(i + 1));
-                let output = self.process_tank(delayed, &decay);
-                self.sampler.push(output);
+            if let Some(frame) = self.monitor.input(dry, sample_rate) {
+                self.frames = self.frames.wrapping_add(1);
+                let padded = frame.map(|x| x * f64::from(pad));
+                if let Some(input) = self.sampler.accumulate(padded, &clock) {
+                    let delayed = self.input.process(input, predelay, bass_delay, self.frames);
+                    let output = self.process_tank(delayed, &decay);
+                    self.sampler.push(output);
+                }
+                self.random.advance();
+                self.monitor.push(self.sampler.interpolate(&clock, 0.125));
             }
-            let wet = self
-                .sampler
-                .interpolate(&clock, 0.125)
-                .map(|x| x.clamp(-1.0, 1.0));
+            let [wet_gain, dry_gain] = self.mix.follow([mix.wet, mix.dry], sample_rate);
+            let mix = Mix {
+                wet: wet_gain,
+                dry: dry_gain,
+            };
+            let wet = self.monitor.smooth().map(|x| x.clamp(-1., 1.));
             [*l, *r] = self.noise.output(mix.blend(wet, dry), precision);
         }
     }

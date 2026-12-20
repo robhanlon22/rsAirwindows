@@ -7,6 +7,9 @@ use crate::pear::Pole;
 #[derive(Debug, Default)]
 pub struct Interpolator {
     sampler: Resampler,
+    monitor: crate::resample::WetClock,
+    frames: usize,
+    mix: crate::ramp::Control,
     noise: crate::noise::Stereo,
 }
 
@@ -36,12 +39,18 @@ impl Interpolator {
         mut network: impl FnMut(usize, [f64; 2]) -> [f64; 2],
     ) {
         let [left, right] = buffers;
-        for (offset, (l, r)) in left.iter_mut().zip(right).enumerate() {
+        for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.sampler.accumulate(dry, rate) {
-                self.sampler.push(network(offset, input));
+            if let Some(frame) = self.monitor.input(dry, rate.host_rate) {
+                // History ages on the grid where the delay lengths were measured.
+                self.frames = self.frames.wrapping_add(1);
+                if let Some(input) = self.sampler.accumulate(frame, rate) {
+                    self.sampler.push(network(self.frames, input));
+                }
+                self.monitor.push(self.sampler.interpolate(rate, gain));
             }
-            let output = self.sampler.interpolate(rate, gain);
+            let output = self.monitor.smooth();
+            let wet = self.mix.at_rate(wet, rate.host_rate);
             let mixed = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
             [*l, *r] = self.noise.output(mixed, precision);
         }
@@ -193,17 +202,14 @@ impl PredelayedRoom {
         let rate = Clock::fixed(derez, sample_rate);
         let regen = regeneration(regen);
         let length = Predelay::length(predelay, &rate);
-        let start = self.predelay.begin_block(buffers[0].len());
         self.sampler.render_at(
             &rate,
             gain,
             f64::from(mix),
             precision,
             buffers,
-            |offset, input| {
-                let input = self
-                    .predelay
-                    .process_at(input, length, start.wrapping_add(offset));
+            |frame, input| {
+                let input = self.predelay.process_at(input, length, frame);
                 self.room.process(
                     input,
                     regen,
@@ -257,7 +263,7 @@ impl Predelay {
         first
     }
 
-    /// Process a tank tick at its host frame, measured from [Self::begin_block].
+    /// Process a tank tick at its one-based frame on the input grid.
     pub fn process_at(&mut self, input: [f64; 2], length: usize, frame: usize) -> [f64; 2] {
         self.delay.push(input, length, frame)
     }

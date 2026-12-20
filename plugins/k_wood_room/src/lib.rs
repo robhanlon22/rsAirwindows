@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math, noise,
+    Kernel, Precision, noise,
     reverb::{
         Clock, PositionedEarly,
         matrix::{LateMatrix, Topology},
@@ -49,6 +49,8 @@ struct State {
     late: LateMatrix,
     room: Band,
     filter: Band,
+    monitor: airwindows_dsp::resample::WetClock,
+    mix: airwindows_dsp::ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -59,6 +61,8 @@ impl Default for State {
             late: LateMatrix::new(LATE_DELAYS),
             room: Default::default(),
             filter: Default::default(),
+            monitor: Default::default(),
+            mix: Default::default(),
             noise: Default::default(),
         }
     }
@@ -84,6 +88,8 @@ impl Kernel<6> for State {
         self.late.reset();
         self.room = Default::default();
         self.filter = Default::default();
+        self.monitor = Default::default();
+        self.mix = Default::default();
         self.noise = Default::default();
     }
 
@@ -98,18 +104,22 @@ impl Kernel<6> for State {
         let &[regen, derez, filter, early, position, mix] = params;
         let feedback = (0.0009765625 + 0.0009765625 + 0.001953125) * 0.3333333;
         let regen = (1.0 - (1.0 - f64::from(regen)).powf(1.618033988749894)) * feedback;
-        let rate = Clock::new(derez, Some(math::scale(sample_rate)));
-        let filter = Clock::new(filter, None);
+        let rate = Clock::room(derez, sample_rate);
+        let filter = Clock::filter(filter);
         let level = f64::from(early).powf(2.0);
         self.early.set_position(position);
         let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if let Some(input) = self.room.accumulate(dry, &rate) {
-                let response = self.reflect(input, regen, level, &filter);
-                self.room.sampler.push(response);
+            if let Some(frame) = self.monitor.input(dry, sample_rate) {
+                if let Some(input) = self.room.accumulate(frame, &rate) {
+                    let response = self.reflect(input, regen, level, &filter);
+                    self.room.sampler.push(response);
+                }
+                self.monitor.push(self.room.output(&rate, -0.25));
             }
-            let output = self.room.output(&rate, -0.25);
+            let wet = self.mix.at_rate(wet, sample_rate);
+            let output = self.monitor.smooth();
             let frame = std::array::from_fn(|ch| output[ch] * wet + dry[ch] * (1.0 - wet));
             [*l, *r] = self.noise.output(frame, precision);
         }

@@ -9,6 +9,10 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Cans" | "CansAW" | "Echojam" | "WoodenBox" | "WoodenChest" => resonator(name, source),
         "Infinity" | "Infinity2" | "MatrixVerb" | "Reverb" => matrix(name, source),
         "VerbThic" | "VerbTiny" => wide(name, source),
+        "kCathedral5" | "kStation" | "kAlienSpaceship" | "kGuitarHall2" | "kWoodRoom"
+        | "kBeyond" | "kCathedral4" | "VerbSixes" | "TakeCare" | "kPlate140" | "kPlate240" => {
+            subdivision(name, source)
+        }
         "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
             tank(name, source)
         }
@@ -635,6 +639,66 @@ fn headphones(source: &mut String, select: &str) -> io::Result<()> {
     Ok(())
 }
 
+fn subdivision(name: &str, source: &mut String) -> io::Result<()> {
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale=1.;",
+    )?;
+    if matches!(name, "kBeyond" | "kCathedral4" | "kPlate140" | "kPlate240") {
+        // Age inactive slots on the calibrated input grid too.
+        replace(
+            name,
+            source,
+            "static size_t hostFrame = 0; ++hostFrame;",
+            1,
+            "",
+        )?;
+        replace(
+            name,
+            source,
+            "bez[bez_cycle] += derez;",
+            1,
+            "static size_t hostFrame=0; ++hostFrame; bez[bez_cycle] += derez;",
+        )?;
+        // A zero rate selects the slowest valid subdivision. Avoid
+        // converting an infinite reciprocal to an integer.
+        replace(
+            name,
+            source,
+            "((int)(1.0/derez))",
+            1,
+            "((int)(1.0/fmax(derez,0.0005)))",
+        )?;
+    }
+    match name {
+        "TakeCare" => on_clock(
+            name,
+            source,
+            "double wet = (wetA == wetB ? wetB : (wetA*temp)+(wetB*(1.0-temp)));",
+            "if (out != 1.0) {",
+        ),
+        "VerbSixes" => on_clock(name, source, "inputSampleR = fpdR * 1.18e-17;", "//begin "),
+        _ => {
+            let (controls, end) = if name.starts_with("kPlate") {
+                (
+                    &["wet", "dry"][..],
+                    "if (inputSampleL > 1.0) inputSampleL = 1.0;",
+                )
+            } else {
+                (
+                    &["wet"][..],
+                    "inputSampleL = (inputSampleL * wet)+(drySampleL * (1.0-wet));",
+                )
+            };
+            super::automation::smooth(name, source, "double drySampleL = inputSampleL;", controls)?;
+            on_clock(name, source, "double drySampleR = inputSampleR;", end)
+        }
+    }
+}
+
 // The caller leaves the host-rate dry path outside these markers.
 fn on_clock(name: &str, source: &mut String, before: &str, after: &str) -> io::Result<()> {
     let start = unique_offset(name, source, before)? + before.len();
@@ -647,9 +711,12 @@ fn on_clock(name: &str, source: &mut String, before: &str, after: &str) -> io::R
         &format!(
             "
         static WetClock monitor;
+        static uint32_t randL=fpdL,randR=fpdR;
         if(monitor.tick(inputSampleL,inputSampleR,getSampleRate())){{
+            uint32_t &fpdL=randL,&fpdR=randR;
             {body}
             monitor.push(inputSampleL,inputSampleR);
+            for(auto s: {{&randL,&randR}}) {{ *s^=*s<<13; *s^=*s>>17; *s^=*s<<5; }}
         }}
         monitor.smooth(inputSampleL,inputSampleR);
         "

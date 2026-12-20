@@ -330,6 +330,10 @@ fn chorus_modulation_agrees_at_common_wall_clock_positions() {
 }
 
 fn check_first_reflection(name: &str, params: &[f32], expected_ms: f64) {
+    check_onset(name, params, expected_ms, |_| 1e-5);
+}
+
+fn check_onset(name: &str, params: &[f32], expected_ms: f64, threshold: impl Fn(f64) -> f64) {
     let mut fx = load(find(name));
     for rate in RATES
         .into_iter()
@@ -348,7 +352,7 @@ fn check_first_reflection(name: &str, params: &[f32], expected_ms: f64) {
             }
             let first = left[origin..]
                 .iter()
-                .position(|x| x.abs() > 1e-5)
+                .position(|x| x.abs() > threshold(hz))
                 .unwrap_or_else(|| panic!("{name}, lost transient at {rate} Hz"));
             let time = first as f64 * 1000. / hz;
             assert!(
@@ -525,4 +529,34 @@ fn pattern_reverbs_keep_their_first_reflection_and_level() {
         check_first_reflection(name, p, ms);
         check_response(name, p, db, tol);
     }
+}
+
+#[test]
+fn subdivided_room_clocks_preserve_the_first_arrival() {
+    let near = &[0.5, 0.5, 0.5, 1., 0., 1.][..];
+    let plate = &[1., 0.25, 1., 0., 1.][..];
+    for (name, p, ms) in [
+        ("kAlienSpaceship", near, 9.342),
+        ("kCathedral5", near, 2.902),
+        ("kStation", near, 1.088),
+        ("kGuitarHall2", near, 2.268),
+        ("kWoodRoom", near, 0.907),
+        ("kCathedral4", &[0.5, 1., 0.5, 1., 0., 1.], 270.249),
+        ("kPlate140", plate, 11.610),
+        ("kPlate240", plate, 11.655),
+        ("TakeCare", &[0., 0., 0., 0., 0.5, 0., 1., 1.], 325.079),
+        ("TakeCare", &[0., 0., 0., 0., 0.7, 0., 1., 1.], 541.769),
+        (
+            "TakeCare",
+            &[0.15, 0.5, 0.5, 0.5, 0.5, 0.5, 1., 1.],
+            457.687,
+        ),
+    ] {
+        check_first_reflection(name, p, ms);
+    }
+    // These two diffuse attacks start below -100 dBFS. Account for
+    // the duration of a one-sample impulse when locating their onset.
+    let threshold = |hz: f64| 1e-6 * 44100. / hz;
+    check_onset("kBeyond", &[0.5, 1., 0.5, 1., 0., 1.], 96.689, threshold);
+    check_onset("VerbSixes", &[], 399.274, threshold);
 }

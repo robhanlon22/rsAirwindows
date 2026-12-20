@@ -195,6 +195,8 @@ struct State {
     diffuser: Diffuser,
     modulation: Modulation,
     sampler: Resampler,
+    monitor: airwindows_dsp::resample::WetClock,
+    random: noise::Stereo,
     clip: [Lookahead; 2],
     levels: ramp::Targets<3>,
     noise: noise::Stereo,
@@ -223,6 +225,8 @@ impl Kernel<8> for State {
         self.diffuser.reset();
         self.modulation = Default::default();
         self.sampler = Default::default();
+        self.monitor = Default::default();
+        self.random = Default::default();
         self.clip = Default::default();
         self.levels = Default::default();
         self.noise = Default::default();
@@ -242,7 +246,7 @@ impl Kernel<8> for State {
         let depth = f64::from(depth).powf(2.0) * 0.5;
         let regen = f64::from(regen) * 0.0625;
         let target = (f64::from(buffer).powf(3.0) * 32510.0 + 256.0) as u32;
-        let mut clock = Clock::new(rate, Some(math::scale(sample_rate)));
+        let mut clock = Clock::room(rate, sample_rate);
         let levels = self.levels.update_in(
             span,
             [
@@ -257,16 +261,20 @@ impl Kernel<8> for State {
             // Only the rate itself follows the per-sample ramp.
             let [step, gain, wet] = levels.at_or_hold(ramp);
             clock.step = step;
-            if let Some(input) = self.sampler.accumulate(dry, &clock) {
-                let vibrato = &mut self.modulation;
-                vibrato.advance(speed, random, depth, self.noise.left);
-                let output = self
-                    .diffuser
-                    .tick(input, regen, target, vibrato.depth, vibrato.phase);
-                self.sampler
-                    .push(array::from_fn(|ch| decode(&mut self.clip[ch], output[ch])));
+            if let Some(frame) = self.monitor.input(dry, sample_rate) {
+                if let Some(input) = self.sampler.accumulate(frame, &clock) {
+                    let vibrato = &mut self.modulation;
+                    vibrato.advance(speed, random, depth, self.random.left);
+                    let output =
+                        self.diffuser
+                            .tick(input, regen, target, vibrato.depth, vibrato.phase);
+                    self.sampler
+                        .push(array::from_fn(|ch| decode(&mut self.clip[ch], output[ch])));
+                }
+                self.monitor.push(self.sampler.interpolate(&clock, -0.25));
+                self.random.advance();
             }
-            let output = self.sampler.interpolate(&clock, -0.25).map(|x| x * gain);
+            let output = self.monitor.smooth().map(|x| x * gain);
             [*l, *r] = self.noise.output(math::mix(dry, output, wet), precision);
         }
     }

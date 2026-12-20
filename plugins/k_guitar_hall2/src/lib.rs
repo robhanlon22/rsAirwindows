@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, math,
+    Kernel, Precision,
     reverb::{
         Clock, FirstTap, PositionedEarly, Tail,
         render::{Interpolator, PearChain, regeneration},
@@ -59,7 +59,7 @@ impl Kernel<6> for State {
         const SENSITIVITY: [f64; 3] = [0.125, 1.0, 1.0];
         let &[regen, rate, filter, early, position, mix] = params;
         let regen = regeneration(regen);
-        let rate = Clock::new(rate, Some(math::scale(sample_rate)));
+        let rate = Clock::room(rate, sample_rate);
         let frequency = f64::from(filter) + 0.02;
         let early_level = f64::from(early);
         self.early.set_position(position);
