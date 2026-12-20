@@ -8,7 +8,8 @@ use airwindows_dsp::{
     linked::curve::Follower,
     math, noise,
     pear::Pole,
-    resample,
+    ramp::Controls,
+    resample::WetClock,
     reverb::{
         Banks, Delay, Diffusion, Early, delay_banks, diffuse_five,
         hall::{CathedralInput, Row},
@@ -73,8 +74,8 @@ struct State {
     gain: [Follower<1>; 2],
     excitation: Average,
     return_path: Average,
-    interpolation: resample::Interpolator,
-    tail: Average,
+    monitor: WetClock,
+    mix: Controls<2>,
     noise: noise::Stereo,
 }
 
@@ -88,8 +89,8 @@ impl Default for State {
             gain: Default::default(),
             excitation: Default::default(),
             return_path: Default::default(),
-            interpolation: Default::default(),
-            tail: Default::default(),
+            monitor: Default::default(),
+            mix: Default::default(),
             noise: Default::default(),
         }
     }
@@ -133,8 +134,8 @@ impl Kernel<1> for State {
         self.gain = Default::default();
         self.excitation = Default::default();
         self.return_path = Default::default();
-        self.interpolation = Default::default();
-        self.tail = Default::default();
+        self.monitor = Default::default();
+        self.mix = Default::default();
         self.noise = Default::default();
     }
 
@@ -146,16 +147,15 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let period = self.interpolation.configure(math::scale(sample_rate));
-        let mix = airwindows_dsp::math::WetDry::new(wetness);
+        let mix = math::WetDry::new(wetness);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let output = self.reflect(dry);
-                self.interpolation.push(output);
+            if let Some(sample) = self.monitor.input(dry, sample_rate) {
+                let output = self.reflect(sample);
+                self.monitor.push(output.map(expand));
             }
-            let wet = self.interpolation.frame().map(expand);
-            let wet = self.tail.smooth_interpolated(wet, period);
+            let wet = self.monitor.smooth();
+            let mix = mix.ramped(&mut self.mix, sample_rate);
             [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
         }
     }

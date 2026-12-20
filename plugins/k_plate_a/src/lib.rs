@@ -31,27 +31,46 @@ impl ClassicTuning for Tuning {
 
 #[test]
 fn maximum_predelay_retains_half_a_second_at_the_rate_boundary() {
-    // Just below 88.2 kHz the tank still runs every frame, but its f32 rate
-    // rounds up. At and above the boundary, account for interpolation too.
+    // Send an impulse at each possible decimation phase, including
+    // the last sample of one block and the start of the next.
     let mut plate = (DESCRIPTOR.create)();
-    for (rate, half_second, period) in [
-        (64_000.0, 32_000, 1),
-        (88_199.999, 44_100, 1),
-        (88_200.0, 44_100, 2),
-        (192_000.0, 96_000, 4),
-    ] {
+    for rate in [44_100., 64_000., 88_199.999, 88_200., 192_000.] {
+        // Subtract a silent run so denormal prevention at the front of
+        // the tank cannot be mistaken for the earliest reflected impulse.
         plate.reset();
-        let mut left = vec![0.0; half_second + 1024];
-        left[period - 1] = 1.0;
-        let mut right = left.clone();
-        plate.process(rate, &[1.0, 0.5, 1.0, 1.0, 1.0], &mut left, &mut right);
-
-        // kPlateA's shortest paths sum to 205 samples on the left and 199 on
-        // the right. The first interpolation step follows the previous frame.
-        let start = half_second + if period > 1 { period } else { 0 };
-        for (samples, path) in [(&left, 205), (&right, 199)] {
-            let first = samples.iter().position(|x| x.abs() > 1e-12);
-            assert_eq!(first, Some(start + period * path), "{rate} Hz");
+        let mut quiet_l = vec![0.; (rate * 0.5) as usize + 1539];
+        let mut quiet_r = quiet_l.clone();
+        for (l, r) in quiet_l.chunks_mut(512).zip(quiet_r.chunks_mut(512)) {
+            plate.process(rate, &[1.0, 0.5, 1.0, 1.0, 1.0], l, r);
+        }
+        for origin in 510..515 {
+            plate.reset();
+            let mut left = vec![0.0; origin + (rate * 0.5) as usize + 1024];
+            left[origin] = 1.;
+            let mut right = left.clone();
+            for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                plate.process(rate, &[1.0, 0.5, 1.0, 1.0, 1.0], l, r);
+            }
+            // At 44.1 kHz the two shortest paths are exactly 205 and
+            // 199 samples beyond predelay. At other rates the impulse
+            // can span two network ticks and the reconstruction filter.
+            for (samples, quiet, path) in [(&left, &quiet_l, 205), (&right, &quiet_r, 199)] {
+                let first = samples
+                    .iter()
+                    .zip(quiet)
+                    .position(|(x, y)| (x - y).abs() > 1e-12)
+                    .unwrap();
+                let elapsed = (first - origin) as f64 * 44_100. / rate;
+                let expected = 22_050 + path;
+                if rate == 44_100. {
+                    assert_eq!(first - origin, expected);
+                } else {
+                    assert!(
+                        (elapsed - expected as f64).abs() < 2.,
+                        "{rate} Hz at {origin}, arrived at {elapsed}"
+                    );
+                }
+            }
         }
     }
 }

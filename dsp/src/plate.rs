@@ -5,9 +5,10 @@
 use crate::{
     Kernel, Precision, biquad,
     linked::curve::Follower,
-    math, noise,
-    resample::Interpolator,
-    reverb::{self, Clock, CompensatedDelay, Resampler, VariableDelay, diffuse_five},
+    noise,
+    ramp::Controls,
+    resample::WetClock,
+    reverb::{self, Clock, CompensatedDelay, Resampler, RoomTap, diffuse_five},
 };
 use std::{array, marker::PhantomData};
 
@@ -150,6 +151,11 @@ impl Mix {
             wet: wet.clamp(0.0, 1.0),
             dry: (2.0 - wet).clamp(0.0, 1.0),
         }
+    }
+
+    fn ramped(&self, controls: &mut Controls<2>, rate: f64) -> Self {
+        let [wet, dry] = controls.follow([self.wet, self.dry], rate);
+        Self { wet, dry }
     }
 
     fn blend(&self, wet: Frame, dry: Frame) -> Frame {
@@ -309,19 +315,20 @@ impl Damping {
     }
 }
 
-// The plate runs every floor(rate / 44100) frames. Just below the first
-// subdivision, the internal rate rounds to 88200 Hz. Store half a second.
-const MAX_PREDELAY: usize = 44100;
+// Half a second of history on the room clock, plus the wrap slot
+// owned by RoomTap.
+const MAX_PREDELAY: usize = WetClock::BASE as usize / 2;
 
 #[derive(Debug)]
 pub struct Classic<T> {
     input: Input,
     early: Matrix<3>,
-    predelay: VariableDelay<Frame>,
+    predelay: RoomTap,
     tank: Tank,
     damping: Damping,
     output: Output,
-    interpolator: Interpolator,
+    monitor: WetClock,
+    mix: Controls<2>,
     noise: noise::Stereo,
     tuning: PhantomData<T>,
 }
@@ -331,11 +338,12 @@ impl<T: ClassicTuning> Default for Classic<T> {
         Self {
             input: Input::default(),
             early: Matrix::new(T::EARLY),
-            predelay: VariableDelay::new(MAX_PREDELAY),
+            predelay: RoomTap::new(MAX_PREDELAY),
             tank: Tank::new(T::TAIL),
             damping: Damping::default(),
             output: Output::default(),
-            interpolator: Interpolator::default(),
+            monitor: WetClock::default(),
+            mix: Controls::default(),
             noise: noise::Stereo::default(),
             tuning: PhantomData,
         }
@@ -364,7 +372,8 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
         self.tank.reset();
         self.damping = Damping::default();
         self.output = Output::default();
-        self.interpolator = Interpolator::default();
+        self.monitor = WetClock::default();
+        self.mix = Controls::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -377,8 +386,7 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
         right: &mut [f64],
     ) {
         let [pad, damping, cut, predelay, wet] = *params;
-        let period = self.interpolator.configure(math::scale(sample_rate));
-        let rate = f64::from(sample_rate as f32 / period as f32);
+        let rate = WetClock::BASE;
         let regen = (f64::from(damping) * T::DAMPING_SCALE + T::DAMPING_OFFSET) * 0.0001 + 0.00024;
         let cut = (f64::from(cut) * 0.3 + 0.04) * 1000.0 / rate;
         let length = (rate * (f64::from(predelay).powf(2.0) * 0.5)) as usize;
@@ -386,15 +394,16 @@ impl<T: ClassicTuning> Kernel<5> for Classic<T> {
         self.damping.tune::<T>(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolator.advance() {
-                let source = self.input.process::<T>(dry, f64::from(pad), cut);
+            if let Some(sample) = self.monitor.input(dry, sample_rate) {
+                let source = self.input.process::<T>(sample, f64::from(pad), cut);
                 let early = self.early.reflections(source);
                 let delayed = self.predelay.push(early, length);
                 let tail = self.process_tank(delayed, regen);
-                let output = self.output.process(tail, T::OUTPUT_SMOOTHING, dry);
-                self.interpolator.push(output);
+                let output = self.output.process(tail, T::OUTPUT_SMOOTHING, sample);
+                self.monitor.push(output.map(|x| T::DRIVE.decode(x)));
             }
-            let wet = self.interpolator.frame().map(|x| T::DRIVE.decode(x));
+            let wet = self.monitor.smooth();
+            let mix = mix.ramped(&mut self.mix, sample_rate);
             [*l, *r] = self.noise.output(mix.blend(wet, dry), precision);
         }
     }
@@ -525,9 +534,9 @@ impl Feedback {
 #[derive(Debug)]
 pub struct Modulated<T> {
     sampler: Resampler,
-    monitor: crate::resample::WetClock,
+    monitor: WetClock,
     random: noise::Stereo,
-    mix: crate::ramp::Controls<2>,
+    mix: Controls<2>,
     frames: usize,
     input: BassDelay,
     tank: Tank,
@@ -626,11 +635,7 @@ impl<T: ModulatedTuning> Kernel<5> for Modulated<T> {
                 self.random.advance();
                 self.monitor.push(self.sampler.interpolate(&clock, 0.125));
             }
-            let [wet_gain, dry_gain] = self.mix.follow([mix.wet, mix.dry], sample_rate);
-            let mix = Mix {
-                wet: wet_gain,
-                dry: dry_gain,
-            };
+            let mix = mix.ramped(&mut self.mix, sample_rate);
             let wet = self.monitor.smooth().map(|x| x.clamp(-1., 1.));
             [*l, *r] = self.noise.output(mix.blend(wet, dry), precision);
         }

@@ -303,7 +303,7 @@ fn sweep_entire_catalog() {
 fn plate_tails_survive_overload_and_maximum_predelay() {
     for single in [false, true] {
         for name in ["kPlateA", "kPlateB", "kPlateC", "kPlateD"] {
-            // At 64 kHz the half-second predelay needs 32,000 frames.
+            // Check a half-second predelay at a non-integral clock ratio.
             exercise(name, 64_000, Sweep::Maximum, 0.25, 140, single, 100.0);
         }
         for name in ["kPlate140", "kPlate240"] {

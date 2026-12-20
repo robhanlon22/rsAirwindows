@@ -13,7 +13,10 @@ pub struct RoomTap {
 
 #[derive(Debug)]
 enum Mode {
-    Moving(Crossfade<usize>),
+    Moving {
+        fade: Crossfade<usize>,
+        written: usize,
+    },
     Recall(Splice),
 }
 
@@ -21,7 +24,10 @@ impl RoomTap {
     pub fn new(maximum: usize) -> Self {
         Self {
             line: StereoDelay::new(maximum),
-            mode: Mode::Moving(Crossfade::default()),
+            mode: Mode::Moving {
+                fade: Default::default(),
+                written: 0,
+            },
         }
     }
 
@@ -34,10 +40,16 @@ impl RoomTap {
     }
 
     pub fn reset(&mut self) {
-        self.line.reset();
         match &mut self.mode {
-            Mode::Moving(fade) => *fade = Crossfade::default(),
-            Mode::Recall(splice) => splice.reset(),
+            Mode::Moving { fade, written } => {
+                self.line.rewind();
+                *written = 0;
+                *fade = Default::default();
+            }
+            Mode::Recall(splice) => {
+                self.line.reset();
+                splice.reset();
+            }
         }
     }
 
@@ -45,7 +57,7 @@ impl RoomTap {
     pub fn push(&mut self, input: Frame, delay: usize) -> Frame {
         let line = &mut self.line;
         match &mut self.mode {
-            Mode::Moving(fade) => {
+            Mode::Moving { fade, written } => {
                 // Keep one continuous recording of the last maximum delay.
                 // Both heads read it, so increasing Size cannot reopen an
                 // abandoned part of a former lap.
@@ -53,7 +65,13 @@ impl RoomTap {
                 let span = line.samples.len();
                 line.samples[write] = input;
                 line.write = line.next(span - 1);
+                // Even a half-second predelay resets in constant time.
+                // At age zero the current write is already visible.
+                *written = (*written + 1).min(span);
                 fade.render(delay, WetClock::BASE, |d| {
+                    if d >= *written {
+                        return [0.; 2];
+                    }
                     let index = if write >= d {
                         write - d
                     } else {
@@ -129,6 +147,21 @@ impl Splice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reset_masks_every_older_tap_including_the_fading_head() {
+        let mut tap = RoomTap::new(300);
+        for i in 0..601 {
+            tap.push([0.5; 2], i % 301);
+        }
+        tap.reset();
+        let mut fresh = RoomTap::new(300);
+        for i in 0..1200 {
+            let signal = [i as f64, -(i as f64)];
+            let delay = [300, 0, 117, 250][(i / 43) % 4];
+            assert_eq!(tap.push(signal, delay), fresh.push(signal, delay));
+        }
+    }
 
     #[test]
     fn splice_marks_match_the_actual_age_of_every_slot() {

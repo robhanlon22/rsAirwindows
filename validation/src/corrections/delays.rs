@@ -119,13 +119,12 @@ fn early_positions(source: &mut String, name: &str) -> io::Result<()> {
 
 fn predelay(source: &mut String, name: &str) -> io::Result<()> {
     if matches!(name, "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD") {
-        return record_delay(
-            source,
+        return replace(
             name,
-            "Z",
-            "adjPredelay",
-            "predelay",
-            DelayClock::Writes,
+            source,
+            "countZ++; if (countZ < 0 || countZ > adjPredelay) countZ = 0;",
+            1,
+            "static RoomTape predelayTape; predelayTape.tick(countZ,adjPredelay,aZL,aZR,false);",
         );
     }
     replace(
@@ -136,14 +135,7 @@ fn predelay(source: &mut String, name: &str) -> io::Result<()> {
         "static size_t roomFrame = 0; ++roomFrame;
          bez[bez_cycle] += derez;",
     )?;
-    record_delay(
-        source,
-        name,
-        "Z",
-        "adjPredelay",
-        "predelay",
-        DelayClock::RoomFrames,
-    )
+    record_delay(source, name, "Z", "adjPredelay", "predelay")
 }
 
 // The original Pear bank stores sample and slope for left and right,
@@ -202,20 +194,7 @@ fn plate_delays(source: &mut String, name: &str) -> io::Result<()> {
 
 fn hall_delays(source: &mut String, name: &str) -> io::Result<()> {
     predelay(source, name)?;
-    record_delay(
-        source,
-        name,
-        "VLF",
-        "adjSubDelay",
-        "vlfpredelay",
-        DelayClock::RoomFrames,
-    )
-}
-
-#[derive(Clone, Copy)]
-enum DelayClock {
-    Writes,
-    RoomFrames,
+    record_delay(source, name, "VLF", "adjSubDelay", "vlfpredelay")
 }
 
 fn record_delay(
@@ -224,16 +203,11 @@ fn record_delay(
     line: &str,
     length: &str,
     maximum: &str,
-    clock: DelayClock,
 ) -> io::Result<()> {
-    let (history, frame) = match clock {
-        DelayClock::Writes => ("DelayHistory", ""),
-        DelayClock::RoomFrames => ("CompensatedHistory", "roomFrame, "),
-    };
     let marker = format!("count{line}++;");
     let record = format!(
-        "static {history} history{line}({maximum} + 1);
-            history{line}.record({frame}count{line}, {length}, a{line}L, a{line}R);
+        "static CompensatedHistory history{line}({maximum} + 1);
+            history{line}.record(roomFrame, count{line}, {length}, a{line}L, a{line}R);
             {marker}"
     );
     replace(name, source, &marker, 1, &record)

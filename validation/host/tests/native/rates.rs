@@ -585,3 +585,24 @@ fn coat_tanks_keep_their_design_rate() {
     check_response("ClearCoat", &[0.5, 1.], 8.466, 0.4);
     check_response("CloudCoat", &[0.5, 0.5, 1.], 12.022, 0.17);
 }
+
+#[test]
+fn classic_rooms_keep_their_onset_predelay_and_passband() {
+    let plate = &[1., 0.5, 1., 0., 1.][..];
+    for (name, params, first, db, tolerance) in [
+        ("kPlateA", plate, 4.649, 4.606, 0.04),
+        ("kPlateB", plate, 5.624, -4.652, 0.2),
+        ("kPlateC", plate, 2.834, 6.813, 0.08),
+        ("kPlateD", plate, 4.422, 0.877, 0.32),
+        ("kCathedral", &[1.], 31.61, -5.878, 0.13),
+        ("kCathedral2", &[1.], 22.993, -2.172, 0.04),
+        ("kChamberAR", &[1., 0., 0.5, 0., 1.], 14.127, -0.497, 0.15),
+    ] {
+        check_first_reflection(name, params, first);
+        check_response(name, params, db, tolerance);
+        if name.starts_with("kPlate") {
+            check_first_reflection(name, &[1., 0.5, 1., 1., 1.], first + 500.);
+        }
+    }
+    check_first_reflection("kChamberAR", &[1., 1., 0.5, 0., 1.], 1001.791);
+}

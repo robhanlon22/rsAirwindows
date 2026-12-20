@@ -8,7 +8,8 @@ use airwindows_dsp::{
     console::curve::zero_channel,
     linked::curve::Follower,
     math, noise,
-    resample::Interpolator,
+    ramp::Controls,
+    resample::WetClock,
     reverb::{self, Banks, Diffusion, Early, diffuse_five},
 };
 
@@ -24,9 +25,8 @@ const DELAYS: [[usize; 5]; 5] = [
     [383, 191, 17, 233, 101],
 ];
 
-// Just below 88.2 kHz the tank still runs every frame. Its rate is
-// rounded to f32, so a full second can require exactly 88,200 frames.
-const MAX_PREDELAY: usize = 88_200;
+// The descending head takes at most one second to complete a lap.
+const MAX_PREDELAY: usize = WetClock::BASE as usize;
 
 #[derive(Debug)]
 struct Predelay {
@@ -201,7 +201,8 @@ struct State {
     input: Input,
     tail: Tail,
     output: Output,
-    interpolation: Interpolator,
+    monitor: WetClock,
+    mix: Controls<2>,
     noise: noise::Stereo,
 }
 
@@ -214,7 +215,8 @@ impl Default for State {
             input: Input::default(),
             tail: Tail::default(),
             output: Output::default(),
-            interpolation: Interpolator::default(),
+            monitor: WetClock::default(),
+            mix: Controls::default(),
             noise: noise::Stereo::default(),
         }
     }
@@ -228,7 +230,8 @@ impl Kernel<5> for State {
         self.input = Input::default();
         self.tail = Tail::default();
         self.output = Output::default();
-        self.interpolation = Interpolator::default();
+        self.monitor = WetClock::default();
+        self.mix = Controls::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -240,9 +243,8 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [pad, delay, regen, low_cut, mix] = params.map(f64::from);
-        let cycle = self.interpolation.configure(math::scale(sample_rate));
-        let rate = f64::from(sample_rate as f32 / cycle as f32);
+        let [pad, delay, regen, low_cut, _] = params.map(f64::from);
+        let rate = WetClock::BASE;
         let settings = Settings {
             pad,
             speed: (1.0 - delay).powf(3.0) * 80.0 + 1.0,
@@ -257,19 +259,18 @@ impl Kernel<5> for State {
         self.input
             .after_delay
             .tune_bandpass(217.0 / rate, 0.0039204);
-        let wet_gain = (mix * 2.0).clamp(0.0, 1.0);
-        let dry_gain = (2.0 - mix * 2.0).clamp(0.0, 1.0);
+        let mix = math::WetDry::new(params[4]);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let input = self.input.process(dry, &mut self.predelay, &settings);
+            if let Some(sample) = self.monitor.input(dry, sample_rate) {
+                let input = self.input.process(sample, &mut self.predelay, &settings);
                 let reflections = self.early.sum(input);
                 let tail = self.tail.process(&mut self.delays, input);
-                self.interpolation
-                    .push(self.output.process(reflections, tail, dry));
+                let output = self.output.process(reflections, tail, sample);
+                self.monitor.push(output.map(decode));
             }
-            let wet = self.interpolation.frame().map(decode);
-            let mixed = std::array::from_fn(|ch| wet[ch] * wet_gain + dry[ch] * dry_gain);
+            let wet = self.monitor.smooth();
+            let mixed = mix.ramped(&mut self.mix, sample_rate).mix(wet, dry);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
@@ -296,17 +297,13 @@ mod tests {
             airwindows_dsp::Precision::Single,
             airwindows_dsp::Precision::Double,
         ] {
-            for (rate, length, period) in [
-                (57_600.0, 57_600, 1),
-                (64_000.0, 64_000, 1),
-                (88_199.999, 88_200, 1),
-                (88_200.0, 44_100, 2),
-                (192_000.0, 48_000, 4),
-            ] {
+            for rate in [44_100., 57_600., 64_000., 88_199.999, 88_200., 192_000.] {
                 chamber.reset();
                 assert_eq!(frames, chamber.predelay.frames.as_ptr());
-                let mut left = vec![0.25; 2 * period];
-                let mut right = vec![-0.25; 2 * period];
+                let length = 44_100;
+                let samples = (2.0_f64 * rate / length as f64).ceil() as usize;
+                let mut left = vec![0.25; samples];
+                let mut right = vec![-0.25; samples];
                 chamber.render(
                     precision,
                     rate,
@@ -325,15 +322,15 @@ mod tests {
         let impulse = [0.5, -0.5];
         for shorter_laps in [0, 1, 3] {
             let mut delay = Predelay::default();
-            delay.process(impulse, 1., 64_000);
-            for _ in 1..64_000 {
-                delay.process([0.; 2], 1., 64_000);
-            }
-            for _ in 0..shorter_laps * 44_100 {
+            delay.process(impulse, 1., 44_100);
+            for _ in 1..44_100 {
                 delay.process([0.; 2], 1., 44_100);
             }
+            for _ in 0..shorter_laps * 22_050 {
+                delay.process([0.; 2], 1., 22_050);
+            }
             let expected = if shorter_laps == 0 { impulse } else { [0.; 2] };
-            assert_eq!(delay.process([0.; 2], 1., 64_000), expected);
+            assert_eq!(delay.process([0.; 2], 1., 44_100), expected);
         }
     }
 
@@ -341,12 +338,12 @@ mod tests {
     fn reset_masks_the_old_lap_at_every_speed() {
         let mut delay = Predelay::default();
         delay.frames.fill([0.5, -0.5]);
-        delay.process([0.25; 2], 1., 64_000);
+        delay.process([0.25; 2], 1., 44_100);
         delay.reset();
         let mut fresh = Predelay::default();
         for i in 0..8_192 {
             let speed = [1., 4.25, 81., 1.125][i % 4];
-            let length = if i % 700 < 350 { 44_100 } else { 64_000 };
+            let length = if i % 700 < 350 { 22_050 } else { 44_100 };
             let input = [i as f64 / 8192.; 2];
             assert_eq!(
                 delay.process(input, speed, length),
@@ -359,14 +356,14 @@ mod tests {
     fn a_longer_lap_still_reads_the_previous_shorter_lap() {
         let impulse = [0.5, -0.5];
         let mut delay = Predelay::default();
-        delay.process(impulse, 1., 44_100);
-        for _ in 1..44_100 {
-            delay.process([0.; 2], 1., 44_100);
+        delay.process(impulse, 1., 22_050);
+        for _ in 1..22_050 {
+            delay.process([0.; 2], 1., 22_050);
         }
-        for _ in 0..19_900 {
-            assert_eq!(delay.process([0.; 2], 1., 64_000), [0.; 2]);
+        for _ in 0..22_050 {
+            assert_eq!(delay.process([0.; 2], 1., 44_100), [0.; 2]);
         }
-        assert_eq!(delay.process([0.; 2], 1., 64_000), impulse);
+        assert_eq!(delay.process([0.; 2], 1., 44_100), impulse);
     }
 
     #[test]

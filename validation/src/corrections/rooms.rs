@@ -6,6 +6,8 @@ use std::io;
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     match name {
         "MV" | "MV2" => mv(name, source),
+        "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kChamberAR" | "kCathedral"
+        | "kCathedral2" => classic(name, source),
         "Cans" | "CansAW" | "Echojam" | "WoodenBox" | "WoodenChest" => resonator(name, source),
         "Infinity" | "Infinity2" | "MatrixVerb" | "Reverb" => matrix(name, source),
         "VerbThic" | "VerbTiny" => wide(name, source),
@@ -20,6 +22,51 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "BrightAmbience2" | "BrightAmbience3" => ambience(name, source),
         _ => Ok(()),
     }
+}
+
+fn classic(name: &str, source: &mut String) -> io::Result<()> {
+    // Keep the complete 44.1 kHz path, including each model’s final
+    // nonlinearity or filter. Convert only the input and the wet return.
+    replace(
+        name,
+        source,
+        "overallscale *= getSampleRate();",
+        1,
+        "overallscale = 1.;",
+    )?;
+    if !matches!(name, "kCathedral" | "kCathedral2") {
+        replace(
+            name,
+            source,
+            "double downRate = getSampleRate()/cycleEnd;",
+            1,
+            "double downRate = 44100.;",
+        )?;
+    }
+    super::automation::smooth(
+        name,
+        source,
+        "double drySampleL = inputSampleL;",
+        &["wet", "dry"],
+    )?;
+    on_clock(
+        name,
+        source,
+        "double drySampleR = inputSampleR;",
+        "if (wet < 1.0) {",
+    )?;
+    if name != "kCathedral2" {
+        // The overload recovery detector sees the same input as the
+        // tank. The outer drySample pair is still the host frame.
+        replace(
+            name,
+            source,
+            "cycle++;",
+            1,
+            "double drySampleL=inputSampleL, drySampleR=inputSampleR; cycle++;",
+        )?;
+    }
+    Ok(())
 }
 
 fn mv(name: &str, source: &mut String) -> io::Result<()> {

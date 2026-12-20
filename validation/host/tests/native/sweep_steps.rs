@@ -420,6 +420,10 @@ fn repeated_chamber_edits_cannot_splice_an_earlier_recording() {
 #[test]
 fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
     for (name, param, limit) in [
+        ("kPlateA", 3, 0.04),
+        ("kPlateB", 3, 0.033),
+        ("kPlateC", 3, 0.029),
+        ("kPlateD", 3, 0.044),
         ("kAlienSpaceship", 4, 0.015),
         ("kGuitarHall2", 4, 0.02),
         ("kCathedral5", 4, 0.015),

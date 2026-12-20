@@ -6,7 +6,8 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, math, noise,
     pear::Pole,
-    resample,
+    ramp::Controls,
+    resample::WetClock,
     reverb::{
         Banks, Delay, delay_banks, diffuse_five, four,
         hall::{Bass, CathedralInput, Row, Vibrato},
@@ -113,7 +114,9 @@ struct State {
     early: Banks<4>,
     late: Banks<5>,
     channels: [Channel; 2],
-    interpolation: resample::Interpolator,
+    monitor: WetClock,
+    mix: Controls<2>,
+    random: noise::Stereo,
     noise: noise::Stereo,
 }
 
@@ -124,7 +127,9 @@ impl Default for State {
             early: delay_banks(EARLY),
             late: delay_banks(LATE),
             channels: channels(),
-            interpolation: Default::default(),
+            monitor: Default::default(),
+            mix: Default::default(),
+            random: Default::default(),
             noise: Default::default(),
         }
     }
@@ -133,7 +138,7 @@ impl Default for State {
 impl State {
     fn reflect(&mut self, input: Frame) -> Frame {
         let (early, late) = self.input.split(input, 0.00187);
-        let seeds = [self.noise.left, self.noise.right];
+        let seeds = [self.random.left, self.random.right];
         // Line U is first in the left final row and last in the right column.
         let taps: [Row; 2] = array::from_fn(|ch| {
             self.channels[ch].tail(&mut self.late[ch], late[ch], ch * 4, seeds[ch])
@@ -157,7 +162,9 @@ impl Kernel<1> for State {
         reset_banks(&mut self.early);
         reset_banks(&mut self.late);
         self.channels = channels();
-        self.interpolation = Default::default();
+        self.monitor = Default::default();
+        self.mix = Default::default();
+        self.random = Default::default();
         self.noise = Default::default();
     }
 
@@ -169,17 +176,18 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let period = self.interpolation.configure(math::scale(sample_rate));
-        let frequency = PEAR * 0.388 / f64::from(period);
-        let mix = airwindows_dsp::math::WetDry::new(wetness);
+        let mix = math::WetDry::new(wetness);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            if self.interpolation.advance() {
-                let output = self.reflect(dry);
-                self.interpolation.push(output);
+            if let Some(sample) = self.monitor.input(dry, sample_rate) {
+                let room = self.reflect(sample);
+                self.random.advance();
+                let wet =
+                    array::from_fn(|ch| self.channels[ch].output.process(room[ch], PEAR * 0.388));
+                self.monitor.push(wet);
             }
-            let room = self.interpolation.frame();
-            let wet = array::from_fn(|ch| self.channels[ch].output.process(room[ch], frequency));
+            let wet = self.monitor.smooth();
+            let mix = mix.ramped(&mut self.mix, sample_rate);
             [*l, *r] = self.noise.output(mix.mix(wet, dry), precision);
         }
     }
