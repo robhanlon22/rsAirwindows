@@ -5,6 +5,66 @@ use super::Gains;
 use crate::{Kernel, MonoKernel, Precision};
 use std::ops::Range;
 
+/// One constant control array and the audio for which it applies.
+pub type Segment<'a, const N: usize> = (&'a [f32; N], &'a mut [f64], &'a mut [f64]);
+
+/// A native effect whose timing setup is shared across an automation curve.
+/// Keep per-frame state and parameter-dependent calculations inside the loop.
+/// Only use with the default reset and without independent block ramps.
+pub trait Segments<const N: usize>: Default + Send {
+    /// Opt out on clocks where sharing work costs more than it saves.
+    fn accepts_curve(_rate: f64) -> bool {
+        true
+    }
+
+    /// Process one held block or a sequence of single-frame edits.
+    fn process<'a>(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        segments: impl ExactSizeIterator<Item = Segment<'a, N>>,
+    );
+}
+
+/// Adapt [Segments] for [Continuous] without storing a second set of controls.
+#[derive(Debug, Default)]
+pub struct Batched<T>(T);
+
+impl<T: Segments<N>, const N: usize> Kernel<N> for Batched<T> {
+    fn accepts_curve(rate: f64) -> bool {
+        T::accepts_curve(rate)
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.0
+            .process(precision, rate, std::iter::once((params, left, right)));
+    }
+
+    #[inline(never)]
+    fn render_curve(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        curve: &[[f32; N]],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let edits = curve
+            .iter()
+            .zip(left.iter_mut().map(std::slice::from_mut))
+            .zip(right.iter_mut().map(std::slice::from_mut))
+            .map(|((p, l), r)| (p, l, r));
+        self.0.process(precision, rate, edits);
+    }
+}
+
 /// A set bit selects a normalized control in parameter order. Omit the
 /// mask when every parameter is continuous. Leave setup controls, mode
 /// selectors, delay addresses and internal ramps out of the selection.
@@ -216,17 +276,23 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
     // independent controls side by side so the compiler can evaluate
     // those recurrences in parallel. The last tick still snaps to the
     // target in the ordinary scalar path below.
-    fn glide(&mut self, params: &[f32; N], frames: usize, curve: &mut [[f32; N]]) -> bool {
+    fn glide(
+        &mut self,
+        params: &[f32; N],
+        held: &[f32; N],
+        frames: usize,
+        curve: &mut [[f32; N]],
+    ) -> bool {
         let mut first = [0.; N];
         let mut second = [0.; N];
         let mut step = [0.; N];
         let mut slope = [0.; N];
         for j in 0..N {
             if self.moving & (1 << j) == 0 {
-                if params[j].to_bits() == (-0.0_f32).to_bits() {
+                if held[j].to_bits() == (-0.0_f32).to_bits() {
                     return false;
                 }
-                first[j] = f64::from(params[j]);
+                first[j] = f64::from(held[j]);
                 second[j] = first[j];
                 continue;
             }
@@ -320,18 +386,20 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
                 }
             }
         };
-        if batch && len > 1 && self.moving != 0 {
-            // Keep the exact f32 control at each instant. The converter can
-            // now process an edit burst with one set of scratch buffers.
+        // Native kernels can also use the parallel ramp on dense edits.
+        // Only opt-in kernels receive a curve. Preserve the single-frame
+        // callbacks and their block tails for every other kernel.
+        let dense = N >= 2 && len >= 8 && self.moving.count_ones() as usize * 2 >= N;
+        if (batch || dense) && len > 1 && self.moving != 0 {
             let mut curve = [[0.; N]; 32];
             while self.moving != 0 && i < len {
                 let first = i;
                 let n = curve.len().min(len - first);
-                if N >= 8
+                if dense
                     && frames > 1
                     && n >= 8
                     && self.moving.count_ones() as usize * 2 >= N
-                    && self.glide(params, frames, &mut curve[..n])
+                    && self.glide(params, &p, frames, &mut curve[..n])
                 {
                     i += n;
                 } else {
@@ -341,7 +409,17 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
                         i += 1;
                     }
                 }
-                process(&curve[..i - first], first..i, tail.saturating_add(len - i));
+                if batch {
+                    process(&curve[..i - first], first..i, tail.saturating_add(len - i));
+                } else {
+                    for (index, point) in (first..i).zip(&curve) {
+                        process(
+                            std::slice::from_ref(point),
+                            index..index + 1,
+                            tail.saturating_add(len - index - 1),
+                        );
+                    }
+                }
             }
         } else {
             while self.moving != 0 && i < len {
@@ -393,6 +471,7 @@ impl<T: Kernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> Kernel<N>
             |curve, range, tail| {
                 if curve.len() > 1 {
                     return self.kernel.render_curve(
+                        precision,
                         rate,
                         curve,
                         &mut left[range.clone()],
@@ -458,6 +537,52 @@ impl<T: MonoKernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> MonoKern
 #[cfg(test)]
 mod tests {
     use super::{Continuous, Motion, Reversible};
+
+    #[test]
+    fn a_control_that_settles_inside_a_curve_keeps_its_signed_zero() {
+        for batch in [false, true] {
+            let mut motion = Motion::<2>::default();
+            motion.render::<3>(&[1., 0.], 96000., 1, |_, _, _| {});
+            motion.render::<3>(&[-0., 0.], 96000., 168, |_, _, _| {});
+            motion.walk::<3>(&[0., 1.], 96000., 64, batch, |curve, range, _| {
+                for (i, p) in curve.iter().enumerate() {
+                    if range.start + i >= 32 {
+                        assert_eq!(p[0].to_bits(), (-0.0_f32).to_bits());
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn dense_native_glides_preserve_scalar_samples_and_tails() {
+        fn compare<const N: usize>() {
+            let mut scalar = Motion::<N>::default();
+            let mut native = Motion::<N>::default();
+            for (edit, len) in [2, 32, 1, 49, 96, 13, 512, 4, 64].into_iter().enumerate() {
+                let rate = [44100., 48000., 96000.][edit % 3];
+                let params = std::array::from_fn(|j| ((edit * 3 + j * 5) % 19) as f32 / 18.);
+                let mut expected = Vec::new();
+                for _ in 0..len {
+                    scalar.render::<{ u64::MAX }>(&params, rate, 1, |p, _, _| {
+                        expected.push(p.map(f32::to_bits))
+                    });
+                }
+                native.tail = 17;
+                let mut actual = Vec::new();
+                native.walk::<{ u64::MAX }>(&params, rate, len, false, |p, range, tail| {
+                    assert_eq!(p.len(), 1);
+                    assert_eq!(tail, 17 + len - range.end);
+                    actual.extend(range.map(|_| p[0].map(f32::to_bits)));
+                });
+                assert_eq!(actual, expected);
+            }
+        }
+        compare::<2>();
+        compare::<3>();
+        compare::<7>();
+        compare::<37>();
+    }
 
     #[test]
     fn curve_batches_preserve_edits_reversals_and_exact_resting_frames() {

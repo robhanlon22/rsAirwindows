@@ -120,6 +120,34 @@ impl Wear {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.process_projected(precision, wear, mix, left, right, |coefficients| {
+            Weights::audio(rate, 44100., coefficients)
+        });
+    }
+
+    pub fn segments<'a>(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        segments: impl ExactSizeIterator<Item = crate::ramp::Segment<'a, 2>>,
+        mix: impl Fn(f64) -> [f64; 4],
+    ) {
+        let mut project = Weights::audio_curve(rate, 44100., segments.len());
+        for (params, left, right) in segments {
+            let [wear, amount] = params.map(f64::from);
+            self.process_projected(precision, wear, mix(amount), left, right, &mut project);
+        }
+    }
+
+    fn process_projected(
+        &mut self,
+        precision: Precision,
+        wear: f64,
+        mix: [f64; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+        project: impl FnOnce([f64; 21]) -> Weights<128>,
+    ) {
         // The sum of n successive velocities telescopes to x[0]-x[n].
         // Preserve that interval, including the fractional last velocity,
         // instead of differentiating at the host rate.
@@ -132,7 +160,7 @@ impl Wear {
         if n < 20 {
             response[n + 1] = width.fract() / width;
         }
-        let weights = Weights::audio(rate, 44100., response);
+        let weights = project(response);
         let stages = self.depth.active(
             &mut self.stages,
             stages::count(&mix),

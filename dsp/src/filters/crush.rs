@@ -125,6 +125,11 @@ impl<const N: usize> Bank<N> {
         }
     }
 
+    /// Retune a single band without rebuilding the other resonators.
+    pub(crate) fn tune_band(&mut self, index: usize, setting: [f64; 3]) {
+        self.bands[index].tune(setting);
+    }
+
     /// The positive Crush range turns a negative rounding error into a
     /// whole step. Key the quantizer from real samples, before the input
     /// guard. Let each channel ring for 256 frames, then fade the drive

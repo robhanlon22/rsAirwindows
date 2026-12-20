@@ -22,6 +22,12 @@ pub struct LinearControl {
 }
 
 impl LinearControl {
+    /// A repeated target still starts at the end of the preceding
+    /// partial ramp when the host splits a callback.
+    pub(super) fn hold(&mut self) {
+        self.set(self.target);
+    }
+
     pub fn set(&mut self, target: f64) {
         self.previous = if self.initialized {
             self.partial.take().unwrap_or(self.target)
@@ -78,7 +84,12 @@ impl Pan {
         Self::scale(input, gain, position * Self::ANGLE)
     }
 
-    fn scale([left, right]: [f64; 2], gain: f64, angle: f64) -> [f64; 2] {
+    #[inline]
+    pub(super) fn angle(&mut self, ramp: Ramp) -> f64 {
+        self.0.at(ramp)
+    }
+
+    pub(super) fn scale([left, right]: [f64; 2], gain: f64, angle: f64) -> [f64; 2] {
         [
             left * (Self::ANGLE - angle).sin() * gain,
             right * angle.sin() * gain,

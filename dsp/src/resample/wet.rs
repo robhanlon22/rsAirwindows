@@ -30,6 +30,7 @@ pub type MinimumRate<T, const N: usize, const HZ: usize> =
 #[derive(Debug, Default)]
 pub struct Upscale;
 impl<const N: usize> Routing<N> for Upscale {
+    const PLAIN: bool = true;
     const NATIVE_ABOVE: bool = true;
 }
 
@@ -62,6 +63,8 @@ pub fn minimum_latency<const HZ: usize>(rate: f64) -> u32 {
 }
 
 impl<const N: usize> Direct<N> for () {
+    const ZERO_DRY: bool = true;
+
     fn direct(_: [f64; 2], _: &[f32; N]) -> [f64; 2] {
         [0.; 2]
     }
@@ -70,6 +73,9 @@ impl<const N: usize> Direct<N> for () {
 /// The part of the output that can bypass both conversion filters.
 /// A more complex mix can also include subtracted or mid/side audio.
 pub trait Direct<const N: usize>: Default + Send {
+    /// The direct term is always zero. Admission, send and the
+    /// output ceiling are independent and still run as usual.
+    const ZERO_DRY: bool = false;
     /// Apply an input-domain limit before a rejected sample can enter
     /// either the interpolation window or the full-band dry history.
     fn admit(input: [f64; 2]) -> [f64; 2] {
@@ -119,12 +125,22 @@ impl<const MIX: usize, const UNITY_CENTER: bool> Default for Blend<MIX, UNITY_CE
 }
 
 pub(crate) trait Routing<const N: usize>: Default + Send {
+    /// The Direct implementation alone determines both dry terms.
+    /// There is no extra mix, latency or analysis-side control state.
+    const PLAIN: bool = false;
+    /// The host alone applies both mix gains. There is no analysis
+    /// or design-side state outside the inner kernel.
+    const HOST_MIX: bool = false;
     const SEPARATE: bool = false;
     const LOOKAHEAD: bool = false;
     const PER_TICK: bool = false;
     const NATIVE_ABOVE: bool = false;
     const DIVIDER: bool = false;
     const HIGH_GAIN: bool = false;
+    #[inline]
+    fn zero_dry<R: Direct<N>>() -> bool {
+        Self::PLAIN && R::ZERO_DRY
+    }
     /// Advance any analysis-side control history while the design kernel
     /// runs directly, in case the host changes rate without a reset.
     fn native(&mut self, _: &[f32; N], _: usize) {}
@@ -154,7 +170,9 @@ pub(crate) trait Routing<const N: usize>: Default + Send {
         1.
     }
 }
-impl<const N: usize> Routing<N> for () {}
+impl<const N: usize> Routing<N> for () {
+    const PLAIN: bool = true;
+}
 
 /// A zero setting (one with INVERT) bypasses an entire stage.
 /// R supplies that stage's full-band path. Its internal fade already
@@ -223,6 +241,7 @@ impl<const SLOT: usize, const INVERT: bool, const TAPER: bool, const N: usize> R
 impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> Routing<N>
     for Blend<MIX, UNITY_CENTER>
 {
+    const HOST_MIX: bool = true;
     const SEPARATE: bool = true;
     fn level(&mut self, p: &[f32; N], (write, read): (usize, usize)) -> f64 {
         const {
@@ -348,6 +367,7 @@ impl<Law> Default for Levels<Law> {
 }
 
 impl<const N: usize, Law: Balance<N>> Routing<N> for Levels<Law> {
+    const HOST_MIX: bool = true;
     const SEPARATE: bool = true;
 
     #[inline]
@@ -401,14 +421,14 @@ impl<
 > Default for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn default() -> Self {
-        Self::new(crate::Preparation::default())
+        Self::new(crate::Preparation::default(), true)
     }
 }
 
 impl<T, const N: usize, R, const HZ: usize, P, const WET: usize, const DRY: usize>
     Calibrated<T, N, R, HZ, P, WET, DRY>
 {
-    fn new(clock: crate::Preparation) -> Self
+    fn new(clock: crate::Preparation, retain_dry: bool) -> Self
     where
         T: Default,
         P: Routing<N>,
@@ -424,7 +444,7 @@ impl<T, const N: usize, R, const HZ: usize, P, const WET: usize, const DRY: usiz
             wet: T::default(),
             post: P::default(),
             last: None,
-            converter: Bridge::fixed(P::HIGH_GAIN, converter_clock),
+            converter: Bridge::routed(P::HIGH_GAIN, converter_clock, retain_dry),
             routing: std::marker::PhantomData,
         }
     }
@@ -448,17 +468,66 @@ impl<
 > Kernel<N> for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn prepared(clock: crate::Preparation) -> Self {
-        Self::new(clock)
+        Self::new(clock, !P::zero_dry::<R>())
     }
     #[inline]
     fn accepts_curve(rate: f64) -> bool {
         HZ <= 96000 && rate != HZ as f64 && !(P::NATIVE_ABOVE && rate > HZ as f64)
     }
     #[inline]
-    fn render_curve(&mut self, rate: f64, curve: &[[f32; N]], left: &mut [f64], right: &mut [f64]) {
+    fn render_curve(
+        &mut self,
+        _precision: Precision,
+        rate: f64,
+        curve: &[[f32; N]],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
         self.converter.start_at_zero(rate);
         let len = left.len();
         assert!(len <= 32);
+        if T::GROUP_RUNS
+            && T::GROUP_TICKS
+            && P::zero_dry::<R>()
+            && len.is_multiple_of(4)
+            && self.converter.paired(len)
+        {
+            let mut runs = [crate::TickRun {
+                controls: curve[0],
+                len: 0,
+                changed: false,
+            }; 4];
+            let mut pending = 0;
+            let mut first = 0;
+            return convert_pairs::<N, R, HZ, P, WET, DRY, true>(
+                &mut self.post,
+                &mut self.converter,
+                curve,
+                true,
+                [left, right],
+                &mut |controls, a, b, range| {
+                    let changed = self.last.as_ref().is_some_and(|old| old != controls);
+                    self.last = Some(*controls);
+                    runs[pending] = crate::TickRun {
+                        controls: *controls,
+                        len: range.len(),
+                        changed,
+                    };
+                    pending += 1;
+                    let end = range.end;
+                    if pending == runs.len() || end == a.len() {
+                        self.wet.render_runs(
+                            HZ as f64,
+                            &runs[..pending],
+                            &mut a[first..end],
+                            &mut b[first..end],
+                        );
+                        first = end;
+                        pending = 0;
+                    }
+                },
+            );
+        }
         convert_slice::<32, TICKS, N, R, HZ, P, WET, DRY, true>(
             &mut self.post,
             &mut self.last,
@@ -517,7 +586,7 @@ impl<
 > MonoKernel<N> for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn prepared(clock: crate::Preparation) -> Self {
-        Self::new(clock)
+        Self::new(clock, !P::zero_dry::<R>())
     }
     #[inline]
     fn accepts_curve(rate: f64) -> bool {
@@ -673,35 +742,75 @@ fn convert_slice<
         BLOCK
     };
     for (left, right) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
+        // At the design rate both queues read the frame being written.
+        // Keep the mix and edit boundary, skipping the identity filters.
+        if !DENSE && P::HOST_MIX && DRY > 0 && converter.rate() == HZ as f64 {
+            let mut dry = [[0.; 3]; BLOCK];
+            let controls = &curve[0];
+            for i in 0..left.len() {
+                let raw = R::admit([left[i], right[i]]);
+                let [x, y] = post.direct::<R>(raw, controls, HZ as f64, false);
+                dry[i] = [x, y, post.level(controls, converter.indices())];
+                [left[i], right[i]] = R::send(raw);
+            }
+            render(controls, left, right);
+            for i in 0..left.len() {
+                let [x, y, g] = dry[i];
+                [left[i], right[i]] = R::finish([x + left[i] * g, y + right[i] * g]);
+            }
+            continue;
+        }
+        if HZ >= 96000
+            && (P::PLAIN || P::HOST_MIX || P::LOOKAHEAD)
+            && BLOCK >= 4
+            && left.len().is_multiple_of(4)
+            && converter.paired(left.len())
+        {
+            convert_pairs::<N, R, HZ, P, WET, DRY, DENSE>(
+                post,
+                converter,
+                curve,
+                group_ticks,
+                [left, right],
+                &mut |p, a, b, range| render(p, &mut a[range.clone()], &mut b[range]),
+            );
+            continue;
+        }
         let mut a = [0.; TICKS];
         let mut b = [0.; TICKS];
         let mut subtract = [[0.; 2]; TICKS];
-        let mut phase = [0.; BLOCK];
         let mut gain = [1.; BLOCK];
+        let mut phase = [0.; BLOCK];
         let mut end = [0; BLOCK];
         let mut count = 0;
         let mut start = 0;
         let mut run = curve[0];
-        // Only the midpoint needs a forecast when each host frame
-        // supplies two ticks. The integral tick is read by next().
-        let doubled = converter.doubled();
+        let preview = BLOCK >= 4
+            && converter.analyze_down(
+                [left, right],
+                [&mut a, &mut b],
+                &mut phase,
+                &mut end,
+                |frame| {
+                    let raw = R::admit(frame);
+                    (raw, R::send(raw))
+                },
+            );
+        let paired = BLOCK >= 4 && converter.paired(left.len());
         let mut ready = None;
-        let mut next = 0;
-        let mut first = 0;
         for i in 0..left.len() {
-            let position = if doubled { i } else { count };
-            if BLOCK >= 4 && i == next {
-                ready = converter.forecast(left.len() - i, |j| {
-                    R::send(R::admit([left[i + j], right[i + j]]))
+            if paired && i.is_multiple_of(4) {
+                ready = (i + 4 <= left.len()).then(|| {
+                    converter.midpoints(0, |j| R::send(R::admit([left[i + j], right[i + j]])))
                 });
-                if let Some((_, span)) = ready {
-                    next = i + span;
-                    first = position;
-                }
             }
             let (l, r) = (&mut left[i], &mut right[i]);
             let params = if DENSE { &curve[i] } else { &curve[0] };
-            let raw = R::admit([*l, *r]);
+            let raw = if preview {
+                [*l, *r]
+            } else {
+                R::admit([*l, *r])
+            };
             // A per-bank control can require the tick loop even at
             // unity rate. There is no resampling to compensate then.
             let split = !P::PER_TICK || converter.rate() != HZ as f64;
@@ -710,12 +819,18 @@ fn convert_slice<
             } else {
                 [0.; 2]
             };
-            let mut tick = converter.capture_ready(
-                R::send(raw),
-                direct,
-                *params,
-                ready.as_ref().map(|(frames, _)| frames[position - first]),
-            );
+            let direct = (!P::zero_dry::<R>()).then_some(direct);
+            let mut tick = if preview {
+                converter.receive(phase[i], direct, *params);
+                (end[i] != count).then(|| ([a[count], b[count]], converter.parameters()))
+            } else {
+                converter.capture_ready(
+                    R::send(raw),
+                    direct,
+                    *params,
+                    ready.as_ref().map(|frames| frames[i % 4]),
+                )
+            };
             while let Some((frame, controls)) = tick {
                 let controls = post.controls(controls, converter.input_at_tick(frame));
                 if run != controls {
@@ -735,13 +850,20 @@ fn convert_slice<
                     subtract[count] = post.direct::<R>(frame, &controls, HZ as f64, true);
                 }
                 count += 1;
+                if HZ <= 44100 || preview {
+                    break;
+                }
                 tick = converter.next();
             }
             if DENSE && !group_ticks && start < count {
                 render(&run, &mut a[start..count], &mut b[start..count]);
                 start = count;
             }
-            [*l, *r] = converter.delayed_direct(delay);
+            [*l, *r] = if P::zero_dry::<R>() {
+                [0.; 2]
+            } else {
+                converter.delayed_direct(delay)
+            };
             gain[i] = post.level(params, converter.indices());
             phase[i] = converter.phase();
             end[i] = count;
@@ -753,8 +875,7 @@ fn convert_slice<
         let mut index = 0;
         // The final tick of each group is the common read head. Earlier
         // lanes use their own phase and a lag measured in design ticks.
-        // Lookahead also has a fractional offset, so it stays scalar.
-        if BLOCK >= 4 && !P::LOOKAHEAD && converter.grouped_return() {
+        if BLOCK >= 4 && converter.grouped_return() {
             while index + 4 <= left.len() {
                 let last = end[index + 3];
                 while pushed < last {
@@ -764,7 +885,7 @@ fn convert_slice<
                 }
                 let times = std::array::from_fn(|j| phase[index + j]);
                 let lag = std::array::from_fn(|j| last - end[index + j]);
-                let wet = converter.reconstruct4(times, lag);
+                let wet = converter.reconstruct4(times, lag, offset);
                 for (j, [x, y]) in wet.into_iter().enumerate() {
                     let i = index + j;
                     [left[i], right[i]] =
@@ -781,6 +902,105 @@ fn convert_slice<
             }
             let [x, y] = converter.reconstruct(phase[i], offset);
             [*l, *r] = R::finish([*l + x * gain[i], *r + y * gain[i]]);
+        }
+    }
+}
+
+// Once the pre-roll has finished, a 2:1 design clock always produces
+// a midpoint followed by an exact center. These routes keep host and
+// design state independent, so the dry and wet passes can run in blocks.
+#[inline]
+fn convert_pairs<
+    const N: usize,
+    R: Direct<N>,
+    const HZ: usize,
+    P: Routing<N>,
+    const WET: usize,
+    const DRY: usize,
+    const DENSE: bool,
+>(
+    post: &mut P,
+    converter: &mut Bridge<[f32; N], HZ, WET, DRY>,
+    curve: &[[f32; N]],
+    group_ticks: bool,
+    [left, right]: [&mut [f64]; 2],
+    render: &mut impl FnMut(&[f32; N], &mut [f64], &mut [f64], std::ops::Range<usize>),
+) {
+    let (delay, offset) = if P::LOOKAHEAD {
+        super::alignment::<HZ, 1>(converter.rate())
+    } else {
+        (0, 0.)
+    };
+    let mut a = [0.; 2 * BLOCK];
+    let mut b = [0.; 2 * BLOCK];
+    let mut subtract = [[0.; 2]; 2 * BLOCK];
+    let mut gain = [1.; BLOCK];
+    let n = left.len();
+    let a = &mut a[..2 * n];
+    let b = &mut b[..2 * n];
+    converter.analyze_pairs(|i| R::send(R::admit([left[i], right[i]])), a, b);
+    if !P::zero_dry::<R>() {
+        for i in 0..n {
+            let raw = R::admit([left[i], right[i]]);
+            let p = &curve[if DENSE { i } else { 0 }];
+            let direct = post.direct::<R>(raw, p, converter.rate(), false);
+            let (dry, indices) = converter.paired_dry(i, direct, delay);
+            [left[i], right[i]] = dry;
+            gain[i] = post.level(p, indices);
+        }
+    }
+    // The integral tick and the next midpoint share controls.
+    // Keep the first and last half-pairs and split dense runs
+    // on host boundaries when the kernel requires it.
+    let mut run = &curve[0];
+    let mut start = 0;
+    for i in 0..=n {
+        let tick = (2 * i).saturating_sub(1);
+        let controls = converter.paired_control::<DENSE>(i, curve);
+        if run != controls {
+            if start < tick {
+                render(run, a, b, start..tick);
+                start = tick;
+            }
+            run = controls;
+        }
+        if !P::SEPARATE && !P::zero_dry::<R>() {
+            for t in tick..(2 * i + 1).min(2 * n) {
+                subtract[t] = post.direct::<R>([a[t], b[t]], controls, HZ as f64, true);
+            }
+        }
+        if DENSE && !group_ticks && i > 0 {
+            render(run, a, b, start..2 * i);
+            start = 2 * i;
+        }
+    }
+    if start < 2 * n {
+        render(run, a, b, start..2 * n);
+    }
+    converter.finish_pairs::<DENSE>(n, curve);
+    // Four host outputs always read from the same phase at
+    // lags of 6, 4, 2 and 0 ticks. Keep the final add to +0
+    // to match the ordinary dry mix on signed silence.
+    for (i, (a, b)) in a
+        .as_chunks::<8>()
+        .0
+        .iter()
+        .zip(b.as_chunks::<8>().0)
+        .enumerate()
+    {
+        for j in 0..8 {
+            let [x, y] = subtract[8 * i + j];
+            converter.push([a[j] - x, b[j] - y]);
+        }
+        let wet = converter.reconstruct4([0.; 4], [6, 4, 2, 0], offset);
+        for (j, [x, y]) in wet.into_iter().enumerate() {
+            let t = 4 * i + j;
+            let [dl, dr] = if P::zero_dry::<R>() {
+                [0.; 2]
+            } else {
+                [left[t], right[t]]
+            };
+            [left[t], right[t]] = R::finish([dl + x * gain[t], dr + y * gain[t]]);
         }
     }
 }
@@ -840,6 +1060,121 @@ mod tests {
             check::<96000, 128>(host);
             check::<192000, 256>(host);
         }
+    }
+
+    #[test]
+    fn serial_pairs_keep_control_boundaries_and_the_output_ceiling() {
+        // Make any change to the original edit grouping observable,
+        // even when the first part of a block repeats an older setting.
+        #[derive(Default)]
+        struct Probe<const GROUP: bool>;
+        impl<const GROUP: bool> Kernel<2> for Probe<GROUP> {
+            const GROUP_TICKS: bool = GROUP;
+            const GROUP_RUNS: bool = GROUP;
+            fn render_ticks(
+                &mut self,
+                _: f64,
+                p: &[f32; 2],
+                a: &mut [f64],
+                b: &mut [f64],
+                changed: bool,
+            ) {
+                let scale = if changed { -1. } else { 1. } / a.len() as f64;
+                for x in a.iter_mut().chain(b) {
+                    *x = *x * scale + f64::from(p[0]) + f64::from(p[1]).copysign(f64::from(p[0]));
+                }
+            }
+            fn render(&mut self, _: Precision, _: f64, _: &[f32; 2], _: &mut [f64], _: &mut [f64]) {
+                panic!("the clock must stay at twice the host rate");
+            }
+        }
+        // Same transfer on both paths. One explicitly retains the
+        // ordinary dry queue and the general tick-by-tick dispatch.
+        #[derive(Default)]
+        struct Ceiling<const OMIT: bool>;
+        impl<const OMIT: bool> Direct<2> for Ceiling<OMIT> {
+            const ZERO_DRY: bool = OMIT;
+            fn direct(_: [f64; 2], _: &[f32; 2]) -> [f64; 2] {
+                [0.; 2]
+            }
+            fn finish(output: [f64; 2]) -> [f64; 2] {
+                output.map(|x| x.clamp(-0.75, 0.75))
+            }
+        }
+
+        fn check<const GROUP: bool>() {
+            #[derive(Default)]
+            struct General;
+            impl Routing<2> for General {}
+            let clock = crate::Preparation::new(48000.);
+            let mut fast = Calibrated::<Probe<GROUP>, 2, Ceiling<true>, 96000>::prepared(clock);
+            let mut ordinary =
+                Calibrated::<Probe<GROUP>, 2, Ceiling<false>, 96000, General>::prepared(clock);
+            for pass in 0..2 {
+                fast.reset();
+                ordinary.reset();
+                for (i, n) in [24, 1, 4, 32, 32, 19, 32, 12, 3, 28, 24, 32]
+                    .into_iter()
+                    .enumerate()
+                {
+                    if i == 5 {
+                        fast.prime([0.2, 0.3]);
+                        ordinary.prime([0.2, 0.3]);
+                    }
+                    let curve: [[f32; 2]; 32] = std::array::from_fn(|j| {
+                        let k = (i + j + pass) % 9;
+                        [
+                            if k < 3 {
+                                -0.
+                            } else if k < 5 {
+                                0.
+                            } else {
+                                k as f32 / 9.
+                            },
+                            0.4,
+                        ]
+                    });
+                    let mut a: [f64; 32] = std::array::from_fn(|j| ((i + j) as f64 * 1.7).sin());
+                    let mut b = a.map(|x| x * x - 0.8);
+                    let (mut x, mut y) = (a, b);
+                    if i % 3 == 1 {
+                        fast.render(
+                            Precision::Double,
+                            48000.,
+                            &curve[0],
+                            &mut a[..n],
+                            &mut b[..n],
+                        );
+                        ordinary.render(
+                            Precision::Double,
+                            48000.,
+                            &curve[0],
+                            &mut x[..n],
+                            &mut y[..n],
+                        );
+                    } else {
+                        fast.render_curve(
+                            Precision::Double,
+                            48000.,
+                            &curve[..n],
+                            &mut a[..n],
+                            &mut b[..n],
+                        );
+                        ordinary.render_curve(
+                            Precision::Double,
+                            48000.,
+                            &curve[..n],
+                            &mut x[..n],
+                            &mut y[..n],
+                        );
+                    }
+                    assert_eq!(a.map(f64::to_bits), x.map(f64::to_bits));
+                    assert_eq!(b.map(f64::to_bits), y.map(f64::to_bits));
+                }
+            }
+        }
+        check::<false>();
+        check::<true>();
     }
 
     #[derive(Default)]

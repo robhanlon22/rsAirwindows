@@ -207,46 +207,48 @@ impl<const N: usize> Cut<N> {
         }
         math::mix(dry, if highpass { residual } else { low }, wet)
     }
-    // Traverse the pole bank once for consecutive design samples.
-    // Each pole still receives the first sample and then the second.
+
+    // Traverse the bank once. Each pole consumes every tick in chronological
+    // order. Bypass and near-DC release can retire state between ticks, so
+    // retain the scalar path whenever either transition is possible.
     #[inline]
-    fn console_pair<const HIGH: bool>(
+    fn group<const HIGH: bool, const B: usize>(
         &mut self,
-        dry: [[f64; 2]; 2],
-        targets: [f64; 2],
+        dry: [[f64; 2]; B],
+        targets: [f64; B],
         rate: f64,
-        mix: f64,
-    ) -> [[f64; 2]; 2] {
-        let audible = self.cutoff.audible();
-        let [a, b] = targets.map(|target| self.cutoff.weighted(Some([target]), mix, rate));
-        // A closing filter can retire its poles between these samples.
-        // Use the ordinary path through a bypass or near DC.
-        if let [Some(([f], x)), Some(([g], y))] = [a, b]
-            && f * 0.02 >= math::NEAR_DC
-            && g * 0.02 >= math::NEAR_DC
+        mix: [f64; B],
+    ) -> [[f64; 2]; B] {
+        let mut audible = self.cutoff.audible();
+        let steps: [_; B] =
+            std::array::from_fn(|i| self.cutoff.weighted(Some([targets[i]]), mix[i], rate));
+        if steps
+            .iter()
+            .all(|x| matches!(x,Some(([f],_)) if *f * 0.02 >= math::NEAR_DC))
         {
+            let params = steps.map(Option::unwrap_or_default);
             let mut low = dry;
             let mut residual = dry;
             for [left, right] in &mut self.poles {
-                low[0][0] = left.filter(low[0][0], f);
-                low[0][1] = right.filter(low[0][1], f);
-                low[1][0] = left.filter(low[1][0], g);
-                low[1][1] = right.filter(low[1][1], g);
-                if HIGH {
-                    for i in 0..2 {
+                for i in 0..B {
+                    let ([f], _) = params[i];
+                    low[i][0] = left.filter(low[i][0], f);
+                    low[i][1] = right.filter(low[i][1], f);
+                    if HIGH {
                         for ch in 0..2 {
                             residual[i][ch] -= low[i][ch] * (1. / N as f64);
                         }
                     }
                 }
             }
-            let [first, second] = if HIGH { residual } else { low };
-            return [math::mix(dry[0], first, x), math::mix(dry[1], second, y)];
+            let wet = if HIGH { residual } else { low };
+            return std::array::from_fn(|i| math::mix(dry[i], wet[i], params[i].1));
         }
-        [
-            self.apply::<true>(dry[0], HIGH, 0., audible, a),
-            self.apply::<true>(dry[1], HIGH, 0., a.is_some(), b),
-        ]
+        std::array::from_fn(|i| {
+            let y = self.apply::<true>(dry[i], HIGH, 0., audible, steps[i]);
+            audible = steps[i].is_some();
+            y
+        })
     }
 }
 
@@ -288,18 +290,18 @@ impl StereoCuts {
             .process::<false>(frame, low, false, rate, warp, mix[0])
     }
 
-    pub(crate) fn console_pair(
+    pub(crate) fn group<const B: usize>(
         &mut self,
-        dry: [[f64; 2]; 2],
-        cutoffs: [[f64; 2]; 2],
-        mix: [f64; 2],
+        dry: [[f64; 2]; B],
+        cutoffs: [[f64; 2]; B],
+        mix: [[f64; 2]; B],
         rate: f64,
-    ) -> [[f64; 2]; 2] {
+    ) -> [[f64; 2]; B] {
         let frame = self
             .high
-            .console_pair::<true>(dry, cutoffs.map(|f| f[1]), rate, mix[1]);
+            .group::<true, B>(dry, cutoffs.map(|f| f[1]), rate, mix.map(|x| x[1]));
         self.low
-            .console_pair::<false>(frame, cutoffs.map(|f| f[0]), rate, mix[0])
+            .group::<false, B>(frame, cutoffs.map(|f| f[0]), rate, mix.map(|x| x[0]))
     }
 
     pub(crate) fn console(
@@ -583,10 +585,34 @@ mod tests {
             } else {
                 [[0., 1e-10], [0.0006, 0.]]
             };
-            let result = paired.console_pair(dry, cutoffs, mix, rate);
+            let result = paired.group(dry, cutoffs, [mix; 2], rate);
             for i in 0..2 {
                 let want = separate.console(dry[i], cutoffs[i], mix, rate);
                 assert_eq!(result[i].map(f64::to_bits), want.map(f64::to_bits));
+            }
+        }
+    }
+
+    #[test]
+    fn grouped_output_cuts_follow_per_tick_control_and_bypass_changes() {
+        let mut grouped = StereoCuts::default();
+        let mut separate = StereoCuts::default();
+        for i in 0..720 {
+            let input = [[0.97, -0.57], [0., -0.], [1e-30, 0.], [-0.1, 0.1]];
+            let targets = if i % 73 == 0 {
+                [[0., 1e-12], [0.64, 0.], [0.0001, 0.003], [1., 1e-9]]
+            } else {
+                [[0.93, 0.032], [0.72, 0.023], [0.51, 0.01], [0.33, 0.008]]
+            };
+            let mix = match i % 160 {
+                0..=39 => [[0.; 2]; 4],
+                40..=100 => [[0., 0.1], [0.23, 1.], [0.91, 0.11], [1., 0.]],
+                _ => [[1.; 2]; 4],
+            };
+            let result = grouped.group(input, targets, mix, 96_000.);
+            for tick in 0..4 {
+                let want = separate.console(input[tick], targets[tick], mix[tick], 96_000.);
+                assert_eq!(result[tick].map(f64::to_bits), want.map(f64::to_bits));
             }
         }
     }

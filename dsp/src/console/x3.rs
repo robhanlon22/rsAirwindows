@@ -218,76 +218,91 @@ impl Tick {
     }
 }
 
-#[derive(Debug, Default)]
-struct Crossover {
-    sum: f64,
-    points: [f64; 3],
+// Advance adjacent channels on the same clock. Keep one set of audio
+// sums and interpolation points per channel, even for dual mono.
+#[derive(Debug)]
+struct Crossover<const N: usize> {
+    sum: [f64; N],
+    points: [[f64; N]; 3],
 }
-impl Crossover {
+
+impl<const N: usize> Default for Crossover<N> {
+    fn default() -> Self {
+        Self {
+            sum: [0.; N],
+            points: [[0.; N]; 3],
+        }
+    }
+}
+
+impl<const N: usize> Crossover<N> {
     #[inline]
-    fn lowpass(&mut self, input: f64, tick: Tick, width: f64) -> f64 {
-        self.sum += input * tick.step;
+    fn lowpass(&mut self, input: [f64; N], tick: Tick, width: f64) -> [f64; N] {
+        for (sum, x) in self.sum.iter_mut().zip(input) {
+            *sum += x * tick.step;
+        }
         if tick.sample {
             self.points.rotate_left(1);
-            self.points[2] = self.sum * (0.5 - tick.step * 0.082);
-            self.sum = 0.0;
+            self.points[2] = self.sum.map(|sum| sum * (0.5 - tick.step * 0.082));
+            self.sum = [0.0; N];
         }
         let t = tick.phase;
         let [old, mid, new] = self.points;
-        let mut low = mid + old * (1.0 - t) * (1.0 - t);
-        low += mid * 2.0 * (1.0 - t) * t + new * t * t;
-        low * width
+        std::array::from_fn(|i| {
+            let mut low = mid[i] + old[i] * (1.0 - t) * (1.0 - t);
+            low += mid[i] * 2.0 * (1.0 - t) * t + new[i] * t * t;
+            low * width
+        })
     }
 }
 
 #[derive(Debug, Default)]
-struct Equalizer([Crossover; 3]);
-impl Equalizer {
+struct Equalizer<const N: usize>([Crossover<N>; 3]);
+
+impl<const N: usize> Equalizer<N> {
     #[inline]
-    fn process(&mut self, input: f64, timing: &[Tick; 3], levels: &Levels) -> f64 {
+    fn process(&mut self, input: [f64; N], timing: &[Tick; 3], levels: &Levels) -> [f64; N] {
         let upper = self.0[0].lowpass(input, timing[0], levels.width[0]);
         let lower = self.0[1].lowpass(upper, timing[1], levels.width[1]);
         let bass = self.0[2].lowpass(lower, timing[2], levels.width[2]);
         let [a, b, c, d] = levels.gain;
-        (input - upper) * a + (upper - lower) * b + (lower - bass) * c + bass * d
+        std::array::from_fn(|i| {
+            (input[i] - upper[i]) * a
+                + (upper[i] - lower[i]) * b
+                + (lower[i] - bass[i]) * c
+                + bass[i] * d
+        })
     }
 }
 
 #[derive(Debug, Default)]
 struct Channel {
     transfer: Transfer,
-    eq: [Equalizer; 3],
     silence: SilentFrames,
 }
+
 impl Channel {
-    fn input(
-        &mut self,
-        mut sample: f64,
-        levels: &Levels,
-        settings: &Settings,
-        ticks: &[Tick; 3],
-    ) -> f64 {
+    fn input(&mut self, mut sample: f64, settings: &Settings) -> f64 {
         if settings.mode > 0.5 {
             sample = self.transfer.decode(sample, settings.mode, Correction::Raw);
         }
-        self.eq[0].process(sample * settings.input, ticks, levels)
+        sample * settings.input
     }
 
-    fn drive(&mut self, input: f64, levels: &Levels, amount: f64, ticks: &[Tick; 3]) -> f64 {
-        let mut x = self.eq[1].process(input, ticks, levels);
+    fn drive(&mut self, x: f64, levels: &Levels, amount: f64) -> f64 {
         if amount > 0. {
             let tape = self.transfer.tape(x * levels.tape);
-            x = if amount == 1. {
+            if amount == 1. {
                 tape
             } else {
                 x + (tape - x) * amount
-            };
+            }
         } else {
             // Only the tape differences have expired. The console
             // encoder and decoder still share their own live history.
             self.transfer.reset_tape();
+            x
         }
-        self.eq[2].process(x, ticks, levels)
     }
 
     fn output(&mut self, mut x: f64, settings: &Settings) -> f64 {
@@ -305,6 +320,7 @@ pub struct Strip<const N: usize, const DETECTORS: usize = 1> {
     compressors: [Detector; DETECTORS],
     tape_mix: crate::ramp::Switch,
     channels: [Channel; N],
+    eq: [Equalizer<N>; 3],
     highpass: VariableCut<N>,
     lowpass: VariableCut<N>,
 }
@@ -317,6 +333,7 @@ impl<const N: usize, const DETECTORS: usize> Default for Strip<N, DETECTORS> {
             compressors: std::array::from_fn(|_| Detector::default()),
             tape_mix: Default::default(),
             channels: std::array::from_fn(|_| Channel::default()),
+            eq: Default::default(),
             highpass: Default::default(),
             lowpass: Default::default(),
         }
@@ -329,9 +346,9 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         self.phases = [0.; 3];
         self.compressors = std::array::from_fn(|_| Detector::default());
         self.tape_mix = Default::default();
+        self.eq = Default::default();
         for channel in &mut self.channels {
             channel.transfer = Transfer::default();
-            channel.eq = Default::default();
             channel.silence = Default::default();
         }
         self.highpass.reset();
@@ -402,8 +419,8 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         let levels = smoother.advance(settings);
         let ticks =
             std::array::from_fn(|i| Tick::advance(&mut self.phases[i], settings.crossovers[i]));
-        let input: [f64; N] =
-            std::array::from_fn(|i| self.channels[i].input(frame[i], &levels, settings, &ticks));
+        let frame = std::array::from_fn(|i| self.channels[i].input(frame[i], settings));
+        let input = self.eq[0].process(frame, &ticks, &levels);
         let comp = &settings.compression;
         const { assert!(DETECTORS == 1 || DETECTORS == N) }
         // ConsoleX3Mono has identical controls on both sides, but the
@@ -432,8 +449,9 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         // Smooth the participation separately from drive. The tri-point
         // gain smoother can be several hundred frames between ticks.
         let tape = self.tape_mix.advance(settings.tape, comp.response.rate);
-        let driven =
-            std::array::from_fn(|i| self.channels[i].drive(processed[i], &levels, tape, &ticks));
+        let feed = self.eq[1].process(processed, &ticks, &levels);
+        let driven = std::array::from_fn(|i| self.channels[i].drive(feed[i], &levels, tape));
+        let driven = self.eq[2].process(driven, &ticks, &levels);
         let high = self
             .highpass
             .highpass(driven, levels.highpass, comp.response.rate);

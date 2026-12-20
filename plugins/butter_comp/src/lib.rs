@@ -3,9 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, linked::butter, math, noise};
+use airwindows_dsp::{Precision, linked::butter, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    ramp::Continuous<ramp::Batched<State>, 2>,
+    metadata::METADATA
+);
 
 #[derive(Debug, Default)]
 struct State {
@@ -14,36 +18,37 @@ struct State {
     noise: noise::Stereo,
 }
 
-impl Kernel<2> for State {
-    fn render(
+impl ramp::Segments<2> for State {
+    fn process<'a>(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
-        params: &[f32; 2],
-        left: &mut [f64],
-        right: &mut [f64],
+        rate: f64,
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 2>>,
     ) {
-        let &[compress, wet] = params;
-        let settings = butter::Settings::new(compress, math::scale(sample_rate));
-        if compress == 0. && self.channels.iter().all(butter::Channel::neutral) {
-            self.silence.count_block([left, right]);
-            for (l, r) in left.iter_mut().zip(right) {
-                let dry = self.noise.input(*l, *r);
-                [*l, *r] = self
-                    .noise
-                    .output(math::mix(dry, dry, f64::from(wet)), precision);
+        let setup = butter::Settings::at_scale(math::scale(rate));
+        for (params, left, right) in segments {
+            let &[compress, wet] = params;
+            let settings = setup(compress);
+            if compress == 0. && self.channels.iter().all(butter::Channel::neutral) {
+                self.silence.count_block([left, right]);
+                for (l, r) in left.iter_mut().zip(right) {
+                    let dry = self.noise.input(*l, *r);
+                    [*l, *r] = self
+                        .noise
+                        .output(math::mix(dry, dry, f64::from(wet)), precision);
+                }
+                continue;
             }
-            return;
-        }
-        self.silence
-            .visit_at(left, right, settings.hold, |l, r, past_hold| {
-                let dry = self.noise.input(*l, *r);
-                let frame = std::array::from_fn(|i| {
-                    self.channels[i].fixed(past_hold[i], dry[i], &settings)
+            self.silence
+                .visit_at(left, right, settings.hold, |l, r, past_hold| {
+                    let dry = self.noise.input(*l, *r);
+                    let frame = std::array::from_fn(|i| {
+                        self.channels[i].fixed(past_hold[i], dry[i], &settings)
+                    });
+                    [*l, *r] = self
+                        .noise
+                        .output(math::mix(dry, frame, f64::from(wet)), precision);
                 });
-                [*l, *r] = self
-                    .noise
-                    .output(math::mix(dry, frame, f64::from(wet)), precision);
-            });
+        }
     }
 }

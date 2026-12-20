@@ -17,6 +17,7 @@ use crate::{
 #[derive(Debug, Default)]
 struct Cut {
     bank: Bank<3>,
+    control: f64,
     amount: f64,
     rate: f64,
     fade: [ramp::Switch; 3],
@@ -32,9 +33,15 @@ pub enum Stage {
 }
 
 impl Cut {
-    fn tune<const RAMP: bool>(&mut self, frequency: f64, distance: f64, pass: Pass, rate: f64) {
+    #[inline]
+    fn tune<const RAMP: bool>(&mut self, control: f64, distance: f64, pass: Pass, rate: f64) {
         self.amount = super::engagement(distance);
+        if self.rate == rate && self.control == control && self.bank.holds_target() {
+            return;
+        }
+        self.control = control;
         self.rate = rate;
+        let frequency = ((control.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
         self.bank.retune::<RAMP>(frequency, THREE, pass);
     }
 
@@ -72,15 +79,20 @@ impl Cuts {
         lowpass_distance: f64,
         rate: f64,
     ) {
-        let cutoff = |x: f64| ((x.powf(3.0) * 24000.0 + 10.0) / rate).min(0.495);
         self.highpass
-            .tune::<RAMP>(cutoff(highpass), highpass, Pass::High, rate);
+            .tune::<RAMP>(highpass, highpass, Pass::High, rate);
         self.lowpass
-            .tune::<RAMP>(cutoff(lowpass), lowpass_distance, Pass::Low, rate);
+            .tune::<RAMP>(lowpass, lowpass_distance, Pass::Low, rate);
     }
 
     pub fn tune_h(&mut self, highpass: f64, lowpass: f64, rate: f64) {
         self.tune::<true>(highpass, lowpass, 1. - lowpass, rate);
+    }
+
+    /// The outer control ramp has already supplied the value for each
+    /// design tick. Every stage uses the endpoint for this entire run.
+    pub fn tune_h_edit(&mut self, highpass: f64, lowpass: f64, rate: f64) {
+        self.tune::<false>(highpass, lowpass, 1. - lowpass, rate);
     }
 
     /// A second equal design tick still retires quiet cut histories.
@@ -127,6 +139,7 @@ pub struct Compressor {
     fast: Envelope,
     slow: Envelope,
     idle: crate::stages::Idle,
+    tuning: [f64; 2],
     threshold: f64,
     fast_step: f64,
     slow_step: f64,
@@ -134,8 +147,13 @@ pub struct Compressor {
 
 impl Compressor {
     pub fn prepare(&mut self, threshold: f64, scale: f64, frames: usize, quiet: bool) {
-        let amount = 1.0 - threshold;
-        self.threshold = amount.powf(6.0) * 8.0;
+        if self.tuning != [threshold, scale] {
+            self.tuning = [threshold, scale];
+            let amount = 1.0 - threshold;
+            self.threshold = amount.powf(6.0) * 8.0;
+            self.fast_step = (amount.powf(12.360679774997898) / scale).clamp(1e-05, 1.0);
+            self.slow_step = (amount.powf(10.0) / scale).clamp(1e-05, 1.0);
+        }
         // One control value covers the block. During a short bypass
         // discard the partial sums but keep the completed windows.
         let enabled = self.threshold > 0.;
@@ -146,8 +164,6 @@ impl Compressor {
             self.fast.clear_sum();
             self.slow.clear_sum();
         }
-        self.fast_step = (amount.powf(12.360679774997898) / scale).clamp(1e-05, 1.0);
-        self.slow_step = (amount.powf(10.0) / scale).clamp(1e-05, 1.0);
     }
 
     #[inline]
@@ -307,5 +323,48 @@ impl Output {
             let darkened = self.channels[ch].darken(frame[ch], self.weight);
             purest::saturate(darkened)
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn held_and_edited_cuts_match_a_fresh_design_after_partial_ramps() {
+        let mut cached = Cuts::default();
+        let mut reference = Cuts::default();
+        for rate in [96_000., 44_100., 48_000.] {
+            for (hi, lo, tail, edit) in [
+                (0.1, 0.75, 0, false),
+                (0.4, 0.3, 13, false),
+                (0.4, 0.3, 0, false),
+                (0.4, 0.6, 0, true),
+                (0.4, 0.6, 0, true),
+                (0.4, 0.6, 0, false),
+                (0.0, 1.0, 0, true),
+            ] {
+                // Force a redesign while keeping both independent audio histories.
+                reference.lowpass.rate = 0.;
+                reference.highpass.rate = 0.;
+                reference.tune_h(hi, lo, rate);
+                if edit {
+                    cached.tune_h_edit(hi, lo, rate);
+                } else {
+                    cached.tune_h(hi, lo, rate);
+                }
+                let mut tail = tail;
+                let span = ramp::Span::take(&mut tail, 17);
+                for (_, step) in span.mono_frames(&mut [0.; 17]) {
+                    let step = if edit { ramp::Ramp::END } else { step };
+                    let mut frame = [0.375, -0.125];
+                    for stage in [Stage::Input, Stage::Middle, Stage::Output] {
+                        let expected = reference.process_h(stage, frame, step);
+                        frame = cached.process_h(stage, frame, step);
+                        assert_eq!(frame.map(f64::to_bits), expected.map(f64::to_bits));
+                    }
+                }
+            }
+        }
     }
 }

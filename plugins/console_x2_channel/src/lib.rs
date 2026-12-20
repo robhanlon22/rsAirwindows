@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    console::{curve, strip::Pan, x2},
+    console::{strip::Pan, x2},
     math, noise, ramp,
 };
 
@@ -48,10 +48,33 @@ impl Kernel<18> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.process(precision, sample_rate, params, left, right, false);
+        self.process(
+            x2::Render::new(precision, false),
+            sample_rate,
+            params,
+            left,
+            right,
+        );
     }
 
     const GROUP_TICKS: bool = true;
+
+    const GROUP_RUNS: bool = true;
+
+    fn render_runs(
+        &mut self,
+        rate: f64,
+        runs: &[airwindows_dsp::TickRun<18>],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let batch = x2::Batch::collect(runs, left, right, |pass, p, l, r| {
+            self.process(pass, rate, p, l, r)
+        });
+        if let Some(batch) = batch {
+            self.output.finish_batch::<true>(&batch, left, right);
+        }
+    }
 
     fn render_ticks(
         &mut self,
@@ -61,7 +84,13 @@ impl Kernel<18> for State {
         right: &mut [f64],
         changed: bool,
     ) {
-        self.process(Precision::Double, rate, params, left, right, changed);
+        self.process(
+            x2::Render::new(Precision::Double, changed),
+            rate,
+            params,
+            left,
+            right,
+        );
     }
 }
 
@@ -69,12 +98,11 @@ impl State {
     #[inline]
     fn process(
         &mut self,
-        precision: Precision,
+        pass: x2::Render<'_>,
         sample_rate: f64,
         params: &[f32; 18],
         left: &mut [f64],
         right: &mut [f64],
-        changed: bool,
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [
@@ -106,11 +134,11 @@ impl State {
         self.output.prepare(lowpass, highpass, fader, scale);
         self.pan.set(pan);
 
-        self.output.render(
+        self.output.strip(
             span.frames(left, right),
-            changed,
-            precision,
+            pass,
             &mut self.noise,
+            Some(&mut self.pan),
             |guarded, _| {
                 let input = self.tape.process(guarded, &tape);
                 let mut frame = self.eq.process(input);
@@ -124,7 +152,6 @@ impl State {
 
                 frame
             },
-            |frame, gain, ramp| self.pan.apply(frame, gain, ramp).map(curve::power_encode),
         );
     }
 }

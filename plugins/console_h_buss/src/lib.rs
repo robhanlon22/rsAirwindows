@@ -65,7 +65,11 @@ impl State {
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
         let [high, mid, low, threshold, lowpass, highpass, pan, fader] = params.map(f64::from);
-        self.cuts.tune_h(highpass, lowpass, sample_rate);
+        if changed || (left.len() == 1 && span.partial_end().is_none()) {
+            self.cuts.tune_h_edit(highpass, lowpass, sample_rate);
+        } else {
+            self.cuts.tune_h(highpass, lowpass, sample_rate);
+        }
         let (quiet, linked_quiet) = self.silence.count_linked([left, right]);
         self.eq
             .tune([high, mid, low], sample_rate, left.len(), quiet);

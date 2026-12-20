@@ -79,7 +79,11 @@ impl Kernel<37> for State {
         right: &mut [f64],
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
-        self.cuts.tune_x::<true>(params[0], params[1], sample_rate);
+        if left.len() == 1 && span.partial_end().is_none() {
+            self.cuts.tune_x::<false>(params[0], params[1], sample_rate);
+        } else {
+            self.cuts.tune_x::<true>(params[0], params[1], sample_rate);
+        }
         let block = self.mixer.prepare(sample_rate, params);
         for (l, r, ramp) in span.frames(left, right) {
             [*l, *r] = self.process([*l, *r], ramp, &block, precision);

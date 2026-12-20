@@ -159,7 +159,7 @@ pub struct Distance {
     previous: [f32; 2],
     current: [f32; 2],
     last_input: [f64; 2],
-    history: [[f64; POLES]; 2],
+    history: [[f64; 2]; POLES],
     initialized: usize,
     stages: crate::stages::Depth<POLES>,
     skipped: usize,
@@ -173,7 +173,7 @@ impl Default for Distance {
             previous: [0.0; 2],
             current: [0.0; 2],
             last_input: [0.; 2],
-            history: [[0.0; POLES]; 2],
+            history: [[0.0; 2]; POLES],
             initialized: 0,
             stages: Default::default(),
             skipped: 0,
@@ -226,33 +226,33 @@ impl Distance {
         // Keep recently demoted stages following the signal until they
         // expire. Otherwise reversing a sweep can play an old waveform.
         let live = self.initialized.max(count).min(self.stages.recent_end());
-        let output = std::array::from_fn(|ch| {
-            let mut last = std::mem::replace(&mut self.last_input[ch], input[ch]);
-            let mut sample = input[ch];
-            let mut selected = sample;
-            for (i, memory) in self.history[ch][..live].iter_mut().enumerate() {
-                let previous = sample;
-                if i < self.initialized {
-                    let corrected = previous + pole.lead * (previous - last);
-                    sample = corrected * pole.amount + *memory * (1. - pole.amount);
-                    last = *memory;
-                }
-                // The original halves converge exactly in float. On the
-                // finer grid rounding every step can leave all 53 stages
-                // a few ulps short of a constant input, even after silence.
-                *memory = if pole.lead == 0. {
-                    f64::from(sample as f32)
-                } else {
-                    sample
-                };
-                if i < depth.steps {
-                    selected = sample;
-                } else if i == depth.steps {
-                    selected = previous + (sample - previous) * f64::from(depth.fraction);
-                }
+        let mut last = std::mem::replace(&mut self.last_input, input);
+        let mut sample = input;
+        let mut output = input;
+        for (i, memory) in self.history[..live].iter_mut().enumerate() {
+            let previous = sample;
+            if i < self.initialized {
+                sample = std::array::from_fn(|ch| {
+                    let corrected = previous[ch] + pole.lead * (previous[ch] - last[ch]);
+                    corrected * pole.amount + memory[ch] * (1. - pole.amount)
+                });
+                last = *memory;
             }
-            selected
-        });
+            // Only the stored feedback is rounded to float on the original
+            // grid. The next stage sees both full-precision outputs.
+            *memory = if pole.lead == 0. {
+                sample.map(|s| f64::from(s as f32))
+            } else {
+                sample
+            };
+            if i < depth.steps {
+                output = sample;
+            } else if i == depth.steps {
+                output = std::array::from_fn(|ch| {
+                    previous[ch] + (sample[ch] - previous[ch]) * f64::from(depth.fraction)
+                });
+            }
+        }
         self.initialized = live;
         output
     }

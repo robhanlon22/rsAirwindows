@@ -27,6 +27,7 @@ impl Tuning {
         Self::from_warped((std::f64::consts::PI * cutoff).tan(), resonance, Pass::Low)
     }
 
+    #[inline]
     fn from_warped(g: f64, resonance: f64, pass: Pass) -> Self {
         let scale = (1.0 + g * g).sqrt();
         let norm = 1.0 / (1.0 + g / resonance + g * g);
@@ -167,10 +168,17 @@ impl<const N: usize> Default for Bank<N> {
 }
 
 impl<const N: usize> Bank<N> {
+    /// A partial ramp can leave the stages at intermediate settings.
+    /// Only an unramped bank can reuse its target on the next edit.
+    pub(crate) fn holds_target(&self) -> bool {
+        self.initialized && self.delta.is_none()
+    }
+
     pub(crate) fn tune(&mut self, cutoff: f64, q: [f64; N], pass: Pass) {
         self.retune::<true>(cutoff, q, pass);
     }
 
+    #[inline]
     pub(crate) fn retune<const RAMP: bool>(&mut self, cutoff: f64, q: [f64; N], pass: Pass) {
         let g = (std::f64::consts::PI * cutoff).tan();
         let target = q.map(|q| Tuning::from_warped(g, q, pass));

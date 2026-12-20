@@ -3,6 +3,7 @@
 ## 0.4.0 (unreleased)
 
 - On macOS, different AU, CLAP and VST3 plug-ins in the same process can now share identical sample-rate conversion filters. Each plug-in still works on its own. The host can unload them in any order.
+- Reduced the cost of rate conversion and fast automation, especially on the ConsoleX and ConsoleH strips, short averaging filters and groove wear effects. Control ramps still advance at the original resolution.
 
 ## 0.3.0
 

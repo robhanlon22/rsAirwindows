@@ -1,6 +1,9 @@
 //! ConsoleX2 and ConsoleH share tape, level detection and output filtering.
 //! Each kernel chooses the sidechain signal, stereo linking and bypass timing.
-use super::strip::LinearControl;
+use super::{
+    curve,
+    strip::{LinearControl, Pan},
+};
 use crate::{
     biquad::TransposedState,
     clip,
@@ -326,11 +329,21 @@ pub struct Dynamics {
 
 impl Dynamics {
     pub fn new(threshold: f64, attack: f64, release: f64, gate: f64, scale: f64) -> Self {
-        let attack = ((1.0 - attack).powf(4.0) / scale).clamp(0.0001, 1.0);
-        let release = ((1.0 - release).powf(4.0) / scale).clamp(0.0001, 1.0);
+        // Linked edits share the same control law before the clock and
+        // threshold scales diverge.
+        let speed = (1.0 - attack).powf(4.0);
+        let curve = |x: f64| {
+            if x == attack {
+                speed
+            } else {
+                (1.0 - x).powf(4.0)
+            }
+        };
+        let attack = (speed / scale).clamp(0.0001, 1.0);
+        let release = (curve(release) / scale).clamp(0.0001, 1.0);
         let decay = attack.min(release);
         Self {
-            threshold: (1.0 - threshold).powf(4.0) * 8.0,
+            threshold: curve(threshold) * 8.0,
             attack,
             release,
             gate: gate.powf(4.0),
@@ -434,10 +447,80 @@ impl Detector {
     }
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+struct Endpoint {
+    cuts: [f64; 2],
+    mix: [f64; 2],
+    gain: f64,
+    angle: f64,
+}
+
+/// An immediate host render or the front half of a batch of design ticks.
+#[derive(Debug)]
+pub struct Render<'a> {
+    precision: crate::Precision,
+    changed: bool,
+    pending: Option<&'a mut [Endpoint]>,
+}
+
+impl Render<'_> {
+    pub fn new(precision: crate::Precision, changed: bool) -> Self {
+        Self {
+            precision,
+            changed,
+            pending: None,
+        }
+    }
+}
+
+/// Bounded storage for the filter targets of adjacent control runs.
+#[derive(Debug)]
+pub struct Batch([Endpoint; 8]);
+
+impl Batch {
+    /// Save the per-tick filter and fader targets after each control update.
+    /// Short, held and oversized spans use the ordinary path.
+    ///
+    /// # Panics
+    /// Requires the channel length to equal the total design ticks, as in
+    /// [`crate::Kernel::render_runs`].
+    pub fn collect<const N: usize>(
+        runs: &[crate::TickRun<N>],
+        left: &mut [f64],
+        right: &mut [f64],
+        mut process: impl FnMut(Render<'_>, &[f32; N], &mut [f64], &mut [f64]),
+    ) -> Option<Self> {
+        let mut batch = Self([Endpoint::default(); 8]);
+        let defer = runs.len() > 1 && (4..=batch.0.len()).contains(&left.len());
+        let mut start = 0;
+        for run in runs {
+            let end = start + run.len;
+            let pass = Render {
+                precision: crate::Precision::Double,
+                changed: run.changed,
+                pending: if defer {
+                    Some(&mut batch.0[start..end])
+                } else {
+                    None
+                },
+            };
+            process(
+                pass,
+                &run.controls,
+                &mut left[start..end],
+                &mut right[start..end],
+            );
+            start = end;
+        }
+        defer.then_some(batch)
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct Output {
     cuts: angle::StereoCuts,
     mix: [f64; 2],
+    tuning: [u64; 3],
     rate: f64,
     high_freq: LinearControl,
     low_freq: LinearControl,
@@ -446,11 +529,18 @@ pub struct Output {
 
 impl Output {
     pub fn prepare(&mut self, lowpass: f64, highpass: f64, fader: f64, scale: f64) {
-        self.rate = scale * 44100.;
-        let [low, high] = angle::cutoffs(lowpass, highpass, scale);
-        self.mix = [super::engagement(1. - lowpass), super::engagement(highpass)];
-        self.low_freq.set(low);
-        self.high_freq.set(high);
+        let tuning = [lowpass, highpass, scale].map(f64::to_bits);
+        if tuning == self.tuning {
+            self.low_freq.hold();
+            self.high_freq.hold();
+        } else {
+            self.tuning = tuning;
+            self.rate = scale * 44100.;
+            let [low, high] = angle::cutoffs(lowpass, highpass, scale);
+            self.mix = [super::engagement(1. - lowpass), super::engagement(highpass)];
+            self.low_freq.set(low);
+            self.high_freq.set(high);
+        }
         self.fader.set(fader * 2.0);
     }
 
@@ -464,8 +554,94 @@ impl Output {
         )
     }
 
-    /// Drive two neighboring design ticks through the same cut bank.
+    /// Render immediately or defer only the final cuts, fader and pan.
+    /// Deferred runs always use double precision. Advancing the generator
+    /// here keeps each guarded input paired with its original noise draw.
+    #[inline]
+    pub fn strip<'a>(
+        &mut self,
+        frames: impl Iterator<Item = (&'a mut f64, &'a mut f64, Ramp)>,
+        pass: Render<'_>,
+        noise: &mut crate::noise::Stereo,
+        mut pan: Option<&mut Pan>,
+        mut enter: impl FnMut([f64; 2], [f64; 2]) -> [f64; 2],
+    ) {
+        if let Some(pending) = pass.pending {
+            for ((l, r, step), target) in frames.zip(pending) {
+                let step = if pass.changed { Ramp::END } else { step };
+                [*l, *r] = enter(noise.high_gain_input(*l, *r), [*l, *r]);
+                noise.advance();
+                *target = Endpoint {
+                    cuts: [self.low_freq.at(step), self.high_freq.at(step)],
+                    mix: self.mix,
+                    gain: self.gain(step),
+                    angle: pan.as_mut().map_or(0., |p| p.angle(step)),
+                };
+            }
+        } else {
+            self.render(
+                frames,
+                pass.changed,
+                pass.precision,
+                noise,
+                enter,
+                |frame, gain, step| {
+                    if let Some(pan) = pan.as_mut() {
+                        pan.apply(frame, gain, step).map(curve::power_encode)
+                    } else {
+                        Self::finish_preamp(frame, gain, step)
+                    }
+                },
+            );
+        }
+    }
+
+    /// Complete the output section after the last run at a fixed design rate.
+    ///
+    /// # Panics
+    /// Requires the same channel lengths passed to [`Batch::collect`].
+    pub fn finish_batch<const CHANNEL: bool>(
+        &mut self,
+        batch: &Batch,
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let finish = |frame, e: Endpoint| {
+            if CHANNEL {
+                Pan::scale(frame, e.gain, e.angle).map(curve::power_encode)
+            } else {
+                Self::finish_preamp(frame, e.gain, Ramp::END)
+            }
+        };
+        let mut start = 0;
+        while start + 4 <= left.len() {
+            let input: [_; 4] = std::array::from_fn(|i| [left[start + i], right[start + i]]);
+            let endpoints: [_; 4] = std::array::from_fn(|i| batch.0[start + i]);
+            let wet = self.cuts.group(
+                input,
+                endpoints.map(|e| e.cuts),
+                endpoints.map(|e| e.mix),
+                self.rate,
+            );
+            for i in 0..4 {
+                [left[start + i], right[start + i]] = finish(wet[i], endpoints[i]);
+            }
+            start += 4;
+        }
+        for i in start..left.len() {
+            let e = batch.0[i];
+            let filtered = self
+                .cuts
+                .console([left[i], right[i]], e.cuts, e.mix, self.rate);
+            [left[i], right[i]] = finish(filtered, e);
+        }
+    }
+
+    /// Drive adjacent design ticks through the same cut bank.
     /// The dry input and output retain the same dither draw per tick.
+    ///
+    /// # Panics
+    /// If the iterator violates its lower size bound.
     pub fn render<'a>(
         &mut self,
         mut frames: impl Iterator<Item = (&'a mut f64, &'a mut f64, Ramp)>,
@@ -475,7 +651,27 @@ impl Output {
         mut enter: impl FnMut([f64; 2], [f64; 2]) -> [f64; 2],
         mut finish: impl FnMut([f64; 2], f64, Ramp) -> [f64; 2],
     ) {
+        const B: usize = 4;
         let ramp = |r| if changed { Ramp::END } else { r };
+        while frames.size_hint().0 >= B {
+            let mut preview = noise.clone();
+            let mut input = [[0.; 2]; B];
+            let mut cuts = [[0.; 2]; B];
+            let ticks: [_; B] = std::array::from_fn(|i| {
+                let (l, r, t) = frames
+                    .next()
+                    .expect("iterator yielded fewer frames than its lower bound");
+                let step = ramp(t);
+                input[i] = enter(preview.high_gain_input(*l, *r), [*l, *r]);
+                preview.advance();
+                cuts[i] = [self.low_freq.at(step), self.high_freq.at(step)];
+                (l, r, step)
+            });
+            let outputs = self.cuts.group(input, cuts, [self.mix; B], self.rate);
+            for ((l, r, step), out) in ticks.into_iter().zip(outputs) {
+                [*l, *r] = noise.output(finish(out, self.gain(step), step), precision);
+            }
+        }
         while let Some((l, r, first)) = frames.next() {
             let first = ramp(first);
             let a = enter(noise.high_gain_input(*l, *r), [*l, *r]);
@@ -489,7 +685,7 @@ impl Output {
             noise.advance();
             let b = enter(noise.high_gain_input(*x, *y), [*x, *y]);
             let cuts = [first, second].map(|r| [self.low_freq.at(r), self.high_freq.at(r)]);
-            let [a, b] = self.cuts.console_pair([a, b], cuts, self.mix, self.rate);
+            let [a, b] = self.cuts.group([a, b], cuts, [self.mix; 2], self.rate);
             [*l, *r] = previous.output(finish(a, self.gain(first), first), precision);
             [*x, *y] = noise.output(finish(b, self.gain(second), second), precision);
         }
@@ -515,6 +711,82 @@ impl Output {
 #[cfg(test)]
 mod tests {
     use super::{Equalizer, Tape, TapeSettings};
+
+    #[test]
+    fn adjacent_strip_edits_preserve_ramp_boundaries_and_noise() {
+        use super::{Batch, Output, Pan, curve};
+        use crate::{Precision, TickRun, noise::Stereo, ramp::Span};
+
+        let mut grouped = Output::default();
+        let mut reference = Output::default();
+        let mut grouped_pan = Pan::default();
+        let mut reference_pan = Pan::default();
+        let mut noise = Stereo::default();
+        let mut reference_noise = Stereo::default();
+        for pass in 0..80 {
+            let lengths = [[1, 2, 2, 2], [2; 4], [1, 1, 1, 2], [4, 4, 1, 3]][pass % 4];
+            let runs: [_; 4] = std::array::from_fn(|i| TickRun {
+                controls: [
+                    [0., 0., 1., 0.5],
+                    [0.6, 0.1, 0.1, 0.7],
+                    [0.6, 0.1, 0.1, 0.7],
+                    [1., 0., 0.9, 0.2],
+                ][i],
+                len: lengths[i],
+                changed: i != 2 && pass % 2 == 0,
+            });
+            let len = lengths.iter().sum();
+            let mut left = [0., -0., 0.3, -0.2, 0., 0.5, 0.3, 0.1, -0.2, 0., 0., -0.];
+            let mut right = left.map(|x| -x);
+            let (mut want_l, mut want_r) = (left, right);
+            let mut start = 0;
+            for run in &runs {
+                let end = start + run.len;
+                let [low, high, pan, gain] = run.controls.map(f64::from);
+                reference.prepare(low, high, gain, 96_000. / 44_100.);
+                reference_pan.set(pan);
+                let span = Span::take(&mut (pass % 4), run.len);
+                for (l, r, step) in span.frames(&mut want_l[start..end], &mut want_r[start..end]) {
+                    let step = if run.changed {
+                        crate::ramp::Ramp::END
+                    } else {
+                        step
+                    };
+                    let wet = reference.filter(reference_noise.high_gain_input(*l, *r), step);
+                    let output = reference_pan.apply(wet, reference.gain(step), step);
+                    [*l, *r] =
+                        reference_noise.output(output.map(curve::power_encode), Precision::Double);
+                }
+                start = end;
+            }
+            let batch = Batch::collect(
+                &runs,
+                &mut left[..len],
+                &mut right[..len],
+                |render, p, l, r| {
+                    let [low, high, pan, gain] = p.map(f64::from);
+                    grouped.prepare(low, high, gain, 96_000. / 44_100.);
+                    grouped_pan.set(pan);
+                    grouped.strip(
+                        Span::take(&mut (pass % 4), l.len()).frames(l, r),
+                        render,
+                        &mut noise,
+                        Some(&mut grouped_pan),
+                        |input, _| input,
+                    );
+                },
+            );
+            if let Some(batch) = batch {
+                grouped.finish_batch::<true>(&batch, &mut left[..len], &mut right[..len]);
+            }
+            assert_eq!(left.map(f64::to_bits), want_l.map(f64::to_bits));
+            assert_eq!(right.map(f64::to_bits), want_r.map(f64::to_bits));
+            assert_eq!(
+                [noise.left, noise.right],
+                [reference_noise.left, reference_noise.right]
+            );
+        }
+    }
 
     #[test]
     fn tape_history_covers_the_full_driven_head_and_reset() {

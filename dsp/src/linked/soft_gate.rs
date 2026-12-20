@@ -70,6 +70,19 @@ impl Dynamics<3> for SoftGate {
             rate: sample_rate,
         }
     }
+    fn edit<const N: usize>(
+        &mut self,
+        rate: f64,
+        old: &[f32; 3],
+        p: &[f32; 3],
+        s: &mut Self::Settings,
+    ) {
+        if old[1..] == p[1..] {
+            s.controls[0] = f64::from(p[0]).powf(6.);
+        } else {
+            *s = self.prepare::<N>(rate, p);
+        }
+    }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
         let mut input = [0.; 2];
         input[..N].copy_from_slice(&dry);

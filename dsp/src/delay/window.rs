@@ -511,10 +511,15 @@ fn correct_moment(weights: &mut [f64], deficit: f64) {
 
 impl<const N: usize> Weights<N> {
     fn paired<const M: usize>(&mut self, age: usize, gain: f64, grid: &Grid<M>) {
-        let Kernel { start, weights } = grid.tap(age);
+        self.accumulate(&grid.tap(age), gain);
+    }
+
+    #[inline]
+    fn accumulate<const M: usize>(&mut self, tap: &Kernel<M>, gain: f64) {
+        let Kernel { start, weights } = *tap;
         if let Some(weights) = weights {
-            for (j, w) in weights.into_iter().enumerate() {
-                self.values[start + j] += gain * w;
+            for (slot, w) in self.values[start..start + M].iter_mut().zip(weights) {
+                *slot += gain * w;
             }
             self.length = self.length.max(start + M);
         } else {
@@ -529,7 +534,24 @@ impl<const N: usize> Weights<N> {
         let basis = (44100. / 96000. ..1.)
             .contains(&scale)
             .then(|| AudioGrid::with_scale(scale * 96000., scale));
-        Self::project(scale, coeffs, basis.as_ref())
+        Self::project(coeffs, basis.as_ref(), |i| {
+            FractionalTap::new(i as f64 * scale)
+        })
+    }
+
+    /// Reuse the fractional positions of a time-varying impulse response.
+    /// A single held block uses the ordinary projection without a table.
+    #[inline]
+    pub fn fractional_curve<const K: usize>(
+        scale: f64,
+        segments: usize,
+    ) -> impl Fn([f64; K]) -> Self {
+        let taps = (segments > 1 && scale >= 1.)
+            .then(|| std::array::from_fn::<_, K, _>(|i| FractionalTap::new(i as f64 * scale)));
+        move |coeffs| match taps.as_ref() {
+            Some(taps) => Self::project::<7>(coeffs, None, |i| taps[i]),
+            None => Self::new(scale, coeffs),
+        }
     }
 
     /// Preserve the exact response to DC and linear ramps. The
@@ -574,6 +596,57 @@ impl<const N: usize> Weights<N> {
             .sum()
     }
 
+    /// The ages of short moving averages are fixed. During an edit only
+    /// their levels change. Project the same ages once per span and keep
+    /// the ordered products and sums of `audio` at every frame.
+    #[inline]
+    pub fn audio_curve<const K: usize>(
+        rate: f64,
+        reference: f64,
+        frames: usize,
+    ) -> impl FnMut([f64; K]) -> Self {
+        enum Basis<const K: usize> {
+            Short(Grid<7>, [Option<Kernel<7>>; K]),
+            Long(Grid<17>, [Option<Kernel<17>>; K]),
+            Direct,
+        }
+
+        fn grid<const M: usize>(rate: f64, scale: f64) -> Grid<M> {
+            Grid::<M>::spaced(rate, scale, 19620. / (M / 2) as f64)
+        }
+        let scale = rate / reference;
+        let mut basis = if frames < 4 || scale.fract() == 0. {
+            Basis::Direct
+        } else if rate <= 48000. {
+            Basis::Long(grid(rate, scale), [None; K])
+        } else if rate >= 64000. {
+            Basis::Short(grid(rate, scale), [None; K])
+        } else {
+            // Preserve the overlap of two interpolation orders.
+            Basis::Direct
+        };
+        move |coeffs| match &mut basis {
+            Basis::Short(grid, taps) => Self::project_audio(grid, taps, coeffs),
+            Basis::Long(grid, taps) => Self::project_audio(grid, taps, coeffs),
+            Basis::Direct => Self::audio(rate, reference, coeffs),
+        }
+    }
+
+    #[inline]
+    fn project_audio<const M: usize, const K: usize>(
+        grid: &Grid<M>,
+        taps: &mut [Option<Kernel<M>>; K],
+        coeffs: [f64; K],
+    ) -> Self {
+        let mut out = Self::default();
+        for (age, (tap, level)) in taps.iter_mut().zip(coeffs).enumerate() {
+            if level != 0. {
+                out.accumulate(tap.get_or_insert_with(|| grid.tap(age)), level);
+            }
+        }
+        out
+    }
+
     /// A moving average needs the phases of the oldest tap and the
     /// *first* velocity right up to the top octave. Match both through
     /// 19.62 kHz. At 48 kHz there are eight positive frequency anchors.
@@ -582,7 +655,7 @@ impl<const N: usize> Weights<N> {
     pub fn audio(rate: f64, reference: f64, coeffs: impl IntoIterator<Item = f64> + Clone) -> Self {
         let scale = rate / reference;
         if scale.fract() == 0. {
-            return Self::project::<7>(scale, coeffs, None);
+            return Self::project::<7>(coeffs, None, |i| FractionalTap::new(i as f64 * scale));
         }
         // Overlap orders during tuning. No second filter runs on audio.
         let short = ((rate - 56000.) / 8000.).clamp(0., 1.);
@@ -616,9 +689,9 @@ impl<const N: usize> Weights<N> {
     }
 
     fn project<const M: usize>(
-        scale: f64,
         coeffs: impl IntoIterator<Item = f64>,
         basis: Option<&Grid<M>>,
+        tap_at: impl Fn(usize) -> FractionalTap,
     ) -> Self {
         let mut out = Self::default();
         for (i, gain) in coeffs.into_iter().enumerate() {
@@ -630,7 +703,7 @@ impl<const N: usize> Weights<N> {
             } else if let Some(grid) = basis {
                 out.paired(i, gain, grid);
             } else {
-                let tap = FractionalTap::new(i as f64 * scale);
+                let tap = tap_at(i);
                 out.length = tap.support().end;
                 tap.add_to(&mut out.values, gain);
             }
@@ -898,6 +971,46 @@ impl MidPeak {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn audio_curve_preserves_every_weight_and_the_last_tap() {
+        fn compare<const N: usize, const K: usize>() {
+            for rate in [
+                44100., 44100.1, 47952.048, 48000., 48001., 53000., 60000., 64000., 88200., 96000.,
+                192000.,
+            ] {
+                for frames in [1, 4, 32] {
+                    let mut project = Weights::<N>::audio_curve::<K>(rate, 44100., frames);
+                    for len in 0..=K {
+                        let levels = std::array::from_fn(|j| {
+                            if j >= len {
+                                -0.
+                            } else {
+                                (j as f64 * 1.275).cos()
+                            }
+                        });
+                        let expected = Weights::<N>::audio(rate, 44100., levels);
+                        let actual = project(levels);
+                        let fractional =
+                            Weights::<N>::fractional_curve(rate / 44100., frames)(levels);
+                        let direct = Weights::<N>::new(rate / 44100., levels);
+                        assert_eq!(fractional.length, direct.length);
+                        assert_eq!(
+                            fractional.values.map(f64::to_bits),
+                            direct.values.map(f64::to_bits)
+                        );
+                        assert_eq!(actual.length, expected.length);
+                        assert_eq!(
+                            actual.values.map(f64::to_bits),
+                            expected.values.map(f64::to_bits)
+                        );
+                    }
+                }
+            }
+        }
+        compare::<64, 10>();
+        compare::<128, 21>();
+    }
+
     #[test]
     fn paired_mid_peak_preserves_moving_weights_and_wraps() {
         for rate in [96000., 123456.5, 192000.] {

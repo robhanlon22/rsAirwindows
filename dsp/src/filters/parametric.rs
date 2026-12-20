@@ -1,6 +1,6 @@
 //! Three driven band-pass sections used by Parametric, BiquadStack and Console X.
 //! The caller owns the frequency mapping, automation and history limits.
-use super::{Bandpass, Coefficients, MovingSection, limits::THREE};
+use super::{Bandpass, Coefficients, MovingSection, Section, feedback::Swept, limits::THREE};
 
 #[derive(Debug, Default, Clone, Copy)]
 #[must_use]
@@ -11,6 +11,7 @@ pub struct Tuning {
 }
 
 impl Tuning {
+    #[inline]
     pub fn new(frequency: f64, drive: f64, resonance: f64) -> Self {
         let q = 0.5 + drive * 0.5 + frequency.sqrt() - (1.0 - (1.0 - resonance).powf(2.0))
             + 0.5
@@ -62,26 +63,12 @@ impl Band {
         input: [f64; 2],
         tuning: &Tuning,
     ) -> [f64; 2] {
-        let mut frame = input.map(|x| x * tuning.level.abs());
-        for (stage, coefficients) in self.stages.iter_mut().zip(tuning.coefficients) {
-            frame = std::array::from_fn(|ch| {
-                let x = frame[ch];
-                let driven = coefficients.driven_bandpass(x, tuning.drive);
-                let sample = stage.state.history[ch].bandpass(x, driven);
-                if LIMIT != 0 {
-                    stage.state.history[ch].bound::<LIMIT>();
-                }
-                sample
-            });
-        }
-        frame.map(|x| {
-            let out = x * tuning.level;
-            if tuning.level > 1.0 {
-                out * tuning.level
-            } else {
-                out
-            }
-        })
+        let stages = self
+            .stages
+            .iter_mut()
+            .map(|s| &mut s.state)
+            .zip(tuning.coefficients);
+        process::<LIMIT>(input, tuning.level, tuning.drive, stages)
     }
 
     pub fn bound<const LIMIT: u16>(&mut self) {
@@ -89,6 +76,60 @@ impl Band {
             stage.state.bound::<LIMIT>();
         }
     }
+}
+
+/// ConsoleX keeps the current coefficients between calls, including
+/// while another band or the fader is moving.
+#[derive(Debug, Default)]
+pub(crate) struct SweptBand {
+    stages: [Swept; 3],
+    level: f64,
+    drive: f64,
+}
+
+impl SweptBand {
+    #[inline]
+    pub(crate) fn retune(&mut self, tuning: Tuning) {
+        self.level = tuning.level;
+        self.drive = tuning.drive;
+        for (stage, coefficients) in self.stages.iter_mut().zip(tuning.coefficients) {
+            stage.retune(coefficients);
+        }
+    }
+
+    #[inline]
+    pub(crate) fn process<const LIMIT: u16>(&mut self, input: [f64; 2]) -> [f64; 2] {
+        let stages = self
+            .stages
+            .iter_mut()
+            .map(|s| (&mut s.state, s.coefficients));
+        process::<LIMIT>(input, self.level, self.drive, stages)
+    }
+}
+
+#[inline]
+fn process<'a, const LIMIT: u16>(
+    input: [f64; 2],
+    level: f64,
+    drive: f64,
+    stages: impl Iterator<Item = (&'a mut Section, Coefficients)>,
+) -> [f64; 2] {
+    let mut frame = input.map(|x| x * level.abs());
+    for (stage, coefficients) in stages {
+        frame = std::array::from_fn(|ch| {
+            let x = frame[ch];
+            let driven = coefficients.driven_bandpass(x, drive);
+            let sample = stage.history[ch].bandpass(x, driven);
+            if LIMIT != 0 {
+                stage.history[ch].bound::<LIMIT>();
+            }
+            sample
+        });
+    }
+    frame.map(|x| {
+        let out = x * level;
+        if level > 1.0 { out * level } else { out }
+    })
 }
 
 #[test]

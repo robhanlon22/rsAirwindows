@@ -99,10 +99,9 @@ impl Cuts {
 
 #[derive(Debug, Default)]
 struct EqBand {
-    band: parametric::Band,
+    band: parametric::SweptBand,
     settings: Option<([f32; 3], f64)>,
     driven: bool,
-    tuning: parametric::Tuning,
 }
 
 impl EqBand {
@@ -122,17 +121,19 @@ impl EqBand {
         // A neutral band with empty history produces zero. Once driven,
         // keep ticking it even after the control returns to neutral.
         self.driven |= drive != 0.5;
-        self.tuning = parametric::Tuning::new(frequency.max(0.0001), drive, resonance);
         if self.driven {
-            self.band.retune(&self.tuning);
+            self.band.retune(parametric::Tuning::new(
+                frequency.max(0.0001),
+                drive,
+                resonance,
+            ));
         }
     }
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         if self.driven {
-            self.band
-                .process_bounded::<{ u16::MAX }>(input, &self.tuning)
+            self.band.process::<{ u16::MAX }>(input)
         } else {
             [0.0; 2]
         }
@@ -457,9 +458,10 @@ mod tests {
         let mut reference = super::parametric::Band::default();
         for drive in [0.5, 1.0, 0.5, 0.5, 0.8] {
             band.tune(0.2, drive, 0.3);
-            reference.retune(&band.tuning);
+            let tuning = super::parametric::Tuning::new(0.2, drive, 0.3);
+            reference.retune(&tuning);
             for input in [[0.5, -0.25], [0.0; 2]] {
-                assert_eq!(band.process(input), reference.process(input, &band.tuning));
+                assert_eq!(band.process(input), reference.process(input, &tuning));
             }
         }
     }

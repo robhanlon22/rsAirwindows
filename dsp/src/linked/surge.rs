@@ -93,6 +93,7 @@ impl Dynamics<3> for Tide {
     fn prepare<const N: usize>(&mut self, rate: f64, &[node, speed, wet]: &[f32; 3]) -> Settings {
         Settings::new(rate, f64::from(node), f64::from(speed), wet)
     }
+    #[inline(always)]
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
         if let Some((target, timed)) = self.chase.sense(dry, s) {
             self.level =
@@ -135,6 +136,7 @@ impl Dynamics<2> for Surge {
         let intensity = (1.0 - (1.0 - f64::from(surge)).powf(2.0)) * 0.7;
         Settings::new(rate, intensity, intensity, wet)
     }
+    #[inline(always)]
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
         if let Some((target, timed)) = self.chase.sense(dry, s) {
             self.slope = (self.slope + self.chase.advance(target, self.maximum, &timed))

@@ -3,30 +3,29 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, vinyl::Wear};
+use airwindows_dsp::{Precision, math, ramp, vinyl::Wear};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::ramp::Continuous<State, 2, 0b11>;
+type Effect = ramp::Continuous<ramp::Batched<State>, 2, 0b11>;
 
 #[derive(Default)]
 struct State(Wear);
 
-impl Kernel<2> for State {
-    fn render(
+impl ramp::Segments<2> for State {
+    fn accepts_curve(rate: f64) -> bool {
+        (rate / 44100.).fract() != 0.
+    }
+    fn process<'a>(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 2],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 2>>,
     ) {
-        let [wear, amount] = params.map(f64::from);
-        let mix = math::stage_mix(amount);
-        self.0.process(precision, rate, wear, mix, left, right);
+        self.0.segments(precision, rate, segments, math::stage_mix);
     }
 }
 
 #[test]
 fn brief_returns_release_the_quiet_channel() {
-    airwindows_validation::checks::assert_depth_release::<State, _>([1., 1.], 1);
+    airwindows_validation::checks::assert_depth_release::<ramp::Batched<State>, _>([1., 1.], 1);
 }

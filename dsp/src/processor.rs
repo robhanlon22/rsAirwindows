@@ -85,6 +85,18 @@ impl Precision {
     }
 }
 
+/// One exact setting and the adjacent design ticks that consume it.
+#[doc(hidden)]
+#[derive(Debug, Clone, Copy)]
+pub struct TickRun<const N: usize> {
+    /// Normalized controls at the center of the input window.
+    pub controls: [f32; N],
+    /// Number of design ticks in this run, independent of host rate.
+    pub len: usize,
+    /// The preceding run used different settings.
+    pub changed: bool,
+}
+
 /// Signal processing and per-instance state for an effect with `N` controls.
 ///
 /// The [descriptor](crate::Descriptor) binds `N` to the control array length.
@@ -98,6 +110,30 @@ pub trait Kernel<const N: usize>: Default + Send {
     /// Only opt in when this preserves per-tick state and ramp boundaries.
     #[doc(hidden)]
     const GROUP_TICKS: bool = false;
+
+    /// Allow adjacent control runs to share a kernel invocation. Also
+    /// requires GROUP_TICKS and preserves each render_ticks boundary.
+    #[doc(hidden)]
+    const GROUP_RUNS: bool = false;
+
+    /// Up to four consecutive runs in the same double-precision domain
+    /// as render_ticks. The channel lengths equal the sum of run lengths.
+    #[doc(hidden)]
+    #[inline]
+    fn render_runs(&mut self, rate: f64, runs: &[TickRun<N>], left: &mut [f64], right: &mut [f64]) {
+        let mut first = 0;
+        for run in runs {
+            let end = first + run.len;
+            self.render_ticks(
+                rate,
+                &run.controls,
+                &mut left[first..end],
+                &mut right[first..end],
+                run.changed,
+            );
+            first = end;
+        }
+    }
 
     /// Separate an edit from its held tail by default. Grouped kernels
     /// update controls inside the sample loop or override this method
@@ -132,6 +168,7 @@ pub trait Kernel<const N: usize>: Default + Send {
     #[doc(hidden)]
     fn render_curve(
         &mut self,
+        _precision: Precision,
         _rate: f64,
         _curve: &[[f32; N]],
         _left: &mut [f64],

@@ -282,6 +282,12 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         Self::fixed(false, clock)
     }
     pub(super) fn fixed(high_gain: bool, clock: crate::Preparation) -> Self {
+        Self::routed(high_gain, clock, true)
+    }
+
+    // Only Calibrated with plain routing can opt out. A public Bridge
+    // can always be handed a nonzero dry frame by its caller.
+    pub(super) fn routed(high_gain: bool, clock: crate::Preparation, retain_dry: bool) -> Self {
         // At 44.1 kHz the longer window spans 56 ticks. Four host
         // frames add at most three earlier ticks to a grouped return.
         // Higher design clocks may require 128 or 256 ticks instead.
@@ -304,7 +310,14 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         };
         Self {
             source: Analysis::fixed(high_gain, clock, Direction::Both),
-            dry: Circular::new([0.; 2], DRY.min(capacity::<HZ>(high_gain, clock.0))),
+            dry: Circular::new(
+                [0.; 2],
+                if retain_dry {
+                    DRY.min(capacity::<HZ>(high_gain, clock.0))
+                } else {
+                    0
+                },
+            ),
             settings: Circular::new(None, controls),
             initial: None,
             wet: Synthesis::default(),
@@ -996,7 +1009,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     /// the next host frame must never affect an earlier design tick.
     #[inline]
     pub fn capture(&mut self, input: Frame, dry: Frame, controls: T) -> Option<(Frame, T)> {
-        self.capture_ready(input, dry, controls, None)
+        self.capture_ready(input, Some(dry), controls, None)
     }
 
     // A prepared 2:1 clock has just two phases, the centered input
@@ -1006,115 +1019,248 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         HZ >= 96000 && self.source.rate * 2. == HZ as f64 && self.source.tables.bank.is_some()
     }
 
-    // Predict four filtered ticks and their span in host frames.
-    // Bank construction checks that writing this many input frames can
-    // never evict a required tap. Controls, divider state and the kernel
-    // still advance one host frame at a time.
+    // Only prepared, integral clocks with at most one tick per host
+    // frame have grouped analysis rows. Produce all ticks in tap order
+    // and save their host-time boundaries. The control and dry paths
+    // replay those times in receive(), so an edit never moves earlier.
     #[inline(never)]
-    pub(super) fn forecast(
+    pub(super) fn analyze_down(
         &mut self,
-        len: usize,
-        next: impl Fn(usize) -> Frame,
-    ) -> Option<([Frame; 4], usize)> {
-        let doubled = self.doubled();
+        [left, right]: [&mut [f64]; 2],
+        [a, b]: [&mut [f64]; 2],
+        phase: &mut [f64],
+        end: &mut [usize],
+        mut next: impl FnMut(Frame) -> (Frame, Frame),
+    ) -> bool {
         let s = &mut self.source;
-        let table = s.tables.bank.as_ref()?;
-        let rows = &table.down;
         if s.wait > 0 {
-            return None;
+            return false;
         }
+        let Some(table) = s.tables.bank.as_ref() else {
+            return false;
+        };
+        let rows = &table.down;
         if rows.width == 0 {
-            if !doubled || s.phase != 0. || len < 4 {
-                return None;
-            }
-            // Each new host frame supplies an interpolated midpoint
-            // followed by the original sample. Only forecast midpoints.
-            for i in 0..4 {
-                s.input[s.host + 1 + i] = next(i);
-            }
-            debug_assert!(2 * s.delay + 5 <= s.input.0.len());
-            let row = &rows.rows[1];
-            debug_assert_eq!(row.offset & Row::REVERSED, 0);
-            let start = row.base as usize;
-            let taps = &rows.gains[start..start + row.count as usize];
-            // The half-grid taps are identical for all four frames.
-            // Shift the shared history by one per tap, in original order.
-            let h = (s.host + 4).wrapping_sub(row.offset as usize);
-            let at = |i| s.input[h.wrapping_sub(i)];
-            let (mut a, mut b, mut c) = (at(0), at(1), at(2));
-            let mut sum = [[0.; 2]; 4];
-            for (i, &gain) in taps.iter().enumerate() {
-                let d = at(i + 3);
-                for (out, x) in sum.iter_mut().zip([d, c, b, a]) {
-                    out[0] += x[0] * gain;
-                    out[1] += x[1] * gain;
-                }
-                (a, b, c) = (b, c, d);
-            }
-            return Some((sum.map(|v| v.map(|x| x / row.sum)), 4));
+            return false;
         }
-        // Cached analysis is integral. Each design tick occurs at the
-        // first host frame reaching its threshold. The overshoot selects
-        // exactly the same phase as the frame-by-frame accumulator.
+        // The bank permits four ticks of filter reads between writes.
+        // Divider and gate decisions later inspect the input around
+        // the window center, back through the preceding tick. Keep that
+        // interval live even after the last write of this block.
+        let oldest = s.delay + 1 + (table.rate as usize).div_ceil(HZ);
+        if oldest + left.len() > s.input.0.len() {
+            return false;
+        }
         let host = table.rate as usize;
-        let phase = s.phase as usize;
-        let distances = [host, 2 * host, 3 * host, 4 * host].map(|v| v - phase);
-        let positions = distances.map(|d| d.div_ceil(HZ));
-        let span = positions[3];
-        if span > len {
-            return None;
+        let mut p = s.phase as usize;
+        let mut ids = [0; 4];
+        let mut positions = [0; 4];
+        let mut used = 0;
+        let mut count = 0;
+        for i in 0..left.len() {
+            let head = s.host + i + 1;
+            let (raw, filtered) = next([left[i], right[i]]);
+            s.input[head] = filtered;
+            [left[i], right[i]] = raw;
+            p += HZ;
+            if p >= host {
+                p -= host;
+                ids[used] = table.integer_row(p as u64);
+                positions[used] = head;
+                used += 1;
+            }
+            phase[i] = p as f64;
+            end[i] = count + used;
+            if used == 4 || (used > 0 && i + 1 == left.len()) {
+                let head = positions[used - 1];
+                // Complete a partial group with copies of the last
+                // lane. There are no speculative reads past the block.
+                for j in used..4 {
+                    positions[j] = head;
+                    ids[j] = ids[used - 1];
+                }
+                let frames = &*s.input.0;
+                let lag = positions.map(|v| head - v);
+                let out = match frames.len() {
+                    64 => rows.read4::<64, false>(
+                        frames.try_into().expect("analysis ring capacity"),
+                        head,
+                        ids,
+                        lag,
+                    ),
+                    128 => rows.read4::<128, false>(
+                        frames.try_into().expect("analysis ring capacity"),
+                        head,
+                        ids,
+                        lag,
+                    ),
+                    _ => rows.read4::<256, false>(
+                        frames.try_into().expect("analysis ring capacity"),
+                        head,
+                        ids,
+                        lag,
+                    ),
+                };
+                for [x, y] in out.into_iter().take(used) {
+                    a[count] = x;
+                    b[count] = y;
+                    count += 1;
+                }
+                used = 0;
+            }
         }
-        let ids = std::array::from_fn(|i| {
-            let overshoot = positions[i] * HZ - distances[i];
-            table.integer_row(overshoot as u64)
-        });
-        for i in 0..span {
-            s.input[s.host + 1 + i] = next(i);
+        true
+    }
+
+    #[inline]
+    pub(super) fn receive(&mut self, phase: f64, dry: Option<Frame>, settings: T) {
+        self.source.host = (self.source.host + 1) & (HOST - 1);
+        self.source.phase = phase;
+        if DRY > 0
+            && let Some(dry) = dry
+        {
+            self.dry[self.source.host] = dry;
         }
-        let frames = &*s.input.0;
-        let head = s.host + span;
-        let lag = positions.map(|time| span - time);
-        Some((
-            match frames.len() {
-                64 => rows.read4::<64, false>(
-                    frames.try_into().expect("analysis ring capacity"),
-                    head,
-                    ids,
-                    lag,
-                ),
-                128 => rows.read4::<128, false>(
-                    frames.try_into().expect("analysis ring capacity"),
-                    head,
-                    ids,
-                    lag,
-                ),
-                _ => rows.read4::<256, false>(
-                    frames.try_into().expect("analysis ring capacity"),
-                    head,
-                    ids,
-                    lag,
-                ),
-            },
-            span,
-        ))
+        self.settings[self.source.host] = Some(settings);
+    }
+
+    #[inline]
+    pub(super) fn paired(&self, frames: usize) -> bool {
+        frames >= 4 && self.doubled() && self.source.wait == 0 && self.source.phase == 0.
+    }
+
+    #[inline]
+    pub(super) fn paired_dry(
+        &mut self,
+        i: usize,
+        frame: Frame,
+        delay: usize,
+    ) -> (Frame, (usize, usize)) {
+        let write = (self.source.host + i + 1) & (HOST - 1);
+        let read = write.wrapping_sub(2 * self.source.delay) & (HOST - 1);
+        let dry = if DRY > 0 {
+            self.dry[write] = frame;
+            self.dry[read.wrapping_sub(delay)]
+        } else {
+            [0.; 2]
+        };
+        (dry, (write, read))
+    }
+
+    // On the steady 2:1 grid a midpoint and a center arrive together.
+    // Leave the host cursor at the start until every delayed control
+    // has been consumed. No phase, lag or count arrays are needed.
+    pub(super) fn analyze_pairs(
+        &mut self,
+        next: impl Fn(usize) -> Frame,
+        a: &mut [f64],
+        b: &mut [f64],
+    ) {
+        debug_assert_eq!(a.len(), b.len());
+        debug_assert!(a.len().is_multiple_of(8));
+        for (i, (a, b)) in a
+            .as_chunks_mut::<8>()
+            .0
+            .iter_mut()
+            .zip(b.as_chunks_mut::<8>().0)
+            .enumerate()
+        {
+            let midpoints = self.midpoints(i * 4, |j| next(i * 4 + j));
+            for (j, middle) in midpoints.into_iter().enumerate() {
+                let t = self.source.host + i * 4 + j + 1;
+                let sample = self.source.input[t.wrapping_sub(self.source.delay)];
+                [a[j * 2], b[j * 2]] = middle;
+                [a[j * 2 + 1], b[j * 2 + 1]] = sample.map(|v| 0. + v);
+            }
+        }
+    }
+
+    // i=0 is the leading midpoint's center, one control older than
+    // the first integral sample. Later centers can fall in this block.
+    #[inline]
+    pub(super) fn paired_control<'a, const DENSE: bool>(
+        &'a self,
+        i: usize,
+        curve: &'a [T],
+    ) -> &'a T {
+        if i <= self.source.delay {
+            self.settings[(self.source.host + i).wrapping_sub(self.source.delay)]
+                .as_ref()
+                .or(self.initial.as_ref())
+                .expect("paired control history")
+        } else {
+            &curve[if DENSE { i - self.source.delay - 1 } else { 0 }]
+        }
+    }
+
+    pub(super) fn finish_pairs<const DENSE: bool>(&mut self, n: usize, curve: &[T]) {
+        for i in 0..n {
+            self.settings[self.source.host + i + 1] = Some(curve[if DENSE { i } else { 0 }]);
+        }
+        self.source.host = (self.source.host + n) & (HOST - 1);
+    }
+
+    #[inline(never)]
+    pub(super) fn midpoints(&mut self, offset: usize, next: impl Fn(usize) -> Frame) -> [Frame; 4] {
+        let s = &mut self.source;
+        let rows = &s
+            .tables
+            .bank
+            .as_ref()
+            .expect("paired analysis requires a prepared bank")
+            .down;
+        let host = s.host + offset;
+        // Each new host frame supplies an interpolated midpoint
+        // followed by the original sample. Only forecast midpoints.
+        for i in 0..4 {
+            s.input[host + 1 + i] = next(i);
+        }
+        debug_assert!(2 * s.delay + 5 <= s.input.0.len());
+        let row = &rows.rows[1];
+        debug_assert_eq!(row.offset & Row::REVERSED, 0);
+        let start = row.base as usize;
+        let taps = &rows.gains[start..start + row.count as usize];
+        // The half-grid taps are identical for all four frames.
+        // Shift the shared history by one per tap, in original order.
+        let h = (host + 4).wrapping_sub(row.offset as usize);
+        let at = |i| s.input[h.wrapping_sub(i)];
+        let (mut a, mut b, mut c) = (at(0), at(1), at(2));
+        let mut sum = [[0.; 2]; 4];
+        for (i, &gain) in taps.iter().enumerate() {
+            let d = at(i + 3);
+            for (out, x) in sum.iter_mut().zip([d, c, b, a]) {
+                out[0] += x[0] * gain;
+                out[1] += x[1] * gain;
+            }
+            (a, b, c) = (b, c, d);
+        }
+        sum.map(|v| v.map(|x| x / row.sum))
     }
 
     #[inline]
     pub(super) fn capture_ready(
         &mut self,
         input: Frame,
-        dry: Frame,
+        dry: Option<Frame>,
         controls: T,
         ready: Option<Frame>,
     ) -> Option<(Frame, T)> {
         if self.source.delay == 0 {
-            if DRY > 0 {
+            if DRY > 0
+                && let Some(dry) = dry
+            {
                 self.dry[self.source.host] = dry;
             }
             return Some((input, controls));
         }
-        self.source.record(input);
-        if DRY > 0 {
+        if ready.is_some() {
+            self.source.host = (self.source.host + 1) & (HOST - 1);
+        } else {
+            self.source.record(input);
+        }
+        if DRY > 0
+            && let Some(dry) = dry
+        {
             self.dry[self.source.host] = dry;
         }
         self.settings[self.source.host] = Some(controls);
@@ -1162,7 +1308,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         }
     }
 
-    fn parameters(&self) -> T {
+    pub(super) fn parameters(&self) -> T {
         let age = self.source.delay + usize::from(self.source.phase > 0.);
         self.settings[self.source.host.wrapping_sub(age)]
             .or(self.initial)
@@ -1305,31 +1451,56 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     }
 
     #[inline]
-    pub(super) fn reconstruct4(&self, phase: [f64; 4], lag: [usize; 4]) -> [Frame; 4] {
+    pub(super) fn reconstruct4(
+        &self,
+        mut phase: [f64; 4],
+        mut lag: [usize; 4],
+        offset: f64,
+    ) -> [Frame; 4] {
         let s = &self.source;
         let table = s
             .tables
             .bank
             .as_ref()
             .expect("grouped return requires a prepared bank");
+        let mut tick = self.wet.tick;
+        if offset != 0. {
+            // A lookahead delays the same sampling grid by a fixed
+            // physical interval. Move the common read head back with
+            // the last lane and express the others relative to it.
+            let mut shift = [0; 4];
+            for i in 0..4 {
+                (phase[i], shift[i]) = self.offset(phase[i], offset);
+            }
+            tick = tick.wrapping_sub(shift[3]) & (WET - 1);
+            for i in 0..4 {
+                lag[i] = lag[i] + shift[i] - shift[3];
+            }
+        }
         let ids = phase.map(|p| table.row(p));
         table
             .up
-            .read4::<WET, true>(&self.wet.frames, self.wet.tick, ids, lag)
+            .read4::<WET, true>(&self.wet.frames, tick, ids, lag)
     }
 
     #[inline]
-    pub(super) fn reconstruct(&self, phase: f64, offset: f64) -> Frame {
+    fn offset(&self, phase: f64, offset: f64) -> (f64, usize) {
         // A lookahead's direct path can only arrive on a whole host
         // frame. Read the wet return earlier by the fractional excess
         // wait. Moving the head back keeps the table phase in [0,rate).
-        let mut tick = self.wet.tick;
         let mut phase = phase - offset;
         if offset != 0. && phase < 0. {
             let frames = (-phase / self.source.rate).ceil();
             phase += frames * self.source.rate;
-            tick = tick.wrapping_sub(frames as usize) & (WET - 1);
+            return (phase, frames as usize);
         }
+        (phase, 0)
+    }
+
+    #[inline]
+    pub(super) fn reconstruct(&self, phase: f64, offset: f64) -> Frame {
+        let (phase, shift) = self.offset(phase, offset);
+        let tick = self.wet.tick.wrapping_sub(shift) & (WET - 1);
         self.wet.at(&self.source, phase, tick)
     }
 }
@@ -1815,15 +1986,17 @@ mod tests {
     }
 
     #[test]
-    fn forecast_matches_the_scalar_clock_at_every_block_boundary() {
+    fn grouped_analysis_matches_the_scalar_clock_at_every_block_boundary() {
         fn check<const HZ: usize>(high_gain: bool) {
             for host in HOST_RATES.into_iter().filter(|&host| host > HZ) {
                 let rate = host as f64;
                 let clock = crate::Preparation::new(rate);
-                let make = || Bridge::<(), HZ, 128, 0>::fixed(high_gain, clock);
+                let make = || Bridge::<usize, HZ, 128, 0>::fixed(high_gain, clock);
                 let (mut grouped, mut scalar) = (make(), make());
                 grouped.configure(rate);
                 scalar.configure(rate);
+                grouped.prime(usize::MAX);
+                scalar.prime(usize::MAX);
                 let down = &grouped.source.tables.bank.as_ref().unwrap().down;
                 if down.width == 0 {
                     continue;
@@ -1831,27 +2004,52 @@ mod tests {
                 // An arbitrary host callback can start at any reachable
                 // phase, including partway through a design interval.
                 for phase in (0..host).step_by(HZ / down.rows.len()) {
-                    grouped.source.phase = phase as f64;
-                    scalar.source.phase = phase as f64;
-                    let input = |i: usize| {
-                        let t = (i + phase) as f64;
-                        [(t * 0.27).sin(), (t * 0.77).cos()]
-                    };
-                    let (frames, span) = grouped.forecast(32, input).unwrap();
-                    assert!(
-                        grouped
-                            .forecast(span - 1, |_| panic!("short block read ahead"))
-                            .is_none()
-                    );
-                    let mut n = 0;
-                    for i in 0..span {
-                        let sample = input(i);
-                        let output = grouped.capture_ready(sample, sample, (), Some(frames[n]));
-                        assert_eq!(output, scalar.capture(sample, sample, ()));
-                        n += usize::from(output.is_some());
+                    for len in [1, 2, 3, 4, 5, 7, 17, 31, 32] {
+                        grouped.source.phase = phase as f64;
+                        scalar.source.phase = phase as f64;
+                        let input = |i: usize| {
+                            let t = (i + phase) as f64;
+                            if i % 7 < 2 {
+                                [-0., 0.]
+                            } else {
+                                [(t * 0.27).sin(), (t * 0.77).cos()]
+                            }
+                        };
+                        let samples: [Frame; 32] = std::array::from_fn(input);
+                        let mut left = samples.map(|x| x[0]);
+                        let mut right = samples.map(|x| x[1]);
+                        let (mut a, mut b) = ([0.; 32], [0.; 32]);
+                        let (mut times, mut end) = ([0.; 32], [0; 32]);
+                        assert!(grouped.analyze_down(
+                            [&mut left[..len], &mut right[..len]],
+                            [&mut a[..len], &mut b[..len]],
+                            &mut times[..len],
+                            &mut end[..len],
+                            |x| (x, x),
+                        ));
+                        let mut ticks = 0;
+                        for i in 0..len {
+                            grouped.receive(times[i], None, i);
+                            let expected = scalar.capture(samples[i], samples[i], i);
+                            assert_eq!(times[i], scalar.phase());
+                            assert_eq!(end[i], ticks + usize::from(expected.is_some()));
+                            if let Some((frame, control)) = expected {
+                                assert_eq!(
+                                    [a[ticks], b[ticks]].map(f64::to_bits),
+                                    frame.map(f64::to_bits)
+                                );
+                                assert_eq!(grouped.parameters(), control);
+                                assert_eq!(
+                                    grouped.divider_input(frame),
+                                    scalar.divider_input(frame)
+                                );
+                                assert_eq!(grouped.silent_interval(), scalar.silent_interval());
+                                ticks += 1;
+                            }
+                        }
+                        assert_eq!(grouped.source.host, scalar.source.host);
+                        assert_eq!(grouped.source.input.0, scalar.source.input.0);
                     }
-                    assert_eq!(n, 4);
-                    assert_eq!(grouped.source.input.0, scalar.source.input.0);
                 }
             }
         }
@@ -1893,13 +2091,13 @@ mod tests {
                     assert_eq!(grouped.capture(x, x, i), scalar.capture(x, x, i));
                 }
                 for i in (first..first + 512).step_by(4) {
-                    assert!(grouped.forecast(3, |_| panic!("read ahead")).is_none());
-                    let (frames, span) = grouped.forecast(4, |j| sample(i + j)).unwrap();
-                    assert_eq!(span, 4);
+                    assert!(!grouped.paired(3));
+                    assert!(grouped.paired(4));
+                    let frames = grouped.midpoints(0, |j| sample(i + j));
                     for (j, frame) in frames.into_iter().enumerate() {
                         let x = sample(i + j);
                         let bits = |(v, k): (Frame, usize)| (v.map(f64::to_bits), k);
-                        let midpoint = grouped.capture_ready(x, x, i + j, Some(frame));
+                        let midpoint = grouped.capture_ready(x, Some(x), i + j, Some(frame));
                         assert_eq!(midpoint.map(bits), scalar.capture(x, x, i + j).map(bits));
                         assert_eq!(grouped.next().map(bits), scalar.next().map(bits));
                         assert!(grouped.next().is_none());
@@ -1907,6 +2105,52 @@ mod tests {
                 }
             }
         }
+        check::<96000, 128>();
+        check::<192000, 256>();
+    }
+
+    #[test]
+    fn grouped_lookahead_matches_individual_reads_at_every_phase() {
+        fn check<const HZ: usize, const WET: usize>() {
+            for host in HOST_RATES.into_iter().filter(|&h| h != HZ) {
+                let rate = host as f64;
+                let mut clock = Bridge::<(), HZ, WET, 0>::prepared(crate::Preparation::new(rate));
+                clock.start_at_zero(rate);
+                let (_, offset) = super::super::alignment::<HZ, 1>(rate);
+                let mut times = [0.; 4];
+                let mut counts = [0; 4];
+                let mut expected = [[0; 2]; 4];
+                let mut ticks = 0;
+                // All phase periods are at most 640 frames. Cover
+                // pre-roll, a complete period and history wrap.
+                for i in 0..1024 {
+                    let mut output = clock.capture([0.; 2], [0.; 2], ());
+                    while output.is_some() {
+                        let t = ticks as f64;
+                        clock.push([(t * 0.7).sin(), (t * 0.3).cos()]);
+                        ticks += 1;
+                        output = clock.next();
+                    }
+                    times.rotate_left(1);
+                    counts.rotate_left(1);
+                    expected.rotate_left(1);
+                    times[3] = clock.phase();
+                    counts[3] = ticks;
+                    expected[3] = clock.reconstruct(clock.phase(), offset).map(f64::to_bits);
+                    if i >= 3 {
+                        let lag = counts.map(|before| ticks - before);
+                        let result = clock.reconstruct4(times, lag, offset);
+                        assert_eq!(
+                            result.map(|frame| frame.map(f64::to_bits)),
+                            expected,
+                            "{HZ} at {rate}, frame {i}"
+                        );
+                    }
+                }
+            }
+        }
+        check::<44100, 64>();
+        check::<48000, 64>();
         check::<96000, 128>();
         check::<192000, 256>();
     }

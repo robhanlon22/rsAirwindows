@@ -6,7 +6,7 @@
 //! (-a*b2, -s*b2) and (s, -a). These are orthogonal with lengths
 //! |b2| and 1. Moving the poles cannot pump a silent section when
 //! both delays are expressed in the new coordinates before the step.
-use super::Coefficients;
+use super::{Coefficients, Section};
 use crate::biquad::TransposedState;
 
 #[derive(Debug, Default, Clone)]
@@ -32,23 +32,46 @@ impl Feedback {
     /// increasing the remaining energy of a silent response.
     #[inline]
     pub fn transfer(previous: [f64; 2], next: [f64; 2], lanes: &mut [TransposedState]) {
-        // Mixing equal endpoints in an ordinary ramp can move the result
-        // by one or two rounding units. Leave the fixed response intact.
-        if (previous[0] - next[0]).abs() <= 2.0 * f64::EPSILON
-            && (previous[1] - next[1]).abs() <= 2.0 * f64::EPSILON
-        {
+        if same_poles(previous, next) {
             return;
         }
-        let axis = |[b1, b2]: [f64; 2]| b1 / (1.0 + b2);
-        let a = axis(previous);
-        let b = axis(next);
+        let from = Coordinates::new(previous);
+        let to = Coordinates::new(next);
+        from.transfer(to, previous, next, lanes);
+    }
+}
+
+// Mixing equal endpoints in an ordinary ramp can move the result
+// by one or two rounding units. Leave the fixed response intact.
+#[inline]
+fn same_poles(previous: [f64; 2], next: [f64; 2]) -> bool {
+    (previous[0] - next[0]).abs() <= 2.0 * f64::EPSILON
+        && (previous[1] - next[1]).abs() <= 2.0 * f64::EPSILON
+}
+
+#[derive(Debug, Clone, Copy)]
+struct Coordinates {
+    axis: f64,
+    normal: f64,
+}
+
+impl Coordinates {
+    #[inline]
+    fn new([b1, b2]: [f64; 2]) -> Self {
+        let axis = b1 / (1.0 + b2);
+        let normal = (1.0 - axis * axis).max(0.0).sqrt();
+        Self { axis, normal }
+    }
+
+    #[inline]
+    fn transfer(self, to: Self, previous: [f64; 2], next: [f64; 2], lanes: &mut [TransposedState]) {
+        let Self { axis: a, normal: s } = self;
+        let Self { axis: b, normal: t } = to;
         // At DC and Nyquist one coordinate disappears.
         if !(a.abs() < 1.0 && b.abs() < 1.0) {
             lanes.fill(TransposedState::default());
             return;
         }
-        let s = (1.0 - a * a).sqrt();
-        let t = (1.0 - b * b).sqrt();
         let scale = t / s;
         // The overlap of the half angles approaches one on smooth
         // sweeps and vanishes for opposite ends of the spectrum.
@@ -68,10 +91,79 @@ impl Feedback {
     }
 }
 
+/// A rapidly swept section already owns its last coefficients. Store
+/// the associated coordinates in place of a second copy of the poles.
+/// The destination of one move becomes the origin of the next.
+#[derive(Debug, Default)]
+pub(super) struct Swept {
+    pub(super) state: Section,
+    pub(super) coefficients: Coefficients,
+    coordinates: Option<Coordinates>,
+}
+
+impl Swept {
+    #[inline(always)]
+    pub(super) fn retune(&mut self, coefficients: Coefficients) {
+        let previous = self.coefficients.feedback;
+        let next = coefficients.feedback;
+        let to = Coordinates::new(next);
+        if let Some(from) = self.coordinates.replace(to)
+            && !same_poles(previous, next)
+        {
+            from.transfer(to, previous, next, &mut self.state.history);
+        }
+        self.coefficients = coefficients;
+    }
+
+    pub(super) fn clear_history(&mut self) {
+        self.state = Section::default();
+        self.coordinates = None;
+    }
+
+    #[cold]
+    pub(super) fn release(&mut self, quiet: [usize; 2]) {
+        if self.coordinates.is_some() {
+            let radius = self.coefficients.pole_radius();
+            for (z, frames) in self.state.history.iter_mut().zip(quiet) {
+                if frames > 0 {
+                    z.decay(radius.powi(frames as i32));
+                }
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{filters::Lowpass, ramp::mono_frames};
+
+    #[test]
+    fn swept_sections_keep_the_last_poles_even_after_a_rounding_only_change() {
+        let mut swept = Swept::default();
+        let mut reference = super::super::MovingSection::default();
+        for i in 0..1024 {
+            if i % 73 == 0 {
+                swept.clear_history();
+                reference = Default::default();
+            }
+            let mut tuning = Coefficients::tune::<Lowpass>(0.1, 0.707);
+            match i % 7 {
+                1 => tuning.feedback[1] += f64::EPSILON,
+                2 => tuning.feedback[0] -= 2.0 * f64::EPSILON,
+                3 => tuning = Coefficients::tune::<Lowpass>(0.0001, 0.3),
+                4 => tuning = Coefficients::tune::<Lowpass>(0.49, 1.2),
+                5 => tuning.feedback = [-1.5, 0.5],
+                _ => {}
+            }
+            swept.retune(tuning);
+            reference.retune(tuning);
+            let x = [f64::from(i).sin(), -0.0];
+            let actual = swept.state.filter(x, swept.coefficients);
+            let expected = reference.state.filter(x, tuning);
+            assert_eq!(actual.map(f64::to_bits), expected.map(f64::to_bits));
+        }
+    }
 
     // Solve for the energy in the two stored samples independently of
     // the change of basis. Include the next output in the remaining tail.

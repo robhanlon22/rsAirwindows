@@ -2,7 +2,9 @@
 //! The first sample takes one step and the last reaches the target.
 mod continuous;
 pub(crate) use continuous::Retarget;
-pub use continuous::{AfterQuiet, Continuous, Level, Levels, Reversible};
+pub use continuous::{
+    AfterQuiet, Batched, Continuous, Level, Levels, Reversible, Segment, Segments,
+};
 
 /// Both ramps turn back together after the first isolated reversal.
 /// Only use where the remaining excursion would change a live detector,

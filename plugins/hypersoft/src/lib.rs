@@ -3,9 +3,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, ramp};
+use airwindows_dsp::{Precision, noise, ramp};
 
-type Smoothed = ramp::Continuous<State, 4, 0b1101, ramp::Reversible<0b1001>>;
+type Smoothed = ramp::Continuous<ramp::Batched<State>, 4, 0b1101, ramp::Reversible<0b1001>>;
 airwindows_dsp::plugin!(stereo, Smoothed, metadata::METADATA);
 
 #[derive(Default)]
@@ -44,42 +44,42 @@ fn harmonics(x: f64, previous: f64, stages: f64, brightness: f64) -> f64 {
     sample
 }
 
-impl Kernel<4> for State {
-    fn render(
+impl ramp::Segments<4> for State {
+    fn process<'a>(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 4],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 4>>,
     ) {
-        let [drive, depth, bright, pad] = params.map(f64::from);
-        let gain = taper(drive);
-        let trim = taper(pad) * 0.68;
         // Each order owns its delayed feedback while a transition is in progress.
         // The latest completed output is already one host sample old.
         let tap = airwindows_dsp::delay::FractionalTap::new(airwindows_dsp::math::scale(rate) - 1.);
-        let stages = airwindows_dsp::stages::floor_depth(depth * 12.0 + 2.);
-        let brightness = (1.0 - bright) * 0.15;
-        for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.high_gain_input(*l, *r);
-            let shaped =
-                self.depth
-                    .render_with(stages, rate, &mut self.previous, |count, previous| {
-                        let frame = std::array::from_fn(|i| {
-                            harmonics(
-                                input[i] * gain,
-                                tap.read(|age| previous[age][i]),
-                                count,
-                                brightness,
-                            )
+        for (params, left, right) in segments {
+            let [drive, depth, bright, pad] = params.map(f64::from);
+            let gain = taper(drive);
+            let trim = taper(pad) * 0.68;
+            let stages = airwindows_dsp::stages::floor_depth(depth * 12.0 + 2.);
+            let brightness = (1.0 - bright) * 0.15;
+            for (l, r) in left.iter_mut().zip(right) {
+                let input = self.noise.high_gain_input(*l, *r);
+                let shaped =
+                    self.depth
+                        .render_with(stages, rate, &mut self.previous, |count, previous| {
+                            let frame = std::array::from_fn(|i| {
+                                harmonics(
+                                    input[i] * gain,
+                                    tap.read(|age| previous[age][i]),
+                                    count,
+                                    brightness,
+                                )
+                            });
+                            previous.copy_within(..5, 1);
+                            previous[0] = frame;
+                            frame
                         });
-                        previous.copy_within(..5, 1);
-                        previous[0] = frame;
-                        frame
-                    });
-            let output = shaped.map(|x| x * trim);
-            [*l, *r] = self.noise.output(output, precision);
+                let output = shaped.map(|x| x * trim);
+                [*l, *r] = self.noise.output(output, precision);
+            }
         }
     }
 }
