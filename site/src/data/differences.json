@@ -8319,5 +8319,370 @@
       "Suzan"
     ],
     "note": "Compare the open filter at zero resonance on bright material. These serial filters preserve the design bandwidth."
+  },
+  {
+    "records": [
+      "U335"
+    ],
+    "effects": [
+      "PurestConsole4",
+      "PurestConsole4Mono",
+      "PurestConsole4Buss",
+      "PurestConsole4Channel",
+      "Spiral3",
+      "TapeHack3",
+      "Weave"
+    ],
+    "note": "Compare the slowest fader movement across projects. The fastest curve keeps its original 64-tick period."
+  },
+  {
+    "records": [
+      "U336"
+    ],
+    "effects": [
+      "PurestConsole4",
+      "PurestConsole4Mono",
+      "Spiral3",
+      "TapeHack3",
+      "Weave",
+      "PurestWarm3"
+    ],
+    "note": "Compare the upper harmonics at high drive, then return to neutral bias."
+  },
+  {
+    "records": [
+      "U337"
+    ],
+    "effects": [
+      "Apicolypse",
+      "Calibre",
+      "Cider",
+      "Crystal",
+      "Luxor",
+      "Neverland",
+      "Precious"
+    ],
+    "note": "Listen for the upper-mid color and the attack on bright cymbals. The instantaneous saturation retains host bandwidth."
+  },
+  {
+    "records": [
+      "U337"
+    ],
+    "effects": [
+      "BussColors4"
+    ],
+    "note": "Check sharp attacks while switching models and comparing output trim."
+  },
+  {
+    "records": [
+      "U337"
+    ],
+    "effects": [
+      "Elation"
+    ],
+    "note": "Compare the high end after an isolated loud hit."
+  },
+  {
+    "records": [
+      "U338"
+    ],
+    "effects": [
+      "Coils"
+    ],
+    "note": "Compare a bright, driven tone with the same 600 Hz midrange setting."
+  },
+  {
+    "records": [
+      "U339"
+    ],
+    "effects": [
+      "EveryConsole",
+      "LRConvolve2",
+      "SweetWide"
+    ],
+    "note": "Move settings with one sustained stereo source. A fixed setting keeps its native sample grid."
+  },
+  {
+    "records": [
+      "U340"
+    ],
+    "effects": [
+      "LRConvolve3"
+    ],
+    "note": "Switch carrier on dissimilar sources. Listen to short bursts just above threshold."
+  },
+  {
+    "records": [
+      "U341"
+    ],
+    "effects": [
+      "Wider"
+    ],
+    "note": "Compare stereo width on a sharp transient while crossing the center."
+  },
+  {
+    "records": [
+      "U342"
+    ],
+    "effects": [
+      "BassDrive"
+    ],
+    "note": "Compare a picked bass and a sustained low note, then sweep High across its upper range."
+  },
+  {
+    "records": [
+      "U343"
+    ],
+    "effects": [
+      "Density",
+      "Drive",
+      "Spiral2"
+    ],
+    "note": "Hold a bright chord, then move cutoff. On Density sweep slowly through (1+√2)/5 and compare the individual stage transitions."
+  },
+  {
+    "records": [
+      "U343"
+    ],
+    "effects": [
+      "Density2"
+    ],
+    "note": "Move Density back and forth around the two-stage boundary on quiet sustained audio and compare the mix at full wet."
+  },
+  {
+    "records": [
+      "U344"
+    ],
+    "effects": [
+      "MultiBandDistortion"
+    ],
+    "note": "Sweep each band gain with Stable audible. Listen for a sudden edge at maximum Low Gain and compare the crossover on isolated tones."
+  },
+  {
+    "records": [
+      "U345"
+    ],
+    "effects": [
+      "DrumSlam"
+    ],
+    "note": "Compare kick and snare balance, then raise drive under a cymbal pattern."
+  },
+  {
+    "records": [
+      "U345"
+    ],
+    "effects": [
+      "HardVacuum"
+    ],
+    "note": "Raise Aura on a bright snare and compare the leading edge and asymmetry."
+  },
+  {
+    "records": [
+      "U346"
+    ],
+    "effects": [
+      "Loud"
+    ],
+    "note": "Use a hot multitone or drum loop with Boost near maximum, then sweep down from maximum and compare wet against dry."
+  },
+  {
+    "records": [
+      "U347"
+    ],
+    "effects": [
+      "C5RawChannel",
+      "C5RawBuss"
+    ],
+    "note": "Compare the low-end phase and level on the paired encode and decode path while sweeping centering."
+  },
+  {
+    "records": [
+      "U347"
+    ],
+    "effects": [
+      "Console5Channel",
+      "Console5Buss",
+      "Console5DarkCh"
+    ],
+    "note": "Push the channel into overload, pause, then move the fader under a bass line. Listen for retained offset and compare fader settling."
+  },
+  {
+    "records": [
+      "U348"
+    ],
+    "effects": [
+      "PDBuss",
+      "PDChannel"
+    ],
+    "note": "Move gain under a held tone, then change drive intensity on a bright transient and compare the leading edge."
+  },
+  {
+    "records": [
+      "U349"
+    ],
+    "effects": [
+      "ShortBuss"
+    ],
+    "note": "Compare both polarities under sustained asymmetric drive, move through center and check recovery after silence."
+  },
+  {
+    "records": [
+      "U350"
+    ],
+    "effects": [
+      "DustBunny"
+    ],
+    "note": "Sweep Dropouts over a quiet held sine and compare grain density and control edges on both word lengths."
+  },
+  {
+    "records": [
+      "U351"
+    ],
+    "effects": [
+      "Gringer"
+    ],
+    "note": "Compare a centered octave tone and a swept guitar at 44.1, 48 and 96 kHz."
+  },
+  {
+    "records": [
+      "U352"
+    ],
+    "effects": [
+      "HighImpact"
+    ],
+    "note": "Drive a bright snare with full wet and move Impact back and forth near 40 percent."
+  },
+  {
+    "records": [
+      "U353"
+    ],
+    "effects": [
+      "Hypersoft"
+    ],
+    "note": "Raise brightness over a bright lead while crossing several Depth steps."
+  },
+  {
+    "records": [
+      "U354"
+    ],
+    "effects": [
+      "PurestAir"
+    ],
+    "note": "Audition a bright high shelf through full cut and full boost and sweep Limit slowly then rapidly."
+  },
+  {
+    "records": [
+      "U348"
+    ],
+    "effects": [
+      "PurestDrive"
+    ],
+    "note": "Drive a bright sine, sweep intensity and listen for changes in brightness or abrupt level."
+  },
+  {
+    "records": [
+      "U355"
+    ],
+    "effects": [
+      "Sweeten"
+    ],
+    "note": "Compare the doubled tone at 12.02 kHz from a 6.01 kHz sine and cross the final gain step."
+  },
+  {
+    "records": [
+      "U356"
+    ],
+    "effects": [
+      "Texturize",
+      "TexturizeMS"
+    ],
+    "note": "Compare a steady low note and a centered lead under rising texture."
+  },
+  {
+    "records": [
+      "U357"
+    ],
+    "effects": [
+      "Density",
+      "Density2"
+    ],
+    "note": "Move slowly through every integer stage on a sustained note."
+  },
+  {
+    "records": [
+      "U358"
+    ],
+    "effects": [
+      "Tape",
+      "ChromeOxide",
+      "TapeBias"
+    ],
+    "note": "Compare a driven bass note, a bright hit and a decaying underbiased tone."
+  },
+  {
+    "records": [
+      "U359"
+    ],
+    "effects": [
+      "TapeDust",
+      "TapeDustFix"
+    ],
+    "note": "Compare a sustained note at different session rates. Dust and Wet both return to a full-band direct path at zero."
+  },
+  {
+    "records": [
+      "U360"
+    ],
+    "effects": [
+      "Dubly",
+      "Dubly2",
+      "Dubly3"
+    ],
+    "note": "Check the encoded brightness at both Shape extremes."
+  },
+  {
+    "records": [
+      "U361"
+    ],
+    "effects": [
+      "IronOxideClassic",
+      "IronOxideClassic2",
+      "IronOxide5"
+    ],
+    "note": "Try quick speed changes on a low note and check for a step at the start of the move."
+  },
+  {
+    "records": [
+      "U251"
+    ],
+    "effects": [
+      "ToTape5",
+      "ToTape6"
+    ],
+    "note": "Listen through the transition to full bypass."
+  },
+  {
+    "records": [
+      "U362"
+    ],
+    "effects": [
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono"
+    ],
+    "note": "Sweep Head Bump over a sustained bass line. Compare with bypass at the reported delay."
+  },
+  {
+    "records": [
+      "U363"
+    ],
+    "effects": [
+      "Discontinuity",
+      "Discontapeity"
+    ],
+    "note": "Compare the pressure and treble on loud bursts followed by silence."
   }
 ]
