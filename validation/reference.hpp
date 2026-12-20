@@ -337,6 +337,42 @@ struct TimedHistory {
     }
 };
 
+// Use the original impulse response, including its direct term. Only
+// the interval between taps and the transition to a new response change.
+template<int N>
+struct ShortFir {
+    TimedHistory left, right;
+    double weights[N]{}, targets[N]{};
+    double a = 0., b = 0.;
+    bool loaded = false;
+    int remaining = 0;
+
+    template<class Coefficient>
+    void render(double &l, double &r, double rate, double x, double y,
+                int count, Coefficient coefficient) {
+        if (!loaded || x != a || y != b) {
+            for (int i = 0; i < N; ++i)
+                targets[i] = i < count ? coefficient(i) : 0.;
+            remaining = loaded ? std::max(1, int(rate*0.002)) : 1;
+            loaded = true;
+            a = x;
+            b = y;
+        }
+        left.data.push_back(l);
+        right.data.push_back(r);
+        l = r = 0.;
+        for (int i = 0; i < N; ++i) {
+            if (remaining == 1) weights[i] = targets[i];
+            if (remaining > 1) weights[i] += (targets[i]-weights[i])/remaining;
+            if (!weights[i]) continue;
+            double age = i*((1./44100.)*rate);
+            l += left.read(age)*weights[i];
+            r += right.read(age)*weights[i];
+        }
+        if (remaining) --remaining;
+    }
+};
+
 struct MovingHead {
     TimedHistory history;
     double position=0.;

@@ -93,13 +93,11 @@ impl<const N: usize, const C: usize> TapHistory<N, C> {
     }
 }
 
-pub type FirHistory = TapHistory<63>;
-
-impl FirHistory {
+impl<const N: usize> TapHistory<N> {
     #[inline]
-    pub fn process(&mut self, input: [f64; 2], taps: &[f64]) -> [f64; 2] {
+    pub fn filter(&mut self, input: [f64; 2], direct: f64, taps: &[f64]) -> [f64; 2] {
         self.push(input);
-        let mut sum = [0.; 2];
+        let mut sum = input.map(|x| x * direct);
         for (frame, &weight) in self.frames().zip(taps) {
             sum[0] += frame[0] * weight;
             sum[1] += frame[1] * weight;
@@ -154,14 +152,14 @@ mod tests {
 
     #[test]
     fn last_resonance_tap_crosses_wrap_without_omitting_input_phases() {
-        let mut h = FirHistory::default();
+        let mut h = TapHistory::<63>::default();
         let mut taps = [0.; 63];
         taps[62] = 1.;
         for rate in [44100., 48000., 88200., 96000., 132300., 176400., 192000.] {
             h.reset();
             h.prepare(rate / 44100.);
             for n in 0..1050 {
-                let y = h.process([f64::from(n), -0.5], &taps);
+                let y = h.filter([f64::from(n), -0.5], 0., &taps);
                 if n > 280 {
                     assert!((y[0] - (f64::from(n) - 63. * rate / 44100.)).abs() < 1e-10);
                     assert!((y[1] + 0.5).abs() < 1e-14);

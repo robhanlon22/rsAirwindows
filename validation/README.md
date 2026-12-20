@@ -467,6 +467,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | XLowpass, XHighpass, XBandpass, XNotch, ZLowpass, ZHighpass, ZBandpass, ZNotch, XRegion, ZRegion | Move the normalized controls before tuning. When a direct cutoff falls by more than 1/16 of its travel, bound both ramps to that distance from the new setting. Activate or park the additional Region bands with the requested ending frequency. |
 | BassAmp, BassKit, DubCenter, DubSub, FathomFive | Start the 44.1 kHz analysis grid at frame zero. Convert the generated bass separately from the direct signal, align their returns and report the delay. In FathomFive, use the original silent interval to keep ringing from toggling the octave divider. Compare the release at equal elapsed times. |
 | Texturize, TexturizeMS, DarkNoise | Clock noise generation at 44.1 kHz. Retain unfiltered full-band dry, mid and side audio. Delay the Texturize direct paths to match conversion and report the delay. DarkNoise only needs output conversion, so its input and blend stay undelayed. |
+| ToneSlant | Retain the original triangular response. Read each delayed term on the fractional 44.1 kHz grid. |
+| ResEQ2, ConsoleMCChannel, ConsoleMDChannel, ToneSlant | Record the entire history and interpolate the direct and delayed weights together over two milliseconds. Retarget from the last rendered response. |
+| BitShiftGain, Balanced | Track the exponent through five short ramps totalling at most two milliseconds. Return the exact power of two when settled. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

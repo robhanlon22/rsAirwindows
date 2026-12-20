@@ -89,10 +89,10 @@ impl Resonances {
     }
 }
 
-type History = delay::FirHistory;
+type History = delay::TapHistory<TAPS>;
 
 fn convolve(history: &mut History, input: [f64; 2], taps: &[f64; TAPS]) -> [f64; 2] {
-    history.process(input, taps).map(|x| x / 12.)
+    history.filter(input, 0., taps).map(|x| x / 12.)
 }
 
 #[derive(Debug, Default)]

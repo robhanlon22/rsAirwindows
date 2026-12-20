@@ -37,6 +37,7 @@ pub(super) fn applies(name: &str) -> bool {
                 | "Hull2"
                 | "ResEQ"
                 | "ResEQ2"
+                | "ToneSlant"
                 | "Pear"
                 | "Pear2"
                 | "PearEQ"
@@ -85,6 +86,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         "Hull2" => hull(name, source),
         "ResEQ2" => peak(name, source),
+        "ToneSlant" => tone_slant(name, source),
         "ResEQ" => {
             replace(name, source, "/= overallscale;", 8, "/= 1.;")?;
             for ch in ["L", "R"] {
@@ -273,14 +275,55 @@ fn peak(name: &str, source: &mut String) -> io::Result<()> {
             return Ok(format!("{header}{body}}}"));
         }
         check_occurrences(name, body, "int y = x*cycleEnd;", 1)?;
-        Ok("static TimedHistory peaksL,peaksR;
-            peaksL.data.push_back(mpkL[mpc]); peaksR.data.push_back(mpkR[mpc]);
-            for(int i=1;i<maxMPeak;++i) {
-                midMPeakL += peaksL.read(i*overallscale)*f[i];
-                midMPeakR += peaksR.read(i*overallscale)*f[i];
-            }"
-        .into())
-    })
+        Ok("static ShortFir<64> peak;
+            midMPeakL = mpkL[mpc]; midMPeakR = mpkR[mpc];
+            peak.render(midMPeakL,midMPeakR,getSampleRate(),freqMPeak,amountMPeak,maxMPeak,
+                [&](int i) {return i ? f[i]*amountMPeak : std::min(1.,1.5-amountMPeak);});"
+            .into())
+    })?;
+    let input = if name == "ResEQ2" {
+        "inputSample"
+    } else {
+        "mid"
+    };
+    for ch in ["L", "R"] {
+        let target = format!("{input}{ch}");
+        replace(
+            name,
+            source,
+            &format!(
+                "{target} = (midMPeak{ch}*amountMPeak)+((1.5-amountMPeak>1.0)?{target}:{target}*(1.5-amountMPeak));"
+            ),
+            1,
+            &format!("{target} = midMPeak{ch};"),
+        )?;
+    }
+    Ok(())
+}
+
+fn tone_slant(name: &str, source: &mut String) -> io::Result<()> {
+    blocks(
+        name,
+        source,
+        "for (int count = overallscale; count >= 0; count--) {",
+        1,
+        |_, body| {
+            check_occurrences(name, body, "bL[count+1] = bL[count];", 1)?;
+            check_occurrences(name, body, "bR[count+1] = bR[count];", 1)?;
+            Ok(String::new())
+        },
+    )?;
+    span(
+        name,
+        source,
+        "bL[0] = accumulatorSampleL = drySampleL = inputSampleL;",
+        "inputSampleR += (correctionSampleR * applySlant);",
+        "static ShortFir<100> tilt;
+        tilt.render(inputSampleL,inputSampleR,getSampleRate(),overallscale,applySlant,
+            int(ceil(overallscale)), [&](int i) {
+                return i ? -2.*f[i]*applySlant : 1.+(1.-2.*f[0])*applySlant;
+            });",
+    )
 }
 
 fn console_poles(

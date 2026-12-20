@@ -2,12 +2,12 @@
 //! then add a sample-rate-spaced FIR peak to the middle band.
 use super::{curve, strip::LinearControl};
 use crate::{
-    bit_shift, clip, math,
+    bit_shift, clip,
     pear::{Pole, Tuning},
     ramp::Ramp,
     slew,
 };
-use std::f64::consts::{FRAC_PI_2, FRAC_PI_4};
+use std::f64::consts::FRAC_PI_2;
 
 /// ConsoleMC and ConsoleMD share a decoder, a slew limit and a master
 /// gain applied before and after each stage.
@@ -95,60 +95,7 @@ impl Splitter {
     }
 }
 
-const TAPS: usize = 64;
-
-#[derive(Debug)]
-struct MidPeak {
-    history: crate::delay::FirHistory,
-    taps: [f64; TAPS],
-    length: usize,
-    frequency: f64,
-    amount: f64,
-}
-
-impl Default for MidPeak {
-    fn default() -> Self {
-        Self {
-            history: crate::delay::FirHistory::default(),
-            taps: [0.0; TAPS],
-            length: 0,
-            frequency: 0.0,
-            amount: 0.0,
-        }
-    }
-}
-
-impl MidPeak {
-    fn tune(&mut self, frequency: f64, amount: f64) {
-        let frequency = (frequency + 0.16).powf(3.0);
-        let amount = amount.powf(2.0);
-        if frequency == self.frequency && amount == self.amount {
-            return;
-        }
-        self.frequency = frequency;
-        self.amount = amount;
-        self.length = (amount * 63.0 + 1.0) as usize;
-        for (index, tap) in self.taps[..self.length].iter_mut().enumerate() {
-            let phase = index as f64 * frequency;
-            let weight = if phase < FRAC_PI_4 {
-                (phase * 4.0).sin()
-            } else {
-                phase.cos()
-            };
-            let window = ((self.length - index) as f64 / self.length as f64 * FRAC_PI_2).sin();
-            *tap = weight * frequency * window;
-        }
-    }
-
-    #[inline]
-    fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
-        let peak = self
-            .history
-            .process(input, &self.taps[1..self.length.max(1)]);
-        let dry = (1.5 - self.amount).min(1.0);
-        std::array::from_fn(|i| peak[i] * self.amount + input[i] * dry)
-    }
-}
+type MidPeak = crate::delay::Window<64>;
 
 #[derive(Debug, Default)]
 pub struct Strip {
@@ -196,11 +143,13 @@ impl Strip {
 
     pub fn prepare(&mut self, rate: f64, params: &[f32; 6]) -> Settings {
         let [treble, frequency, amount, bass, pan, fader] = *params;
-        self.mid.tune(f64::from(frequency), f64::from(amount));
+        self.mid.peak(
+            rate,
+            (f64::from(frequency) + 0.16).powf(3.),
+            f64::from(amount).powf(2.),
+        );
         self.bass.set(shelf(f64::from(bass)));
         self.fader.set(f64::from(fader) * 2.0);
-        let scale = math::scale(rate);
-        self.mid.history.prepare(scale);
         Settings {
             treble_frequency: Tuning::new(0.853, rate),
             bass_frequency: Tuning::new(0.026912, rate),
@@ -237,8 +186,8 @@ mod tests {
     #[test]
     fn enabling_the_longest_mid_filter_recalls_dry_history_across_wrap() {
         let mut peak = MidPeak::default();
-        peak.tune(0.5, 0.0);
-        peak.history.prepare(3.);
+        let frequency = 0.66_f64.powf(3.);
+        peak.peak(132300., frequency, 0.);
         for _ in 0..511 {
             peak.process([0.0; 2]);
         }
@@ -246,8 +195,9 @@ mod tests {
         for _ in 1..189 {
             peak.process([0.0; 2]);
         }
-        peak.tune(0.5, 1.0);
-        let expected = peak.taps[63];
+        peak.peak(132300., frequency, 1.);
+        // First frame of the 264-frame transition, at age 63*3.
+        let expected = (63. * frequency).cos() * frequency * (FRAC_PI_2 / 64.).sin() * (1. / 264.);
         assert_ne!(expected, 0.0);
         assert_eq!(peak.process([0.0; 2]), [expected, 0.0]);
     }

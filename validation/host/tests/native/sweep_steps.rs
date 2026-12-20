@@ -329,6 +329,8 @@ fn pan_and_drive_steps_keep_a_continuous_output() {
 
 #[test]
 fn bit_shift_settles_on_every_exact_power_of_two() {
+    adjacent("BitShiftGain", 0, 1, 1024, 1_f32.next_down(), 0.006);
+    adjacent("BitShiftGain", 0, 32, 1056, 1_f32.next_down(), 0.015);
     let mut fx = load(find("BitShiftGain"));
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44100., 48000., 96000., 192000.] {
@@ -597,6 +599,21 @@ fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
 
 fn room_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64) {
     repeated_sweep(name, parameters, controls, limit, 48000.);
+}
+
+#[test]
+fn retuning_a_short_fir_blends_the_entire_window() {
+    for rate in [44100., 48000., 96000.] {
+        for (name, ids, limit) in [
+            ("ResEQ2", &[0, 1][..], 0.01),
+            ("ToneSlant", &[0, 1], 0.013),
+            ("ConsoleMCChannel", &[1, 2], 0.012),
+            ("ConsoleMDChannel", &[1, 2], 0.012),
+        ] {
+            let settings: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+            repeated_sweep(name, ids, &settings, limit, rate);
+        }
+    }
 }
 
 #[test]

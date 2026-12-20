@@ -731,6 +731,7 @@ fn resonant_eq_and_bass_keep_their_design_gain() {
     let mut resonances = [0.68; 9];
     resonances[8] = 1.;
     check_response("ResEQ", &resonances, -16.9545, 0.03);
+    check_response("ToneSlant", &[0.68; 2], 1.9415, 0.003);
     check_response("ResEQ2", &[0.68; 2], 0.6189, 0.01);
     check_response("SubTight", &[0.32; 2], 7.2597, 0.04);
     check_response("Pear", &[0.68; 3], -2.2642, 0.01);

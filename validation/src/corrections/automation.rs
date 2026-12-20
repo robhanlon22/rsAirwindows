@@ -67,9 +67,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 marker,
                 1,
                 &format!(
-                    "static GainRamp shift;
-                double target=log2(gain);
-                double moving=shift.follow(target,int(getSampleRate()*0.002));
+                    "static ControlRamp shift[5];
+                double moving=log2(gain);
+                for(auto &stage:shift) moving=stage.follow(moving,int(getSampleRate()*0.0004));
                 double gain=exp2(moving);
                 {marker}"
                 ),
