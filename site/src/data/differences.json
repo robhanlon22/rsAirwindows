@@ -7246,5 +7246,468 @@
       "BiquadPlus"
     ],
     "note": "Fast cutoff reversals and polarity blends are smoother, while switching response retains the old tail."
+  },
+  {
+    "records": [
+      "U280"
+    ],
+    "effects": [
+      "ClipOnly",
+      "ClipOnly2",
+      "ClipOnly3",
+      "ClipSoftly",
+      "FinalClip",
+      "ADClip9"
+    ],
+    "note": "Unclipped audio nulls against the delayed input. On peaks, listen for a consistent release and gain in the clipped and monitor outputs."
+  },
+  {
+    "records": [
+      "U281"
+    ],
+    "effects": [
+      "ADClip7"
+    ],
+    "note": "Check the low tail of a kick as Enhance closes and the treble edge when the clipper catches."
+  },
+  {
+    "records": [
+      "U282"
+    ],
+    "effects": [
+      "ADClip8"
+    ],
+    "note": "Nuke keeps its top octave. At 44.1, 48, 88.2, 96, 176.4 and 192 kHz the compensating delays are 6, 15, 12, 22, 24 and 35 frames."
+  },
+  {
+    "records": [
+      "U283"
+    ],
+    "effects": [
+      "OneCornerClip"
+    ],
+    "note": "Compare the onset and release of hard asymmetric peaks, including a change of sign."
+  },
+  {
+    "records": [
+      "U284"
+    ],
+    "effects": [
+      "PeaksOnly"
+    ],
+    "note": "Low-frequency delay follows the same four prime lengths. Driven treble still depends on the waveform."
+  },
+  {
+    "records": [
+      "U285"
+    ],
+    "effects": [
+      "AQuickVoiceClip"
+    ],
+    "note": "Check quiet high-pass behavior and clipped consonants. The reconstructed output can change the level of a heavily clipped high tone slightly."
+  },
+  {
+    "records": [
+      "I036"
+    ],
+    "effects": [
+      "VoiceOfTheStarship",
+      "Noise"
+    ],
+    "note": "The same sequence develops at the same speed. At minimum Noise mix, the Distance control still acts on the original signal."
+  },
+  {
+    "records": [
+      "U286"
+    ],
+    "effects": [
+      "ElectroHat"
+    ],
+    "note": "Hat pitch and brightness remain stable as the project crosses the old switch."
+  },
+  {
+    "records": [
+      "I037"
+    ],
+    "effects": [
+      "Cojones",
+      "TapeFat",
+      "Silhouette"
+    ],
+    "note": "Check the neutral position with a bright input and listen for even texture on either side."
+  },
+  {
+    "records": [
+      "I038"
+    ],
+    "effects": [
+      "BrightAmbience"
+    ],
+    "note": "The first cluster and the tail keep their spacing. Sweeping Sustain fades reflections in and out."
+  },
+  {
+    "records": [
+      "U287"
+    ],
+    "effects": [
+      "Creature",
+      "Disintegrate"
+    ],
+    "note": "Changing depth no longer changes breakup with project rate. Check level and polarity when a new layer opens."
+  },
+  {
+    "records": [
+      "U288"
+    ],
+    "effects": [
+      "DeCrackle"
+    ],
+    "note": "The playback head stays still when Window moves. A one-frame spike is still visible to the detector at high rates."
+  },
+  {
+    "records": [
+      "U289"
+    ],
+    "effects": [
+      "Noise"
+    ],
+    "note": "Sweep slowly away from zero release. The tail now lengthens without a sudden jump."
+  },
+  {
+    "records": [
+      "U290"
+    ],
+    "effects": [
+      "TapeFat",
+      "TapeDelay"
+    ],
+    "note": "Listen for the comb depth to change without a click when reversing the knob near a tap boundary."
+  },
+  {
+    "records": [
+      "U291"
+    ],
+    "effects": [
+      "Dynamics",
+      "DynamicsMono",
+      "DigitalBlack"
+    ],
+    "note": "A quiet negative bass attack and its first zero crossing should survive equally at 44.1 and 192 kHz."
+  },
+  {
+    "records": [
+      "U292"
+    ],
+    "effects": [
+      "Dynamics2",
+      "Dynamics2Mono"
+    ],
+    "note": "Try the slowest release and a short stop after repeated drum hits."
+  },
+  {
+    "records": [
+      "U293"
+    ],
+    "effects": [
+      "Dynamics3",
+      "Dynamics3Mono"
+    ],
+    "note": "Compare an accented bass phrase at fixed release."
+  },
+  {
+    "records": [
+      "U293"
+    ],
+    "effects": [
+      "Dynamics4",
+      "Dynamics4Mono"
+    ],
+    "note": "A loud last beat should not duck the beginning of a host block. Compare 127- and 1024-frame callbacks."
+  },
+  {
+    "records": [
+      "U294"
+    ],
+    "effects": [
+      "ContentHideD"
+    ],
+    "note": "Compare the first two content windows and the onset and offset of the mute."
+  },
+  {
+    "records": [
+      "U295"
+    ],
+    "effects": [
+      "SoftGate",
+      "SoftGateMono"
+    ],
+    "note": "A high-frequency transient followed by silence should leave no frozen value."
+  },
+  {
+    "records": [
+      "U296"
+    ],
+    "effects": [
+      "Swell"
+    ],
+    "note": "Check the start and fade of a quiet plucked note just above threshold."
+  },
+  {
+    "records": [
+      "U297"
+    ],
+    "effects": [
+      "Gatelope",
+      "Gatelinked"
+    ],
+    "note": "Compare treble decay and low-end recovery behind isolated snare hits."
+  },
+  {
+    "records": [
+      "U238"
+    ],
+    "effects": [
+      "SlewOnly",
+      "Ditherbox",
+      "Monitoring",
+      "Monitoring2",
+      "Monitoring3"
+    ],
+    "note": "Compare the brightness of the Slew monitor on the same consonants."
+  },
+  {
+    "records": [
+      "U298"
+    ],
+    "effects": [
+      "Bite"
+    ],
+    "note": "Bypass-match an impulse and listen for attack coloration when turning Bite on."
+  },
+  {
+    "records": [
+      "U298"
+    ],
+    "effects": [
+      "Huge",
+      "Smooth"
+    ],
+    "note": "Compare edge density on a bright saw and reduce depth during a sustained note."
+  },
+  {
+    "records": [
+      "U298"
+    ],
+    "effects": [
+      "Acceleration",
+      "Acceleration2",
+      "ToVinyl4",
+      "UnBox"
+    ],
+    "note": "Compare cymbals and cutting peaks. Sweep the limit through release."
+  },
+  {
+    "records": [
+      "U299"
+    ],
+    "effects": [
+      "Slew4"
+    ],
+    "note": "Check the 22.05 kHz rejection band in a high-rate project and the timing at zero depth."
+  },
+  {
+    "records": [
+      "U300"
+    ],
+    "effects": [
+      "Aura"
+    ],
+    "note": "Check residual edge focus when varying Voicing and mix."
+  },
+  {
+    "records": [
+      "U301"
+    ],
+    "effects": [
+      "DeEss",
+      "DeBess",
+      "DeHiss"
+    ],
+    "note": "Compare fricative attenuation and the monitored rejected band. Verify no click when narrowing Sharp."
+  },
+  {
+    "records": [
+      "U302"
+    ],
+    "effects": [
+      "Slew2",
+      "EverySlew"
+    ],
+    "note": "Listen to the same drum transient in normal and residual listening modes."
+  },
+  {
+    "records": [
+      "U302"
+    ],
+    "effects": [
+      "Slew3",
+      "PlatinumSlew"
+    ],
+    "note": "Compare maximum limiting on a bright transient and check the high-band roll-off."
+  },
+  {
+    "records": [
+      "U303"
+    ],
+    "effects": [
+      "Point"
+    ],
+    "note": "Match the onset weight of a short bass note and the snap of a cymbal."
+  },
+  {
+    "records": [
+      "U248"
+    ],
+    "effects": [
+      "Pressure6",
+      "Pressure6Mono"
+    ],
+    "note": "Compare gain recovery after alternately loud and quiet phrases."
+  },
+  {
+    "records": [
+      "U304"
+    ],
+    "effects": [
+      "Pyewacket",
+      "PyewacketMono"
+    ],
+    "note": "Listen for the same peak softening on a picked string."
+  },
+  {
+    "records": [
+      "U248"
+    ],
+    "effects": [
+      "Thunder"
+    ],
+    "note": "Compare bass-note weight on the same passage at both rates."
+  },
+  {
+    "records": [
+      "U305"
+    ],
+    "effects": [
+      "Podcast"
+    ],
+    "note": "Check the first phrase following a severe overload."
+  },
+  {
+    "records": [
+      "U306"
+    ],
+    "effects": [
+      "PodcastDeluxe"
+    ],
+    "note": "Compare the leading edge of speech and its soft after-ring."
+  },
+  {
+    "records": [
+      "I039"
+    ],
+    "effects": [
+      "curve",
+      "curvemono",
+      "Recurve"
+    ],
+    "note": "After a single overload the low-level probe should return after about 46.5 ms, independent of rate."
+  },
+  {
+    "records": [
+      "U307"
+    ],
+    "effects": [
+      "ButterComp",
+      "ButterComp2"
+    ],
+    "note": "Check both polarities after a quiet gap and keep the opposite stereo side active."
+  },
+  {
+    "records": [
+      "U307"
+    ],
+    "effects": [
+      "Pop3",
+      "Pop3Mono"
+    ],
+    "note": "Listen for the same gate length under high makeup after a short hit."
+  },
+  {
+    "records": [
+      "U308"
+    ],
+    "effects": [
+      "Desk",
+      "Desk4",
+      "TransDesk",
+      "TubeDesk"
+    ],
+    "note": "Check choke weight on a reversing square and remove drive after asymmetric steps."
+  },
+  {
+    "records": [
+      "I040"
+    ],
+    "effects": [
+      "PowerSag",
+      "PowerSag2"
+    ],
+    "note": "Compare the onset of sag and its recovery on a bass burst."
+  },
+  {
+    "records": [
+      "U248"
+    ],
+    "effects": [
+      "PurestSquish"
+    ],
+    "note": "Switch Bass Bloom down just after a short left pulse. Both channels should recover."
+  },
+  {
+    "records": [
+      "U248"
+    ],
+    "effects": [
+      "BlockParty"
+    ],
+    "note": "Reduce wet mix while checking peak ceiling and perceived drum weight."
+  },
+  {
+    "records": [
+      "U309"
+    ],
+    "effects": [
+      "Logical4"
+    ],
+    "note": "Change ratio through stage boundaries, then check silence and re-entry after either sign."
+  },
+  {
+    "records": [
+      "I041"
+    ],
+    "effects": [
+      "Compresaturator"
+    ],
+    "note": "Compare the first unclipped note after a loud phrase and a short gap."
+  },
+  {
+    "records": [
+      "U280"
+    ],
+    "effects": [
+      "BeziComp",
+      "BeziCompMono"
+    ],
+    "note": "Compare peaks at maximum speed and confirm dry alignment across callback boundaries."
   }
 ]
