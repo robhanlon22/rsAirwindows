@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 424 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 426 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 250 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 252 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 86 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 68 | Intermediate revisions introduced 54 processor errors, 3 API errors, 3 host errors and 8 tooling errors. |
 | Intentional (I) | 20 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **404 defect families**. The 154 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **406 defect families**. The 154 port findings span 65 processor changes, 16 shared API issues, 46 host integration issues and 27 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -169,6 +169,9 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 | POP-30 | [U250](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/validation/host/tests/native/sweep_steps.rs#L851) | Overheads | The detector compared the current driven sample to an earlier sample at a different trim. An edit acted like a transient even on a constant input. Peak steps reached 0.425 during the 32-frame sweep. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Overheads/OverheadsProc.cpp) |
 | RATE-45 | [I018](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/dsp/src/linked/pressure.rs#L292) | Pressure4, Pressure4Mono, Pressure5, VariMu, Pop, Thunder | The 0.2.0 cap also applies during the initial attack, so a fast setting can release after a very large peak at 192 kHz. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Pressure4/Pressure4Proc.cpp) |
 | RATE-43 | [U246](https://github.com/robhanlon22/rsAirwindows/blob/ca61b638742b6d8f306b1a4be43964889036c8e9/catalog/tests/display.rs#L207) | ADT, CStrip, PurestEcho | Readouts and parsing now use milliseconds at the existing normalized positions. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ADT/ADTProc.cpp) |
+| RATE-48 | [U251](https://github.com/robhanlon22/rsAirwindows/blob/07876769a519d631d29bc41eeb14d40982d242fd/validation/host/tests/native/rates.rs#L1104) | ToTape5, ToTape6 | The head resonator, alternating filter banks and tape motion ran on different clocks. At 0.68 with Wet up, the five-tone gain spread was 5.33 and 3.15 dB. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ToTape5/ToTape5Proc.cpp) |
+| POP-31 | [U252](https://github.com/robhanlon22/rsAirwindows/blob/07876769a519d631d29bc41eeb14d40982d242fd/validation/host/tests/native/sweep_steps.rs#L686) | ToTape5 | Fatter switched the feedback length and reused old slots. Flutter discarded a nonzero third tap at every integer crossing. A fast Fatter sweep reached a 0.478 step. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ToTape5/ToTape5Proc.cpp) |
+| POP-31 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/07876769a519d631d29bc41eeb14d40982d242fd/validation/host/tests/native/sweep_steps.rs#L686) | ToTape5, ToTape6, ToTape7, ToTape7Mono, ToTape8, ToTape8Mono, ToTape9, ToTape9Mono, Flutter, Flutter2 | A single edit could move a tape head several samples, switch bias, or change the drive and output across a buffer boundary. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ToTape5/ToTape5Proc.cpp) |
 
 ### Regressions caught during development of 0.2.0
 
@@ -222,7 +225,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 250 upstream findings, 228 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 252 upstream findings, 230 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

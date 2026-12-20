@@ -6573,5 +6573,42 @@
       "Overheads"
     ],
     "note": "Sweeping Compression no longer triggers gain reduction from the trim change itself."
+  },
+  {
+    "records": [
+      "U251"
+    ],
+    "effects": [
+      "ToTape5",
+      "ToTape6"
+    ],
+    "note": "Tape thickness and roll-off stay closer across sample rates. Above 44.1 kHz, the tape path has 44.1 kHz bandwidth and the plug-in reports about 1.1 ms of delay. Dry keeps the full host bandwidth."
+  },
+  {
+    "records": [
+      "U252"
+    ],
+    "effects": [
+      "ToTape5"
+    ],
+    "note": "Fatter can cross a feedback boundary without recalling a frozen tail. Flutter no longer drops a tap as it moves."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "ToTape5",
+      "ToTape6",
+      "ToTape7",
+      "ToTape7Mono",
+      "ToTape8",
+      "ToTape8Mono",
+      "ToTape9",
+      "ToTape9Mono",
+      "Flutter",
+      "Flutter2"
+    ],
+    "note": "Quick changes of tape speed, depth and level have a short transition."
   }
 ]
