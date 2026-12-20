@@ -1,20 +1,20 @@
 use super::{Dynamics, peak};
+use crate::resample::Detector;
 #[derive(Debug)]
 pub struct Settings {
     intensity: f64,
     attack: f64,
     decay: f64,
-    scale: f64,
+    rate: f64,
     wet: f64,
 }
 impl Settings {
     fn new(rate: f64, intensity: f64, speed: f64, wet: f32) -> Self {
-        let scale = crate::math::scale(rate);
         Self {
             intensity,
-            attack: (speed + 0.1) * 0.0005 / scale,
-            decay: (speed + 0.001) * 5e-5 / scale,
-            scale,
+            attack: (speed + 0.1) * 0.0005,
+            decay: (speed + 0.001) * 5e-5,
+            rate,
             wet: f64::from(wet),
         }
     }
@@ -29,10 +29,19 @@ impl Settings {
 
 #[derive(Debug, Default)]
 struct Chase {
+    clock: Detector,
     acceleration: f64,
     velocity: f64,
 }
 impl Chase {
+    fn sense<const N: usize>(&mut self, input: [f64; N], s: &Settings) -> Option<f64> {
+        // Keep the detector on its original clock while applying the
+        // resulting gain to every full-rate frame.
+        self.clock
+            .input([input[0], input[N - 1]], s.rate)
+            .map(|x| s.drive(peak(x)))
+    }
+
     fn advance(&mut self, target: f64, current: f64, s: &Settings) -> f64 {
         if current < target {
             self.acceleration += s.attack;
@@ -41,8 +50,8 @@ impl Chase {
             self.acceleration -= s.decay;
         }
         self.acceleration = self.acceleration.clamp(-s.attack, s.decay);
-        self.velocity = (self.velocity + self.acceleration / s.scale).clamp(-s.attack, s.decay);
-        self.velocity / s.scale
+        self.velocity = (self.velocity + self.acceleration).clamp(-s.attack, s.decay);
+        self.velocity
     }
 }
 
@@ -57,8 +66,9 @@ impl Dynamics<3> for Tide {
         Settings::new(rate, f64::from(node), f64::from(speed), wet)
     }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        let target = s.drive(peak(dry));
-        self.level = (self.level + self.chase.advance(target, self.level, s)).clamp(0.0, 1.0);
+        if let Some(target) = self.chase.sense(dry, s) {
+            self.level = (self.level + self.chase.advance(target, self.level, s)).clamp(0.0, 1.0);
+        }
         dry.map(|x| s.mix(x, self.level))
     }
 }
@@ -78,16 +88,17 @@ impl Dynamics<2> for Surge {
         Settings::new(rate, intensity, intensity, wet)
     }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        let target = s.drive(peak(dry));
-        self.slope =
-            (self.slope + self.chase.advance(target, self.maximum, s)).clamp(-s.attack, s.decay);
-        self.level = (self.level + self.slope / s.scale).clamp(0.0, 1.0);
-        self.maximum = self
-            .chase
-            .acceleration
-            .max(self.chase.velocity)
-            .max(self.slope)
-            .max(self.level);
+        if let Some(target) = self.chase.sense(dry, s) {
+            self.slope = (self.slope + self.chase.advance(target, self.maximum, s))
+                .clamp(-s.attack, s.decay);
+            self.level = (self.level + self.slope).clamp(0.0, 1.0);
+            self.maximum = self
+                .chase
+                .acceleration
+                .max(self.chase.velocity)
+                .max(self.slope)
+                .max(self.level);
+        }
         dry.map(|x| s.mix(x, self.maximum))
     }
 }

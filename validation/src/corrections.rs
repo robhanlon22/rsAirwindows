@@ -11,6 +11,7 @@ mod cuts;
 mod delays;
 mod desk;
 mod dub;
+mod durations;
 mod dynamics;
 mod edits;
 mod grid;
@@ -338,6 +339,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     stages::apply(name, source)?;
     angle::apply(name, source)?;
     grid::apply(name, source)?;
+    durations::apply(name, source)?;
     cabinets::apply(name, source)?;
     poles::apply(name, source)?;
     cut_fades::apply(name, source)?;
@@ -505,6 +507,7 @@ pub(super) fn needs_correction(name: &str, profile: Profile) -> bool {
                 | "WoodenChest"
         ) || console5_servo(name)
             || grid::applies(name)
+            || durations::applies(name)
             || desk::applies(name)
             || automation::applies(name)
             || stages::applies(name)
@@ -565,6 +568,17 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         )),
         "MasteringMono" => Some(("long double lastSinewL;", "double lastSinewL;")),
         _ if profile.upstream => None,
+        "Surge" | "SurgeTide" | "SurgeMono" | "SurgeTideMono" => {
+            Some(("double chaseA;", "double chaseA; AnalysisClock detector;"))
+        }
+        "OrbitKick" | "OrbitKickMono" => {
+            Some(("double orbit;", "double orbit; AnalysisClock detector;"))
+        }
+        "BrassRider" => Some(("double clamp;", "double clamp; AnalysisClock detector;")),
+        "Donut" => Some((
+            "uint32_t fpdL;",
+            "uint32_t fpdL; bool controlsReady = false; AnalysisClock detector;",
+        )),
         "Chorus" | "ChorusEnsemble" => Some((
             "const static int totalsamples = 16386;",
             "const static int totalsamples = 72004;",

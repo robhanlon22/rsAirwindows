@@ -459,6 +459,9 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BigAmp, MidAmp, LilAmp, FireAmp, LeadAmp, GrindAmp, CrickBass | Ramp gain and tone before the first driven stage. Keep the cabinet and speaker history intact. |
 | Dubly, Dubly3, Texturize, TexturizeMS, MidSide, TapeBias, Tape, AutoPan, BitGlitter, BassKit, DubCenter, DubSub, FathomFive, OrbitKick, OrbitKickMono, Preponderant, ADT | Ramp the selected continuous controls before the original calculations. Keep address changes, trigger settings and controls with their own timing separate. |
 | ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 | Move all four controls together in normalized space over two milliseconds. Run the reference one frame at a time so the older block ramp does not interpolate a second time. |
+| Surge, SurgeMono, SurgeTide, SurgeTideMono, BrassRider, OrbitKick, OrbitKickMono | Analyze filtered input at 44.1 kHz from the same time origin. Advance detector and generator state together, interpolate the wet kick and leave the dry audio at the host rate. Above 44.1 kHz this adds about 0.55 ms to the detector and one design sample to the kick. |
+| Dattorro, Suzan, Donut | Derive the cutoff and damping at 44.1 kHz, map the state-variable pole angle to host time and compensate band gain. Run the Donut envelope detector on the same physical clock as its original modulation. |
+| SlewOnly, SlewSonic, Ditherbox, Monitoring, Monitoring2, Monitoring3 | Convert the first difference to slope over one 44.1 kHz interval before gain and clipping. Preserve checks on the original adjacent inputs. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

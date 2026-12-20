@@ -444,6 +444,42 @@ struct ParallelCorrection {
 
 // Split the integral of a host frame across the two adjacent room periods.
 // A dry frame never goes through this sampler.
+// The first analysis sample is centered on host frame zero. Keep
+// absolute host and detector frame counts independent of callback size.
+struct AnalysisClock {
+    using Filter = ParallelCorrection<0>;
+    std::vector<Filter::Frame> history;
+    double frames = 0., mix = 0., current = 0., previous = 0.;
+
+    bool tick(double &l, double &r, double rate) {
+        if (rate <= 44100.) { mix = 1.; return true; }
+        int half = int(ceil(24.*rate/44100.));
+        double phase = (double(history.size()) - half)*44100. - frames*rate;
+        history.push_back({l,r});
+        if (phase < 0.) {
+            mix = fmax(0., phase/rate + 1.);
+            return false;
+        }
+        mix = phase/rate;
+        ++frames;
+        double step = 44100./rate;
+        auto sample = Filter::at(history, 2*half+2, step, half*step+mix);
+        l = sample[0];
+        r = sample[1];
+        return true;
+    }
+
+    bool tick(double &x, double rate) {
+        double right = x;
+        return tick(x, right, rate);
+    }
+
+    void push(double value) { previous = current; current = value; }
+    double output() const {
+        return mix == 1. ? current : previous + (current - previous)*mix;
+    }
+};
+
 struct WetClock {
     double phase = 0., host = 0., l = 0., r = 0.;
     double histL[8]={},histR[8]={};

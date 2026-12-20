@@ -30,8 +30,13 @@ impl HighGloss {
 
 /// Listen to the difference between two consecutive input samples.
 pub fn slew_only(sample: f64, previous: f64) -> f64 {
+    slew_at_scale(sample, previous, 1.)
+}
+
+/// Express the slope between adjacent samples in units per 1/44100 s.
+pub fn slew_at_scale(sample: f64, previous: f64, scale: f64) -> f64 {
     let delta = sample - previous;
-    (delta * std::f64::consts::LN_10).clamp(-1.0, 1.0)
+    (delta * (std::f64::consts::LN_10 * scale)).clamp(-1.0, 1.0)
 }
 
 #[derive(Debug, Default)]

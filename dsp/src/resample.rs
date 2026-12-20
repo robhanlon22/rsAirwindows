@@ -1,6 +1,6 @@
 //! Rate conversion for processors with a slower internal clock.
 mod parallel;
-pub use parallel::{Parallel, parallel_latency};
+pub use parallel::{Detector, Parallel, parallel_latency};
 
 /// Fractional clock for a wet path tuned in samples at a specific rate.
 /// Count Hz rather than adding a rounded fraction of a period. For instance

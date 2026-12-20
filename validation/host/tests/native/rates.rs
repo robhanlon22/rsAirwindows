@@ -859,3 +859,122 @@ fn a_one_hz_change_does_not_switch_filter_histories() {
         0.16,
     );
 }
+
+#[test]
+fn peak_detectors_and_triggered_oscillators_keep_their_design_clock() {
+    let checks = [
+        ("Surge", -25.1121),
+        ("SurgeMono", -8.3748),
+        ("SurgeTide", -9.2836),
+        ("SurgeTideMono", -26.7555),
+        ("BrassRider", 4.6925),
+        ("OrbitKick", -9.3280),
+        ("OrbitKickMono", -9.3280),
+    ];
+    for (name, level) in checks {
+        // The filter adds about 0.55 ms in the detector only. During
+        // the Surge gain null that moves the last 100 ms by 0.16 dB.
+        let tolerance = match name {
+            "Surge" => 0.18,
+            "SurgeTideMono" => 0.09,
+            "SurgeTide" => 0.06,
+            _ => 0.04,
+        };
+        check_response(name, &rate_controls(name), level, tolerance);
+    }
+    // The five-tone peak barely crosses the kick threshold. Starting
+    // the detector at a different phase could miss the entire trigger.
+    compare_neighbors(&checks.map(|x| x.0), &[88200, 96000, 176400], 0.012);
+}
+
+#[test]
+fn slew_monitors_report_the_same_slope_per_second() {
+    for (name, mode) in [
+        ("SlewOnly", 0),
+        ("Ditherbox", 22),
+        ("Monitoring", 3),
+        ("Monitoring2", 3),
+        ("Monitoring3", 3),
+        ("SlewSonic", 0),
+    ] {
+        let d = find(name);
+        let mut fx = load(d);
+        let controls = match name {
+            "SlewOnly" => Vec::new(),
+            "SlewSonic" => vec![0.5, 1. / 3.],
+            _ => vec![d.menu_value(0, mode).unwrap() as f32],
+        };
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut l =
+                    std::array::from_fn::<_, 512, _>(|i| i as f64 * 0.001 * 44100. / rate as f64);
+                let mut r = l.map(|x| -x);
+                process(&mut fx, rate as f64, &controls, &mut l, &mut r);
+                let expected = 0.001 * std::f64::consts::LN_10;
+                for i in 384..512 {
+                    assert!(
+                        (l[i] - expected).abs() < 1e-6 && (r[i] + expected).abs() < 1e-6,
+                        "{name} at {rate} Hz: {} and {}",
+                        l[i],
+                        r[i]
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn state_variable_centers_track_frequency_and_modulation_in_hertz() {
+    for (name, gain) in [
+        ("Dattorro", -10.187),
+        ("Suzan", -23.310),
+        ("Donut", -16.920),
+    ] {
+        check_response(name, &rate_controls(name), gain, 0.12);
+    }
+    compare_neighbors(&["Dattorro", "Donut", "Suzan"], &[88200, 176400], 0.01);
+}
+
+#[test]
+fn a_short_kick_hits_the_threshold_on_the_same_design_sample() {
+    for name in ["OrbitKick", "OrbitKickMono"] {
+        let mut fx = load(find(name));
+        let controls = [0.5, 0.5, 0.6, 0.4, 0.5, 1.0];
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut left = (0..rate / 20)
+                    .map(|i| {
+                        let t = i as f64 / rate as f64;
+                        0.5 * (-((t - 0.010) / 0.0005).powi(2)).exp()
+                    })
+                    .collect::<Vec<_>>();
+                let mut right = left.clone();
+                for (l, r) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
+                    process(&mut fx, rate as f64, &controls, l, r);
+                }
+                let onset = left
+                    .iter()
+                    .position(|x| x.abs() > 0.001)
+                    .expect("missing kick");
+                let delay = if rate == 44100 {
+                    0.
+                } else {
+                    (24. * rate as f64 / 44100.).ceil() / rate as f64 + 1. / 44100.
+                };
+                // 0.5 exp(-x²) crosses 0.125 at x = -sqrt(ln(4)).
+                let crossing = 0.010 - 0.0005 * 4.0_f64.ln().sqrt();
+                assert!(
+                    (onset as f64 / rate as f64 - delay - crossing).abs() < 2. / 44100.,
+                    "{name} at {rate} Hz: onset at frame {onset}"
+                );
+                assert!(
+                    left[rate / 50..].iter().any(|x| x.abs() > 0.01),
+                    "{name} {rate}"
+                );
+            }
+        }
+    }
+}

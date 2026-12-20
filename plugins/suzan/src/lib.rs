@@ -20,19 +20,23 @@ struct Channel {
 }
 
 impl Channel {
-    fn process(&mut self, input: f64, tuning: Tuning) -> f64 {
+    fn process(&mut self, input: f64, tuning: Tuning, shift: f64) -> f64 {
         if let Some(change) = tuning.change(&mut self.previous) {
             change.apply(&mut self.first);
             change.apply(&mut self.second);
             change.follow(&self.second, &mut self.third);
         }
-        let first = self.first.step(input, tuning) - (self.third.band() * 0.5).sin();
-        let second = self.second.step(first, tuning) - (self.first.band() * 0.5).sin();
+        let first = self.first.step(input, tuning)
+            - shift * self.first.band()
+            - (self.third.band() * 0.5).sin();
+        let second = self.second.step(first, tuning)
+            - shift * self.second.band()
+            - (self.first.band() * 0.5).sin();
         // The second band's current value feeds both the third low
         // integrator and the final sine. The third band returns next sample.
         let band = self.second.band();
         let low = self.third.step_with_band(second, tuning, band);
-        (low + band.sin()) * tuning.output
+        (low + shift * band + band.sin()) * tuning.output
     }
 }
 
@@ -58,12 +62,16 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
-        let target = Tuning::new(params.map(f64::from), math::scale(rate), 1.22);
+        let target = Tuning::design(params.map(f64::from), 1.22);
         let previous = span.retarget(&mut self.previous, target, Tuning::interpolate);
+        let scale = math::scale(rate);
+        let fixed = (previous == target).then(|| target.at_scale(scale));
         for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let tuning = previous.interpolate(target, ramp);
-            let output = std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning));
+            let (tuning, shift) =
+                fixed.unwrap_or_else(|| previous.interpolate(target, ramp).at_scale(scale));
+            let output =
+                std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning, shift));
             [*l, *r] = self.noise.output(output, precision);
         }
     }

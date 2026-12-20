@@ -42,34 +42,49 @@ fn window() -> &'static [f64] {
 
 #[derive(Debug)]
 pub struct Parallel<T> {
+    source: Analysis,
+    dry: [Frame; HOST],
+    settings: [Option<T>; HOST / 2],
+    wet: [Frame; WET],
+    tick: usize,
+    initial: Option<T>,
+}
+
+impl<T: Copy> Default for Parallel<T> {
+    fn default() -> Self {
+        Self {
+            source: Analysis::default(),
+            dry: [[0.; 2]; HOST],
+            settings: [None; HOST / 2],
+            wet: [[0.; 2]; WET],
+            tick: 0,
+            initial: None,
+        }
+    }
+}
+
+// The dry, wet and control histories only belong to the parallel path.
+// Detector-only processors reuse the input clock and coefficient tables.
+#[derive(Debug)]
+struct Analysis {
     kernel: &'static [f64],
     tables: &'static [Bank],
     table: Option<&'static Bank>,
     input: [Frame; HOST],
-    dry: [Frame; HOST],
-    settings: [Option<T>; HOST / 2],
-    wet: [Frame; WET],
     host: usize,
-    tick: usize,
-    initial: Option<T>,
     rate: f64,
     delay: usize,
     phase: f64,
 }
 
-impl<T: Copy> Default for Parallel<T> {
+impl Default for Analysis {
     fn default() -> Self {
         Self {
             kernel: window(),
             tables: Bank::shared(),
             table: None,
             input: [[0.; 2]; HOST],
-            dry: [[0.; 2]; HOST],
-            settings: [None; HOST / 2],
-            wet: [[0.; 2]; WET],
             host: 0,
-            tick: 0,
-            initial: None,
             rate: 0.,
             delay: 0,
             phase: 0.,
@@ -158,17 +173,10 @@ fn interpolate<const N: usize>(
     sum.map(|v| v / weight)
 }
 
-impl<T: Copy> Parallel<T> {
-    pub fn configure(&mut self, rate: f64) {
-        if self.rate == rate {
-            return;
-        }
+impl Analysis {
+    fn configure(&mut self, rate: f64) {
         if self.rate != 0. {
             self.input.fill([0.; 2]);
-            self.wet.fill([0.; 2]);
-            self.dry.fill([0.; 2]);
-            self.settings.fill(None);
-            self.initial = None;
         }
         self.rate = rate;
         self.table = self.tables.iter().find(|bank| bank.rate == rate);
@@ -176,28 +184,24 @@ impl<T: Copy> Parallel<T> {
         self.phase = rate - WetClock::BASE;
     }
 
-    /// The center of the input window selects the controls. An edit on
-    /// the next host frame must never affect an earlier design tick.
     #[inline]
-    pub fn capture(&mut self, input: Frame, dry: Frame, controls: T) -> Option<(Frame, T)> {
-        if self.delay == 0 {
-            self.dry[self.host] = dry;
-            return Some((input, controls));
-        }
+    fn record(&mut self, input: Frame) {
         self.host = (self.host + 1) & (HOST - 1);
         self.input[self.host] = input;
-        self.dry[self.host] = dry;
-        self.settings[self.host & (HOST / 2 - 1)] = Some(controls);
-        let initial = *self.initial.get_or_insert(controls);
+    }
+
+    #[inline]
+    fn sample(&mut self) -> Option<Frame> {
         self.phase += WetClock::BASE;
         if self.phase < self.rate {
             return None;
         }
         self.phase -= self.rate;
-        let age = self.delay + usize::from(self.phase > 0.);
-        let params = self.settings[self.host.wrapping_sub(age) & (HOST / 2 - 1)].unwrap_or(initial);
+        Some(self.downsample())
+    }
+    fn downsample(&self) -> Frame {
         let taps = self.delay * 2 + 2;
-        let sample = if let Some(table) = self.table {
+        if let Some(table) = self.table {
             let start = self.phase as usize / table.unit * taps;
             interpolate(
                 &self.input,
@@ -212,7 +216,81 @@ impl<T: Copy> Parallel<T> {
                 self.host,
                 (0..taps).map(|i| coefficient(self.kernel, i as f64 * spacing - center)),
             )
-        };
+        }
+    }
+}
+
+/// Analyze on the original 44.1 kHz grid without resampling the signal
+/// being controlled. At higher rates wait for the right half of the
+/// window before evaluating t=0. Starting earlier would change the
+/// sampling phase with rate and could miss a threshold crossing.
+#[derive(Debug, Default)]
+pub struct Detector {
+    source: Analysis,
+    wait: usize,
+}
+
+impl Detector {
+    #[inline]
+    pub fn input(&mut self, input: Frame, rate: f64) -> Option<Frame> {
+        let source = &mut self.source;
+        if rate != source.rate {
+            source.configure(rate);
+            self.wait = source.delay;
+        }
+        if source.delay == 0 {
+            return Some(input);
+        }
+        source.record(input);
+        if self.wait > 0 {
+            self.wait -= 1;
+            return None;
+        }
+        source.sample()
+    }
+
+    /// Interpolate a low-frequency generator controlled by this clock.
+    pub fn interpolate(&self, [before, now]: [f64; 2]) -> f64 {
+        if self.source.delay == 0 {
+            return now;
+        }
+        if self.wait != 0 {
+            return before;
+        }
+        before + (now - before) * (self.source.phase / self.source.rate)
+    }
+}
+
+impl<T: Copy> Parallel<T> {
+    pub fn configure(&mut self, rate: f64) {
+        if self.source.rate == rate {
+            return;
+        }
+        if self.source.rate != 0. {
+            self.wet.fill([0.; 2]);
+            self.dry.fill([0.; 2]);
+            self.settings.fill(None);
+            self.initial = None;
+        }
+        self.source.configure(rate);
+    }
+
+    /// The center of the input window selects the controls. An edit on
+    /// the next host frame must never affect an earlier design tick.
+    #[inline]
+    pub fn capture(&mut self, input: Frame, dry: Frame, controls: T) -> Option<(Frame, T)> {
+        if self.source.delay == 0 {
+            self.dry[self.source.host] = dry;
+            return Some((input, controls));
+        }
+        self.source.record(input);
+        self.dry[self.source.host] = dry;
+        self.settings[self.source.host & (HOST / 2 - 1)] = Some(controls);
+        let initial = *self.initial.get_or_insert(controls);
+        let sample = self.source.sample()?;
+        let age = self.source.delay + usize::from(self.source.phase > 0.);
+        let params =
+            self.settings[self.source.host.wrapping_sub(age) & (HOST / 2 - 1)].unwrap_or(initial);
         Some((sample, params))
     }
 
@@ -225,23 +303,24 @@ impl<T: Copy> Parallel<T> {
     /// Return the aligned wet and dry pair on each host frame.
     #[inline]
     pub fn frame(&self) -> (Frame, Frame) {
-        let dry = self.dry[self.host.wrapping_sub(self.delay * 2) & (HOST - 1)];
-        let wet = if self.delay == 0 {
+        let dry = self.dry[self.source.host.wrapping_sub(self.source.delay * 2) & (HOST - 1)];
+        let wet = if self.source.delay == 0 {
             self.wet[self.tick]
-        } else if let Some(table) = self.table {
+        } else if let Some(table) = self.source.table {
             let taps = 2 * RADIUS + 2;
-            let start = self.phase as usize / table.unit * taps;
+            let start = self.source.phase as usize / table.unit * taps;
             interpolate(
                 &self.wet,
                 self.tick,
                 table.up[start..start + taps].iter().copied(),
             )
         } else {
-            let center = (self.delay as f64 * WetClock::BASE - self.phase) / self.rate;
+            let center =
+                (self.source.delay as f64 * WetClock::BASE - self.source.phase) / self.source.rate;
             interpolate(
                 &self.wet,
                 self.tick,
-                (0..2 * RADIUS + 2).map(|i| coefficient(self.kernel, i as f64 - center)),
+                (0..2 * RADIUS + 2).map(|i| coefficient(self.source.kernel, i as f64 - center)),
             )
         };
         (wet, dry)
@@ -254,13 +333,41 @@ mod tests {
     use std::f64::consts::TAU;
 
     #[test]
+    fn detectors_sample_the_same_instants_even_at_fractional_rates() {
+        for rate in [44100, 48000, 88199, 88200, 96000, 191999, 192000] {
+            let mut clock = super::Detector::default();
+            let delay = super::parallel_latency(rate as f64) as usize / 2;
+            let mut ticks = 0;
+            for i in 0..rate / 10 + delay {
+                let x = (std::f64::consts::TAU * 9010. * i as f64 / rate as f64).sin();
+                if let Some([l, r]) = clock.input([x, -x], rate as f64) {
+                    if ticks == 0 {
+                        assert_eq!(i, delay);
+                    }
+                    if ticks > 32 {
+                        let expected =
+                            (std::f64::consts::TAU * 9010. * f64::from(ticks) / 44100.).sin();
+                        assert!(
+                            (expected - l).abs() < 0.0001,
+                            "{rate}, tick {ticks}: {l} vs {expected}"
+                        );
+                        assert_eq!(r, -l);
+                    }
+                    ticks += 1;
+                }
+            }
+            assert_eq!(ticks, 4410);
+        }
+    }
+
+    #[test]
     fn cached_phases_and_controls_match_the_continuous_window() {
         for rate in [44100., 48000., 88200., 96000., 132300., 176400., 192000.] {
             let mut cached = Parallel::default();
             let mut direct = Parallel::default();
             cached.configure(rate);
             direct.configure(rate);
-            direct.table = None;
+            direct.source.table = None;
             let mut ticks = 0;
             for frame in 0..4096usize {
                 let input = [(frame as f64 * 0.7).sin(), (frame as f64 * 1.3).cos()];
@@ -268,7 +375,7 @@ mod tests {
                 assert_eq!(step, direct.capture(input, input, frame));
                 if let Some((x, settings)) = step {
                     let time = (f64::from(ticks) * rate / WetClock::BASE) as usize;
-                    assert_eq!(settings, time.saturating_sub(cached.delay));
+                    assert_eq!(settings, time.saturating_sub(cached.source.delay));
                     cached.push(x);
                     direct.push(x);
                     ticks += 1;

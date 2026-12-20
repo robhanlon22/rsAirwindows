@@ -36,7 +36,7 @@ enum Mode {
     Spatial,
     Natural,
     Njad,
-    SlewOnly,
+    SlewOnly(f64),
     SubsOnly(f64),
     Silhouette,
 }
@@ -59,7 +59,7 @@ impl Mode {
             Self::Njad,
         ];
         match index {
-            22 => (Self::SlewOnly, 1.0),
+            22 => (Self::SlewOnly(airwindows_dsp::math::scale(rate)), 1.0),
             23 => (Self::SubsOnly(SubsOnly::amount(rate)), 1.0),
             24 => (Self::Silhouette, 1.0),
             index => {
@@ -170,7 +170,9 @@ impl Channel {
             Mode::Spatial => self.spatial.add(sample, seed, phase).floor(),
             Mode::Natural => dither::naturalize(&mut self.benford, sample, *seed),
             Mode::Njad => self.benford.round_legacy(sample),
-            Mode::SlewOnly => return listening::slew_only(input, previous),
+            Mode::SlewOnly(rate_scale) => {
+                return listening::slew_at_scale(input, previous, rate_scale);
+            }
             Mode::SubsOnly(amount) => return self.subs.process(input, amount),
             Mode::Silhouette => return self.silhouette.process(input, seed),
         };

@@ -2,7 +2,7 @@
 //! both the damping in the band integrator and the gain of the output.
 use crate::{biquad::bound_pair, math, ramp::Ramp};
 
-#[derive(Debug, Clone, Copy)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 #[must_use]
 pub struct Tuning {
     frequency: f64,
@@ -11,13 +11,36 @@ pub struct Tuning {
 }
 
 impl Tuning {
-    pub fn new([frequency, resonance, output]: [f64; 3], scale: f64, ceiling: f64) -> Self {
+    pub fn new(controls: [f64; 3], scale: f64, ceiling: f64) -> Self {
+        Self::design(controls, ceiling).at_scale(scale).0
+    }
+
+    pub fn design([frequency, resonance, output]: [f64; 3], ceiling: f64) -> Self {
         let damping = (1.0 - resonance).powf(2.0).max(0.001);
         Self {
-            frequency: frequency.powf(scale + 1.0) * ceiling,
+            frequency: frequency.powf(2.0) * ceiling,
             damping,
             output: output / damping.sqrt(),
         }
+    }
+
+    /// Match the center of the damped pair. At the design rate the
+    /// half-angle sine is f / sqrt(4 - 2 f d). Divide that angle by
+    /// the rate ratio and solve the same quadratic for the new f.
+    /// The low integrator uses the previous band sample. Compensate
+    /// the change of half a step only at the output, never in feedback.
+    #[inline]
+    pub fn at_scale(mut self, scale: f64) -> (Self, f64) {
+        if scale == 1. {
+            return (self, 0.);
+        }
+        let f = self.frequency;
+        let d = self.damping;
+        let half = (f / (4. - 2. * f * d).sqrt()).asin();
+        let s = (half / scale).sin();
+        let x = d * s;
+        self.frequency = s * ((4. + x * x).sqrt() - x);
+        (self, 0.5 * (f - self.frequency))
     }
 
     pub fn interpolate(self, target: Self, ramp: Ramp) -> Self {
@@ -98,11 +121,15 @@ pub struct Filter {
 
 impl Filter {
     pub fn process(&mut self, input: f64, tuning: Tuning) -> f64 {
+        self.process_aligned(input, tuning, 0.)
+    }
+
+    pub fn process_aligned(&mut self, input: f64, tuning: Tuning, shift: f64) -> f64 {
         if let Some(change) = tuning.change(&mut self.previous) {
             change.apply(&mut self.section);
         }
         let low = self.section.step(input, tuning);
-        (low - (self.section.band * 0.5).sin()) * tuning.output
+        (low - shift * self.section.band - (self.section.band * 0.5).sin()) * tuning.output
     }
 }
 

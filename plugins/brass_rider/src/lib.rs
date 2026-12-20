@@ -7,7 +7,9 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::History, noise};
+use airwindows_dsp::{
+    Kernel, Precision, delay::History, noise, resample::Detector as AnalysisClock,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -57,6 +59,7 @@ impl<const N: usize> Average<N> {
 
 #[derive(Default)]
 struct State {
+    clock: AnalysisClock,
     detectors: [Detector; 2],
     control: Average<13_500>,
     gain_window: Average<16_700>,
@@ -64,20 +67,18 @@ struct State {
 }
 
 impl State {
-    fn gain(&mut self, input: [f64; 2], threshold: f64, wet: f64) -> f64 {
+    fn detect(&mut self, input: [f64; 2], threshold: f64) {
         for (detector, x) in self.detectors.iter_mut().zip(input) {
             let slew = detector.measure(x * threshold);
             let response = self.control.follow(slew);
             self.gain_window.follow(response * response * 16.);
         }
-        // Wet limits the current output gain, never the rolling sum. A dry
-        // passage must not leave a negative balance as old readings retire.
-        self.gain_window.level.clamp(0., wet * 8.)
     }
 }
 
 impl Kernel<2> for State {
     fn reset(&mut self) {
+        self.clock = AnalysisClock::default();
         self.detectors = Default::default();
         self.control.reset();
         self.gain_window.reset();
@@ -86,7 +87,7 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
@@ -96,7 +97,12 @@ impl Kernel<2> for State {
         let wet = f64::from(mix);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let gain = self.gain(dry, threshold, wet);
+            // Clock only the detector and the two rolling averages.
+            // Keep the dry signal and the wet gain limit at host rate.
+            if let Some(x) = self.clock.input(dry, rate) {
+                self.detect(x, threshold);
+            }
+            let gain = self.gain_window.level.clamp(0., wet * 8.);
             let frame = dry.map(|x| x * (1. - wet) + x * gain * wet * 16.);
             [*l, *r] = self.noise.output(frame, precision);
         }

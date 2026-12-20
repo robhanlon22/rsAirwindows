@@ -166,7 +166,7 @@ impl Listening {
         let previous = std::mem::replace(&mut self.previous, frame);
         match mode {
             2 => self.peaks(frame),
-            3 => std::array::from_fn(|i| listening::slew_only(frame[i], previous[i])),
+            3 => std::array::from_fn(|i| listening::slew_at_scale(frame[i], previous[i], scale)),
             4 => std::array::from_fn(|i| self.subs[i].process(frame[i], amount)),
             5 => [(l + r) / 2.0; 2],
             6 => [(l - r) / 2.0, (0.0 - (l - r)) / 2.0],

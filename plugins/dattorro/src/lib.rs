@@ -33,12 +33,17 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
-        let target = Tuning::new(params.map(f64::from), math::scale(rate), 1.225);
+        let target = Tuning::design(params.map(f64::from), 1.225);
         let previous = span.retarget(&mut self.previous, target, Tuning::interpolate);
+        let scale = math::scale(rate);
+        let fixed = (previous == target).then(|| target.at_scale(scale));
         for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
-            let tuning = previous.interpolate(target, ramp);
-            let output = std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning));
+            let (tuning, shift) =
+                fixed.unwrap_or_else(|| previous.interpolate(target, ramp).at_scale(scale));
+            let output = std::array::from_fn(|ch| {
+                self.channels[ch].process_aligned(input[ch], tuning, shift)
+            });
             [*l, *r] = self.noise.output(output, precision);
         }
     }

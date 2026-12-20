@@ -194,7 +194,12 @@ impl Slew {
         self.levels = levels;
     }
 
-    pub fn process(&mut self, mut frame: Frame) -> Frame {
+    pub fn process(&mut self, frame: Frame) -> Frame {
+        self.process_at(frame, 1.)
+    }
+
+    pub fn process_at(&mut self, mut frame: Frame, scale: f64) -> Frame {
+        let trim = std::f64::consts::LN_10 * scale;
         let levels = self.levels;
         for (i, level) in levels
             .into_iter()
@@ -203,9 +208,7 @@ impl Slew {
         {
             let filtered = self.sections[i].filter(frame, self.tuning[i]);
             self.sections[i].bound::<4096>();
-            let slope = std::array::from_fn(|ch| {
-                (filtered[ch] - self.previous[i][ch]) * std::f64::consts::LN_10
-            });
+            let slope = std::array::from_fn(|ch| (filtered[ch] - self.previous[i][ch]) * trim);
             self.previous[i] = filtered;
             frame = crate::math::mix(frame, slope, level);
         }

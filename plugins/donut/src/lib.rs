@@ -18,26 +18,32 @@ struct Modulation {
     release: f64,
     frequency: f64,
     damping: f64,
-    range: [f64; 2],
+    scale: f64,
 }
 
 #[derive(Debug, Default)]
 struct Channel {
     peak: f64,
+    level: f64,
     envelope: bezi::Envelope,
     filter: Filter,
 }
 
 impl Channel {
-    fn process(&mut self, input: f64, tuning: Tuning, motion: &Modulation) -> f64 {
+    fn detect(&mut self, input: f64, motion: &Modulation) {
         self.peak = (self.peak - motion.release).max(input.abs());
-        let level = self.envelope.track(self.peak, motion.attack);
+        self.level = self.envelope.track(self.peak, motion.attack);
+    }
+
+    fn process(&mut self, input: f64, tuning: Tuning, motion: &Modulation) -> f64 {
+        let level = self.level;
         let modulated = tuning.modulate(
             level * motion.frequency,
             level * motion.damping,
-            motion.range,
+            [0.004, MAX_FREQUENCY],
         );
-        self.filter.process(input, modulated)
+        let (active, shift) = modulated.at_scale(motion.scale);
+        self.filter.process_aligned(input, active, shift)
     }
 }
 
@@ -45,6 +51,7 @@ impl Channel {
 struct State {
     block_tail: usize,
     channels: [Channel; 2],
+    detector: airwindows_dsp::resample::Detector,
     previous: Option<Tuning>,
     noise: noise::Stereo,
 }
@@ -73,18 +80,23 @@ impl Kernel<7> for State {
             output,
         ] = params.map(f64::from);
         let scale = math::scale(rate);
-        let speed = |control: f64| ((1.0 - control).powf(6.0) / scale).clamp(1e-5, 1.0);
+        let speed = |control: f64| (1.0 - control).powf(6.0).clamp(1e-5, 1.0);
         let motion = Modulation {
             attack: speed(attack),
             release: speed(release),
             frequency: move_freq * 2.0 - 1.0,
             damping: move_res * (-2.0) + 1.0,
-            range: [0.004 / scale, MAX_FREQUENCY],
+            scale,
         };
-        let target = Tuning::new([frequency, resonance, output], scale, MAX_FREQUENCY);
+        let target = Tuning::design([frequency, resonance, output], MAX_FREQUENCY);
         let previous = span.retarget(&mut self.previous, target, Tuning::interpolate);
         for (l, r, ramp) in span.frames(left, right) {
             let input = self.noise.input(*l, *r);
+            if let Some(measured) = self.detector.input(input, rate) {
+                for (channel, x) in self.channels.iter_mut().zip(measured) {
+                    channel.detect(x, &motion);
+                }
+            }
             let tuning = previous.interpolate(target, ramp);
             let output =
                 std::array::from_fn(|ch| self.channels[ch].process(input[ch], tuning, &motion));

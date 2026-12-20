@@ -1,12 +1,16 @@
 use super::Dynamics;
+use crate::resample::Detector;
 #[derive(Debug, Default)]
 pub struct OrbitKick {
+    clock: Detector,
+    kicks: [f64; 2],
     orbit: f64,
     position: f64,
     speed: f64,
 }
 #[derive(Debug)]
 pub struct Settings {
+    rate: f64,
     drop: f64,
     zone: f64,
     start: f64,
@@ -47,8 +51,7 @@ impl Dynamics<6> for OrbitKick {
             control_thresh,
             control_dry_wet,
         ] = params;
-        let overallscale = crate::math::scale(sample_rate);
-        let drop: f64 = 1.0 + f64::from(control_drop) * (0.001 / overallscale);
+        let drop: f64 = 1.0 + f64::from(control_drop) * 0.001;
         let zone = f64::from(control_shape) * 0.01;
         let start = f64::from(control_start);
         let mut envelope: f64 = 9.0 - (1.0 - f64::powf(1.0 - f64::from(control_finish), 2.0)) * 4.0;
@@ -63,6 +66,7 @@ impl Dynamics<6> for OrbitKick {
             dry = 1.0;
         }
         Settings {
+            rate: sample_rate,
             drop,
             zone,
             start,
@@ -74,11 +78,15 @@ impl Dynamics<6> for OrbitKick {
     }
 
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        // The second trigger sees any speed change from the first channel.
-        for sample in dry {
-            self.trigger(sample, s);
+        if let Some([left, right]) = self.clock.input([dry[0], dry[N - 1]], s.rate) {
+            self.trigger(left, s);
+            if N > 1 {
+                self.trigger(right, s);
+            }
+            let kick = self.oscillator(s);
+            self.kicks = [self.kicks[1], kick];
         }
-        let kick = self.oscillator(s);
+        let kick = self.clock.interpolate(self.kicks);
         dry.map(|x| kick * s.wet + x * s.dry)
     }
 }
