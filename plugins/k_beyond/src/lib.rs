@@ -61,11 +61,16 @@ impl Kernel<6> for State {
         right: &mut [f64],
     ) {
         let frequency = (f64::from(params[2]) * std::f64::consts::FRAC_PI_2).max(0.5);
-        let taps = Sinc::coefficients(frequency);
+        // At reduced network rates many edits fall between room ticks.
+        let mut taps = None;
         let gain = frequency.sqrt();
         self.room
             .render(precision, params, 0.125, [left, right], |early| {
-                self.filter.process(early, &taps, gain)
+                self.filter.process(
+                    early,
+                    taps.get_or_insert_with(|| Sinc::coefficients(frequency)),
+                    gain,
+                )
             });
     }
 }

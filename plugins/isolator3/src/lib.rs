@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, filters::sections::IsolatorBank, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, clip, filters::sections::IsolatorBank, noise};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -54,11 +54,9 @@ impl Kernel<2> for State {
 
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
-            let bass = self.lower.filter(dry, ramp::Ramp::END);
-            self.lower.bound::<4096>();
+            let bass = self.lower.filter::<4096>(dry);
             let above_lower = std::array::from_fn(|i| dry[i] - bass[i]);
-            let [low_l, low_r] = self.upper.filter(above_lower, ramp::Ramp::END);
-            self.upper.bound::<4096>();
+            let [low_l, low_r] = self.upper.filter::<4096>(above_lower);
             let clipped = [self.clip_l.process(low_l), self.clip_r.process(low_r)];
             [*l, *r] = self.noise.output(clipped, precision);
         }

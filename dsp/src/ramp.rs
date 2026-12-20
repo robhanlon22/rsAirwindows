@@ -522,6 +522,25 @@ impl<const N: usize> Gains<N> {
         b.advance()
     }
 
+    /// Step both stages once per frame for a span with one target.
+    /// An empty span does not initialize or retarget the bank.
+    #[inline]
+    pub fn block(&mut self, targets: [f64; N], rate: f64) -> impl FnMut() -> [f64; N] + '_ {
+        let held = self.initialized
+            && (0..N).all(|i| {
+                !self.moving(i)
+                    && self.first[i].target.to_bits() == targets[i].to_bits()
+                    && self.second[i].current.to_bits() == targets[i].to_bits()
+            });
+        move || {
+            if held {
+                targets
+            } else {
+                self.follow(targets, rate)
+            }
+        }
+    }
+
     #[inline]
     pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
         // The entire bank receives its first targets together. No
@@ -784,6 +803,33 @@ mod tests {
             let [clock, mix] = block.at_or_hold(frame);
             assert_eq!(clock, step);
             assert_eq!(mix, frame.between(0., 1.));
+        }
+    }
+
+    #[test]
+    fn held_gains_keep_each_stage_and_signed_zero_across_edits() {
+        let mut blocked = super::Gains::<4>::default();
+        let mut scalar = super::Gains::<4>::default();
+        for rate in [44100., 96000., 192000., 47952.048] {
+            for (n, targets) in [
+                (0, [0.5; 4]),
+                (7, [1., -0., 0., 1.]),
+                (1, [0., 0., 1., -1.]),
+                (31, [0.5, 0., 1., 1.]),
+                (0, [0.; 4]),
+                (47, [0.5, 0., 1., 1.]),
+                (513, [-0., 1., 0., 0.5]),
+                (512, [-0., 1., 0., 0.5]),
+                (9, [0., 1., -0., 0.5]),
+            ] {
+                let mut next = blocked.block(targets, rate);
+                for _ in 0..n {
+                    assert_eq!(
+                        next().map(f64::to_bits),
+                        scalar.follow(targets, rate).map(f64::to_bits)
+                    );
+                }
+            }
         }
     }
 

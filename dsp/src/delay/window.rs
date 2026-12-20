@@ -599,11 +599,13 @@ impl<const N: usize> Weights<N> {
     /// Evaluate a DC-rejecting kernel on differences for an exact
     /// null on constant input, even after rounding the weights.
     #[inline]
-    pub(crate) fn differences(&self, samples: &[f64; N]) -> f64 {
-        self.values[..self.length]
+    pub(crate) fn differences(&self, current: f64, past: &[f64]) -> f64 {
+        // Age zero contributes zero. Read the preceding values before
+        // shifting the history to include the current input.
+        self.values[1..self.length]
             .iter()
-            .zip(samples)
-            .map(|(w, x)| w * (x - samples[0]))
+            .zip(past)
+            .map(|(w, x)| w * (x - current))
             .sum()
     }
 

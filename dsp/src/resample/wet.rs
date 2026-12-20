@@ -504,7 +504,9 @@ impl<
     }
     #[inline]
     fn accepts_curve(rate: f64) -> bool {
-        HZ <= 96000 && rate != HZ as f64 && !(P::NATIVE_ABOVE && rate > HZ as f64)
+        HZ <= 96000
+            && (rate != HZ as f64 || (P::HOST_MIX && DRY > 0 && T::GROUP_RUNS && T::GROUP_TICKS))
+            && !(P::NATIVE_ABOVE && rate > HZ as f64)
     }
     #[inline]
     fn render_curve(
@@ -522,11 +524,18 @@ impl<
             return;
         }
         if T::GROUP_RUNS && T::GROUP_TICKS {
-            let mut runs = [crate::TickRun {
+            let empty = crate::TickRun {
                 controls: curve[0],
                 len: 0,
                 changed: false,
-            }; 4];
+            };
+            // A complete group produces four cabinet returns from eight
+            // design ticks. Keep the smaller bank for long control vectors.
+            let runs: &mut [_] = if P::HOST_MIX {
+                &mut [empty; 8]
+            } else {
+                &mut [empty; 4]
+            };
             let mut pending = 0;
             let mut first = 0;
             return convert_slice::<32, TICKS, N, R, HZ, P, WET, DRY, true>(
@@ -785,16 +794,24 @@ fn convert_slice<
     for (left, right) in left.chunks_mut(block).zip(right.chunks_mut(block)) {
         // At the design rate both queues read the frame being written.
         // Keep the mix and edit boundary, skipping the identity filters.
-        if !DENSE && P::HOST_MIX && DRY > 0 && converter.rate() == HZ as f64 {
+        if P::HOST_MIX && DRY > 0 && converter.rate() == HZ as f64 {
             let mut dry = [[0.; 3]; BLOCK];
-            let controls = &curve[0];
             for i in 0..left.len() {
+                let controls = &curve[if DENSE { i } else { 0 }];
                 let raw = R::admit([left[i], right[i]]);
                 let [x, y] = post.direct::<R>(raw, controls, HZ as f64, false);
                 dry[i] = [x, y, post.level(controls, converter.indices())];
                 [left[i], right[i]] = R::send(raw);
             }
-            render(controls, left, right, 0..left.len());
+            if DENSE {
+                // Each native automation frame was a distinct render. Pass
+                // the same run boundaries to the batched wet processor.
+                for (i, p) in curve[..left.len()].iter().enumerate() {
+                    render(p, left, right, i..i + 1);
+                }
+            } else {
+                render(&curve[0], left, right, 0..left.len());
+            }
             for i in 0..left.len() {
                 let [x, y, g] = dry[i];
                 [left[i], right[i]] = R::finish([x + left[i] * g, y + right[i] * g]);
@@ -972,18 +989,27 @@ fn convert_slice<
         let mut index = 0;
         // The final tick of each group is the common read head. Earlier
         // lanes use their own phase and a lag measured in design ticks.
-        if BLOCK >= 4 && converter.grouped_return() {
+        let lanes = if BLOCK >= 4 {
+            converter.return_lanes(offset)
+        } else {
+            0
+        };
+        if lanes != 0 {
             while index + 4 <= left.len() {
-                let last = end[index + 3];
+                let size = if lanes == 8 && index + 8 <= left.len() {
+                    8
+                } else {
+                    4
+                };
+                let last = end[index + size - 1];
                 while pushed < last {
                     let [dl, dr] = subtract[pushed];
                     converter.push([a[pushed] - dl, b[pushed] - dr]);
                     pushed += 1;
                 }
-                let times = std::array::from_fn(|j| phase[index + j]);
-                let lag = std::array::from_fn(|j| last - end[index + j]);
-                let wet = converter.reconstruct4(times, lag, offset);
-                for (j, [x, y]) in wet.into_iter().enumerate() {
+                let at = |j: usize| phase[index + j];
+                let delay = |j: usize| last - end[index + j];
+                let output = |(j, [x, y]): (usize, [f64; 2])| {
                     let i = index + j;
                     let [dl, dr] = if P::zero_dry::<R>() {
                         [0.; 2]
@@ -991,8 +1017,23 @@ fn convert_slice<
                         [left[i], right[i]]
                     };
                     [left[i], right[i]] = R::finish([dl + x * gain[i], dr + y * gain[i]]);
+                };
+                if size == 8 {
+                    let wet = converter.reconstruct_group::<8>(
+                        std::array::from_fn(at),
+                        std::array::from_fn(delay),
+                        offset,
+                    );
+                    wet.into_iter().enumerate().for_each(output);
+                } else {
+                    let wet = converter.reconstruct_group::<4>(
+                        std::array::from_fn(at),
+                        std::array::from_fn(delay),
+                        offset,
+                    );
+                    wet.into_iter().enumerate().for_each(output);
                 }
-                index += 4;
+                index += size;
             }
         }
         for (i, (l, r)) in left.iter_mut().zip(right).enumerate().skip(index) {
@@ -1187,7 +1228,7 @@ mod tests {
                 (a.map(f64::to_bits), b.map(f64::to_bits))
             };
             let reference = render(1);
-            for step in [7, 32] {
+            for step in [7, 8, 9, 16, 32] {
                 assert!(
                     reference == render(step),
                     "{HZ} Hz design at {host} Hz, block {step}"
@@ -1201,6 +1242,59 @@ mod tests {
             check::<48000, 64>(host);
             check::<96000, 128>(host);
             check::<192000, 256>(host);
+        }
+    }
+
+    #[test]
+    fn native_cabinet_groups_keep_every_control_edit_and_mix() {
+        #[derive(Default)]
+        struct Probe(f64);
+        impl Kernel<2> for Probe {
+            const GROUP_TICKS: bool = true;
+            const GROUP_RUNS: bool = true;
+            fn render(
+                &mut self,
+                precision: Precision,
+                _: f64,
+                p: &[f32; 2],
+                a: &mut [f64],
+                b: &mut [f64],
+            ) {
+                assert!(!precision.is_single());
+                assert_eq!(a.len(), 1);
+                self.0 = self.0 * 0.875 + f64::from(p[0]);
+                a[0] *= self.0;
+                b[0] -= self.0;
+            }
+        }
+        type Path = Return<Probe, 2, 1, false, 96000>;
+        assert!(Path::accepts_curve(96000.));
+        let mut grouped = Path::default();
+        let mut scalar = Path::default();
+        for len in [1, 7, 8, 9, 0, 31, 32, 17, 2] {
+            let curve: [[f32; 2]; 32] =
+                std::array::from_fn(|i| [i as f32 / 32., (i % 7) as f32 / 6.]);
+            let mut a: [f64; 32] = std::array::from_fn(|i| (i as f64 * 0.12).sin());
+            let mut b = a.map(|x| -x);
+            let (mut l, mut r) = (a, b);
+            grouped.render_curve(
+                Precision::Single,
+                96000.,
+                &curve[..len],
+                &mut a[..len],
+                &mut b[..len],
+            );
+            for i in 0..len {
+                scalar.render(
+                    Precision::Single,
+                    96000.,
+                    &curve[i],
+                    &mut l[i..=i],
+                    &mut r[i..=i],
+                );
+            }
+            assert_eq!(a.map(f64::to_bits), l.map(f64::to_bits));
+            assert_eq!(b.map(f64::to_bits), r.map(f64::to_bits));
         }
     }
 

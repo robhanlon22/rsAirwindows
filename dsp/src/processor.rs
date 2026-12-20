@@ -116,7 +116,7 @@ pub trait Kernel<const N: usize>: Default + Send {
     #[doc(hidden)]
     const GROUP_RUNS: bool = false;
 
-    /// Up to four consecutive runs in the same double-precision domain
+    /// Up to eight consecutive runs in the same double-precision domain
     /// as render_ticks. The channel lengths equal the sum of run lengths.
     #[doc(hidden)]
     #[inline]

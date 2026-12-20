@@ -520,60 +520,112 @@ impl Rows {
         }
     }
     #[inline]
-    fn read4_ring<const MAX: usize, const RETURN: bool>(
+    fn read_group_ring<const MAX: usize, const LANES: usize, const RETURN: bool>(
         &self,
         frames: &[Frame],
         head: usize,
-        ids: [usize; 4],
-        lag: [usize; 4],
-    ) -> [Frame; 4] {
+        ids: [usize; LANES],
+        lag: [usize; LANES],
+    ) -> [Frame; LANES] {
         match frames.len() {
-            64 => {
-                self.read4::<64, RETURN>(frames.try_into().expect("64-frame ring"), head, ids, lag)
-            }
-            128 => self.read4::<128, RETURN>(
+            64 => self.read_group::<64, LANES, RETURN>(
+                frames.try_into().expect("64-frame ring"),
+                head,
+                ids,
+                lag,
+            ),
+            128 => self.read_group::<128, LANES, RETURN>(
                 frames.try_into().expect("128-frame ring"),
                 head,
                 ids,
                 lag,
             ),
-            _ => self.read4::<MAX, RETURN>(frames.try_into().expect("full ring"), head, ids, lag),
+            _ => self.read_group::<MAX, LANES, RETURN>(
+                frames.try_into().expect("full ring"),
+                head,
+                ids,
+                lag,
+            ),
         }
     }
 
-    // A single history load feeds four independent stereo sums. Reverse
-    // just the coefficient walk, never the history or accumulation order.
     #[inline]
-    fn read4<const N: usize, const RETURN: bool>(
+    fn read_group<const N: usize, const LANES: usize, const RETURN: bool>(
         &self,
         history: &[Frame; N],
         head: usize,
-        ids: [usize; 4],
-        lag: [usize; 4],
-    ) -> [Frame; 4] {
-        // With a 2:1 clock, the one-phase half-band filter has an exact
-        // zero at every other tap except the center. Each output is
-        // two input frames apart once the pre-roll has finished.
-        if self.half_band && lag == [6, 4, 2, 0] {
-            return self.half_band(history, head);
+        ids: [usize; LANES],
+        lag: [usize; LANES],
+    ) -> [Frame; LANES] {
+        // On the steady 2:1 grid every other tap is an exact zero
+        // except the center. Keep the sparse four-frame path there.
+        if LANES == 4 && self.half_band && lag.as_slice() == [6, 4, 2, 0] {
+            let out = self.half_band(history, head);
+            return std::array::from_fn(|i| out[i]);
+        }
+        // When the host runs at twice the design rate, the return
+        // alternates a midpoint and a unit impulse. Share a four-lane
+        // dot product across the midpoints and copy each center, with
+        // the original addition to positive zero for signed silence.
+        if RETURN
+            && LANES == 8
+            && self.rows.len() == 2
+            && self.rows[0].count == 1
+            && (0..8).all(|i| ids[i] == (ids[0] ^ (i & 1)))
+        {
+            let mid = 1 - ids[0];
+            let shift = lag[6 + mid];
+            let ages = std::array::from_fn(|i| lag[i * 2 + mid] - shift);
+            let wet = self.group::<N, 4, false>(
+                history,
+                head.wrapping_sub(shift),
+                [&self.rows[1]; 4],
+                ages,
+                [0; 2],
+            );
+            let center = &self.rows[0];
+            debug_assert_eq!(center.sum, 1.);
+            debug_assert_eq!(self.gains[center.base as usize], 1.);
+            return std::array::from_fn(|i| {
+                if i % 2 == mid {
+                    wet[i / 2]
+                } else {
+                    let age = lag[i] + center.offset as usize;
+                    history[head.wrapping_sub(age) & (N - 1)].map(|v| 0. + v)
+                }
+            });
         }
         let rows = ids.map(|id| &self.rows[id]);
+        // Keep each four-lane window's leading padding. Analysis can
+        // start at the last lane's first nonzero tap. A return may land
+        // on an isolated sinc root and needs its full head.
+        let start = |i: usize| lag[i] + if RETURN { 0 } else { rows[i].offset as usize };
+        let advance = [start(3), start(LANES - 1)];
         if RETURN {
             let reversed = rows.map(|r| r.offset & Row::REVERSED);
-            if reversed != [0; 4] {
-                if reversed == [Row::REVERSED; 4] {
-                    return self.group::<N, true>(history, head, rows, lag, 0);
+            if reversed == [Row::REVERSED; LANES] {
+                return self.group::<N, LANES, true>(history, head, rows, lag, advance);
+            }
+            if reversed != [0; LANES] {
+                // A mixed group crosses the midpoint or wrap of the
+                // mirrored table. Split it before the dot products.
+                if LANES == 8 {
+                    let half = |i: usize| {
+                        let shift = lag[i + 3];
+                        let ids = std::array::from_fn(|j| ids[i + j]);
+                        let lag = std::array::from_fn(|j| lag[i + j] - shift);
+                        self.read_group::<N, 4, true>(history, head.wrapping_sub(shift), ids, lag)
+                    };
+                    let a = half(0);
+                    let b = half(4);
+                    return std::array::from_fn(|i| if i < 4 { a[i] } else { b[i - 4] });
                 }
                 return std::array::from_fn(|i| {
                     self.read(history, head.wrapping_sub(lag[i]), ids[i])
                 });
             }
         }
-        // The last analysis output has the newest nonzero tap. Start the
-        // common history walk there, skipping its leading padding. A return
-        // may instead land on an isolated sinc root, so keep its full head.
-        let advance = if RETURN { 0 } else { rows[3].offset as usize };
-        self.group::<N, false>(history, head, rows, lag, advance)
+        self.group::<N, LANES, false>(history, head, rows, lag, advance)
     }
 
     #[inline]
@@ -605,18 +657,24 @@ impl Rows {
         acc.map(|frame| frame.map(|x| x / sum))
     }
 
+    // Each half of an eight-frame read uses its usual four-lane
+    // coefficient padding. Share the tap loop, keeping every stereo sum
+    // independent and walking each history in its original order.
     #[inline]
-    fn group<const N: usize, const REVERSE: bool>(
+    fn group<const N: usize, const LANES: usize, const REVERSE: bool>(
         &self,
         history: &[Frame; N],
         head: usize,
-        rows: [&Row; 4],
-        lag: [usize; 4],
-        advance: usize,
-    ) -> [Frame; 4] {
-        let [a, b, c, d] = std::array::from_fn(|i| {
+        rows: [&Row; LANES],
+        lag: [usize; LANES],
+        advance: [usize; 2],
+    ) -> [Frame; LANES] {
+        const {
+            assert!(LANES == 4 || LANES == 8);
+        }
+        let gains: [&[[f64; 4]]; LANES] = std::array::from_fn(|i| {
             let r = rows[i];
-            let skip = (r.offset & !Row::REVERSED) as usize + lag[i] - advance;
+            let skip = (r.offset & !Row::REVERSED) as usize + lag[i] - advance[i / 4];
             debug_assert!(skip + r.count as usize <= self.width);
             let start = if REVERSE {
                 r.base as usize + r.count as usize + skip - self.width
@@ -625,34 +683,23 @@ impl Rows {
             };
             self.gains[start..start + self.width].as_chunks::<4>().0
         });
-        let mut x = [0.; 2];
-        let mut y = [0.; 2];
-        let mut z = [0.; 2];
-        let mut w = [0.; 2];
-        let mut h = head.wrapping_sub(advance);
-        for j in 0..a.len() {
-            let j = if REVERSE { a.len() - 1 - j } else { j };
-            let (a, b, c, d) = (&a[j], &b[j], &c[j], &d[j]);
+        // Reverse only the coefficient walk. Each history load feeds
+        // four independent sums in their original accumulation order.
+        let mut sums = [[0.; 2]; LANES];
+        for j in 0..gains[0].len() {
+            let chunk = if REVERSE { gains[0].len() - 1 - j } else { j };
             for i in 0..4 {
-                let frame = history[h.wrapping_sub(i) & (N - 1)];
-                let i = if REVERSE { 3 - i } else { i };
-                x[0] += frame[0] * a[i];
-                x[1] += frame[1] * a[i];
-                y[0] += frame[0] * b[i];
-                y[1] += frame[1] * b[i];
-                z[0] += frame[0] * c[i];
-                z[1] += frame[1] * c[i];
-                w[0] += frame[0] * d[i];
-                w[1] += frame[1] * d[i];
+                let k = if REVERSE { 3 - i } else { i };
+                for lane in 0..LANES {
+                    let age = advance[lane / 4] + 4 * j + i;
+                    let frame = history[head.wrapping_sub(age) & (N - 1)];
+                    let gain = gains[lane][chunk][k];
+                    sums[lane][0] += frame[0] * gain;
+                    sums[lane][1] += frame[1] * gain;
+                }
             }
-            h = h.wrapping_sub(4);
         }
-        [
-            x.map(|v| v / rows[0].sum),
-            y.map(|v| v / rows[1].sum),
-            z.map(|v| v / rows[2].sum),
-            w.map(|v| v / rows[3].sum),
-        ]
+        std::array::from_fn(|i| sums[i].map(|x| x / rows[i].sum))
     }
 
     #[inline]
@@ -1063,8 +1110,17 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         }
         let host = table.rate as usize;
         let mut p = s.phase as usize;
-        let mut ids = [0; 4];
-        let mut positions = [0; 4];
+        // The oldest lane still needs the entire analysis window
+        // after the final write. At 147:160 the eight ticks use at most
+        // nine new frames and 55 preceding ones in the 64-frame ring.
+        let width =
+            if !rows.half_band && 2 * s.delay + 1 + (8 * host).div_ceil(HZ) <= s.input.0.len() {
+                8
+            } else {
+                4
+            };
+        let mut ids = [0; 8];
+        let mut positions = [0; 8];
         let mut used = 0;
         let mut count = 0;
         for i in 0..left.len() {
@@ -1081,21 +1137,29 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             }
             phase[i] = p as f64;
             end[i] = count + used;
-            if used == 4 || (used > 0 && i + 1 == left.len()) {
+            if used == width || (used > 0 && i + 1 == left.len()) {
                 let head = positions[used - 1];
                 // Complete a partial group with copies of the last
                 // lane. There are no speculative reads past the block.
-                for j in used..4 {
+                for j in used..width {
                     positions[j] = head;
                     ids[j] = ids[used - 1];
                 }
                 let frames = &*s.input.0;
-                let lag = positions.map(|v| head - v);
-                let out = rows.read4_ring::<HOST, false>(frames, head, ids, lag);
-                for [x, y] in out.into_iter().take(used) {
+                let write = |[x, y]: Frame| {
                     a[count] = x;
                     b[count] = y;
                     count += 1;
+                };
+                if used > 4 {
+                    let lag = positions.map(|v| head - v);
+                    let out = rows.read_group_ring::<HOST, 8, false>(frames, head, ids, lag);
+                    out.into_iter().take(used).for_each(write);
+                } else {
+                    let lag = std::array::from_fn(|j| head - positions[j]);
+                    let ids = std::array::from_fn(|j| ids[j]);
+                    let out = rows.read_group_ring::<HOST, 4, false>(frames, head, ids, lag);
+                    out.into_iter().take(used).for_each(write);
                 }
                 used = 0;
             }
@@ -1474,13 +1538,25 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         }
     }
 
+    // An eight-frame read combines two adjacent four-frame windows.
+    // The earlier window needs four more host intervals, plus any
+    // fractional lookahead. Compare that span in design ticks against
+    // the actual ring space left beyond the padded dot product.
     #[inline]
-    pub(super) fn grouped_return(&self) -> bool {
-        let s = &self.source;
-        s.tables
-            .bank
-            .as_ref()
-            .is_some_and(|bank| bank.up.width != 0)
+    pub(super) fn return_lanes(&self, offset: f64) -> usize {
+        let Some(bank) = &self.source.tables.bank else {
+            return 0;
+        };
+        let rows = &bank.up;
+        if rows.width == 0 {
+            return 0;
+        }
+        let spare = self.wet.frames.len().saturating_sub(rows.width);
+        if !rows.half_band && spare as f64 * bank.rate >= (4 * HZ) as f64 + offset {
+            8
+        } else {
+            4
+        }
     }
 
     // At 2:1 every host frame ends on an integral design tick.
@@ -1518,12 +1594,12 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     }
 
     #[inline]
-    pub(super) fn reconstruct4(
+    pub(super) fn reconstruct_group<const LEN: usize>(
         &self,
-        mut phase: [f64; 4],
-        mut lag: [usize; 4],
+        mut phase: [f64; LEN],
+        mut lag: [usize; LEN],
         offset: f64,
-    ) -> [Frame; 4] {
+    ) -> [Frame; LEN] {
         let s = &self.source;
         let table = s
             .tables
@@ -1535,19 +1611,19 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             // A lookahead delays the same sampling grid by a fixed
             // physical interval. Move the common read head back with
             // the last lane and express the others relative to it.
-            let mut shift = [0; 4];
-            for i in 0..4 {
+            let mut shift = [0; LEN];
+            for i in 0..LEN {
                 (phase[i], shift[i]) = self.offset(phase[i], offset);
             }
-            tick = tick.wrapping_sub(shift[3]) & (WET - 1);
-            for i in 0..4 {
-                lag[i] = lag[i] + shift[i] - shift[3];
+            tick = tick.wrapping_sub(shift[LEN - 1]) & (WET - 1);
+            for i in 0..LEN {
+                lag[i] = lag[i] + shift[i] - shift[LEN - 1];
             }
         }
         let ids = phase.map(|p| table.row(p));
         table
             .up
-            .read4_ring::<WET, true>(&self.wet.frames, tick, ids, lag)
+            .read_group_ring::<WET, LEN, true>(&self.wet.frames, tick, ids, lag)
     }
 
     #[inline]
@@ -1865,7 +1941,7 @@ mod tests {
             for i in 0..phases {
                 let rows = std::array::from_fn(|j| (i + j) * 147 % phases);
                 let lag = [3, 2, 1, 0];
-                let result = bank.up.read4::<128, true>(&input, i, rows, lag);
+                let result = bank.up.read_group::<128, 4, true>(&input, i, rows, lag);
                 for j in 0..4 {
                     let phase = (rows[j] * (host / phases)) as f64;
                     let (count, step, center) =
@@ -2165,7 +2241,7 @@ mod tests {
                 // An arbitrary host callback can start at any reachable
                 // phase, including partway through a design interval.
                 for phase in (0..host).step_by(HZ / down.rows.len()) {
-                    for len in [1, 2, 3, 4, 5, 7, 17, 31, 32] {
+                    for len in [1, 2, 3, 4, 5, 7, 8, 9, 11, 16, 17, 31, 32] {
                         grouped.source.phase = phase as f64;
                         scalar.source.phase = phase as f64;
                         let input = |i: usize| {
@@ -2318,16 +2394,27 @@ mod tests {
     }
 
     #[test]
-    fn grouped_lookahead_matches_individual_reads_at_every_phase() {
-        fn check<const HZ: usize, const WET: usize>() {
+    fn grouped_returns_match_individual_reads_at_every_phase() {
+        fn check<const HZ: usize, const WET: usize, const LEN: usize>(
+            high_gain: bool,
+            lookahead: bool,
+        ) {
             for host in HOST_RATES.into_iter().filter(|&h| h != HZ) {
                 let rate = host as f64;
-                let mut clock = Bridge::<(), HZ, WET, 0>::prepared(crate::Preparation::new(rate));
+                let mut clock =
+                    Bridge::<(), HZ, WET, 0>::fixed(high_gain, crate::Preparation::new(rate));
                 clock.start_at_zero(rate);
-                let (_, offset) = super::super::alignment::<HZ, 1>(rate);
-                let mut times = [0.; 4];
-                let mut counts = [0; 4];
-                let mut expected = [[0; 2]; 4];
+                let offset = if lookahead {
+                    super::super::alignment::<HZ, 1>(rate).1
+                } else {
+                    0.
+                };
+                if LEN == 8 && clock.return_lanes(offset) < 8 {
+                    continue;
+                }
+                let mut times = [0.; LEN];
+                let mut counts = [0; LEN];
+                let mut expected = [[0; 2]; LEN];
                 let mut ticks = 0;
                 // All phase periods are at most 640 frames. Cover
                 // pre-roll, a complete period and history wrap.
@@ -2335,19 +2422,23 @@ mod tests {
                     let mut output = clock.capture([0.; 2], [0.; 2], ());
                     while output.is_some() {
                         let t = ticks as f64;
-                        clock.push([(t * 0.7).sin(), (t * 0.3).cos()]);
+                        clock.push(if ticks % 13 == 0 {
+                            [-0., 0.]
+                        } else {
+                            [(t * 0.7).sin(), (t * 0.3).cos()]
+                        });
                         ticks += 1;
                         output = clock.next();
                     }
                     times.rotate_left(1);
                     counts.rotate_left(1);
                     expected.rotate_left(1);
-                    times[3] = clock.phase();
-                    counts[3] = ticks;
-                    expected[3] = clock.reconstruct(clock.phase(), offset).map(f64::to_bits);
-                    if i >= 3 {
+                    times[LEN - 1] = clock.phase();
+                    counts[LEN - 1] = ticks;
+                    expected[LEN - 1] = clock.reconstruct(clock.phase(), offset).map(f64::to_bits);
+                    if i >= LEN - 1 {
                         let lag = counts.map(|before| ticks - before);
-                        let result = clock.reconstruct4(times, lag, offset);
+                        let result = clock.reconstruct_group::<LEN>(times, lag, offset);
                         assert_eq!(
                             result.map(|frame| frame.map(f64::to_bits)),
                             expected,
@@ -2357,10 +2448,17 @@ mod tests {
                 }
             }
         }
-        check::<44100, 64>();
-        check::<48000, 64>();
-        check::<96000, 128>();
-        check::<192000, 256>();
+        for lookahead in [false, true] {
+            check::<44100, 64, 4>(false, lookahead);
+            check::<48000, 64, 4>(false, lookahead);
+            check::<96000, 128, 4>(false, lookahead);
+            check::<192000, 256, 4>(false, lookahead);
+            check::<44100, 64, 8>(false, lookahead);
+            check::<48000, 64, 8>(false, lookahead);
+            check::<96000, 128, 8>(false, lookahead);
+            check::<192000, 256, 8>(false, lookahead);
+            check::<44100, 64, 8>(true, lookahead);
+        }
     }
 
     #[test]
@@ -2377,7 +2475,7 @@ mod tests {
             for age in 0..HOST {
                 let mut history = [[0.; 2]; HOST];
                 history[head.wrapping_sub(age) & (HOST - 1)] = [1., -0.75];
-                let actual = rows.read4::<HOST, RETURN>(&history, head, [0; 4], lag);
+                let actual = rows.read_group::<HOST, 4, RETURN>(&history, head, [0; 4], lag);
                 for (i, &offset) in lag.iter().enumerate() {
                     let expected = rows.read(&history, head.wrapping_sub(offset), 0);
                     assert_eq!(actual[i].map(f64::to_bits), expected.map(f64::to_bits));
@@ -2407,7 +2505,9 @@ mod tests {
                             bank.row((ticks[i] * HZ - (first + i) * host) as f64)
                         });
                         let lag = ticks.map(|t| last - t);
-                        let grouped = bank.down.read4::<HOST, false>(history, first, ids, lag);
+                        let grouped = bank
+                            .down
+                            .read_group::<HOST, 4, false>(history, first, ids, lag);
                         for i in 0..4 {
                             assert_eq!(
                                 grouped[i],
@@ -2429,7 +2529,9 @@ mod tests {
                         bank.row(phase as f64)
                     });
                     let lag = ticks.map(|t| ticks[3] - t);
-                    let grouped = bank.up.read4::<HOST, true>(history, first, ids, lag);
+                    let grouped = bank
+                        .up
+                        .read_group::<HOST, 4, true>(history, first, ids, lag);
                     for i in 0..4 {
                         assert_eq!(
                             grouped[i],

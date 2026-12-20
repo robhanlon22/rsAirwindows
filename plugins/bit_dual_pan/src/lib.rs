@@ -25,8 +25,9 @@ impl Kernel<4> for State {
         let &[left_volume, left_pan, right_volume, right_pan] = params;
         let a = pan_gains(left_volume, left_pan);
         let b = pan_gains(right_volume, right_pan);
+        let mut levels = self.0.block([a[0], a[1], b[0], b[1]], rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let [ll, lr, rl, rr] = self.0.follow([a[0], a[1], b[0], b[1]], rate);
+            let [ll, lr, rl, rr] = levels();
             [*l, *r] = [*l * ll + *r * rl, *l * lr + *r * rr];
         }
     }

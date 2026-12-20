@@ -33,9 +33,9 @@ impl Kernel<3> for State {
         let gain = bit_shift::gain(bit_shift::volume_steps(drive) + 1);
         let balance = bit_shift::pan(1, curve);
         let wet = f64::from(effect);
+        let mut levels = self.gains.block([gain, balance[0], balance[1], wet], rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let [gain, neg, pos, wet] =
-                self.gains.follow([gain, balance[0], balance[1], wet], rate);
+            let [gain, neg, pos, wet] = levels();
             let balance = [neg, pos];
             let input = self.noise.input(*l, *r);
             let output = input.map(|x| inflame(x * gain, balance) * wet + x * (1.0 - wet));

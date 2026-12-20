@@ -420,24 +420,8 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
         history.write = write.wrapping_sub(1) & Self::ORIGINAL_MASK;
         let mut partial = [[0.; 2]; 4];
         if self.left == 0 && !self.span.is_empty() {
-            let start = (write + self.span.start) & mask;
-            let weights = &self.settled[self.span.clone()];
-            let count = weights.len().min(history.frames.len() - start);
-            // Only a wrap of the original history restarts at lane zero.
-            // At a physical wrap inside it, continue at the next lane.
-            let restart =
-                ((write + self.span.start) & Self::ORIGINAL_MASK) + count > Self::ORIGINAL_MASK;
-            let offset = if restart { 0 } else { count & 3 };
-            for (frames, w, lane) in [
-                (&history.frames[start..], &weights[..count], 0),
-                (&history.frames[..], &weights[count..], offset),
-            ] {
-                if w.is_empty() {
-                    continue;
-                }
-                partial.rotate_left(lane);
-                // Each of the four independent stereo sums stays in the same
-                // lane, including the restart when the span wraps.
+            #[inline(always)]
+            fn dot(mut partial: [Frame; 4], frames: &[Frame], w: &[f64]) -> [Frame; 4] {
                 let (samples, tail) = frames[..w.len()].as_chunks::<4>();
                 let (gains, last) = w.as_chunks::<4>();
                 for (x, g) in samples.iter().zip(gains) {
@@ -450,7 +434,22 @@ impl<const ALIGNED: bool> Moving<ALIGNED> {
                     sum[0] += pair[0] * gain;
                     sum[1] += pair[1] * gain;
                 }
-                partial.rotate_right(lane);
+                partial
+            }
+            let start = (write + self.span.start) & mask;
+            let weights = &self.settled[self.span.clone()];
+            let count = weights.len().min(history.frames.len() - start);
+            partial = dot(partial, &history.frames[start..], &weights[..count]);
+            if count < weights.len() {
+                // Only a wrap of the original history restarts at lane zero.
+                // At a physical wrap inside it, continue at the next lane.
+                let restart =
+                    ((write + self.span.start) & Self::ORIGINAL_MASK) + count > Self::ORIGINAL_MASK;
+                let offset = if restart { 0 } else { count & 3 };
+                let tail = &weights[count..];
+                partial.rotate_left(offset);
+                partial = dot(partial, &history.frames, tail);
+                partial.rotate_right(offset);
             }
         } else if !ALIGNED && self.rate == 44100. {
             // At the design clock each interpolation kernel selects its

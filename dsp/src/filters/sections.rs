@@ -378,34 +378,40 @@ impl RampedSection {
 
 /// The seven low-pass stages in Isolator2 and Isolator3.
 #[derive(Debug, Default)]
-pub struct IsolatorBank(integrator::Bank<7>);
+pub struct IsolatorBank {
+    stages: [integrator::Stereo; 7],
+    tuning: [integrator::Tuning; 7],
+    target: [f64; 2],
+}
 
 impl IsolatorBank {
     /// Lower both integrator coordinates of every section together.
     pub fn attenuate(&mut self, factor: f64) {
-        for stage in &mut self.0.stages {
+        for stage in &mut self.stages {
             stage.attenuate(factor);
         }
     }
 
+    /// Both isolators smooth controls before tuning. There is no partial
+    /// coefficient ramp to retain or advance between control samples.
     pub fn tune(&mut self, cutoff: f64, boost: f64) {
-        self.0.tune(
-            cutoff,
-            super::limits::SEVEN.map(|q| q * boost),
-            integrator::Pass::Low,
-        );
+        if self.target == [cutoff, boost] {
+            return;
+        }
+        self.target = [cutoff, boost];
+        let warped = (std::f64::consts::PI * cutoff).tan();
+        for (tuning, q) in self.tuning.iter_mut().zip(super::limits::SEVEN) {
+            *tuning = integrator::Tuning::from_warped(warped, q * boost, integrator::Pass::Low);
+        }
     }
 
     #[inline]
-    pub fn filter(&mut self, frame: Frame, ramp: Ramp) -> Frame {
-        self.0.cascade(frame, ramp)
-    }
-
-    #[inline]
-    pub fn bound<const LIMIT: u16>(&mut self) {
-        for stage in &mut self.0.stages {
+    pub fn filter<const LIMIT: u16>(&mut self, mut frame: Frame) -> Frame {
+        for (stage, &tuning) in self.stages.iter_mut().zip(&self.tuning) {
+            frame = stage.filter(frame, tuning);
             stage.bound::<LIMIT>();
         }
+        frame
     }
 }
 
@@ -486,7 +492,7 @@ mod tests {
             }
             for (i, (_, step)) in ramp::mono_frames(&mut vec![0.; 8192]).enumerate() {
                 let input = [if i == 0 { 1. } else { 0. }, (i as f64 * 0.017).sin() * 0.5];
-                let actual = bank.filter(input, step);
+                let actual = bank.filter::<4096>(input);
                 let expected = reference
                     .iter_mut()
                     .fold(input, |x, stage| stage.filter(x, step));

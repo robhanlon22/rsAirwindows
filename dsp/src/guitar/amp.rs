@@ -846,7 +846,12 @@ mod tests {
             };
             // Each block has odd length. The second run starts midway
             // through a pair and the third crosses a convolution group.
-            let runs = [1, 4, 9, 3].map(|len| TickRun {
+            let spans = if block % 4 < 2 {
+                [1, 4, 7, 1, 1, 1, 1, 1]
+            } else {
+                [1, 1, 1, 1, 1, 1, 1, 10]
+            };
+            let runs = spans.map(|len| TickRun {
                 controls: [
                     0.75,
                     len as f32 / 9.,

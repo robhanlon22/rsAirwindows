@@ -114,20 +114,17 @@ impl amp::Model for Drive {
         for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
             *x = channel.preamp[1].preamp(*x, 0.79, settings);
         }
-        // Keep the seven drive stages in their original groups.
-        // Each low-pass updates the same two-channel side chain.
-        let mut drive = |frame: [f64; 2], stage: usize| {
-            std::array::from_fn(|ch| {
-                self.channels[ch].driven[stage].drive(frame[ch], &mut bass[ch], settings)
-            })
-        };
-        frame = drive(frame, 0);
-        frame = drive(self.ultrasonic.stage(2, frame), 1);
-        frame = drive(self.ultrasonic.stage(3, frame), 2);
-        frame = drive(frame, 3);
-        frame = drive(self.ultrasonic.stage(4, frame), 4);
-        frame = drive(frame, 5);
-        frame = drive(self.ultrasonic.stage(5, frame), 6);
+        for (filter, stages) in [0..1, 1..2, 2..4, 4..6, 6..7].into_iter().enumerate() {
+            if filter > 0 {
+                frame = self.ultrasonic.stage(filter + 1, frame);
+            }
+            for stage in stages {
+                for ch in 0..2 {
+                    frame[ch] =
+                        self.channels[ch].driven[stage].drive(frame[ch], &mut bass[ch], settings);
+                }
+            }
+        }
         std::array::from_fn(|ch| self.channels[ch].power(frame[ch], bass[ch], random[ch], settings))
     }
 }

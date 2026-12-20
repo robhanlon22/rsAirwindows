@@ -103,9 +103,12 @@ fn convolve(history: &mut History, input: [f64; 2], taps: &[f64; TAPS]) -> [f64;
     // Read before writing. Tap zero is the preceding design frame.
     let (new, old) = history.as_slices();
     let mut sum = [0.; 2];
-    for (x, gain) in new.iter().chain(old).zip(taps) {
-        sum[0] += x[0] * gain;
-        sum[1] += x[1] * gain;
+    let (first, second) = taps.split_at(new.len());
+    for (frames, weights) in [(new, first), (old, second)] {
+        for (x, gain) in frames.iter().zip(weights) {
+            sum[0] += x[0] * gain;
+            sum[1] += x[1] * gain;
+        }
     }
     history.push(input);
     sum.map(|x| x / 12.)

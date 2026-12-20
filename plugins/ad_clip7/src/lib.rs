@@ -60,23 +60,25 @@ fn signed_sine(x: f64, gain: f64) -> f64 {
 impl Phase {
     #[inline]
     fn bass(&mut self, s: &Settings) {
-        if self.low == [0.; 2] && self.filters == [[0.; 2]; 2] {
-            self.low = [-0.; 2];
-            return;
-        }
-        if s.enhance == 0. {
-            self.filters = self.filters.map(|p| p.map(math::release));
-            self.low = self.filters[1].map(|v| signed_sine(v, 1.) * 2.);
-            return;
-        }
-        self.low = self.low.map(|v| signed_sine(v, s.softness));
-        for filter in &mut self.filters {
-            for (state, x) in filter.iter_mut().zip(self.low) {
-                *state = math::one_pole(*state, x, s.calibration);
+        for ch in 0..2 {
+            if self.low[ch] == 0. && self.filters[0][ch] == 0. && self.filters[1][ch] == 0. {
+                // A channel with no residual energy has an exact -0
+                // response, even while the other channel is overloaded.
+                self.low[ch] = -0.;
+            } else if s.enhance == 0. {
+                for filter in &mut self.filters {
+                    filter[ch] = math::release(filter[ch]);
+                }
+                self.low[ch] = signed_sine(self.filters[1][ch], 1.) * 2.;
+            } else {
+                let mut x = signed_sine(self.low[ch], s.softness);
+                for filter in &mut self.filters {
+                    filter[ch] = math::one_pole(filter[ch], x, s.calibration);
+                    x = signed_sine(filter[ch], 1.);
+                }
+                self.low[ch] = x * 2.;
             }
-            self.low = filter.map(|v| signed_sine(v, 1.0));
         }
-        self.low = self.low.map(|v| v * 2.);
     }
 
     #[inline]
@@ -449,11 +451,8 @@ impl Kernel<4> for State {
 mod tests {
     use super::*;
 
-    // Compare every grouped tap with independent one-step reads. Write
-    // different excess on each channel between the one-step evaluations.
-    #[test]
-    fn consecutive_phase_windows_match_sequential_history_across_wrap() {
-        let settings = Settings {
+    fn settings() -> Settings {
+        Settings {
             gain: 1.,
             softness: 0.23,
             mode: (1, 1, 0.),
@@ -461,7 +460,41 @@ mod tests {
             adjust: 0.009,
             calibration: 0.007,
             subs: 0.82,
-        };
+        }
+    }
+
+    #[test]
+    fn quiet_bass_keeps_its_sign_and_restarts_beside_an_active_channel() {
+        for quiet in 0..2 {
+            let active = 1 - quiet;
+            let mut phase = Phase::default();
+            phase.low[active] = 0.5;
+            let mut s = settings();
+            for enhance in [1., 0., 1.] {
+                s.enhance = enhance;
+                phase.bass(&s);
+                assert_eq!(phase.low[quiet].to_bits(), (-0.0_f64).to_bits());
+                assert!(phase.low[active] > 0.);
+                // The active filters must keep ringing even with zero input.
+                phase.low[active] = 0.;
+            }
+
+            phase.low[quiet] = 0.25;
+            phase.bass(&s);
+            let mut fresh = Phase {
+                low: [0.25; 2],
+                ..Default::default()
+            };
+            fresh.bass(&s);
+            assert_eq!(phase.low[quiet].to_bits(), fresh.low[quiet].to_bits());
+        }
+    }
+
+    // Compare every grouped tap with independent one-step reads. Write
+    // different excess on each channel between the one-step evaluations.
+    #[test]
+    fn consecutive_phase_windows_match_sequential_history_across_wrap() {
+        let settings = settings();
         for rate in [
             44100., 47952.048, 48000., 69999.5123, 88200., 96000., 192000.,
         ] {

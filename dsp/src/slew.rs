@@ -98,7 +98,7 @@ impl Windows {
 /// every downstream stage still advance once per incoming host frame.
 #[derive(Debug, Default)]
 pub struct Curvature {
-    samples: [f64; 17],
+    samples: [f64; 16],
     previous: f64,
     envelope: f64,
 }
@@ -106,20 +106,24 @@ pub struct Curvature {
 impl Curvature {
     #[inline]
     pub fn push(&mut self, input: f64, amount: f64, timing: &Timing) -> (f64, f64) {
-        self.samples.copy_within(..16, 1);
-        self.samples[0] = input;
-        let delayed = self.samples[timing.delay];
+        let delayed = if timing.delay == 0 {
+            input
+        } else {
+            self.samples[timing.delay - 1]
+        };
         let change = if timing.delay == 2 {
-            ((input - self.samples[1]) - (self.samples[1] - delayed)).abs()
+            ((input - self.samples[0]) - (self.samples[0] - delayed)).abs()
         } else {
             // Align the rectified detector with the host's rounded-up
             // lookahead. Interpolating the unrectified difference here
             // would attenuate the very frequencies that engage it most.
-            let detected = timing.acceleration.differences(&self.samples).abs();
+            let detected = timing.acceleration.differences(input, &self.samples).abs();
             let change = detected + (self.previous - detected) * timing.residual;
             self.previous = detected;
             change
         };
+        self.samples.copy_within(..15, 1);
+        self.samples[0] = input;
         // The original adds the absolute change before multiplying by
         // 0.9. Its steady response is 9 times a constant change.
         let level = if timing.delay == 2 {
@@ -308,8 +312,8 @@ mod tests {
             for stage in 0..MAX_DEPTH {
                 assert_eq!(windows.sum(stage, 0., &timing), 0.);
             }
-            let slope = std::array::from_fn(|i| i as f64 * 0.125);
-            assert!(timing.acceleration.differences(&slope).abs() < 1e-13);
+            let slope: [f64; 17] = std::array::from_fn(|i| i as f64 * 0.125);
+            assert!(timing.acceleration.differences(slope[0], &slope[1..]).abs() < 1e-13);
             for position in 0..=10_080 {
                 for stage in 0..MAX_DEPTH {
                     let sum = windows.sum(stage, f64::from(position), &timing);
@@ -320,6 +324,21 @@ mod tests {
                         assert!((sum - expected).abs() < 1e-9);
                     }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn curvature_reads_the_declared_lookahead_before_rotating_history() {
+        for rate in [0., 44100., 44100.1, 48000., 88200., 96000., 192000.] {
+            let mut detector = Curvature::default();
+            let timing = Timing::new(rate);
+            let delay = lookahead(rate) as usize;
+            for i in 0..128 {
+                let input = if i == 17 { -0.25 } else { 0. };
+                let (delayed, depth) = detector.push(input, 4., &timing);
+                assert_eq!(delayed, if i == 17 + delay { -0.25 } else { 0. });
+                assert!(depth.is_finite());
             }
         }
     }

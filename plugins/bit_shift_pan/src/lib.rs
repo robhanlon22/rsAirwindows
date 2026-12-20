@@ -21,8 +21,9 @@ impl Kernel<2> for State {
     ) {
         let &[volume, pan] = params;
         let gains = bit_shift::pan(bit_shift::volume_steps(volume), pan);
+        let mut levels = self.0.block(gains, rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let [a, b] = self.0.follow(gains, rate);
+            let [a, b] = levels();
             *l *= a;
             *r *= b;
         }
