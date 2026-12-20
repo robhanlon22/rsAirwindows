@@ -49,7 +49,7 @@ fn starship_edits_keep_the_first_draw_of_the_old_walk() {
     let mut fx = load_small(d);
     for rate in RATES {
         let hz = rate as f64;
-        let lag = airwindows_dsp::resample::parallel_latency(hz) as usize / 2;
+        let lag = airwindows_dsp::resample::full_window_latency(hz) as usize / 2;
         for render in [Vst3::process, Vst3::process_f32] {
             let mut measure = |change: bool| {
                 fx.reset();

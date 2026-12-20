@@ -11,22 +11,27 @@ const DRIVEN_RADIUS: usize = 28;
 const PHASES: usize = 1024;
 pub(super) const HOST: usize = 256;
 
-/// Each half waits for the full window. At 192 kHz that is 105 host
-/// frames per side. At the original rate there is no conversion or delay.
+/// Two full windows for processors whose output follows a separate
+/// host clock, including host-rate dither and noise shaping.
+pub fn full_window_latency(rate: f64) -> u32 {
+    group_delay::<44100>(rate, RADIUS)
+}
+
+/// Round trip on the 44.1 kHz grid with the first tick at time zero.
 pub fn parallel_latency(rate: f64) -> u32 {
     latency::<44100>(rate)
 }
 
-/// Sum of the two group delays in host frames. For an interpolating
-/// input both filters have a radius of 24 *host* frames. At higher
-/// host rates it is 24 *design* frames, rounded up on the host grid.
+/// Round trip on the design grid. Both windows span 24 periods of the
+/// slower clock on each side. The newest analysis tap is always zero,
+/// so the design tick can run one host frame early. No delay at unity.
 pub fn latency<const HZ: usize>(rate: f64) -> u32 {
-    group_delay::<HZ>(rate, RADIUS)
+    group_delay::<HZ>(rate, RADIUS).saturating_sub(1)
 }
 
 /// The deep cascades need four more periods of stopband support.
 pub fn driven_latency(rate: f64) -> u32 {
-    group_delay::<44100>(rate, DRIVEN_RADIUS)
+    group_delay::<44100>(rate, DRIVEN_RADIUS).saturating_sub(1)
 }
 
 fn group_delay<const HZ: usize>(rate: f64, radius: usize) -> u32 {
@@ -331,7 +336,10 @@ struct Analysis<const N: usize = HOST, const HZ: usize = 44100> {
     host: usize,
     rate: f64,
     delay: usize,
-    wait: usize,
+    // Both counters fit inside the 256-frame input ring. Advancing
+    // the clock changes when a tick runs, never the filter center.
+    wait: u8,
+    lead: u8,
     phase: f64,
 }
 
@@ -352,6 +360,7 @@ impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
             host: 0,
             rate: 0.,
             delay: 0,
+            lead: 0,
             wait: 0,
             phase: 0.,
         }
@@ -877,6 +886,7 @@ impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
         self.host = 0;
         self.rate = 0.;
         self.delay = 0;
+        self.lead = 0;
         self.wait = 0;
         self.phase = 0.;
     }
@@ -893,7 +903,13 @@ impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
                 .is_none_or(|bank| bank.rate == rate)
         );
         self.delay = group_delay::<HZ>(rate, self.tables.window.radius) as usize / 2;
+        self.lead = 0;
         self.phase = rate - HZ as f64;
+    }
+
+    #[inline]
+    fn center(&self) -> usize {
+        self.delay + usize::from(self.lead)
     }
 
     #[inline]
@@ -929,14 +945,15 @@ impl<const HZ: usize> Analysis<HOST, HZ> {
     }
 
     fn downsample(&self) -> Frame {
-        let (taps, spacing, center) = analysis_window::<HZ>(self.delay, self.rate, self.phase);
+        let head = self.host + usize::from(self.lead);
+        let (taps, spacing, center) = analysis_window::<HZ>(self.center(), self.rate, self.phase);
         if let Some(table) = &self.tables.bank {
             let row = table.row(self.phase);
-            table.down.read_ring::<HOST>(&self.input.0, self.host, row)
+            table.down.read_ring::<HOST>(&self.input.0, head, row)
         } else {
             interpolate(
                 &self.input.0,
-                self.host,
+                head,
                 (0..taps).map(|i| coefficient(&self.tables.window, i as f64 * spacing - center)),
             )
         }
@@ -973,7 +990,7 @@ impl Detector {
         let source = &mut self.source;
         if rate != source.rate {
             source.configure(rate);
-            source.wait = source.delay;
+            source.wait = source.delay as u8;
         }
         if source.delay == 0 {
             return Some(input);
@@ -988,7 +1005,7 @@ impl Detector {
         if rate == 44100. {
             return 0;
         }
-        parallel_latency(rate) / 2 + (rate / 44100.).ceil() as u32
+        group_delay::<44100>(rate, RADIUS) / 2 + (rate / 44100.).ceil() as u32
     }
 
     /// Read the original full-band input from the analysis ring. The
@@ -1048,8 +1065,24 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     /// changes the polarity of a divider or consumes a random draw.
     pub fn start_at_zero(&mut self, rate: f64) {
         if rate != self.source.rate {
+            self.start_full_window(rate);
+            if self.source.delay > 0 {
+                // The symmetric window has exact zero gain at and beyond
+                // its radius, even after phase rounding. Retain the old
+                // row and sum order, indexing it from the next ring slot.
+                self.source.lead = 1;
+                self.source.delay -= 1;
+                self.source.wait -= 1;
+            }
+        }
+    }
+
+    /// Keep both full windows if the mixed return also drives an
+    /// independent host-rate process, such as a final dither.
+    pub fn start_full_window(&mut self, rate: f64) {
+        if rate != self.source.rate {
             self.configure(rate);
-            self.source.wait = self.source.delay;
+            self.source.wait = self.source.delay as u8;
         }
     }
 
@@ -1104,7 +1137,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         // Divider and gate decisions later inspect the input around
         // the window center, back through the preceding tick. Keep that
         // interval live even after the last write of this block.
-        let oldest = s.delay + 1 + (table.rate as usize).div_ceil(HZ);
+        let oldest = s.center() + 1 + (table.rate as usize).div_ceil(HZ);
         if oldest + left.len() > s.input.0.len() {
             return false;
         }
@@ -1114,7 +1147,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         // after the final write. At 147:160 the eight ticks use at most
         // nine new frames and 55 preceding ones in the 64-frame ring.
         let width =
-            if !rows.half_band && 2 * s.delay + 1 + (8 * host).div_ceil(HZ) <= s.input.0.len() {
+            if !rows.half_band && 2 * s.center() + 1 + (8 * host).div_ceil(HZ) <= s.input.0.len() {
                 8
             } else {
                 4
@@ -1132,7 +1165,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             if p >= host {
                 p -= host;
                 ids[used] = table.integer_row(p as u64);
-                positions[used] = head;
+                positions[used] = head + usize::from(s.lead);
                 used += 1;
             }
             phase[i] = p as f64;
@@ -1204,7 +1237,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         delay: usize,
     ) -> (Frame, (usize, usize)) {
         let write = (self.source.host + i + 1) & (HOST - 1);
-        let read = write.wrapping_sub(2 * self.source.delay) & (HOST - 1);
+        let read = write.wrapping_sub(self.source.delay + self.source.center()) & (HOST - 1);
         let dry = if DRY > 0 {
             self.dry[write] = frame;
             self.dry[read.wrapping_sub(delay)]
@@ -1305,20 +1338,20 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         let host = s.host + offset;
         // The 2:1 analysis spans at most 56 host periods, even on
         // the longer high-gain window. Reuse its fixed mask per tap.
+        debug_assert!(2 * s.center() + 5 <= s.input.0.len());
         let history: &mut [Frame; 64] = s.input.0.as_mut().try_into().expect("2:1 analysis ring");
         // Each new host frame supplies an interpolated midpoint
         // followed by the original sample. Only forecast midpoints.
         for i in 0..4 {
             history[(host + 1 + i) & 63] = next(i);
         }
-        debug_assert!(2 * s.delay + 5 <= history.len());
         let row = &rows.rows[1];
         debug_assert_eq!(row.offset & Row::REVERSED, 0);
         let start = row.base as usize;
         let taps = &rows.gains[start..start + row.count as usize];
         // The half-grid taps are identical for all four frames.
         // Shift the shared history by one per tap, in original order.
-        let h = (host + 4).wrapping_sub(row.offset as usize);
+        let h = (host + 4 + usize::from(s.lead)).wrapping_sub(row.offset as usize);
         let at = |i| history[h.wrapping_sub(i) & 63];
         let (mut a, mut b, mut c) = (at(0), at(1), at(2));
         let mut sum = [[0.; 2]; 4];
@@ -1506,14 +1539,14 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         if self.source.delay == 0 {
             return 0.;
         }
-        (self.source.delay as f64 * HZ as f64 - self.source.phase) / self.source.rate
+        (self.source.center() as f64 * HZ as f64 - self.source.phase) / self.source.rate
     }
 
     pub(super) fn indices(&self) -> (usize, usize) {
         let write = self.source.host;
         (
             write,
-            write.wrapping_sub(2 * self.source.delay) & (HOST - 1),
+            write.wrapping_sub(self.source.delay + self.source.center()) & (HOST - 1),
         )
     }
 
@@ -1720,8 +1753,12 @@ impl<const WET: usize, Frames: AsRef<[Frame]> + AsMut<[Frame]>> Synthesis<WET, F
         if clock.delay == 0 {
             return frames[tick & (frames.len() - 1)];
         }
-        let (taps, step, center) =
-            synthesis_window::<HZ>(clock.delay, clock.rate, phase, clock.tables.window.radius);
+        let (taps, step, center) = synthesis_window::<HZ>(
+            clock.center(),
+            clock.rate,
+            phase,
+            clock.tables.window.radius,
+        );
         if let Some(table) = &clock.tables.bank {
             table.up.read_ring::<WET>(frames, tick, table.row(phase))
         } else {
@@ -1758,7 +1795,7 @@ impl<const D: usize> Default for GainReturn<D> {
 impl<const D: usize> GainReturn<D> {
     pub(crate) fn prepare<T: Copy>(&mut self, clock: &mut Parallel<T>, rate: f64) {
         if clock.rate() != rate {
-            clock.start_at_zero(rate);
+            clock.start_full_window(rate);
             *self = Self::default();
         }
     }
@@ -1937,7 +1974,7 @@ mod tests {
             let bank = Bank::build::<44100>(&window, host, Direction::Both);
             let phases = bank.up.rows.len();
             assert!(bank.up.gains.len() < (phases / 2 + 4) * bank.up.width);
-            let delay = parallel_latency(bank.rate) as usize / 2;
+            let delay = full_window_latency(bank.rate) as usize / 2;
             for i in 0..phases {
                 let rows = std::array::from_fn(|j| (i + j) * 147 % phases);
                 let lag = [3, 2, 1, 0];
@@ -1959,11 +1996,11 @@ mod tests {
 
     #[test]
     fn slower_fractional_hosts_use_exactly_one_window() {
-        for (hz, slower_design) in [(45_454.545_f64, 50), (47_952.048, 54)] {
+        for (hz, slower_design) in [(45_454.545_f64, 49), (47_952.048, 53)] {
             for rate in [hz.next_down(), hz, hz.next_up()] {
-                assert_eq!(latency::<48000>(rate), 48);
-                assert_eq!(latency::<96000>(rate), 48);
-                assert_eq!(latency::<192000>(rate), 48);
+                assert_eq!(latency::<48000>(rate), 47);
+                assert_eq!(latency::<96000>(rate), 47);
+                assert_eq!(latency::<192000>(rate), 47);
                 assert_eq!(latency::<44100>(rate), slower_design);
             }
         }
@@ -2013,7 +2050,7 @@ mod tests {
     fn detectors_sample_the_same_instants_even_at_fractional_rates() {
         for rate in [44100, 48000, 88199, 88200, 96000, 191999, 192000] {
             let mut clock = super::Detector::default();
-            let delay = super::parallel_latency(rate as f64) as usize / 2;
+            let delay = super::full_window_latency(rate as f64) as usize / 2;
             let mut ticks = 0;
             for i in 0..rate / 10 + delay {
                 let x = (std::f64::consts::TAU * 9010. * i as f64 / rate as f64).sin();
@@ -2083,6 +2120,77 @@ mod tests {
     }
 
     #[test]
+    fn shortening_the_wait_preserves_the_full_window_at_every_edge() {
+        // Compare the design-domain input, selected control and both
+        // output paths against an unshifted pair of complete filters.
+        fn check<const HZ: usize, const WET: usize>(host: f64, high_gain: bool, prepared: bool) {
+            let clock = if prepared {
+                crate::Preparation::new(host)
+            } else {
+                Default::default()
+            };
+            let make = || Bridge::<usize, HZ, WET>::fixed(high_gain, clock);
+            let (mut fast, mut full) = (make(), make());
+            let radius = if high_gain { DRIVEN_RADIUS } else { RADIUS };
+            let latency = if high_gain {
+                driven_latency(host)
+            } else {
+                latency::<HZ>(host)
+            };
+            let lead = (group_delay::<HZ>(host, radius) - latency) as usize;
+            for pass in 0..2 {
+                fast.reset();
+                full.reset();
+                fast.start_at_zero(host);
+                full.start_full_window(host);
+                let mut pending = std::collections::VecDeque::new();
+                let mut returns = std::collections::VecDeque::new();
+                for i in 0..512 {
+                    let input = match (i + pass) % 17 {
+                        0 => [-0., 0.],
+                        1 => [0.25, -0.75],
+                        _ => [(i as f64 * 2.31).sin(), (i as f64 * 1.67).cos()],
+                    };
+                    let mut tick = fast.capture(input, input, i);
+                    while let Some((x, p)) = tick {
+                        pending.push_back((x.map(f64::to_bits), p));
+                        fast.push([x[0] * 0.69, x[1] + 0.125]);
+                        tick = fast.next();
+                    }
+                    tick = full.capture(input, input, i);
+                    while let Some((x, p)) = tick {
+                        assert_eq!(pending.pop_front(), Some((x.map(f64::to_bits), p)));
+                        full.push([x[0] * 0.69, x[1] + 0.125]);
+                        tick = full.next();
+                    }
+                    let bits =
+                        |(wet, dry): (Frame, Frame)| [wet.map(f64::to_bits), dry.map(f64::to_bits)];
+                    returns.push_back([bits(fast.frame()), bits(fast.frame_with_lookahead::<1>())]);
+                    if i >= lead {
+                        assert_eq!(
+                            returns.pop_front().unwrap(),
+                            [bits(full.frame()), bits(full.frame_with_lookahead::<1>())],
+                            "{HZ} Hz at {host}, frame {i}"
+                        );
+                    }
+                }
+            }
+        }
+        for rate in [
+            44100., 45018., 45019., 47952.048, 48000., 48999., 48999.5, 49000., 49001., 88200.,
+            96000., 132300., 176400., 192000.,
+        ] {
+            for prepared in [false, true] {
+                check::<44100, 64>(rate, false, prepared);
+                check::<44100, 64>(rate, true, prepared);
+                check::<48000, 128>(rate, false, prepared);
+                check::<96000, 128>(rate, false, prepared);
+                check::<192000, 256>(rate, false, prepared);
+            }
+        }
+    }
+
+    #[test]
     fn design_clocks_select_every_tick_and_hold_edits_until_their_frame() {
         fn check<const HZ: usize, const WET: usize>(host: usize) {
             let rate = host as f64;
@@ -2091,6 +2199,7 @@ mod tests {
             cached.start_at_zero(rate);
             direct.start_at_zero(rate);
             let delay = cached.source.delay;
+
             let mut ticks = 0;
             for i in 0..4096 {
                 let x = [(i as f64 * 0.7).sin(), (i as f64 * 1.3).cos()];
@@ -2112,6 +2221,7 @@ mod tests {
         for host in [
             44100, 44101, 48000, 88200, 96000, 96001, 132300, 176400, 191999, 192000,
         ] {
+            check::<44100, 64>(host);
             check::<48000, 128>(host);
             check::<96000, 128>(host);
             check::<192000, 256>(host);
@@ -2125,11 +2235,12 @@ mod tests {
         // Neither the loud step nor its faint leading sample changes sign.
         let mut bridge = Parallel::default();
         for rate in [44101., 47952.048, 48000., 66150., 88200., 96000., 192000.] {
-            let wait = parallel_latency(rate) as usize / 2;
+            let wait = full_window_latency(rate) as usize / 2;
             for onset in 0..160 {
                 bridge.reset();
                 bridge.start_at_zero(rate);
                 let mut seen = false;
+                let mut ticks = 0;
                 for i in 0..onset + wait + 16 {
                     let x = match i.cmp(&onset) {
                         std::cmp::Ordering::Less => 0.,
@@ -2138,7 +2249,11 @@ mod tests {
                     };
                     if let Some((frame, ())) = bridge.capture([x, -x], [0.; 2], ()) {
                         let [l, r] = bridge.divider_input(frame);
-                        if i < onset + wait {
+                        // The first contributing bracket includes the
+                        // host frame to the right of the design instant.
+                        let right = (f64::from(ticks) * rate / 44100.).ceil() as usize;
+                        ticks += 1;
+                        if right < onset {
                             assert_eq!([l, r], [0.; 2], "{rate} Hz, onset {onset}, {i}");
                         } else {
                             assert!(l > 0. && r < 0., "{rate} Hz, onset {onset}, {i}: {l}, {r}");
@@ -2601,7 +2716,7 @@ mod tests {
         for rate in [44100., 48000., 88199., 96000.25, 132300., 176400., 192000.] {
             let mut src = Parallel::default();
             src.configure(rate);
-            let delay = parallel_latency(rate) as usize;
+            let delay = full_window_latency(rate) as usize;
             let signal = |n: usize| [5070., 18170.].map(|hz| (TAU * hz * n as f64 / rate).sin());
             for i in 0..4096usize {
                 let input = signal(i);

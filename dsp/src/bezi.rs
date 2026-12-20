@@ -73,7 +73,7 @@ impl<const D: usize> TimedEnvelopes<D> {
     }
 
     pub fn latency(rate: f64) -> u32 {
-        crate::resample::parallel_latency(rate) + crate::clip::TimedClipOnly2::latency(rate)
+        crate::resample::full_window_latency(rate) + crate::clip::TimedClipOnly2::latency(rate)
     }
 
     #[inline]
@@ -265,7 +265,7 @@ mod tests {
             let settings = Compression::new([0.21, 0.87, 1.], hz);
             let mut timed = TimedEnvelope::default();
             let mut reference = Envelope::default();
-            let half = crate::resample::parallel_latency(hz) / 2;
+            let half = crate::resample::full_window_latency(hz) / 2;
             for i in 0..4096_u32 {
                 let x = (f64::from(i) * 0.041).sin();
                 timed.frame([x, -x], &settings);
@@ -318,7 +318,7 @@ mod tests {
             for wet in [0., 0.5, 1.] {
                 let settings = Compression::new([0.75, 0.86, wet], rate);
                 let mut compressor = TimedEnvelope::default();
-                let lag = crate::resample::parallel_latency(rate);
+                let lag = crate::resample::full_window_latency(rate);
                 let signal =
                     |i: u32| 0.625 + (std::f64::consts::TAU * 0.43 * f64::from(i)).sin() * 0.125;
                 for i in 0..2048 {

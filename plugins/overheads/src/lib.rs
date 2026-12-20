@@ -79,7 +79,7 @@ impl Kernel<3> for State {
         let drive = 1.0 + compression.powf(3.0);
         let trim = drive * drive;
         let offset = airwindows_dsp::stages::floor_depth(sharp.powf(7.0) * 16.0 + 1.0);
-        self.clock.start_at_zero(rate);
+        self.clock.start_full_window(rate);
         for (l, r) in left.iter_mut().zip(right) {
             // The upstream noise guard can persist after the source stops.
             // Count frames below one 24-bit step on both channels before adding noise.

@@ -50,8 +50,8 @@ impl Kernel<1> for State {
 // The ten interacting bounds produce strong low-frequency images on
 // lower grids. Use 192 kHz for the cascade and keep each physical
 // slope in the original 44.1 kHz units. Conversion below that grid
-// adds two 24-frame host windows.
-const DELAY: usize = 48;
+// waits 23 host frames for input and 24 for reconstruction.
+const DELAY: usize = 47;
 
 struct Limiter {
     path: resample::Serial<State, 1, 192000, 256>,

@@ -99,7 +99,7 @@ impl Kernel<2> for State {
         right: &mut [f64],
     ) {
         // The oscillators start with the first host input, after the analysis delay.
-        self.converter.start_at_zero(sample_rate);
+        self.converter.start_full_window(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let sample = self.noise.input(*l, *r);
             if let Some((input, [control_speed, control_depth])) =

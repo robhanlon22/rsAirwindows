@@ -314,7 +314,7 @@ fn master_limiters_report_the_combined_delay_and_dither_last() {
                 params[0] = 0.;
             }
             let mode = params.len() - 1;
-            let expected = f64::from(airwindows_dsp::resample::parallel_latency(rate))
+            let expected = f64::from(airwindows_dsp::resample::full_window_latency(rate))
                 + (rate / 44_100.).ceil();
             for process in [Vst3::process, Vst3::process_f32] {
                 for dither in [1., 0.6] {

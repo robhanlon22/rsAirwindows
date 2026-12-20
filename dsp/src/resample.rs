@@ -3,7 +3,9 @@ mod parallel;
 
 mod wet;
 pub(crate) use parallel::GainReturn;
-pub use parallel::{Detector, Generator, Parallel, driven_latency, latency, parallel_latency};
+pub use parallel::{
+    Detector, Generator, Parallel, driven_latency, full_window_latency, latency, parallel_latency,
+};
 pub(crate) use wet::Routing;
 pub use wet::{
     Balance, Blend, Calibrated, Direct, Divided, Driven, Linear, Lookahead, MinimumRate, Ramped,
@@ -28,6 +30,11 @@ fn alignment<const HZ: usize, const FRAMES: usize>(rate: f64) -> (usize, f64) {
     let span = FRAMES as f64 * rate;
     let whole = (span / HZ as f64).ceil();
     (whole as usize, whole * HZ as f64 - span)
+}
+
+/// Delay for an additional design tick before host-clock mastering.
+pub fn mastering_latency(rate: f64) -> u32 {
+    full_window_latency(rate) + alignment::<44100, 1>(rate).0 as u32
 }
 
 /// Whole-frame latency for an aligned design-frame delay.

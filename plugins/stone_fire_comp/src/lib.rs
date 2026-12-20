@@ -93,7 +93,7 @@ impl Kernel<10> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.clock.start_at_zero(sample_rate);
+        self.clock.start_full_window(sample_rate);
         let mut last = *params;
         let mut settings = Settings::new(last);
         for (l, r) in left.iter_mut().zip(right) {

@@ -341,7 +341,7 @@ fn generator_sequences_meet_at_common_instants() {
             let run = |rate: usize| {
                 let lag = if name == "VoiceOfTheStarship" {
                     // No input or monitor, just the synthesis filter.
-                    airwindows_dsp::resample::parallel_latency(rate as f64) as usize / 2
+                    airwindows_dsp::resample::full_window_latency(rate as f64) as usize / 2
                 } else {
                     d.latency_at(rate as f64) as usize
                 };

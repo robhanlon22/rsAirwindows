@@ -20,4 +20,4 @@ pub(super) const METADATA: Metadata = Metadata::mono(
         Parameter::new("Dither", 1.0).menu(MODES),
     ],
 )
-.with_rate_dependent_latency(airwindows_dsp::resample::aligned_latency::<44100>, 1);
+.with_rate_dependent_latency(airwindows_dsp::resample::mastering_latency, 1);
