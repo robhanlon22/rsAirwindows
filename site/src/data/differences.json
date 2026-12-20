@@ -5240,7 +5240,7 @@
     "effects": [
       "BezEQ2"
     ],
-    "note": "Flat bands stay in time while you move either crossover. The plug-in reports 4,094 samples of latency, about 85 ms at 48 kHz."
+    "note": "Flat bands stay in time while you move either crossover. The two filters account for about 92.83 ms at all rates. The plug-in also reports any delay from rate conversion."
   },
   {
     "records": [
@@ -6841,7 +6841,7 @@
     "effects": [
       "Cabs2"
     ],
-    "note": "The filter keeps its cutoff and depth at higher sample rates."
+    "note": "A cabinet sweep keeps its original depth, including the immediate high-frequency component."
   },
   {
     "records": [
@@ -7022,5 +7022,229 @@
       "CrunchyGrooveWear"
     ],
     "note": "Comb notches, phase and the top-end lift stay in place with no added latency."
+  },
+  {
+    "records": [
+      "U270"
+    ],
+    "effects": [
+      "ChimeyDeluxe",
+      "ChimeyGuitar",
+      "ChimeyGuitar2",
+      "PointyDeluxe",
+      "PointyDeluxe2",
+      "PointyGuitar",
+      "PunchyDeluxe",
+      "PunchyDeluxe2",
+      "PunchyGuitar"
+    ],
+    "note": "Listen for the same note attack, midrange and decay, including a quiet first half-cycle."
+  },
+  {
+    "records": [
+      "I029"
+    ],
+    "effects": [
+      "XLowpass",
+      "XNotch",
+      "XRegion",
+      "YBandpass",
+      "YHighpass",
+      "YLowpass",
+      "YNotBandpass",
+      "YNotHighpass",
+      "YNotLowpass",
+      "YNotNotch",
+      "YNotch"
+    ],
+    "note": "Sweep cutoff and resonance at high drive. Listen to the level and grit as the filter passes a sustained note."
+  },
+  {
+    "records": [
+      "U271"
+    ],
+    "effects": [
+      "ZAcidLowpass",
+      "ZBandpass",
+      "ZBandpass2",
+      "ZHighpass",
+      "ZHighpass2",
+      "ZLowpass",
+      "ZLowpass2",
+      "ZNotch",
+      "ZNotch2",
+      "ZOutputStage",
+      "ZRegion",
+      "ZRegion2"
+    ],
+    "note": "The resonance keeps its gain across different rates and buffer lengths."
+  },
+  {
+    "records": [
+      "U204"
+    ],
+    "effects": [
+      "AngleFilter"
+    ],
+    "note": "The selected slope stays consistent as stages are added."
+  },
+  {
+    "records": [
+      "U272"
+    ],
+    "effects": [
+      "Baxandall",
+      "Baxandall2"
+    ],
+    "note": "Sweep treble through flat and back. An edit addressed to one filter bank no longer changes the other bank."
+  },
+  {
+    "records": [
+      "I030"
+    ],
+    "effects": [
+      "Baxandall3"
+    ],
+    "note": "Compare the bass and treble shelves at fixed frequencies while boosting."
+  },
+  {
+    "records": [
+      "U273"
+    ],
+    "effects": [
+      "BezEQ",
+      "BezEQ2",
+      "BezEQ3",
+      "BezEQ4"
+    ],
+    "note": "The high band remains full-width when the crossover moves. BezEQ2 keeps its delay in seconds."
+  },
+  {
+    "records": [
+      "I031"
+    ],
+    "effects": [
+      "Isolator",
+      "Isolator2",
+      "Isolator3"
+    ],
+    "note": "Sweep the high pass to and from the neutral end and listen for a clean transition."
+  },
+  {
+    "records": [
+      "U274"
+    ],
+    "effects": [
+      "Biquad2",
+      "Preponderant"
+    ],
+    "note": "The moving average and adaptive low band keep their weight after a rate change."
+  },
+  {
+    "records": [
+      "I032"
+    ],
+    "effects": [
+      "BiquadPlus"
+    ],
+    "note": "Compare a low-frequency cut at the minimum and the width of a treble notch."
+  },
+  {
+    "records": [
+      "U275"
+    ],
+    "effects": [
+      "SmoothEQ"
+    ],
+    "note": "A minimum setting no longer cuts progressively farther into the bass."
+  },
+  {
+    "records": [
+      "U276"
+    ],
+    "effects": [
+      "BiquadStack",
+      "BiquadHiLo",
+      "Parametric",
+      "HipCrush"
+    ],
+    "note": "Compare the top-band width, edge and staggered distortion in different projects."
+  },
+  {
+    "records": [
+      "I033"
+    ],
+    "effects": [
+      "Exciter"
+    ],
+    "note": "The in-band harmonics keep their level. Higher harmonics disappear above the output Nyquist limit."
+  },
+  {
+    "records": [
+      "U277"
+    ],
+    "effects": [
+      "Lowpass",
+      "Highpass",
+      "Weight",
+      "Wolfbot"
+    ],
+    "note": "Alternating peaks, filter depth and bass weight keep their relationship."
+  },
+  {
+    "records": [
+      "I034"
+    ],
+    "effects": [
+      "Lowpass2",
+      "Highpass2",
+      "Holt",
+      "Holt2",
+      "Kalman"
+    ],
+    "note": "Listen for a consistent tail and tracking speed as the cutoff is lowered."
+  },
+  {
+    "records": [
+      "U278"
+    ],
+    "effects": [
+      "Dirt",
+      "Edge",
+      "Coils2",
+      "MackEQ",
+      "Mackity"
+    ],
+    "note": "The bite and transformer drive retain the same balance at high rates."
+  },
+  {
+    "records": [
+      "U279"
+    ],
+    "effects": [
+      "Mastering",
+      "Mastering2",
+      "MasteringMono"
+    ],
+    "note": "The clip ceiling and quiet 24-bit steps survive a rate change."
+  },
+  {
+    "records": [
+      "I035"
+    ],
+    "effects": [
+      "Righteous4"
+    ],
+    "note": "Presence and transient rounding keep the legacy tone without limiting the native bandwidth."
+  },
+  {
+    "records": [
+      "U234"
+    ],
+    "effects": [
+      "BiquadOneHalf",
+      "BiquadPlus"
+    ],
+    "note": "Fast cutoff reversals and polarity blends are smoother, while switching response retains the old tail."
   }
 ]
