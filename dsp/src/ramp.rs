@@ -429,10 +429,6 @@ impl<T: PartialEq + Copy> Crossfade<T> {
 pub struct Control(Option<Smoother>);
 
 impl Control {
-    fn moving(&self) -> bool {
-        self.0.as_ref().is_some_and(|ramp| ramp.remaining != 0)
-    }
-
     /// Last rendered value, or `None` before the first sample.
     pub fn current(&self) -> Option<f64> {
         self.0.as_ref().map(|ramp| ramp.current)
@@ -478,28 +474,36 @@ impl<const N: usize> Controls<N> {
 /// A second, short ramp limits the change of slope at a reversal.
 /// Use on high-gain paths where an instantaneous change of slope can
 /// itself create an audible edge. Both ramps settle within two ms.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct Gains<const N: usize> {
-    first: Controls<N>,
-    second: Controls<N>,
+    first: [Smoother; N],
+    second: [Smoother; N],
+    initialized: bool,
+}
+
+impl<const N: usize> Default for Gains<N> {
+    fn default() -> Self {
+        Self {
+            first: std::array::from_fn(|_| Smoother::default()),
+            second: std::array::from_fn(|_| Smoother::default()),
+            initialized: false,
+        }
+    }
 }
 
 impl<const N: usize> Gains<N> {
+    #[inline]
     fn stages(&mut self, index: usize) -> (&mut Smoother, &mut Smoother) {
-        (
-            self.first.0[index].0.as_mut().expect("initialized ramp"),
-            self.second.0[index].0.as_mut().expect("initialized ramp"),
-        )
+        (&mut self.first[index], &mut self.second[index])
     }
 
     /// Project both halves of a live ramp into the new working range.
     pub(crate) fn remap(&mut self, index: usize, change: impl Fn(f64) -> f64) {
-        for stage in [&mut self.first, &mut self.second] {
-            let control = &mut stage.0[index];
-            if let Some(value) = control.current() {
-                let next = change(value);
-                if next != value {
-                    control.follow(next, 0);
+        if self.initialized {
+            for stage in [&mut self.first[index], &mut self.second[index]] {
+                let next = change(stage.current);
+                if next != stage.current {
+                    stage.set(next, 0);
                 }
             }
         }
@@ -507,17 +511,29 @@ impl<const N: usize> Gains<N> {
 
     #[inline]
     fn moving(&self, index: usize) -> bool {
-        self.first.0[index].moving() || self.second.0[index].moving()
+        self.first[index].remaining != 0 || self.second[index].remaining != 0
     }
 
     #[inline]
     fn step(&mut self, index: usize, target: f64, frames: usize) -> f64 {
-        let intermediate = self.first.0[index].follow(target, frames);
-        self.second.0[index].follow(intermediate, frames)
+        let (a, b) = self.stages(index);
+        a.set(target, frames);
+        b.set(a.advance(), frames);
+        b.advance()
     }
 
     #[inline]
     pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
+        // The entire bank receives its first targets together. No
+        // per-stage initialization checks are needed while it moves.
+        if !self.initialized {
+            for (i, &target) in targets.iter().enumerate() {
+                self.first[i].set(target, 0);
+                self.second[i].set(target, 0);
+            }
+            self.initialized = true;
+            return targets;
+        }
         let frames = (rate * 0.001) as usize;
         std::array::from_fn(|i| self.step(i, targets[i], frames))
     }

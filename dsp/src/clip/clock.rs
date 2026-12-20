@@ -30,36 +30,6 @@ pub fn spacing<const LIMIT: usize>(rate: f64, steps: usize, tolerance: f64) -> (
 
 type Frame = [f64; 2];
 
-/// Evaluate several fractional delays of one stereo window. Load each
-/// input once for independent phases. Each accumulator still runs from
-/// the first coefficient to the last, including the odd final phase.
-#[inline]
-pub fn interpolate(rows: &[[f64; TAPS]], history: &[Frame; TAPS], out: &mut [Frame]) {
-    #[inline(always)]
-    fn group<const N: usize>(rows: &[[f64; TAPS]; N], history: &[Frame; TAPS]) -> [Frame; N] {
-        let mut sum = [[0.; 2]; N];
-        for (i, &[l, r]) in history.iter().enumerate() {
-            for (row, value) in rows.iter().zip(&mut sum) {
-                value[0] += row[i] * l;
-                value[1] += row[i] * r;
-            }
-        }
-        sum
-    }
-    let (rows, tail) = rows[..out.len()].as_chunks::<4>();
-    let (out, rest) = out.as_chunks_mut::<4>();
-    for (rows, out) in rows.iter().zip(out) {
-        *out = group(rows, history);
-    }
-    if let Some(pair) = tail.first_chunk::<2>() {
-        rest[..2].copy_from_slice(&group(pair, history));
-    }
-    if tail.len() % 2 == 1 {
-        let end = tail.len() - 1;
-        rest[end] = group(std::array::from_ref(&tail[end]), history)[0];
-    }
-}
-
 /// A centered window needs future samples. The single-stage clippers
 /// have no spare lookahead, so interpolate only their intermediate events
 /// using a causal fit. Each coefficient row is prepared on a rate change.
@@ -171,23 +141,25 @@ impl<const LIMIT: usize> Clock<LIMIT> {
         if self.steps > 1 {
             self.history.rotate_right(1);
             self.history[0] = input;
-            if self.started {
-                let bounds = self.history.iter().fold([0_f64; 2], |mut peaks, x| {
-                    for ch in 0..2 {
-                        peaks[ch] = peaks[ch].max(x[ch].abs());
+            let bounds = self.history.iter().fold([0_f64; 2], |mut peaks, x| {
+                for ch in 0..2 {
+                    peaks[ch] = peaks[ch].max(x[ch].abs());
+                }
+                peaks
+            });
+            for (visit, row) in visits.iter_mut().zip(&self.coefficients) {
+                *visit = [0.; 2];
+                if self.started {
+                    for (&gain, sample) in row.iter().zip(&self.history) {
+                        visit[0] += gain * sample[0];
+                        visit[1] += gain * sample[1];
                     }
-                    peaks
-                });
-                interpolate(&self.coefficients, &self.history, visits);
-                for visit in visits {
                     for ch in 0..2 {
                         visit[ch] = visit[ch].clamp(-bounds[ch], bounds[ch]);
                     }
                 }
-            } else {
-                visits.fill([0.; 2]);
-                self.started = true;
             }
+            self.started = true;
         }
         &buffer[..self.steps]
     }
@@ -215,32 +187,4 @@ fn restarting_reuses_the_fit_without_replaying_the_old_input() {
     }
     check::<13>();
     check::<PHASES>();
-}
-
-#[test]
-fn independent_phase_sums_keep_tap_order_and_odd_remainders() {
-    let input: [Frame; TAPS] =
-        std::array::from_fn(|i| [(i as f64 * 1.71).cos(), 0.13 - i as f64 * 0.19]);
-    let rows: [[_; TAPS]; 34] = std::array::from_fn(|phase| {
-        std::array::from_fn(|i| ((i + phase * 17) as f64 * 0.731).sin())
-    });
-    for count in 0..=rows.len() {
-        let mut out = [[-0.; 2]; 34];
-        interpolate(&rows, &input, &mut out[..count]);
-        for (i, (row, frame)) in rows.iter().zip(out).enumerate() {
-            let reference: Frame = std::array::from_fn(|ch| {
-                if i >= count {
-                    return -0.;
-                }
-                row.iter()
-                    .zip(input)
-                    .fold(0., |sum, (gain, x)| sum + gain * x[ch])
-            });
-            assert_eq!(
-                frame.map(f64::to_bits),
-                reference.map(f64::to_bits),
-                "{count} phases, row {i}"
-            );
-        }
-    }
 }

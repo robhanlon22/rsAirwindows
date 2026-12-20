@@ -3,10 +3,16 @@
 
 mod metadata;
 
-use airwindows_dsp::linked::{Mono, soft_gate::SoftGate};
+use airwindows_dsp::linked::{
+    Mono, Stereo,
+    soft_gate::{SoftGate, SoftGatePair},
+};
+
+type Processor<T> = airwindows_dsp::ramp::Continuous<T, 3, 0b001>;
 
 airwindows_dsp::plugin!(
-    mono,
-    airwindows_dsp::ramp::Continuous<Mono<SoftGate>, 3, 0b001>,
-    metadata::METADATA
+    paired,
+    Processor<Mono<SoftGate>>,
+    metadata::METADATA,
+    Processor<Stereo<SoftGatePair>>
 );

@@ -25,6 +25,7 @@ struct State {
 }
 
 impl Kernel<18> for State {
+    const GROUP_TICKS: bool = true;
     fn render(
         &mut self,
         precision: Precision,

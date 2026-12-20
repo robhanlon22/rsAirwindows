@@ -3,10 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::linked::{Mono, pyewacket::Pyewacket};
+use airwindows_dsp::linked::{Mono, MonoPair, pyewacket::Pyewacket};
+
+type Processor<T> = airwindows_dsp::ramp::Continuous<T, 3>;
 
 airwindows_dsp::plugin!(
-    mono,
-    airwindows_dsp::ramp::Continuous<Mono<Pyewacket>, 3>,
-    metadata::METADATA
+    paired,
+    Processor<Mono<Pyewacket>>,
+    metadata::METADATA,
+    Processor<MonoPair<Pyewacket>>
 );

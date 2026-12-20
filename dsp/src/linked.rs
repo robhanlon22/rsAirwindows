@@ -1,5 +1,5 @@
 //! Mono and stereo editions share controls and an envelope per frame.
-//! Mono descriptors run two independent one-channel instances via Dual.
+//! Paired mono editions share control design, retaining two independent detectors.
 use crate::{Kernel, MonoKernel, Precision, math::peak, noise};
 
 mod align;
@@ -111,6 +111,9 @@ pub trait Dynamics<const P: usize>: Default + Send {
     }
     type Settings;
     const DECORRELATE: bool = false;
+    /// Two mono detectors can use the two lanes of one resampling clock.
+    /// Preserve their matching seed sequences and mono dither on both paths.
+    const MONO_PAIR: bool = false;
     const HIGH_GAIN: bool = false;
     /// Override when a detector owns storage or shared coefficient tables.
     fn reset(&mut self) {
@@ -162,13 +165,18 @@ impl<T> Stereo<T> {
         T: Dynamics<P>,
     {
         self.processor.observe_input([*l, *r]);
+        if T::MONO_PAIR {
+            self.noise.right = self.noise.left;
+        }
         let dry = if T::HIGH_GAIN {
             self.noise.high_gain_input(*l, *r)
         } else {
             self.noise.input(*l, *r)
         };
         let frame = self.processor.process(dry, settings);
-        [*l, *r] = if T::DECORRELATE {
+        [*l, *r] = if T::MONO_PAIR {
+            self.noise.output(frame, Precision::Single)
+        } else if T::DECORRELATE {
             self.noise.output_decorrelated(frame, precision)
         } else {
             self.noise.output(frame, precision)
@@ -307,9 +315,147 @@ impl<T: Dynamics<P>, const P: usize> MonoKernel<P> for Mono<T> {
     }
 }
 
+/// Only processors whose mono settings depend solely on rate and controls
+/// may prepare once for both lanes. A processor that also tunes an audio
+/// stage needs to prepare that stage on the second side as well.
+pub(crate) trait PairSettings {
+    fn prepare_partner(&mut self, _rate: f64) {}
+}
+
+impl PairSettings for classic::Classic {}
+impl PairSettings for dynamics::Dynamics2 {}
+impl PairSettings for dynamics::Dynamics3 {}
+impl PairSettings for orbit_kick::OrbitKick {}
+impl PairSettings for pop::Pop {}
+impl PairSettings for pressure::Pressure4 {}
+impl PairSettings for pressure::Pressure6 {}
+impl PairSettings for pyewacket::Pyewacket {}
+
+/// Stereo hosts supply one control stream for both mono instances.
+/// Keep the mono control law, detector, channel history and dither sequence.
+/// The single-channel Audio Unit continues to render through [Mono].
+#[derive(Debug, Default)]
+pub struct MonoPair<T>([Mono<T>; 2]);
+
+impl<T: Dynamics<P> + PairSettings, const P: usize> Kernel<P> for MonoPair<T> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self(std::array::from_fn(|_| Mono::prepared(c)))
+    }
+    fn reset(&mut self) {
+        for lane in &mut self.0 {
+            lane.reset();
+        }
+    }
+    fn accepts_curve(_rate: f64) -> bool {
+        true
+    }
+
+    #[inline(never)]
+    fn render_curve(
+        &mut self,
+        _precision: Precision,
+        rate: f64,
+        curve: &[[f32; P]],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let [a, b] = &mut self.0;
+        let mut settings = a.processor.prepare::<1>(rate, &curve[0]);
+        b.processor.prepare_partner(rate);
+        for (i, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            if i > 0 {
+                a.processor
+                    .edit::<1>(rate, &curve[i - 1], &curve[i], &mut settings);
+            }
+            a.frame::<P>(l, &settings);
+            b.frame::<P>(r, &settings);
+        }
+    }
+
+    #[inline]
+    fn render(
+        &mut self,
+        _precision: Precision,
+        rate: f64,
+        params: &[f32; P],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let [a, b] = &mut self.0;
+        let settings = a.processor.prepare::<1>(rate, params);
+        b.processor.prepare_partner(rate);
+        for (l, r) in left.iter_mut().zip(right) {
+            a.frame::<P>(l, &settings);
+            b.frame::<P>(r, &settings);
+        }
+    }
+}
+
 #[cfg(test)]
 mod automation_tests {
     use super::*;
+
+    #[test]
+    fn shared_mono_settings_keep_independent_silence_and_retrigger_histories() {
+        fn compare<T: Dynamics<P>, Pair: Kernel<P>, const P: usize>() {
+            let mut pair = Pair::default();
+            let mut left = Mono::<T>::default();
+            let mut right = Mono::<T>::default();
+            for rate in [44100., 48000., 47952.048, 96000., 192000.] {
+                for block in 0..112 {
+                    if block == 90 {
+                        pair.reset();
+                        left.reset();
+                        right.reset();
+                    }
+                    let precision = if block % 2 == 0 {
+                        Precision::Single
+                    } else {
+                        Precision::Double
+                    };
+                    let mut l: [f64; 32] = std::array::from_fn(|i| {
+                        if block < 80 {
+                            (3. * (i as f64 * 0.29).cos()).max(-1.)
+                        } else {
+                            0.
+                        }
+                    });
+                    // The right channel joins after the left's first 2048 frames.
+                    let mut r = [0.; 32];
+                    if block >= 64 {
+                        r[(block + 3) % 32] = -0.04;
+                    }
+                    let (mut a, mut b) = (l, r);
+                    let curve: [[f32; P]; 32] = std::array::from_fn(|i| {
+                        std::array::from_fn(|j| ((block * 7 + i * 3 + j * 5) % 32) as f32 / 31.)
+                    });
+                    if block % 3 == 0 {
+                        pair.render(precision, rate, &curve[0], &mut l, &mut r);
+                        left.render_mono(precision, rate, &curve[0], &mut a);
+                        right.render_mono(precision, rate, &curve[0], &mut b);
+                    } else {
+                        pair.render_curve(precision, rate, &curve, &mut l, &mut r);
+                        left.render_curve(rate, &curve, &mut a);
+                        right.render_curve(rate, &curve, &mut b);
+                    }
+                    assert_eq!(l.map(f64::to_bits), a.map(f64::to_bits));
+                    assert_eq!(r.map(f64::to_bits), b.map(f64::to_bits));
+                }
+            }
+        }
+        compare::<classic::Classic, MonoPair<classic::Classic>, 4>();
+        compare::<dynamics::Dynamics2, MonoPair<dynamics::Dynamics2>, 4>();
+        compare::<dynamics::Dynamics3, MonoPair<dynamics::Dynamics3>, 4>();
+        compare::<dynamics::Dynamics4, MonoPair<dynamics::Dynamics4>, 4>();
+        compare::<orbit_kick::OrbitKick, MonoPair<orbit_kick::OrbitKick>, 6>();
+        compare::<pop::Pop, MonoPair<pop::Pop>, 8>();
+        compare::<pressure::Pressure4, MonoPair<pressure::Pressure4>, 4>();
+        compare::<pressure::Pressure6, MonoPair<pressure::Pressure6>, 2>();
+        compare::<pyewacket::Pyewacket, MonoPair<pyewacket::Pyewacket>, 3>();
+        compare::<soft_gate::SoftGate, Stereo<soft_gate::SoftGatePair>, 3>();
+        compare::<surge::Surge, Stereo<surge::SurgePair>, 2>();
+        compare::<surge::Tide, Stereo<surge::TidePair>, 3>();
+    }
 
     #[test]
     fn editing_a_curve_matches_individual_mono_and_stereo_updates() {

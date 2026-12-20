@@ -53,16 +53,8 @@ impl Default for Phase {
         }
     }
 }
-#[inline]
 fn signed_sine(x: f64, gain: f64) -> f64 {
-    let angle = x.abs() * gain;
-    // Below 2^-27, |angle - sin(angle)| <= angle^3/6 is less
-    // than half an ulp. This includes silent enhancement taps.
-    let magnitude = if angle < 1.0 / 134_217_728. {
-        angle
-    } else {
-        angle.sin()
-    };
+    let magnitude = (x.abs() * gain).sin();
     if x > 0.0 { magnitude } else { -magnitude }
 }
 impl Phase {
@@ -88,7 +80,13 @@ impl Phase {
     }
 
     #[inline]
-    fn process(&mut self, input: Stereo, high: Stereo, s: &Settings) -> Stereo {
+    fn process(
+        &mut self,
+        input: Stereo,
+        high: Stereo,
+        s: &Settings,
+        endpoint: bool,
+    ) -> (Stereo, Stereo) {
         let mut x = input.map(|v| v * s.gain);
         let excess = std::array::from_fn(|i| (x[i].abs() - self.ceiling[i]).max(0.0));
         self.bass(s);
@@ -106,15 +104,13 @@ impl Phase {
             if *ceiling < 0.99 {
                 *ceiling += 1e-5;
             }
-            // Below the ceiling softening can only change the older
-            // sample, which this processor has already emitted.
-            self.previous[i] = if x.abs() <= *ceiling {
-                x
-            } else {
-                clip::soften_pair(self.previous[i], x, *ceiling, s.softness, || {}).1
-            };
+            self.previous[i] =
+                clip::soften_pair(self.previous[i], x, *ceiling, s.softness, || {}).1;
         }
-        excess
+        if !endpoint {
+            return ([0.; 2], excess);
+        }
+        (self.output(high, excess, s), excess)
     }
 
     fn output(&self, high: Stereo, excess: Stereo, s: &Settings) -> Stereo {
@@ -217,14 +213,7 @@ impl Taps {
             *frame = frame.map(|x| x * subs);
         }
         if quiet <= ages[0] {
-            // Ages descend. A quiet suffix is entirely zero across all
-            // lanes, since each lane after the first reads a younger tap.
-            let used = if quiet > ages[31] {
-                ages.partition_point(|&age| age >= quiet)
-            } else {
-                ages.len()
-            };
-            for &age in &ages[..used] {
+            for &age in ages {
                 let samples = history.window::<N>(age);
                 for (pair, frame) in low[..N].iter_mut().zip(samples) {
                     for (value, &sample) in pair.iter_mut().zip(frame) {
@@ -234,12 +223,6 @@ impl Taps {
                             *value += f64::from(sample);
                         }
                     }
-                }
-            }
-            if !SUBTRACT && used < ages.len() {
-                // Preserve the sign of a zero left by an empty sum.
-                for frame in &mut low[..N] {
-                    *frame = frame.map(|x| x + 0.);
                 }
             }
         }
@@ -442,10 +425,9 @@ impl Kernel<4> for State {
                 if settings.enhance > 0. {
                     phase.low = low[i];
                 }
-                let [over_l, over_r] = phase.process(*input, high[i], &settings);
-                if i + 1 == inputs.len() {
-                    out = phase.output(high[i], [over_l, over_r], &settings);
-                }
+                let (frame, [over_l, over_r]) =
+                    phase.process(*input, high[i], &settings, i + 1 == inputs.len());
+                out = frame;
                 self.phase += 1;
                 if self.phase == spacing {
                     self.phase = 0;
@@ -466,46 +448,6 @@ impl Kernel<4> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn silent_suffix_preserves_history_and_signed_zero() {
-        let mut history = Excess::new(1024);
-        let ages = TAPS.map(|n| 13 + n);
-        for t in 0..2048 {
-            history.push([0.27, 0.13]);
-            if t % 137 != 0 {
-                continue;
-            }
-            for quiet in 0..ages[0] {
-                let mut a = [[-0., -0.25]; 11];
-                let mut b = a;
-                Taps::bank::<11, false>(&ages, &history, &mut a, 0, 0.83);
-                Taps::bank::<11, false>(&ages, &history, &mut b, quiet, 0.83);
-                assert_eq!(
-                    a.map(|f| f.map(f64::to_bits)),
-                    b.map(|f| f.map(f64::to_bits))
-                );
-                history.push([0.; 2]);
-            }
-        }
-        let boundary = 1.0_f64 / 134_217_728.;
-        for x in [
-            0.,
-            f64::MIN_POSITIVE,
-            boundary.next_down(),
-            boundary,
-            boundary.next_up(),
-            0.17,
-        ] {
-            for x in [x, -x] {
-                let m = x.abs().sin();
-                assert_eq!(
-                    signed_sine(x, 1.).to_bits(),
-                    (if x > 0. { m } else { -m }).to_bits()
-                );
-            }
-        }
-    }
 
     // Compare every grouped tap with independent one-step reads. Write
     // different excess on each channel between the one-step evaluations.

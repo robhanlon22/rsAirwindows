@@ -2,13 +2,8 @@
 //! A different delay in the dry path could turn a boost into a notch.
 #[cfg(test)]
 use super::WetClock;
-use crate::shared::{Cache, Shared};
+use crate::shared::{Cache, Coefficients, Shared};
 use std::{f64::consts::PI, sync::Arc};
-
-#[cfg(all(target_os = "macos", feature = "process-tables"))]
-use airwindows_tables::Coefficients;
-#[cfg(not(all(target_os = "macos", feature = "process-tables")))]
-type Coefficients = Box<[f64]>;
 
 type Frame = [f64; 2];
 const RADIUS: usize = 24;
@@ -221,7 +216,7 @@ pub type Parallel<T> = Bridge<T, 44100, 64>;
 
 /// Size storage for the two complete interpolation windows.
 /// Unprepared processors keep the original extent for live rate changes.
-fn capacity<const HZ: usize>(high_gain: bool, host: f64) -> usize {
+pub(super) fn capacity<const HZ: usize>(high_gain: bool, host: f64) -> usize {
     if host == 0. {
         return HOST;
     }
@@ -233,12 +228,12 @@ fn capacity<const HZ: usize>(high_gain: bool, host: f64) -> usize {
     }
 }
 #[derive(Debug)]
-struct Circular<T>(Box<[T]>);
+pub(super) struct Circular<T>(Box<[T]>);
 impl<T: Copy> Circular<T> {
-    fn new(v: T, len: usize) -> Self {
+    pub(super) fn new(v: T, len: usize) -> Self {
         Self(vec![v; len].into_boxed_slice())
     }
-    fn fill(&mut self, v: T) {
+    pub(super) fn fill(&mut self, v: T) {
         self.0.fill(v);
     }
 }
@@ -262,8 +257,9 @@ pub struct Bridge<T, const HZ: usize, const WET: usize = 128, const DRY: usize =
     source: Analysis<HOST, HZ>,
     dry: Circular<Frame>,
     settings: Circular<Option<T>>,
+    uniform: bool,
     initial: Option<T>,
-    wet: Synthesis<WET>,
+    wet: Synthesis<WET, Box<[Frame]>>,
 }
 
 impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Default
@@ -319,8 +315,9 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
                 },
             ),
             settings: Circular::new(None, controls),
+            uniform: false,
             initial: None,
-            wet: Synthesis::default(),
+            wet: Synthesis::prepared::<HZ>(high_gain, clock),
         }
     }
 }
@@ -512,6 +509,38 @@ impl Rows {
         }
     }
 
+    // Resolve the physical ring size before the dot product so the
+    // inner loop keeps a constant wrap mask in both directions.
+    #[inline]
+    fn read_ring<const MAX: usize>(&self, frames: &[Frame], head: usize, id: usize) -> Frame {
+        match frames.len() {
+            64 => self.read::<64>(frames.try_into().expect("64-frame ring"), head, id),
+            128 => self.read::<128>(frames.try_into().expect("128-frame ring"), head, id),
+            _ => self.read::<MAX>(frames.try_into().expect("full ring"), head, id),
+        }
+    }
+    #[inline]
+    fn read4_ring<const MAX: usize, const RETURN: bool>(
+        &self,
+        frames: &[Frame],
+        head: usize,
+        ids: [usize; 4],
+        lag: [usize; 4],
+    ) -> [Frame; 4] {
+        match frames.len() {
+            64 => {
+                self.read4::<64, RETURN>(frames.try_into().expect("64-frame ring"), head, ids, lag)
+            }
+            128 => self.read4::<128, RETURN>(
+                frames.try_into().expect("128-frame ring"),
+                head,
+                ids,
+                lag,
+            ),
+            _ => self.read4::<MAX, RETURN>(frames.try_into().expect("full ring"), head, ids, lag),
+        }
+    }
+
     // A single history load feeds four independent stereo sums. Reverse
     // just the coefficient walk, never the history or accumulation order.
     #[inline]
@@ -526,14 +555,7 @@ impl Rows {
         // zero at every other tap except the center. Each output is
         // two input frames apart once the pre-roll has finished.
         if self.half_band && lag == [6, 4, 2, 0] {
-            let row = &self.rows[0];
-            let start = row.base as usize;
-            return Self::half_band(
-                history,
-                head.wrapping_sub(row.offset as usize),
-                &self.gains[start..start + row.count as usize],
-                row.sum,
-            );
+            return self.half_band(history, head);
         }
         let rows = ids.map(|id| &self.rows[id]);
         if RETURN {
@@ -555,12 +577,13 @@ impl Rows {
     }
 
     #[inline]
-    fn half_band<const N: usize>(
-        history: &[Frame; N],
-        head: usize,
-        taps: &[f64],
-        sum: f64,
-    ) -> [Frame; 4] {
+    fn half_band<const N: usize>(&self, history: &[Frame; N], head: usize) -> [Frame; 4] {
+        debug_assert!(self.half_band);
+        let row = &self.rows[0];
+        let start = row.base as usize;
+        let taps = &self.gains[start..start + row.count as usize];
+        let sum = row.sum;
+        let head = head.wrapping_sub(row.offset as usize);
         let mut acc = [[0.; 2]; 4];
         let at = |j: usize| history[head.wrapping_sub(j) & (N - 1)];
         let mut feed = |v: [Frame; 4], gain: f64| {
@@ -862,24 +885,7 @@ impl<const HZ: usize> Analysis<HOST, HZ> {
         let (taps, spacing, center) = analysis_window::<HZ>(self.delay, self.rate, self.phase);
         if let Some(table) = &self.tables.bank {
             let row = table.row(self.phase);
-            let frames = &*self.input.0;
-            match frames.len() {
-                64 => table.down.read::<64>(
-                    frames.try_into().expect("analysis ring capacity"),
-                    self.host,
-                    row,
-                ),
-                128 => table.down.read::<128>(
-                    frames.try_into().expect("analysis ring capacity"),
-                    self.host,
-                    row,
-                ),
-                _ => table.down.read::<256>(
-                    frames.try_into().expect("analysis ring capacity"),
-                    self.host,
-                    row,
-                ),
-            }
+            table.down.read_ring::<HOST>(&self.input.0, self.host, row)
         } else {
             interpolate(
                 &self.input.0,
@@ -968,6 +974,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         self.source.reset();
         self.dry.fill([0.; 2]);
         self.settings.fill(None);
+        self.uniform = false;
         self.initial = None;
         self.wet.reset();
     }
@@ -984,6 +991,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             self.wet.reset();
             self.dry.fill([0.; 2]);
             self.settings.fill(None);
+            self.uniform = false;
             self.initial = None;
         }
         self.source.configure(rate);
@@ -1003,6 +1011,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         // analysis window. The native foreground has its own history.
         self.initial = Some(controls);
         self.settings.fill(Some(controls));
+        self.uniform = true;
     }
 
     /// The center of the input window selects the controls. An edit on
@@ -1022,7 +1031,8 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     // Only prepared, integral clocks with at most one tick per host
     // frame have grouped analysis rows. Produce all ticks in tap order
     // and save their host-time boundaries. The control and dry paths
-    // replay those times in receive(), so an edit never moves earlier.
+    // replay those times before committing the block, so an edit never
+    // moves earlier.
     #[inline(never)]
     pub(super) fn analyze_down(
         &mut self,
@@ -1081,26 +1091,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
                 }
                 let frames = &*s.input.0;
                 let lag = positions.map(|v| head - v);
-                let out = match frames.len() {
-                    64 => rows.read4::<64, false>(
-                        frames.try_into().expect("analysis ring capacity"),
-                        head,
-                        ids,
-                        lag,
-                    ),
-                    128 => rows.read4::<128, false>(
-                        frames.try_into().expect("analysis ring capacity"),
-                        head,
-                        ids,
-                        lag,
-                    ),
-                    _ => rows.read4::<256, false>(
-                        frames.try_into().expect("analysis ring capacity"),
-                        head,
-                        ids,
-                        lag,
-                    ),
-                };
+                let out = rows.read4_ring::<HOST, false>(frames, head, ids, lag);
                 for [x, y] in out.into_iter().take(used) {
                     a[count] = x;
                     b[count] = y;
@@ -1121,16 +1112,28 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         {
             self.dry[self.source.host] = dry;
         }
+        self.uniform = false;
         self.settings[self.source.host] = Some(settings);
     }
 
     #[inline]
     pub(super) fn paired(&self, frames: usize) -> bool {
-        frames >= 4 && self.doubled() && self.source.wait == 0 && self.source.phase == 0.
+        frames >= 4
+            && self.doubled()
+            && self.source.wait == 0
+            && self.source.phase == 0.
+            && self.wet.frames.len() == 128
+            && self.source.input.0.len() == 64
+            && self
+                .source
+                .tables
+                .bank
+                .as_ref()
+                .is_some_and(|bank| bank.up.half_band)
     }
 
     #[inline]
-    pub(super) fn paired_dry(
+    pub(super) fn block_dry(
         &mut self,
         i: usize,
         frame: Frame,
@@ -1175,10 +1178,11 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         }
     }
 
-    // i=0 is the leading midpoint's center, one control older than
-    // the first integral sample. Later centers can fall in this block.
+    // i=0 is the center just before the first integral sample.
+    // Subsequent centers can fall inside this block. The host cursor
+    // stays put until every old control has been consumed.
     #[inline]
-    pub(super) fn paired_control<'a, const DENSE: bool>(
+    pub(super) fn block_control<'a, const DENSE: bool>(
         &'a self,
         i: usize,
         curve: &'a [T],
@@ -1187,17 +1191,42 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             self.settings[(self.source.host + i).wrapping_sub(self.source.delay)]
                 .as_ref()
                 .or(self.initial.as_ref())
-                .expect("paired control history")
+                .expect("control history")
         } else {
             &curve[if DENSE { i - self.source.delay - 1 } else { 0 }]
         }
     }
 
-    pub(super) fn finish_pairs<const DENSE: bool>(&mut self, n: usize, curve: &[T]) {
-        for i in 0..n {
-            self.settings[self.source.host + i + 1] = Some(curve[if DENSE { i } else { 0 }]);
+    /// A uniform control history is valid at every delayed read position.
+    /// Any per-frame write or clock reset clears the flag.
+    #[inline]
+    pub(super) fn uniform_controls(&self) -> Option<&T> {
+        self.initial.as_ref().filter(|_| self.uniform)
+    }
+
+    /// Once a single setting fills every readable position, the older
+    /// history can never be selected again. Fill the whole ring once
+    /// and leave it in place until an actual edit.
+    pub(super) fn finish_block<const DENSE: bool>(
+        &mut self,
+        n: usize,
+        phase: f64,
+        curve: &[T],
+        held: bool,
+    ) {
+        if !held {
+            if !DENSE && n > self.source.delay {
+                self.prime(curve[0]);
+            } else {
+                self.uniform = false;
+                for i in 0..n {
+                    self.settings[self.source.host + i + 1] =
+                        Some(curve[if DENSE { i } else { 0 }]);
+                }
+            }
         }
         self.source.host = (self.source.host + n) & (HOST - 1);
+        self.source.phase = phase;
     }
 
     #[inline(never)]
@@ -1210,12 +1239,15 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             .expect("paired analysis requires a prepared bank")
             .down;
         let host = s.host + offset;
+        // The 2:1 analysis spans at most 56 host periods, even on
+        // the longer high-gain window. Reuse its fixed mask per tap.
+        let history: &mut [Frame; 64] = s.input.0.as_mut().try_into().expect("2:1 analysis ring");
         // Each new host frame supplies an interpolated midpoint
         // followed by the original sample. Only forecast midpoints.
         for i in 0..4 {
-            s.input[host + 1 + i] = next(i);
+            history[(host + 1 + i) & 63] = next(i);
         }
-        debug_assert!(2 * s.delay + 5 <= s.input.0.len());
+        debug_assert!(2 * s.delay + 5 <= history.len());
         let row = &rows.rows[1];
         debug_assert_eq!(row.offset & Row::REVERSED, 0);
         let start = row.base as usize;
@@ -1223,7 +1255,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         // The half-grid taps are identical for all four frames.
         // Shift the shared history by one per tap, in original order.
         let h = (host + 4).wrapping_sub(row.offset as usize);
-        let at = |i| s.input[h.wrapping_sub(i)];
+        let at = |i| history[h.wrapping_sub(i) & 63];
         let (mut a, mut b, mut c) = (at(0), at(1), at(2));
         let mut sum = [[0.; 2]; 4];
         for (i, &gain) in taps.iter().enumerate() {
@@ -1263,6 +1295,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         {
             self.dry[self.source.host] = dry;
         }
+        self.uniform = false;
         self.settings[self.source.host] = Some(controls);
         self.initial.get_or_insert(controls);
         if !self.source.tick() {
@@ -1450,6 +1483,40 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             .is_some_and(|bank| bank.up.width != 0)
     }
 
+    // At 2:1 every host frame ends on an integral design tick.
+    // The four outputs share one phase, and a one-tick lookahead
+    // moves the read head back one tick without changing that phase.
+    #[inline]
+    pub(super) fn reconstruct_pairs(
+        &mut self,
+        lookahead: bool,
+        next: impl Fn(usize) -> Frame,
+    ) -> [Frame; 4] {
+        debug_assert!(self.paired(4));
+        // A grouped 2:1 return needs 104 ticks plus lookahead. Even
+        // for a 192 kHz design with WET=256, activation at 96 kHz
+        // retains 128 ticks. Keep the logical cursor modulo WET.
+        let frames: &mut [Frame; 128] = self
+            .wet
+            .frames
+            .as_mut()
+            .try_into()
+            .expect("2:1 return ring");
+        let tick = self.wet.tick;
+        for j in 0..8 {
+            frames[(tick + j + 1) & 127] = next(j);
+        }
+        self.wet.tick = (tick + 8) & (WET - 1);
+        let head = self.wet.tick.wrapping_sub(usize::from(lookahead));
+        let bank = self
+            .source
+            .tables
+            .bank
+            .as_ref()
+            .expect("paired return requires a prepared bank");
+        bank.up.half_band(frames, head)
+    }
+
     #[inline]
     pub(super) fn reconstruct4(
         &self,
@@ -1480,7 +1547,7 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         let ids = phase.map(|p| table.row(p));
         table
             .up
-            .read4::<WET, true>(&self.wet.frames, tick, ids, lag)
+            .read4_ring::<WET, true>(&self.wet.frames, tick, ids, lag)
     }
 
     #[inline]
@@ -1506,8 +1573,8 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
 }
 
 #[derive(Debug)]
-struct Synthesis<const WET: usize = 64> {
-    frames: [Frame; WET],
+struct Synthesis<const WET: usize = 64, Frames = [Frame; WET]> {
+    frames: Frames,
     tick: usize,
 }
 
@@ -1520,16 +1587,45 @@ impl<const WET: usize> Default for Synthesis<WET> {
     }
 }
 
-impl<const WET: usize> Synthesis<WET> {
+impl<const WET: usize> Synthesis<WET, Box<[Frame]>> {
+    fn prepared<const HZ: usize>(high_gain: bool, clock: crate::Preparation) -> Self {
+        // The longest grouped return spans the full window plus three
+        // output intervals, rounded up to four taps for the dot product.
+        // Reserve one extra output interval for fractional lookahead.
+        let capacity = match clock.rate() {
+            None => WET,
+            Some(rate) if rate == HZ as f64 => 1,
+            Some(rate) => {
+                let radius = if high_gain { DRIVEN_RADIUS } else { RADIUS };
+                let ratio = (HZ as f64 / rate).max(1.);
+                let span = (((2 * radius + 3) as f64 * ratio).ceil() as usize).next_multiple_of(4);
+                // Only instantiate the two smaller dot products. Keep
+                // the full static bound for any wider window.
+                match span + ratio.ceil() as usize {
+                    0..=64 => 64,
+                    65..=128 if WET >= 128 => 128,
+                    _ => WET,
+                }
+            }
+        };
+        Self {
+            frames: vec![[0.; 2]; capacity].into_boxed_slice(),
+            tick: 0,
+        }
+    }
+}
+
+impl<const WET: usize, Frames: AsRef<[Frame]> + AsMut<[Frame]>> Synthesis<WET, Frames> {
     fn reset(&mut self) {
-        self.frames.fill([0.; 2]);
+        self.frames.as_mut().fill([0.; 2]);
         self.tick = 0;
     }
 
     #[inline]
     fn push(&mut self, frame: Frame) {
         self.tick = (self.tick + 1) & (WET - 1);
-        self.frames[self.tick] = frame;
+        let frames = self.frames.as_mut();
+        frames[self.tick & (frames.len() - 1)] = frame;
     }
 
     #[inline]
@@ -1544,16 +1640,17 @@ impl<const WET: usize> Synthesis<WET> {
         phase: f64,
         tick: usize,
     ) -> Frame {
+        let frames = self.frames.as_ref();
         if clock.delay == 0 {
-            return self.frames[tick];
+            return frames[tick & (frames.len() - 1)];
         }
         let (taps, step, center) =
             synthesis_window::<HZ>(clock.delay, clock.rate, phase, clock.tables.window.radius);
         if let Some(table) = &clock.tables.bank {
-            table.up.read(&self.frames, tick, table.row(phase))
+            table.up.read_ring::<WET>(frames, tick, table.row(phase))
         } else {
             interpolate(
-                &self.frames,
+                frames,
                 tick,
                 (0..taps).map(|i| coefficient(&clock.tables.window, i as f64 * step - center)),
             )
@@ -1565,14 +1662,24 @@ impl<const WET: usize> Synthesis<WET> {
 /// as the wet output. Apply the detector gain to only the part of the
 /// native signal not represented on that grid. This keeps ultrasonic
 /// information without leaking dry signal during full gain reduction.
-#[derive(Debug, Default)]
-pub(crate) struct GainReturn {
+#[derive(Debug)]
+pub(crate) struct GainReturn<const D: usize> {
     program: Synthesis,
     // At most 25 detector ticks from the center of the return window.
-    levels: [f64; 32],
+    levels: [[f64; D]; 32],
     primed: bool,
 }
-impl GainReturn {
+impl<const D: usize> Default for GainReturn<D> {
+    fn default() -> Self {
+        Self {
+            program: Synthesis::default(),
+            levels: [[0.; D]; 32],
+            primed: false,
+        }
+    }
+}
+
+impl<const D: usize> GainReturn<D> {
     pub(crate) fn prepare<T: Copy>(&mut self, clock: &mut Parallel<T>, rate: f64) {
         if clock.rate() != rate {
             clock.start_at_zero(rate);
@@ -1585,7 +1692,7 @@ impl GainReturn {
         clock: &mut Parallel<T>,
         input: Frame,
         wet: [f64; N],
-        gain: f64,
+        gain: [f64; D],
     ) {
         // A mono kernel can return its signed input in the spare lane.
         // Stereo needs both lanes for audio and a second synthesis filter.
@@ -1610,8 +1717,9 @@ impl GainReturn {
         let index = clock.wet.tick.wrapping_sub(age as usize);
         let a = self.levels[index & 31];
         let b = self.levels[index.wrapping_sub(1) & 31];
-        let gain = a + (b - a) * age.fract();
-        if gain == 0. {
+        const { assert!(D == 1 || D == N) }
+        let gains: [f64; D] = std::array::from_fn(|i| a[i] + (b[i] - a[i]) * age.fract());
+        if gains == [0.; D] {
             return std::array::from_fn(|i| wet[i]);
         }
         let represented = if N == 1 {
@@ -1619,7 +1727,15 @@ impl GainReturn {
         } else {
             self.program.frame(&clock.source)
         };
-        std::array::from_fn(|i| wet[i] + gain * (dry[i] - represented[i]))
+        std::array::from_fn(|i| {
+            let gain = gains[if D == 1 { 0 } else { i }];
+            // A fully closed lane must preserve even the sign of zero.
+            if gain == 0. {
+                wet[i]
+            } else {
+                wet[i] + gain * (dry[i] - represented[i])
+            }
+        })
     }
 }
 
@@ -1843,6 +1959,51 @@ mod tests {
             }
             assert_eq!(ticks, 4410);
         }
+    }
+
+    #[test]
+    fn prepared_returns_keep_the_whole_window_and_reset_in_place() {
+        fn check<const HZ: usize, const WET: usize>(host: f64, high_gain: bool, len: usize) {
+            let mut active = Bridge::<(), HZ, WET>::fixed(high_gain, crate::Preparation::new(host));
+            let mut reference = Bridge::<(), HZ, WET>::new(high_gain);
+            assert_eq!(reference.wet.frames.len(), WET);
+            assert_eq!(active.wet.frames.len(), len);
+            let address = active.wet.frames.as_ptr();
+            let (_, offset) = super::super::alignment::<HZ, 1>(host);
+            for _ in 0..2 {
+                active.start_at_zero(host);
+                reference.start_at_zero(host);
+                for i in 0..513 {
+                    let x = f64::from(i);
+                    let sample = [x.sin(), x.cos()];
+                    let mut tick = active.capture(sample, sample, ());
+                    assert_eq!(tick, reference.capture(sample, sample, ()));
+                    while let Some((input, ())) = tick {
+                        active.push(input);
+                        reference.push(input);
+                        tick = active.next();
+                        assert_eq!(tick, reference.next());
+                    }
+                    let output = |c: &Bridge<(), HZ, WET>| {
+                        c.reconstruct(c.phase(), offset).map(f64::to_bits)
+                    };
+                    assert_eq!(output(&active), output(&reference));
+                }
+                active.reset();
+                reference.reset();
+                assert_eq!(active.wet.frames.as_ptr(), address);
+                assert!(active.wet.frames.iter().all(|v| *v == [0.; 2]));
+            }
+        }
+        check::<44100, 64>(44100., true, 1);
+        check::<44100, 128>(44100.1, true, 64);
+        check::<48000, 128>(44100., false, 64);
+        check::<96000, 128>(47952.048, false, 128);
+        check::<96000, 128>(88200., false, 64);
+        check::<192000, 256>(44100., false, 256);
+        check::<192000, 256>(96000., false, 128);
+        check::<192000, 256>(176400., false, 64);
+        check::<192000, 256>(192000., false, 1);
     }
 
     #[test]
@@ -2103,6 +2264,53 @@ mod tests {
                         assert!(grouped.next().is_none());
                     }
                 }
+            }
+        }
+        check::<96000, 128>();
+        check::<192000, 256>();
+    }
+
+    #[test]
+    fn paired_returns_match_individual_pushes_through_wrap_and_lookahead() {
+        fn check<const HZ: usize, const WET: usize>() {
+            let rate = HZ as f64 / 2.;
+            let make = || {
+                let mut clock = Bridge::<(), HZ, WET, 0>::prepared(crate::Preparation::new(rate));
+                clock.start_at_zero(rate);
+                for _ in 0..=RADIUS {
+                    let mut tick = clock.capture([0.; 2], [0.; 2], ());
+                    while let Some((input, ())) = tick {
+                        clock.push(input);
+                        tick = clock.next();
+                    }
+                }
+                assert!(clock.paired(4));
+                clock
+            };
+            let mut paired = make();
+            let mut reference = make();
+            let (_, offset) = super::super::alignment::<HZ, 1>(rate);
+            for i in 0..157 {
+                let shifted = i % 3 == 0;
+                let at = |j: usize| {
+                    let t = (8 * i + j) as f64;
+                    if j == 2 {
+                        [-0., 0.]
+                    } else {
+                        [(t * 0.37).sin(), (t * 0.13).cos()]
+                    }
+                };
+                let actual = paired.reconstruct_pairs(shifted, at);
+                let expected: [Frame; 4] = std::array::from_fn(|j| {
+                    reference.push(at(2 * j));
+                    reference.push(at(2 * j + 1));
+                    reference.reconstruct(0., if shifted { offset } else { 0. })
+                });
+                assert_eq!(paired.wet.tick, reference.wet.tick);
+                assert_eq!(
+                    actual.map(|x| x.map(f64::to_bits)),
+                    expected.map(|x| x.map(f64::to_bits))
+                );
             }
         }
         check::<96000, 128>();

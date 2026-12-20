@@ -160,9 +160,16 @@ impl Deref for Coefficients {
 mod tests {
     use super::*;
     use objc2::rc::Weak;
+    use std::sync::RwLock;
+
+    // Foundation can temporarily retain weak members while looking up
+    // unrelated data. Observe deallocation only after all such lookups
+    // have drained their pools. The activation workers still run together.
+    static LOOKUPS: RwLock<()> = RwLock::new(());
 
     #[test]
     fn shared_only_until_last_drop() {
+        let _idle = LOOKUPS.write().unwrap();
         let build = || Coefficients::from(vec![7.; 3000]);
         let a = build();
         let b = build();
@@ -180,6 +187,7 @@ mod tests {
 
     #[test]
     fn sharing_requires_identical_bytes() {
+        let _active = LOOKUPS.read().unwrap();
         let build = |x| {
             let mut v = vec![0.; 1200];
             v[1199] = x;
@@ -197,6 +205,7 @@ mod tests {
 
     #[test]
     fn simultaneous_activations_retain_one_copy() {
+        let _active = LOOKUPS.read().unwrap();
         let start = std::sync::Barrier::new(12);
         let owners = std::thread::scope(|scope| {
             let jobs: Vec<_> = (0..12)

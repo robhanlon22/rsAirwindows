@@ -3,10 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::linked::{Mono, pressure::Pressure4};
+use airwindows_dsp::linked::{Mono, MonoPair, pressure::Pressure4};
+
+type Processor<T> = airwindows_dsp::ramp::Continuous<T, 4>;
 
 airwindows_dsp::plugin!(
-    mono,
-    airwindows_dsp::ramp::Continuous<Mono<Pressure4>, 4>,
-    metadata::METADATA
+    paired,
+    Processor<Mono<Pressure4>>,
+    metadata::METADATA,
+    Processor<MonoPair<Pressure4>>
 );

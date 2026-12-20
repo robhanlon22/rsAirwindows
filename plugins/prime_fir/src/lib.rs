@@ -7,10 +7,19 @@ use airwindows_dsp::{Kernel, Precision, noise, sinc::Moving};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State,3,44100>, metadata::METADATA);
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct State {
     filter: Moving<false>,
     noise: noise::Stereo,
+}
+
+impl Default for State {
+    fn default() -> Self {
+        Self {
+            filter: Moving::design_rate(),
+            noise: Default::default(),
+        }
+    }
 }
 
 impl Kernel<3> for State {

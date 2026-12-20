@@ -22,12 +22,65 @@ const SHAPE: Curve = Curve {
 };
 
 const TAPS: usize = 2 * HALF;
+const FRACTIONS: usize = STEPS - 1;
 const MAX_LAG: usize = 40;
 
 #[derive(Clone, Copy, Default)]
 struct Frame {
     samples: [f64; 2],
     settings: Settings,
+}
+
+/// Fractional delay taps in age order. Each stereo sample fans out to
+/// multiple phases without changing the order of any phase's sum.
+#[derive(Debug)]
+struct Phases([[f64; FRACTIONS]; TAPS]);
+impl Default for Phases {
+    fn default() -> Self {
+        Self([[0.; FRACTIONS]; TAPS])
+    }
+}
+impl Phases {
+    fn set(&mut self, phase: usize, row: [f64; TAPS]) {
+        for (gains, gain) in self.0.iter_mut().zip(row) {
+            gains[phase] = gain;
+        }
+    }
+    #[inline(always)]
+    fn group<const WIDTH: usize>(
+        &self,
+        first: usize,
+        history: &[[f64; 2]; TAPS],
+    ) -> [[f64; 2]; WIDTH] {
+        assert!(first + WIDTH <= FRACTIONS);
+        let mut sum = [[0.; 2]; WIDTH];
+        for (&[l, r], taps) in history.iter().zip(&self.0) {
+            for (j, out) in sum.iter_mut().enumerate() {
+                out[0] += l * taps[first + j];
+                out[1] += r * taps[first + j];
+            }
+        }
+        sum
+    }
+    #[inline]
+    fn interpolate(&self, history: &[[f64; 2]; TAPS], visits: &mut [[f64; 2]]) {
+        let (full, tail) = visits.as_chunks_mut::<8>();
+        for (j, sums) in full.iter_mut().enumerate() {
+            *sums = self.group(8 * j, history);
+        }
+        let first = full.len() * 8;
+        match tail.len() {
+            0 => (),
+            1 => tail[0] = self.group::<1>(first, history)[0],
+            2 => tail.copy_from_slice(&self.group::<2>(first, history)),
+            _ => {
+                let start = first.min(FRACTIONS - 8);
+                let offset = first - start;
+                let last = self.group::<8>(start, history);
+                tail.copy_from_slice(&last[offset..offset + tail.len()]);
+            }
+        }
+    }
 }
 
 #[derive(Default)]
@@ -81,7 +134,7 @@ struct Setup {
     lag: usize,
     phases: usize,
     steps: usize,
-    kernels: [[f64; TAPS]; STEPS],
+    kernels: Phases,
     positions: [(usize, usize); STAGES],
 }
 impl Default for Setup {
@@ -95,14 +148,15 @@ impl Setup {
         // Match 1.3, 3.9, ... 19.5 kHz with the existing centered
         // window. Normalize at DC. The original polynomial fit lost
         // too much upper octave drive before the nonlinear cascade.
-        let mut kernels = [[0.; TAPS]; STEPS];
+        let mut kernels = Phases::default();
         if steps > 1 {
             let omega = std::f64::consts::PI * 2600. / rate;
             let mut products = [1.; TAPS];
             for i in 1..TAPS {
                 products[i] = products[i - 1] * (omega * i as f64).sin();
             }
-            for (k, row) in kernels.iter_mut().enumerate().take(steps).skip(1) {
+            for k in 1..steps {
+                let mut row = [0.; TAPS];
                 let t = (HALF - 1) as f64 + k as f64 / steps as f64;
                 for (i, c) in row.iter_mut().enumerate() {
                     let sign = if i % 2 == 0 { 1. } else { -1. };
@@ -110,9 +164,7 @@ impl Setup {
                         / (products[i] * products[TAPS - 1 - i] * ((t - i as f64) * omega).sin());
                 }
                 let gain = row.iter().sum::<f64>();
-                for c in row {
-                    *c /= gain;
-                }
+                kernels.set(k - 1, row.map(|c| c / gain));
             }
         }
         Self {
@@ -189,6 +241,16 @@ impl Stage {
         std::array::from_fn(|i| self.clips[i].soft_clip(limited[i], SHAPE, Precision::Double))
     }
 
+    // The last stage need only retain its new state except on the
+    // phase that returns an exact host sample.
+    #[inline]
+    fn advance(&mut self, input: [f64; 2], gain: f64) {
+        for (clip, x) in self.clips.iter_mut().zip(input) {
+            let limited = limit_slew(x * gain, clip.previous());
+            clip.advance_soft(limited, SHAPE);
+        }
+    }
+
     // A stage leaving the active path resolves its last sample against
     // silence, without applying slew limiting to the silence itself.
     fn finish(&mut self) -> [f64; 2] {
@@ -257,16 +319,10 @@ impl Bank {
         let inputs = &mut inputs[..setup.steps];
         inputs[0] = first;
         if setup.steps > 1 && !(steady && controls.depth == 0) {
-            // The entering depth must have filled the window before
-            // fractional phases may use it. Keep the exact center first.
             if self.matching < TAPS {
                 inputs[1..].fill(first);
             } else {
-                airwindows_dsp::clip::clock::interpolate(
-                    &setup.kernels[1..],
-                    &self.audio,
-                    &mut inputs[1..],
-                );
+                setup.kernels.interpolate(&self.audio, &mut inputs[1..]);
             }
         }
         if steady && controls.depth == 0 {
@@ -278,6 +334,25 @@ impl Bank {
             self.queued[(center - setup.phases) % MAX_LAG].samples =
                 self.phases[self.index][0].clip(frame, controls.gain);
             self.index = (self.index + 1) % setup.phases;
+        } else if steady && controls.depth == 1 {
+            let (age, exact) = setup.positions[0];
+            // No gain queue or intermediate outputs are needed when
+            // only one stage runs, including during boost sweeps.
+            let mut result = [0.; 2];
+            for (step, &sample) in inputs.iter().enumerate() {
+                let input = sample.map(|x| x * SHAPE.threshold);
+                let stage = &mut self.phases[self.index][0];
+                self.index += 1;
+                if self.index == setup.phases {
+                    self.index = 0;
+                }
+                if step == exact {
+                    result = stage.clip(input, controls.gain);
+                } else {
+                    stage.advance(input, controls.gain);
+                }
+            }
+            self.queued[(center - age) % MAX_LAG].samples = result;
         } else if steady {
             let depth = usize::from(controls.depth);
             let (age, exact) = setup.positions[depth - 1];
@@ -520,5 +595,37 @@ fn slew_matches_clamped_input_at_the_edges_and_through_overload() {
             .each_mut()
             .map(|c| c.soft_clip(0., SHAPE, Precision::Double));
         assert_eq!(actual.finish().map(f64::to_bits), flushed.map(f64::to_bits));
+    }
+}
+
+#[test]
+fn independent_phase_sums_keep_tap_order_and_odd_remainders() {
+    let input: [[f64; 2]; TAPS] =
+        std::array::from_fn(|i| [(i as f64 * 1.71).cos(), 0.13 - i as f64 * 0.19]);
+    let rows: [[_; TAPS]; FRACTIONS] = std::array::from_fn(|phase| {
+        std::array::from_fn(|i| ((i + phase * 17) as f64 * 0.731).sin())
+    });
+    for count in 0..=rows.len() {
+        let mut out = [[-0.; 2]; FRACTIONS];
+        let mut coefficients = Phases::default();
+        for (i, row) in rows.iter().enumerate() {
+            coefficients.set(i, *row);
+        }
+        coefficients.interpolate(&input, &mut out[..count]);
+        for (i, (row, frame)) in rows.iter().zip(out).enumerate() {
+            let reference: [f64; 2] = std::array::from_fn(|ch| {
+                if i >= count {
+                    return -0.;
+                }
+                row.iter()
+                    .zip(input)
+                    .fold(0., |sum, (gain, x)| sum + gain * x[ch])
+            });
+            assert_eq!(
+                frame.map(f64::to_bits),
+                reference.map(f64::to_bits),
+                "{count} phases, row {i}"
+            );
+        }
     }
 }

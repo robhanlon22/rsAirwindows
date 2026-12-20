@@ -3,10 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::linked::{Mono, pop::Pop};
+use airwindows_dsp::linked::{Mono, MonoPair, pop::Pop};
+
+type Processor<T> = airwindows_dsp::ramp::Continuous<T, 8, 0b00110011>;
 
 airwindows_dsp::plugin!(
-    mono,
-    airwindows_dsp::ramp::Continuous<Mono<Pop>, 8, 0b00110011>,
-    metadata::METADATA
+    paired,
+    Processor<Mono<Pop>>,
+    metadata::METADATA,
+    Processor<MonoPair<Pop>>
 );

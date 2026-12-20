@@ -33,19 +33,33 @@ impl Compression {
     }
 }
 
+/// A common gain for the original stereo BeziComp or the mono AU.
+pub type TimedEnvelope = TimedEnvelopes<1>;
+
 /// Sample the signed input before peak detection. Short control cycles
 /// can cover just two samples, so interpolating absolute peaks or the
 /// resulting gain alone biases the remaining signal toward silence.
-#[derive(Debug, Default)]
-pub struct TimedEnvelope {
-    envelope: Envelope,
+/// A mono pair shares its phase and analysis clock. Each detector has
+/// independent control points and its own high-band return gain.
+#[derive(Debug)]
+pub struct TimedEnvelopes<const D: usize> {
+    phase: Phase,
+    points: [Points; D],
     clock: crate::resample::Parallel<Compression>,
-    program: crate::resample::GainReturn,
+    program: crate::resample::GainReturn<D>,
 }
-impl TimedEnvelope {
+
+impl<const D: usize> Default for TimedEnvelopes<D> {
+    fn default() -> Self {
+        Self::prepared(crate::Preparation::default())
+    }
+}
+
+impl<const D: usize> TimedEnvelopes<D> {
     pub fn prepared(c: crate::Preparation) -> Self {
         Self {
-            envelope: Default::default(),
+            phase: Phase::default(),
+            points: [Points::default(); D],
             clock: crate::resample::Parallel::prepared(c),
             program: Default::default(),
         }
@@ -53,29 +67,51 @@ impl TimedEnvelope {
     /// Retain the converter's initialized tables when the host stops.
     pub fn reset(&mut self) {
         self.clock.reset();
-        self.envelope = Envelope::default();
+        self.phase = Phase::default();
+        self.points = [Points::default(); D];
         self.program = Default::default();
     }
 
     pub fn latency(rate: f64) -> u32 {
         crate::resample::parallel_latency(rate) + crate::clip::TimedClipOnly2::latency(rate)
     }
+
+    #[inline]
+    fn gains(&mut self, input: [f64; 2], settings: &Compression) -> [f64; D] {
+        let tick = self.phase.advance(settings.step);
+        std::array::from_fn(|i| {
+            let peak = if D == 1 {
+                crate::math::peak(input)
+            } else {
+                crate::math::peak([input[i]])
+            };
+            self.points[i].gain(peak, tick, settings.threshold)
+        })
+    }
+
     #[inline]
     pub fn frame<const N: usize>(&mut self, dry: [f64; N], settings: &Compression) -> [f64; N] {
         const {
             assert!(N == 1 || N == 2);
+            assert!(D == 1 || D == N);
         }
         self.program.prepare(&mut self.clock, settings.rate);
-        if settings.rate == 44100. {
-            let gain = self.envelope.gain(crate::math::peak(dry), settings);
-            return dry.map(|x| settings.apply(x, gain));
-        }
         let dry = [dry[0], if N == 1 { 0. } else { dry[1] }];
+        let channel = |i: usize| if D == 1 { 0 } else { i };
+        if settings.rate == 44100. {
+            let gains = self.gains(dry, settings);
+            return std::array::from_fn(|i| settings.apply(dry[i], gains[channel(i)]));
+        }
         if let Some((input, parameters)) = self.clock.capture(dry, dry, *settings) {
-            let gain = self.envelope.gain(crate::math::peak(input), &parameters);
-            let wet: [f64; N] = std::array::from_fn(|i| parameters.apply(input[i], gain));
-            self.program
-                .push(&mut self.clock, input, wet, parameters.apply(1., gain));
+            let gains = self.gains(input, &parameters);
+            let wet: [f64; N] =
+                std::array::from_fn(|i| parameters.apply(input[i], gains[channel(i)]));
+            self.program.push(
+                &mut self.clock,
+                input,
+                wet,
+                gains.map(|gain| parameters.apply(1., gain)),
+            );
         }
         self.program.output(&self.clock)
     }
@@ -125,6 +161,10 @@ pub struct Points {
 
 impl Points {
     #[inline]
+    fn gain(&mut self, peak: f64, tick: Tick, threshold: f64) -> f64 {
+        1.0 - (self.track(peak, tick) * threshold).min(1.0)
+    }
+    #[inline]
     pub fn track(&mut self, peak: f64, tick: Tick) -> f64 {
         self.sum += peak * tick.step;
         if tick.wrap {
@@ -149,7 +189,8 @@ pub struct Envelope {
 impl Envelope {
     #[inline]
     pub fn gain(&mut self, peak: f64, settings: &Compression) -> f64 {
-        1.0 - (self.track(peak, settings.step) * settings.threshold).min(1.0)
+        self.points
+            .gain(peak, self.phase.advance(settings.step), settings.threshold)
     }
 
     /// Follow the peak before applying the effect's gain curve.
@@ -233,7 +274,38 @@ mod tests {
                 if i >= half && (i - half) * 44100 % rate < 44100 {
                     reference.gain(x.abs(), &settings);
                 }
-                assert_eq!(timed.envelope.phase, reference.phase);
+                assert_eq!(timed.phase, reference.phase);
+            }
+        }
+    }
+
+    #[test]
+    fn separate_envelopes_keep_independent_program_and_gain_returns() {
+        let mut pair = TimedEnvelopes::<2>::default();
+        let mut mono = [TimedEnvelope::default(), TimedEnvelope::default()];
+        for rate in [44_100., 44_101., 48_000., 47_952.048, 96_000., 192_000.] {
+            for i in 0..4096 {
+                if i == 3072 {
+                    pair.reset();
+                    for channel in &mut mono {
+                        channel.reset();
+                    }
+                }
+                let speed = (i % 64) as f32 / 63.;
+                let settings =
+                    Compression::new([0.85, speed, if i % 500 < 400 { 1. } else { 0.5 }], rate);
+                let x = (f64::from(i) * 0.07).cos();
+                let input = if i < 2048 {
+                    [x, -0.]
+                } else {
+                    [-x * 0.001, x * 3.]
+                };
+                let expected: [f64; 2] =
+                    std::array::from_fn(|j| mono[j].frame([input[j]], &settings)[0]);
+                assert_eq!(
+                    pair.frame(input, &settings).map(f64::to_bits),
+                    expected.map(f64::to_bits)
+                );
             }
         }
     }

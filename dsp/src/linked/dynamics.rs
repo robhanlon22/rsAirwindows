@@ -265,6 +265,12 @@ pub struct Drive {
     drive: f64,
     output: f64,
 }
+impl super::PairSettings for Dynamics4 {
+    fn prepare_partner(&mut self, rate: f64) {
+        self.shapers[0].prepare(rate, 44100.);
+    }
+}
+
 impl Dynamics<4> for Dynamics4 {
     const HIGH_GAIN: bool = true;
 

@@ -2,7 +2,7 @@
 mod automation;
 pub use automation::{Moving, silken_latency};
 
-use crate::shared::{Cache, Shared};
+use crate::shared::{Cache, Coefficients, Shared};
 use std::sync::Arc;
 
 type Frame = [f64; 2];
@@ -17,7 +17,7 @@ pub const UNPRIME: [u16; TAPS] = crate::taps::Positions::BetweenOddPrimes.starti
 /// builds the rows on the setup thread. Instances share them until the last
 /// one goes away, including when a host unloads the plug-in.
 #[derive(Debug)]
-struct Windows(Box<[f64]>);
+struct Windows(Coefficients);
 
 impl Windows {
     fn shared(length: usize) -> Arc<Shared<Self>> {
@@ -35,7 +35,7 @@ impl Windows {
                     (0..length).map(|i| (i as f64 / length as f64 * std::f64::consts::PI).sin()),
                 );
             }
-            Self(samples.into_boxed_slice())
+            Self(samples.into())
         })
     }
 

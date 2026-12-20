@@ -3,14 +3,17 @@
 use super::FractionalTap;
 
 #[derive(Debug, Default)]
-pub struct Interval([f64; 7]);
+pub struct Interval([f64; 6]);
 
 impl Interval {
     #[inline]
     pub fn delay(&mut self, input: f64, window: FractionalTap) -> f64 {
-        self.0.copy_within(..6, 1);
+        // Age zero is the input itself. Read the previous six frames
+        // before shifting, so the interpolator sees unmodified history.
+        let delayed = window.read(|age| if age == 0 { input } else { self.0[age - 1] });
+        self.0.copy_within(..5, 1);
         self.0[0] = input;
-        window.read(|age| self.0[age])
+        delayed
     }
 
     #[inline]
