@@ -10178,6 +10178,15 @@
     "note": "A decaying sound can come to rest without a stray full step from numerical residue. Deliberate low-resolution distortion remains."
   },
   {
+    "records": [
+      "U455"
+    ],
+    "effects": [
+      "Pockey2"
+    ],
+    "note": "The previous rhythm continues if you move Rate Reduction for just one tick and back."
+  },
+  {
     "records": [],
     "effects": [
       "Edge",

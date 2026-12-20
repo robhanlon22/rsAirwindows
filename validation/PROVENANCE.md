@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 744 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 745 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 454 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Upstream (U) | 455 | The failure mechanism appears in the inherited algorithm or implementation. |
 | Port (P) | 93 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 154 | Intermediate revisions introduced 127 processor errors, 10 API errors, 3 host errors and 14 tooling errors. |
 | Intentional (I) | 43 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **701 defect families**. The 247 port findings span 145 processor changes, 23 shared API issues, 46 host integration issues and 33 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **702 defect families**. The 247 port findings span 145 processor changes, 23 shared API issues, 46 host integration issues and 33 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Audio and host changes in 0.2.0
 
@@ -206,6 +206,7 @@ The two measurement columns report the largest absolute difference from the **or
 | POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/dsp/src/ramp/continuous.rs#L157) | BigAmp, MidAmp, LilAmp, FireAmp, LeadAmp, GrindAmp, CrickBass | Input gain and tone edits changed the signal presented to the valve and cabinet in a single step. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/BigAmp/BigAmpProc.cpp) |
 | POP-25 | [U234](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/sweep_steps.rs#L270) | Dubly, Dubly3, Texturize, TexturizeMS, MidSide, TapeBias, Tape, AutoPan, BitGlitter, BassKit, DubCenter, DubSub, FathomFive, OrbitKick, OrbitKickMono, Preponderant, ADT | Level and blend controls could add a large edge even on a quiet sine. BitGlitter Output Gain added 0.764 on the edit frame. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Dubly/DublyProc.cpp) |
 | POP-26 | [U235](https://github.com/robhanlon22/rsAirwindows/blob/ac2a82f8201caa5de2ed143420e31f3c179f4773/validation/host/tests/native/idle_stages.rs#L838) | ZBandpass2, ZHighpass2, ZLowpass2, ZNotch2 | Z2 filters interpolated coefficients over the remaining buffer but switched trim and clipping immediately. Their response to the same sweep depended on the location of the block edge. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ZBandpass2/ZBandpass2Proc.cpp) |
+| POP-171 | [U455](https://github.com/robhanlon22/rsAirwindows/blob/0aa34fecaad0e801faada06c6aaa0bdd09ee827e/validation/host/tests/native/edits.rs#L222) | Pockey2 | At 44.1 kHz with a 4,920 Hz sine, change Rate Reduction from 0.5 to the preceding Float32 value for frame 640 and back. The original captures one tick early and stays out of phase. The peak difference in the final 256 frames of 1,408 was 0.34427 in both C++ and Rust. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Pockey2/Pockey2Proc.cpp) |
 
 ### Design rates and physical controls
 
@@ -647,7 +648,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 454 upstream findings, 432 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 455 upstream findings, 433 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

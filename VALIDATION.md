@@ -2,7 +2,7 @@
 
 ## 0.2.0
 
-Tested [358ed5133](https://github.com/robhanlon22/rsAirwindows/commit/358ed51333b5b41207c0721d67fb6419bf5985c7) on Apple Silicon with macOS 27.2.1 and rustc 1.93.1. This covers 570 effects and 2,210 controls. See the [causes and changes](validation/PROVENANCE.md#audio-and-host-changes-in-020), the [reference chosen for each effect](validation/design-rates.csv) and [how to run the reference checks](validation/README.md). The measurements below come from offline processing. They do not establish that every mix will sound the same across hosts.
+Tested [0aa34feca](https://github.com/robhanlon22/rsAirwindows/commit/0aa34fecaad0e801faada06c6aaa0bdd09ee827e) on Apple Silicon with macOS 27.2.1 and rustc 1.93.1. This covers 570 effects and 2,210 controls. See the [causes and changes](validation/PROVENANCE.md#audio-and-host-changes-in-020), the [reference chosen for each effect](validation/design-rates.csv) and [how to run the reference checks](validation/README.md). The measurements below come from offline processing. They do not establish that every mix will sound the same across hosts.
 
 ### Recalling sessions
 
@@ -29,6 +29,7 @@ A fixed musical reference does not give every sample rate the same bandwidth. Fr
 
 - At 48 kHz swept every control on a 2,048-frame triangle, updating every frame and every 32 frames. Of 4,420 cases, none passed the original discontinuity screen after correction. Replaying 372 saved pairs of adjacent Float32 values reduced cases above 0.025 full scale from 159 to zero. The largest remaining difference was 0.013672 in BitShiftGain. These measurements identify discontinuities, without establishing a threshold for audibility.
 - Compared 26,520 single-frame jumps with unchanged controls at 44.1, 48 and 96 kHz. The only control exceeding both 0.02 full scale and 5% of the peak with a 0.25 floor on the event frame was Madoggy’s setup-only oversampling. A separate check covered 26,268 ordered changes across the 76 automatable menus after a 470 ms warmup.
+- A separate check at 48 kHz moved a control to the adjacent Float32 value for one frame. In Pockey2 the 0.5 boundary changed the capture period from four ticks to three. With the control back at 0.5 the output still differed by up to 0.888. The [C++ implementation](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Pockey2/Pockey2Proc.cpp#L71) and Rust both showed a late error of 0.34427 on a [simpler 44.1 kHz example](validation/host/tests/native/edits.rs#L222). Preserving the running hold during the transition reduced the 48 kHz difference to less than 1e−15. With initially stationary controls, none of 17,064 one-frame deviations exceeded 0.025 after 650 frames plus the reported delay. A quantized setting held across the same boundary can still select a different sound.
 - Checked 1,025 positions per control, including both ends, for display and parser round trips. All 2,265,250 positions passed, including Float32 conversion.
 - The [extended sweep](validation/host/tests/native/automation.rs) passed 159,600 combinations of processor, rate, control trajectory, precision and input level. Its broad finite-output and runaway limits allow intentional high gain. DitherFloat can generate large noise and DC. BitShiftGain, MultiBandDistortion and Creature can exceed full scale by large amounts. Run extreme cases offline with monitoring muted.
 
@@ -38,7 +39,7 @@ Compared to [the pre-PR code](https://github.com/robhanlon22/rsAirwindows/tree/9
 
 | Host rate | Fixed controls, extra ns/frame | Moving controls, extra ns/frame |
 | --- | ---: | ---: |
-| 48 kHz | 55.5 | 105.4 |
+| 48 kHz | 55.4 | 105.4 |
 | 192 kHz | 26.7 | 62.0 |
 
 The cost varies widely. At 48 kHz with moving controls ConsoleX3Mono went from about 362 to 1,670 ns per stereo frame. At 192 kHz with fixed controls PointyDeluxe2 went from 1,305 to 367. Processor time excludes the host, loading and synchronization with a device. Scheduling noise and compiler options affect these numbers.
@@ -47,7 +48,7 @@ A second simultaneous instance used a median 12,280 extra heap bytes. The first 
 
 ### Workspace and packaged builds
 
-`cargo xtask test --prebuilt target/native-tests` passed 2,735 Rust tests. The 1,714 ignored cases ran separately. The three packaged smoke tests and the extended sweep passed. After `cargo xtask package all`, `cargo xtask verify all` matched all 1,710 optimized AU, VST3 and CLAP bundles against their Rust processors. AU registration was local to the test process. These checks did not install or audition plug-ins in a DAW.
+`cargo xtask test --prebuilt target/native-tests` passed 2,736 Rust tests. The 1,714 ignored cases ran separately. The three packaged smoke tests and the extended sweep passed. After `cargo xtask package all`, `cargo xtask verify all` matched all 1,710 optimized AU, VST3 and CLAP bundles against their Rust processors. AU registration was local to the test process. These checks did not install or audition plug-ins in a DAW.
 
 ---
 
