@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, bass, console::m, math, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, bass, console::m, math, noise};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -19,6 +19,8 @@ struct State {
 }
 
 impl Kernel<1> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,
@@ -31,10 +33,9 @@ impl Kernel<1> for State {
         self.master.prepare(params[0], scale);
         let warp = bass::warp(sample_rate / m::DESIGN_RATE);
         for (l, r) in left.iter_mut().zip(right) {
-            let ramp = ramp::Ramp::END;
             let input = self.noise.input(*l, *r);
             let input = self.sub.subtract_at(input, 0.001 * m::SUB_SCALE, warp);
-            let output = self.master.process(input, ramp);
+            let output = self.master.process(input);
             [*l, *r] = self.noise.output(output, precision);
         }
     }

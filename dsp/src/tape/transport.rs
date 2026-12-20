@@ -2,48 +2,6 @@
 use crate::{delay::History, noise};
 use std::f64::consts::{PI, TAU};
 
-/// The write slot is delay zero. Positive offsets reach back through history
-/// and either interpolation tap can cross the end of the ring.
-#[derive(Debug)]
-struct Delay {
-    samples: Box<[f64]>,
-    cursor: usize,
-}
-
-impl Default for Delay {
-    fn default() -> Self {
-        Self {
-            samples: vec![0.0; Self::LENGTH].into_boxed_slice(),
-            cursor: 0,
-        }
-    }
-}
-
-impl Delay {
-    const LENGTH: usize = 1000;
-    fn reset(&mut self) {
-        self.samples.fill(0.0);
-        self.cursor = 0;
-    }
-
-    fn push(&mut self, input: f64) {
-        self.samples[self.cursor] = input;
-        self.cursor = if self.cursor == 0 {
-            Self::LENGTH - 1
-        } else {
-            self.cursor - 1
-        };
-    }
-
-    fn process(&mut self, input: f64, offset: f64) -> f64 {
-        let first = (self.cursor + offset.floor() as usize) % Self::LENGTH;
-        let second = (first + 1) % Self::LENGTH;
-        let fraction = offset - offset.floor();
-        self.push(input);
-        self.samples[first] * (1.0 - fraction) + self.samples[second] * fraction
-    }
-}
-
 /// Flutter and ToTape6 share a phase, a smoothed speed and the left seed.
 /// Their sweep always restarts in the negative half of the sine wave.
 #[derive(Debug, Default)]
@@ -125,9 +83,11 @@ impl LinkedFlutter {
 
 /// Variable-delay read head. The mono processor uses just the current seed.
 /// Stereo chooses between two speeds using the other channel's sweep.
+/// The full ring accepts the standalone flutter depth. ToTape7–9 need
+/// only 512 frames, including the second tap at the highest direct rate.
 #[derive(Debug, Default)]
-pub struct Transport {
-    delay: Delay,
+pub struct Transport<const N: usize = 1000> {
+    delay: History<f64, N>,
     motion: Motion,
 }
 
@@ -151,6 +111,7 @@ impl Motion {
     pub fn offset(&mut self, flutter: &Flutter, seed: u32) -> f64 {
         self.advance(flutter, || flutter_speed(seed))
     }
+    #[inline]
     fn advance(&mut self, flutter: &Flutter, next_speed: impl FnOnce() -> f64) -> f64 {
         let offset = flutter.depth + flutter.depth * self.phase.sin();
         self.phase += self.speed * flutter.frequency;
@@ -161,7 +122,7 @@ impl Motion {
         offset
     }
 }
-impl Transport {
+impl<const N: usize> Transport<N> {
     pub fn reset(&mut self) {
         self.delay.reset();
         self.motion = Motion::default();
@@ -169,7 +130,7 @@ impl Transport {
     #[inline]
     fn read(&mut self, input: f64, flutter: &Flutter, next_speed: impl FnOnce() -> f64) -> f64 {
         let offset = self.motion.advance(flutter, next_speed);
-        self.delay.process(input, offset)
+        sample(&mut self.delay, input, offset)
     }
 
     fn stereo_speed(&self, seed: &mut u32) -> f64 {
@@ -185,6 +146,16 @@ impl Transport {
     }
 }
 
+#[inline]
+fn sample<const N: usize>(delay: &mut History<f64, N>, input: f64, offset: f64) -> f64 {
+    delay.push(input);
+    let whole = offset.floor();
+    let first = whole as usize;
+    let fraction = offset - whole;
+    // Do both multiplies even on an integral tap, including signed zero.
+    delay.at(first % N) * (1.0 - fraction) + delay.at((first + 1) % N) * fraction
+}
+
 fn flutter_speed(seed: u32) -> f64 {
     0.24 + f64::from(seed) / noise::UINT_MAX * 0.74
 }
@@ -196,6 +167,7 @@ pub struct Flutter {
 }
 
 impl Flutter {
+    #[inline]
     pub fn new(depth: f32, speed: f32, scale: f64) -> Self {
         Self {
             depth: (f64::from(depth).powf(6.0) * scale * 50.0).min(498.0),
@@ -223,7 +195,28 @@ impl Flutter {
         ]
     }
 
-    pub fn mono(&self, head: &mut Transport, input: f64, seed: u32) -> f64 {
+    /// Both mono tracks use the same phase and the same random sequence.
+    /// They never read or mix the other track's samples.
+    #[inline]
+    pub(super) fn tracks<const C: usize>(
+        &self,
+        motion: &mut Motion,
+        delays: &mut [History<f64, 512>; C],
+        input: [f64; C],
+        seed: u32,
+    ) -> [f64; C] {
+        if self.depth == 0.0 {
+            for (delay, x) in delays.iter_mut().zip(input) {
+                delay.push(x);
+            }
+            return input;
+        }
+        let offset = motion.offset(self, seed);
+        std::array::from_fn(|ch| sample(&mut delays[ch], input[ch], offset))
+    }
+
+    #[inline]
+    pub fn mono<const N: usize>(&self, head: &mut Transport<N>, input: f64, seed: u32) -> f64 {
         if self.depth == 0.0 {
             // Stop the modulation clock, but keep the tape moving.
             head.delay.push(input);
@@ -232,9 +225,10 @@ impl Flutter {
         head.read(input, self, || flutter_speed(seed))
     }
 
-    pub fn stereo(
+    #[inline]
+    pub fn stereo<const N: usize>(
         &self,
-        [left, right]: &mut [Transport; 2],
+        [left, right]: &mut [Transport<N>; 2],
         input: [f64; 2],
         noise: &mut noise::Stereo,
     ) -> [f64; 2] {
@@ -255,8 +249,8 @@ mod tests {
     use super::*;
     #[test]
     fn transport_interpolates_across_the_ring_and_reuses_storage_on_reset() {
-        let mut head = Transport::default();
-        let storage = head.delay.samples.as_ptr();
+        let mut head = Transport::<512>::default();
+        let storage = head.delay.as_slices().0.as_ptr();
         let flutter = Flutter {
             depth: 0.5,
             frequency: 0.0,
@@ -265,14 +259,15 @@ mod tests {
         assert_eq!(flutter.mono(&mut head, 1.0, 0), 0.5);
         assert_eq!(flutter.mono(&mut head, 0.25, 0), 0.625);
         head.reset();
-        assert_eq!(head.delay.samples.as_ptr(), storage);
-        assert_eq!(head.delay.cursor, 0);
-        assert!(head.delay.samples.iter().all(|&x| x == 0.0));
+        assert_eq!(head.delay.as_slices().0.as_ptr(), storage);
+        let (samples, wrapped) = head.delay.as_slices();
+        assert!(wrapped.is_empty());
+        assert!(samples.iter().all(|&x| x == 0.0));
     }
 
     #[test]
     fn only_the_head_that_wraps_draws_an_extra_random_value() {
-        let mut heads = [Transport::default(), Transport::default()];
+        let mut heads = [Transport::<512>::default(), Transport::default()];
         let mut noise = noise::Stereo::default();
         let mut next_left = noise.left;
         let right = noise.right;
@@ -284,7 +279,7 @@ mod tests {
 
     #[test]
     fn zero_depth_records_without_advancing_the_tape_clock_or_noise() {
-        let mut heads = [Transport::default(), Transport::default()];
+        let mut heads = [Transport::<512>::default(), Transport::default()];
         let mut noise = noise::Stereo::default();
         let seeds = (noise.left, noise.right);
         let bypass = Flutter::new(0.0, 1.0, 1.0);
@@ -358,5 +353,43 @@ mod tests {
         assert!(second.is_empty());
         assert_eq!(first.as_ptr(), storage);
         assert!(first.iter().all(|&frame| frame == [0.; 2]));
+    }
+
+    #[test]
+    fn deck_histories_match_the_full_length_transport_at_maximum_depth() {
+        let mut stereo = [Transport::<512>::default(), Transport::default()];
+        let mut full = [Transport::<1000>::default(), Transport::default()];
+        let mut tracks = [History::<f64, 512>::default(), History::default()];
+        let mut independent = [Transport::<1000>::default(), Transport::default()];
+        let mut motion = Motion::default();
+        let mut a = noise::Stereo::default();
+        let mut b = noise::Stereo::default();
+        let mut seed = 123_456_789;
+        for t in 0..32_768 {
+            let depth = match t % 3072 {
+                0..=600 => 0.,
+                601..=2500 => 1.,
+                _ => 0.69,
+            };
+            let scale = match (t / 4096) % 3 {
+                0 => crate::math::scale(192_000.),
+                1 => crate::math::scale(48_000.),
+                _ => 1.,
+            };
+            let flutter = Flutter::new(depth, 1., scale);
+            let frame = if t % 23 == 0 {
+                [-0., 0.]
+            } else {
+                [f64::from(t) * 0.03, -f64::from(t) * 0.01]
+            };
+            let x = flutter.stereo(&mut stereo, frame, &mut a);
+            let y = flutter.stereo(&mut full, frame, &mut b);
+            assert_eq!(x.map(f64::to_bits), y.map(f64::to_bits));
+            assert_eq!((a.left, a.right), (b.left, b.right));
+            let x = flutter.tracks(&mut motion, &mut tracks, frame, seed);
+            let y = std::array::from_fn(|ch| flutter.mono(&mut independent[ch], frame[ch], seed));
+            assert_eq!(x.map(f64::to_bits), y.map(f64::to_bits));
+            noise::xorshift(&mut seed);
+        }
     }
 }

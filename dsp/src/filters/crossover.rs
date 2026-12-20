@@ -65,6 +65,7 @@ impl<const N: usize> Crossover<N> {
 
     /// Moving crossovers can accumulate excess energy at a cutoff jump.
     /// Bound each pair of integrators after computing this frame's bands.
+    #[inline]
     pub fn split_bounded(&mut self, frame: [f64; 2], tuning: &Tuning<N>) -> Bands<N> {
         let bands = self.split(frame, tuning);
         for section in &mut self.filters {
@@ -129,6 +130,7 @@ pub struct Bands<const N: usize> {
     bass: [f64; 2],
 }
 
+#[inline]
 fn separate<const N: usize>(
     mut signal: [f64; 2],
     mut lowpass: impl FnMut(usize, [f64; 2]) -> [f64; 2],
@@ -146,6 +148,7 @@ fn separate<const N: usize>(
 }
 
 impl<const N: usize> Bands<N> {
+    #[inline]
     pub fn mix(self, levels: [f64; N], bass: f64) -> [f64; 2] {
         let mut sum = self.bass.map(|x| x * bass);
         for (band, gain) in self.upper.into_iter().zip(levels).rev() {

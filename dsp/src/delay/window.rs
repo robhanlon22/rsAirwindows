@@ -712,6 +712,44 @@ impl<const N: usize, const C: usize> Fir<N, C> {
     }
 }
 
+impl<const N: usize> Fir<N> {
+    /// Accumulate two adjacent outputs in the same tap order as two
+    /// calls to process. The second read is the previous first read.
+    #[inline]
+    fn pair(
+        &mut self,
+        [first, second]: [[f64; 2]; 2],
+        weights: impl Iterator<Item = [f64; 2]>,
+    ) -> [[f64; 2]; 2] {
+        self.push(first);
+        let mut a = [0.; 2];
+        let mut b = [0.; 2];
+        let mut newer = second;
+        for (i, [w, next]) in weights.enumerate() {
+            let older = self.samples[(self.head + i) % N];
+            for ch in 0..2 {
+                a[ch] += w * older[ch];
+                b[ch] += next * newer[ch];
+            }
+            newer = older;
+        }
+        self.push(second);
+        [a, b]
+    }
+
+    #[inline]
+    pub(crate) fn process_pair(
+        &mut self,
+        input: [[f64; 2]; 2],
+        kernel: &Weights<N>,
+    ) -> [[f64; 2]; 2] {
+        self.pair(
+            input,
+            kernel.values[..kernel.length].iter().map(|&w| [w; 2]),
+        )
+    }
+}
+
 #[derive(Debug)]
 /// Ramped FIR bank. EASE rounds the endpoints of isolated edits while
 /// the default keeps the MCI midrange bank's linear transition.
@@ -800,6 +838,29 @@ impl<const N: usize, const EASE: bool> Window<N, EASE> {
 /// The last read at 192 kHz is at age 252 plus interpolation support.
 pub type MidPeak = Window<256>;
 impl MidPeak {
+    #[inline]
+    pub(crate) fn process_pair(&mut self, input: [[f64; 2]; 2]) -> [[f64; 2]; 2] {
+        if self.remaining == 0 {
+            return self.history.process_pair(input, &self.current);
+        }
+        // A transition can change length on its final sample.
+        if self.remaining <= 2 {
+            return input.map(|x| self.process(x));
+        }
+        let first = (self.remaining as f64).recip();
+        let second = ((self.remaining - 1) as f64).recip();
+        self.remaining -= 2;
+        let weights = self.current.values[..self.current.length]
+            .iter_mut()
+            .zip(&self.target.values)
+            .map(|(v, &target)| {
+                let a = *v + (target - *v) * first;
+                *v = a + (target - a) * second;
+                [a, *v]
+            });
+        self.history.pair(input, weights)
+    }
+
     pub fn peak(&mut self, rate: f64, frequency: f64, amount: f64) {
         // Introduce the last pair over the final 1/32 of a tap.
         let length = 1. + crate::stages::floor_depth(amount * 63.);
@@ -837,6 +898,29 @@ impl MidPeak {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paired_mid_peak_preserves_moving_weights_and_wraps() {
+        for rate in [96000., 123456.5, 192000.] {
+            let mut scalar = MidPeak::default();
+            let mut paired = MidPeak::default();
+            for (count, amount) in [(511, 1.), (7, 0.), (173, 0.75), (571, 0.2), (593, 1.)] {
+                scalar.peak(rate, 0.43, amount);
+                paired.peak(rate, 0.43, amount);
+                let sample = |i| [(f64::from(i) * 0.3).sin(), (f64::from(i) * 0.71).cos()];
+                assert_eq!(paired.process(sample(0)), scalar.process(sample(0)));
+                for i in (1..count).step_by(2) {
+                    let block = [sample(i), sample(i + 1)];
+                    let expected = block.map(|x| scalar.process(x));
+                    let actual = paired.process_pair(block);
+                    assert_eq!(
+                        actual.map(|x| x.map(f64::to_bits)),
+                        expected.map(|x| x.map(f64::to_bits))
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn recorded_reads_preserve_wrapped_and_partially_written_taps() {
         let mut stereo = crate::delay::Recording::<[f64; 2], 97>::default();

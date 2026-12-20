@@ -45,20 +45,29 @@ struct State {
 }
 
 struct Bank {
-    phases: Box<[[Stage; STAGES]]>,
-    history: [Frame; TAPS],
+    phases: Box<[Phase]>,
     index: usize,
-    pending: [f64; 2],
-    stable: usize,
+    audio: [[f64; 2]; TAPS],
+    matching: usize,
+    queued: [Frame; MAX_LAG],
+    write: usize,
 }
+
 impl Default for Bank {
     fn default() -> Self {
+        Self::with_phases(PHASES)
+    }
+}
+
+impl Bank {
+    fn with_phases(count: usize) -> Self {
         Self {
-            phases: vec![[Stage::default(); STAGES]; PHASES].into_boxed_slice(),
-            history: Default::default(),
+            phases: vec![Phase::default(); count].into_boxed_slice(),
             index: 0,
-            pending: [0.; 2],
-            stable: 0,
+            audio: Default::default(),
+            matching: TAPS,
+            queued: [Frame::default(); MAX_LAG],
+            write: 0,
         }
     }
 }
@@ -73,6 +82,7 @@ struct Setup {
     phases: usize,
     steps: usize,
     kernels: [[f64; TAPS]; STEPS],
+    positions: [(usize, usize); STAGES],
 }
 impl Default for Setup {
     fn default() -> Self {
@@ -109,13 +119,21 @@ impl Setup {
             phases,
             steps,
             kernels,
+            // At stage i the outgoing sample entered i * phases substeps
+            // ago. The quotient gives its host age, the remainder selects
+            // the substep that delivers the original host sample.
+            positions: std::array::from_fn(|i| {
+                let ticks = (i + 1) * phases;
+                (ticks / steps, ticks % steps)
+            }),
             lag: metadata::lag((phases, steps)) as usize,
         }
     }
 }
-#[derive(Clone, Copy, Default, PartialEq)]
+#[derive(Clone, Copy, Default)]
 struct Settings {
-    depth: usize,
+    // Pack the six-stage depth beside the attenuation flag in the queue.
+    depth: u8,
     gain: f64,
     ceiling: f64,
     attenuate: bool,
@@ -128,8 +146,9 @@ impl Settings {
         } else {
             mode.saturating_sub(1).max(1)
         };
+        debug_assert!(depth <= STAGES);
         Self {
-            depth,
+            depth: depth as u8,
             gain: (boost - 1.0) / depth.max(1) as f64 + 1.0,
             ceiling: (1.0 + f64::from(ceiling) * 0.23594733) * 0.5,
             attenuate: mode == 1,
@@ -156,144 +175,201 @@ impl Settings {
     }
 }
 
+type Phase = [Stage; STAGES];
+
 #[derive(Clone, Copy, Default)]
 struct Stage {
     clips: [Lookahead; 2],
-    delay: [f64; 2],
-    pending: Settings,
 }
 
 impl Stage {
     fn clip(&mut self, input: [f64; 2], gain: f64) -> [f64; 2] {
-        std::array::from_fn(|i| {
-            let clip = &mut self.clips[i];
-            let limited = limit_slew(input[i] * gain, clip.previous());
-            clip.soft_clip(limited, SHAPE, Precision::Double)
-        })
+        let limited: [f64; 2] =
+            std::array::from_fn(|i| limit_slew(input[i] * gain, self.clips[i].previous()));
+        std::array::from_fn(|i| self.clips[i].soft_clip(limited[i], SHAPE, Precision::Double))
     }
 
-    // On a change of depth the frame entering this stage and the one
-    // leaving it can take different paths. Both still advance by one slot.
-    fn transition(&mut self, index: usize, samples: [f64; 2], settings: &mut Settings) -> [f64; 2] {
-        std::mem::swap(&mut self.pending, settings);
-        let was_active = index < settings.depth;
-        if index < self.pending.depth {
-            let clipped = self.clip(samples, self.pending.gain);
-            if was_active { clipped } else { self.delay }
-        } else {
-            let delayed = std::mem::replace(&mut self.delay, samples);
-            if was_active {
-                // Finish the last clip against silence and clear both flags.
-                self.clips
-                    .each_mut()
-                    .map(|clip| clip.soft_clip(0.0, SHAPE, Precision::Double))
-            } else {
-                delayed
-            }
-        }
+    // A stage leaving the active path resolves its last sample against
+    // silence, without applying slew limiting to the silence itself.
+    fn finish(&mut self) -> [f64; 2] {
+        self.clips
+            .each_mut()
+            .map(|clip| clip.soft_clip(0., SHAPE, Precision::Double))
     }
 }
 
 fn limit_slew(x: f64, previous: f64) -> f64 {
-    let mut x = x.clamp(-4.0, 4.0);
-    if x - previous > SHAPE.hardness {
-        x = previous + SHAPE.hardness;
+    // A pending sample starts at zero and stays inside ±3. Slew is
+    // less than one, so the original ±4 input clamp is redundant.
+    // Both soft_clip updates preserve that bound because edge + 4 *
+    // softness and sustain + 3 * hardness are below 3, as is the threshold.
+    debug_assert!(previous.abs() <= 3.0);
+    let change = x - previous;
+    if change.abs() > SHAPE.hardness {
+        previous + SHAPE.hardness.copysign(change)
+    } else {
+        x
     }
-    if x - previous < -SHAPE.hardness {
-        x = previous - SHAPE.hardness;
-    }
-    x
 }
 
 impl Bank {
     fn reset(&mut self) {
-        self.phases.fill([Stage::default(); STAGES]);
-        self.history.fill(Frame::default());
+        self.phases.fill(Phase::default());
         self.index = 0;
-        self.pending = [0.; 2];
-        self.stable = 0;
+        self.audio.fill([0.; 2]);
+        self.matching = TAPS;
+        self.queued.fill(Frame::default());
+        self.write = 0;
     }
 
     fn copy_from(&mut self, source: &Self, phases: usize) {
         self.phases[..phases].copy_from_slice(&source.phases[..phases]);
-        self.history = source.history;
         self.index = source.index;
-        self.pending = source.pending;
-        self.stable = source.stable;
+        self.audio = source.audio;
+        self.matching = source.matching;
+        self.queued = source.queued;
+        self.write = source.write;
     }
 
     fn process(&mut self, samples: [f64; 2], settings: Settings, setup: &Setup) -> [f64; 2] {
-        let Setup {
-            phases,
-            steps,
-            kernels,
-            ..
-        } = setup;
-        let (phases, steps) = (*phases, *steps);
-        // Read the substep whose six-stage latency lands on the original
-        // host sample. Round the reporting delay up only if it needs a carry.
-        let receive = (phases * STAGES) % steps;
-        let center = if steps == 1 { TAPS - 1 } else { HALF - 1 };
-
-        let last = self.history[center].settings;
-        self.history.rotate_left(1);
-        self.history[TAPS - 1] = Frame { samples, settings };
-        let held = self.history[center];
-        if held.settings != last {
-            self.stable = 0;
+        let previous = self.queued[(self.write + MAX_LAG - 1) % MAX_LAG].settings;
+        self.matching = if previous.depth == settings.depth {
+            (self.matching + 1).min(MAX_LAG)
+        } else {
+            1
+        };
+        self.queued[self.write].settings = settings;
+        let center = self.write + MAX_LAG - if setup.steps == 1 { 0 } else { HALF };
+        let held = center % MAX_LAG;
+        let controls = self.queued[held].settings;
+        let steady = self.matching > setup.lag;
+        let first = if setup.steps == 1 {
+            samples
+        } else {
+            self.audio.rotate_left(1);
+            self.audio[TAPS - 1] = samples;
+            self.audio[HALF - 1]
+        };
+        if controls.depth == 0 {
+            self.queued[held].samples = controls.input(first);
         }
-        // Do not interpolate a clipping monitor transient into a
-        // different depth, even during single-frame mode changes.
-        let interpolate = steps > 1
-            && self
-                .history
-                .iter()
-                .all(|f| f.settings.depth == held.settings.depth);
-        let mut result = [0.; 2];
-        for (step, kernel) in kernels.iter().enumerate().take(steps) {
-            let mut input = held.samples;
-            if step > 0 && interpolate {
-                input = [0.; 2];
-                for (c, f) in kernel.iter().zip(&self.history) {
-                    input[0] += c * f.samples[0];
-                    input[1] += c * f.samples[1];
+        let mut second = [0.; 2];
+        let mut signal = |step: usize| {
+            if step == 0 || self.matching < TAPS {
+                return first;
+            }
+            if step.is_multiple_of(2) {
+                return second;
+            }
+            let a = &setup.kernels[step];
+            let b = &setup.kernels[(step + 1).min(setup.steps - 1)];
+            let mut x = [0.; 2];
+            let mut y = [0.; 2];
+            for ((c, d), f) in a.iter().zip(b).zip(&self.audio) {
+                x[0] += c * f[0];
+                x[1] += c * f[1];
+                y[0] += d * f[0];
+                y[1] += d * f[1];
+            }
+            second = y;
+            x
+        };
+        if steady && controls.depth == 0 {
+            self.index = (self.index + setup.steps) % setup.phases;
+        } else if steady && controls.depth == 1 && setup.steps == 1 {
+            // One visit through one stage needs neither interpolation
+            // nor a gain schedule. Its output is one phase cycle old.
+            let frame = first.map(|x| x * SHAPE.threshold);
+            self.queued[(center - setup.phases) % MAX_LAG].samples =
+                self.phases[self.index][0].clip(frame, controls.gain);
+            self.index = (self.index + 1) % setup.phases;
+        } else if steady {
+            let depth = usize::from(controls.depth);
+            let (age, exact) = setup.positions[depth - 1];
+            let mut result = [0.; 2];
+            // Stage zero sees the centered frame. Each later stage
+            // uses the gain of the preceding stage's output. Its source
+            // advances to the next frame at the indicated substep.
+            let mut gains = [(controls.gain, controls.gain, 0); STAGES];
+            let gains = &mut gains[..depth];
+            for (gain, &(delay, crossing)) in gains[1..].iter_mut().zip(&setup.positions) {
+                let earlier = self.queued[(center - delay - 1) % MAX_LAG].settings.gain;
+                let later = self.queued[(center - delay) % MAX_LAG].settings.gain;
+                *gain = (earlier, later, crossing);
+            }
+            for step in 0..setup.steps {
+                let input = signal(step);
+                let stages = &mut self.phases[self.index];
+                self.index += 1;
+                if self.index == setup.phases {
+                    self.index = 0;
+                }
+                let mut frame = input.map(|x| x * SHAPE.threshold);
+                for (stage, &(earlier, later, crossing)) in stages.iter_mut().zip(gains.iter()) {
+                    frame = stage.clip(frame, if step < crossing { earlier } else { later });
+                }
+                if step == exact {
+                    result = frame;
                 }
             }
-            let mut controls = held.settings;
-            let mut frame = controls.input(input);
-            let stages = &mut self.phases[self.index];
-            if self.stable < STAGES * phases {
-                self.stable += 1;
-                for (index, stage) in stages.iter_mut().enumerate() {
-                    frame = stage.transition(index, frame, &mut controls);
+            self.queued[(center - age) % MAX_LAG].samples = result;
+        } else {
+            for step in 0..setup.steps {
+                let input = signal(step);
+                let stages = &mut self.phases[self.index];
+                self.index += 1;
+                if self.index == setup.phases {
+                    self.index = 0;
                 }
-            } else {
-                // Every in-flight stage now carries these controls.
-                let (active, delays) = stages.split_at_mut(controls.depth);
-                for stage in active {
-                    frame = stage.clip(frame, controls.gain);
-                }
-                for stage in delays {
-                    frame = std::mem::replace(&mut stage.delay, frame);
+                let mut frame = controls.input(input);
+                let mut current = controls;
+                for (i, (stage, &(age, exact))) in
+                    stages.iter_mut().zip(&setup.positions).enumerate()
+                {
+                    // Before this stage's exact substep, the outgoing
+                    // sample came from the preceding host frame.
+                    let slot = (center - age - usize::from(step < exact)) % MAX_LAG;
+                    let previous = self.queued[slot].settings;
+                    if usize::from(current.depth) > i {
+                        frame = stage.clip(frame, current.gain);
+                    } else if usize::from(previous.depth) > i {
+                        frame = stage.finish();
+                    }
+                    if usize::from(previous.depth) == i + 1 && step == exact {
+                        self.queued[slot].samples = frame;
+                    }
+                    current = previous;
                 }
             }
-            self.index = if self.index + 1 == phases {
-                0
-            } else {
-                self.index + 1
-            };
-            if step == receive {
-                result = controls.output(frame);
-            }
         }
-        if receive != 0 {
-            result = std::mem::replace(&mut self.pending, result);
-        }
-        result
+        // Unused stages only delayed completed audio. Keep that delay
+        // once per host sample. A full cascade may finish this frame.
+        let out = self.queued[(self.write + MAX_LAG - setup.lag) % MAX_LAG];
+        self.write = (self.write + 1) % MAX_LAG;
+        out.settings.output(out.samples)
     }
 }
 
 impl Kernel<3> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        let Some(rate) = c.rate() else {
+            return Self::default();
+        };
+        let setup = Setup::new(rate);
+        Self {
+            banks: std::array::from_fn(|_| Bank::with_phases(setup.phases)),
+            setup,
+            rate,
+            mode: Default::default(),
+            current: None,
+            primary: 0,
+            drain: 0,
+            mix: Default::default(),
+            cursor: 0,
+            noise: Default::default(),
+        }
+    }
+
     fn reset(&mut self) {
         for bank in &mut self.banks {
             bank.reset();
@@ -362,5 +438,94 @@ impl Kernel<3> for State {
             }
             [*l, *r] = self.noise.output(output, precision);
         }
+    }
+}
+
+#[test]
+fn every_depth_keeps_the_entering_frames_gain_and_latency() {
+    for rate in [
+        44_100., 44_100.1, 47_952.048, 48_000., 88_200., 96_000., 192_000.,
+    ] {
+        let setup = Setup::new(rate);
+        let mut bank = Bank::with_phases(setup.phases);
+        for _ in 0..2 {
+            bank.reset();
+            let mut due = [[0.; 2]; MAX_LAG];
+            for i in 0..1024 {
+                // Below both the slew and clipping thresholds the only
+                // changes are the gains carried by each individual frame.
+                let mode = if i < 512 { i % 8 } else { i / 64 % 8 };
+                let settings =
+                    Settings::new(1. + (i % 17) as f64 * 0.01, (i % 31) as f32 / 30., mode);
+                let x = ((i % 59) as f64 - 29.) * 0.0001;
+                let input = [x, -0.7 * x];
+                let mut expected = settings.input(input);
+                for _ in 0..settings.depth {
+                    expected = expected.map(|v| v * settings.gain);
+                }
+                due[(i + setup.lag) % MAX_LAG] = settings.output(expected);
+                assert_eq!(
+                    bank.process(input, settings, &setup),
+                    due[i % MAX_LAG],
+                    "rate {rate}, frame {i}, mode {mode}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn slew_matches_clamped_input_at_the_edges_and_through_overload() {
+    fn clamped(x: f64, previous: f64) -> f64 {
+        let mut x = x.clamp(-4., 4.);
+        if x - previous > SHAPE.hardness {
+            x = previous + SHAPE.hardness;
+        }
+        if x - previous < -SHAPE.hardness {
+            x = previous - SHAPE.hardness;
+        }
+        x
+    }
+
+    for previous in [-3., -SHAPE.threshold, -0., 0., SHAPE.threshold, 3.] {
+        for edge in [
+            -f64::MAX,
+            -4.,
+            previous - SHAPE.hardness,
+            -0.,
+            0.,
+            previous + SHAPE.hardness,
+            4.,
+            f64::MAX,
+        ] {
+            for x in [edge.next_down(), edge, edge.next_up()] {
+                assert_eq!(
+                    limit_slew(x, previous).to_bits(),
+                    clamped(x, previous).to_bits()
+                );
+            }
+        }
+    }
+
+    let mut actual = Stage::default();
+    let mut original = [Lookahead::default(); 2];
+    for gain in [1., 10f64.powf(18. / 20.)] {
+        for x in [0.25, 4., -4., f64::MAX, -f64::MAX] {
+            for _ in 0..32 {
+                let input = [x, -x];
+                let expected = std::array::from_fn(|i| {
+                    let limited = clamped(input[i] * gain, original[i].previous());
+                    original[i].soft_clip(limited, SHAPE, Precision::Double)
+                });
+                assert_eq!(
+                    actual.clip(input, gain).map(f64::to_bits),
+                    expected.map(f64::to_bits)
+                );
+            }
+        }
+        let flushed = original
+            .each_mut()
+            .map(|c| c.soft_clip(0., SHAPE, Precision::Double));
+        assert_eq!(actual.finish().map(f64::to_bits), flushed.map(f64::to_bits));
     }
 }

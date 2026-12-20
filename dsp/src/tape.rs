@@ -8,7 +8,7 @@ pub mod fatness;
 pub mod tone;
 mod transport;
 pub(crate) use crate::delay::{FractionalTap as AverageWindow, Interval as Averages};
-pub use deck::{MonoDeck, Recording, StereoDeck};
+pub use deck::{MonoDeck, MonoTrack, Recording, StereoDeck, Tracks};
 pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
 pub use transport::{Flutter, LinkedFlutter, LinkedMotion, LinkedSettings, Motion, Transport};
 
@@ -62,6 +62,7 @@ impl BiasHistory {
 }
 
 impl Bias {
+    #[inline]
     pub fn new(control: f32, scale: f64) -> Self {
         let bias = f64::from(control) * 2.0 - 1.0;
         let sticking = if bias > 0.0 {
@@ -111,10 +112,12 @@ impl Bias {
                     input = input * mix + held * (1.0 - mix);
                 }
             }
-            if input - *previous > limit {
+            // The limit is nonnegative. Clamping an upward step cannot
+            // turn it into a downward step.
+            let step = input - *previous;
+            if step > limit {
                 input = *previous + limit;
-            }
-            if -(input - *previous) > limit {
+            } else if -step > limit {
                 input = *previous - limit;
             }
             *previous = input * 0.975;
@@ -221,6 +224,7 @@ pub struct Split {
 }
 
 impl Split {
+    #[inline]
     pub fn new(shape: f32, bump: f32, scale: f64) -> Self {
         Self {
             crossover: (f64::from(shape) * 0.618 + 0.382) / scale,
@@ -238,6 +242,7 @@ pub struct SplitBand {
 }
 
 impl SplitBand {
+    #[inline]
     pub fn saturate(&mut self, input: f64, settings: &Split) -> [f64; 2] {
         let Split { crossover, cutoff } = *settings;
         self.mid = noise::flush_tiny(self.mid * (1.0 - crossover) + input * crossover);
@@ -307,6 +312,7 @@ pub struct Saturation {
 }
 
 impl Saturation {
+    #[inline]
     pub fn hysteresis(&mut self, input: f64) -> f64 {
         let weight = (1.0 - input.abs()) * (1.0 - input.abs()) * 0.012;
         self.hysteresis = noise::flush_tiny(
@@ -316,10 +322,12 @@ impl Saturation {
     }
 
     /// Choose the averaging windows before processing this block.
+    #[inline]
     pub fn prepare(&mut self, scale: f64) {
         self.window = AverageWindow::new(scale);
     }
 
+    #[inline]
     pub fn saturate(&mut self, input: f64) -> f64 {
         let window = self.window;
         let dark = self.before.process(input, window);

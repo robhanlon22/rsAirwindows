@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console::m, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, console::m, noise};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -22,6 +22,8 @@ struct State {
 }
 
 impl Kernel<6> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,
@@ -32,13 +34,13 @@ impl Kernel<6> for State {
     ) {
         let settings = self.strip.prepare(sample_rate, params);
 
-        for (l, r) in left.iter_mut().zip(right) {
-            let ramp = ramp::Ramp::END;
-            let input = self.noise.high_gain_input(*l, *r);
-            let [treble, mid, bass] = self.strip.split(input, ramp, &settings);
-            let treble = settings.treble(treble);
-            let output = self.strip.mix(treble, mid, bass, &settings, sample_rate);
-            [*l, *r] = self.noise.output(output, precision);
-        }
+        self.strip.frames(
+            [left, right],
+            &settings,
+            sample_rate,
+            &mut self.noise,
+            precision,
+            |treble, bass| (settings.treble(treble), bass),
+        );
     }
 }

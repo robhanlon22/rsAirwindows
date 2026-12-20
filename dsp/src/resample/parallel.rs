@@ -96,23 +96,25 @@ impl Tables {
         let host = HOST_RATES.iter().position(|&r| r as f64 == rate);
         let key = host.unwrap_or(HOST_RATES.len());
         slot[key].acquire(|| {
-            // At the design clock neither interpolation path can be reached.
-            if rate == HZ as f64 {
-                return Self {
-                    window: Window {
-                        radius: if high_gain { DRIVEN_RADIUS } else { RADIUS },
-                        samples: Box::default(),
-                    },
-                    bank: None,
-                };
-            }
-            let mut window = Window::new(high_gain);
-            let bank = host.map(|index| {
-                let bank = Bank::build::<HZ>(&window, HOST_RATES[index], direction);
-                // Every phase at this fixed rate has been tabulated.
-                window.samples = Box::default();
-                bank
-            });
+            // Integer ratios use just a few phases. Evaluate their grid
+            // points directly without building and discarding a full
+            // interpolation window. Other ratios reuse many grid points.
+            let mut window = if host.is_some_and(|idx| {
+                let hz = HOST_RATES[idx];
+                hz.is_multiple_of(HZ) || HZ.is_multiple_of(hz)
+            }) {
+                Window::empty(high_gain)
+            } else {
+                Window::new(high_gain)
+            };
+            let bank = host
+                .map(|idx| HOST_RATES[idx])
+                .filter(|&hz| hz != HZ)
+                .map(|hz| {
+                    let bank = Bank::build::<HZ>(&window, hz, direction);
+                    window.samples = Box::default();
+                    bank
+                });
             Self { window, bank }
         })
     }
@@ -155,27 +157,45 @@ struct Window {
 }
 
 impl Window {
+    fn empty(high_gain: bool) -> Self {
+        Self {
+            radius: if high_gain { DRIVEN_RADIUS } else { RADIUS },
+            samples: Box::default(),
+        }
+    }
+
     fn new(high_gain: bool) -> Self {
-        let radius = if high_gain { DRIVEN_RADIUS } else { RADIUS };
-        let samples = (0..=PHASES * radius + 1)
-            .map(|i| {
-                if i == 0 {
-                    return 1.;
-                }
-                if i >= PHASES * radius {
-                    return 0.;
-                }
-                let x = PI * i as f64 / PHASES as f64;
-                let angle = x / radius as f64;
-                let gain = if high_gain {
-                    high_gain_window(angle.cos())
-                } else {
-                    0.42 + 0.5 * angle.cos() + 0.08 * (2. * angle).cos()
-                };
-                x.sin() / x * gain
-            })
+        let mut window = Self::empty(high_gain);
+        window.samples = (0..=PHASES * window.radius + 1)
+            .map(|i| window.sample(i))
             .collect();
-        Self { radius, samples }
+        window
+    }
+
+    fn sample(&self, i: usize) -> f64 {
+        if i == 0 {
+            return 1.;
+        }
+        if i >= PHASES * self.radius {
+            return 0.;
+        }
+        let x = PI * i as f64 / PHASES as f64;
+        let angle = x / self.radius as f64;
+        let gain = if self.radius == DRIVEN_RADIUS {
+            high_gain_window(angle.cos())
+        } else {
+            0.42 + 0.5 * angle.cos() + 0.08 * (2. * angle).cos()
+        };
+        x.sin() / x * gain
+    }
+
+    // Used only during setup. The callback never designs new samples.
+    fn prepare(&self, position: f64) -> f64 {
+        if self.samples.is_empty() {
+            interpolate_gain(self.radius, position, |i| self.sample(i))
+        } else {
+            coefficient(self, position)
+        }
     }
 }
 
@@ -309,7 +329,11 @@ impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
 }
 
 fn coefficient(window: &Window, position: f64) -> f64 {
-    let kernel = &window.samples;
+    interpolate_gain(window.radius, position, |i| window.samples[i])
+}
+
+#[inline]
+fn interpolate_gain(radius: usize, position: f64, at: impl Fn(usize) -> f64) -> f64 {
     // A nonzero sinc root must cancel exactly. After an integral
     // phase wrap, a few ulps of error in the window center can otherwise
     // open a silent detector before the impulse that should trigger it.
@@ -318,7 +342,7 @@ fn coefficient(window: &Window, position: f64) -> f64 {
         return 0.;
     }
     let position = position.abs() * PHASES as f64;
-    if position >= (PHASES * window.radius) as f64 {
+    if position >= (PHASES * radius) as f64 {
         return 0.;
     }
     let index = position as usize;
@@ -326,14 +350,13 @@ fn coefficient(window: &Window, position: f64) -> f64 {
     // Four-point Lagrange interpolation removes the phase-table spur
     // that the deep drive cascade can turn into a second audible note.
     // Reflect the even response at zero, and pad beyond the last tap.
-    if window.radius == DRIVEN_RADIUS {
-        let t = kernel;
-        let a = t[index.abs_diff(1)];
-        let [b, c, d] = [t[index], t[index + 1], t[index + 2]];
+    if radius == DRIVEN_RADIUS {
+        let a = at(index.abs_diff(1));
+        let [b, c, d] = [at(index), at(index + 1), at(index + 2)];
         let curve = (2. - fraction) * (a - 2. * b + c) + (fraction + 1.) * (b - 2. * c + d);
         b + fraction * (c - b) + fraction * (fraction - 1.) * curve / 6.
     } else {
-        kernel[index] + fraction * (kernel[index + 1] - kernel[index])
+        at(index) + fraction * (at(index + 1) - at(index))
     }
 }
 
@@ -351,6 +374,7 @@ struct Bank {
 #[derive(Debug, Default)]
 struct Rows {
     width: usize,
+    half_band: bool,
     gains: Box<[f64]>,
     rows: Box<[Row]>,
 }
@@ -375,7 +399,10 @@ impl Rows {
         width: usize,
         mut row: impl FnMut(usize) -> I,
     ) -> Self {
-        let mut gains: Vec<f64> = Vec::new();
+        // A return can usually share its second half in reverse. This
+        // estimate only sets initial capacity. Each pair is still checked.
+        let expected = if stride == 1 { phases } else { phases / 2 + 1 };
+        let mut gains: Vec<f64> = Vec::with_capacity((expected + 1) * width);
         let mut table = vec![Row::default(); phases];
         // Visit return phases in playback order starting at the integral
         // center. Symmetric coefficients then face the same direction
@@ -433,8 +460,20 @@ impl Rows {
             gains.resize(gains.len() + zeros, 0.);
             padding = zeros;
         }
+        // Check every skipped tap at setup. All phases must share the
+        // one row, with the center at an odd index after trimming.
+        let half_band = width != 0 && phases == 1 && {
+            let row = table[0];
+            let start = row.base as usize;
+            let count = row.count as usize;
+            count % 4 == 3
+                && (1..count)
+                    .step_by(2)
+                    .all(|i| i == count / 2 || gains[start + i] == 0.)
+        };
         Self {
             width,
+            half_band,
             gains: gains.into_boxed_slice(),
             rows: table.into_boxed_slice(),
         }
@@ -450,6 +489,19 @@ impl Rows {
         ids: [usize; 4],
         lag: [usize; 4],
     ) -> [Frame; 4] {
+        // With a 2:1 clock, the one-phase half-band filter has an exact
+        // zero at every other tap except the center. Each output is
+        // two input frames apart once the pre-roll has finished.
+        if self.half_band && lag == [6, 4, 2, 0] {
+            let row = &self.rows[0];
+            let start = row.base as usize;
+            return Self::half_band(
+                history,
+                head.wrapping_sub(row.offset as usize),
+                &self.gains[start..start + row.count as usize],
+                row.sum,
+            );
+        }
         let rows = ids.map(|id| &self.rows[id]);
         if RETURN {
             let reversed = rows.map(|r| r.offset & Row::REVERSED);
@@ -467,6 +519,34 @@ impl Rows {
         // may instead land on an isolated sinc root, so keep its full head.
         let advance = if RETURN { 0 } else { rows[3].offset as usize };
         self.group::<N, false>(history, head, rows, lag, advance)
+    }
+
+    #[inline]
+    fn half_band<const N: usize>(
+        history: &[Frame; N],
+        head: usize,
+        taps: &[f64],
+        sum: f64,
+    ) -> [Frame; 4] {
+        let mut acc = [[0.; 2]; 4];
+        let at = |j: usize| history[head.wrapping_sub(j) & (N - 1)];
+        let mut feed = |v: [Frame; 4], gain: f64| {
+            for (frame, sample) in acc.iter_mut().zip(v) {
+                frame[0] += sample[0] * gain;
+                frame[1] += sample[1] * gain;
+            }
+        };
+        let middle = taps.len() / 2;
+        let (mut x, mut y, mut z) = (at(0), at(2), at(4));
+        for j in (0..taps.len()).step_by(2) {
+            let w = at(j + 6);
+            feed([w, z, y, x], taps[j]);
+            (x, y, z) = (y, z, w);
+            if j + 1 == middle {
+                feed([at(j + 7), at(j + 5), at(j + 3), at(j + 1)], taps[j + 1]);
+            }
+        }
+        acc.map(|frame| frame.map(|x| x / sum))
     }
 
     #[inline]
@@ -620,7 +700,7 @@ impl Bank {
                 |row| {
                     let (count, step, start) =
                         analysis_window::<HZ>(delay, rate, (row * unit) as f64);
-                    (0..count).map(move |i| coefficient(window, i as f64 * step - start))
+                    (0..count).map(move |i| window.prepare(i as f64 * step - start))
                 },
             )
         };
@@ -641,7 +721,7 @@ impl Bank {
                 |row| {
                     let (count, step, start) =
                         synthesis_window::<HZ>(delay, rate, (row * unit) as f64, window.radius);
-                    (0..count).map(move |i| coefficient(window, i as f64 * step - start))
+                    (0..count).map(move |i| window.prepare(i as f64 * step - start))
                 },
             )
         };
@@ -1349,6 +1429,32 @@ mod tests {
     use std::f64::consts::TAU;
 
     #[test]
+    fn direct_setup_matches_the_continuous_grid_at_integer_ratios() {
+        for high_gain in [false, true] {
+            let grid = Window::new(high_gain);
+            let direct = Window::empty(high_gain);
+            for host in [88200, 132300, 176400] {
+                let reference = Bank::build::<44100>(&grid, host, Direction::Both);
+                let prepared = Bank::build::<44100>(&direct, host, Direction::Both);
+                for (a, b) in [(reference.up, prepared.up), (reference.down, prepared.down)] {
+                    assert!(
+                        a.gains
+                            .iter()
+                            .map(|x| x.to_bits())
+                            .eq(b.gains.iter().map(|x| x.to_bits()))
+                    );
+                    assert!(
+                        a.rows
+                            .iter()
+                            .map(|r| r.sum.to_bits())
+                            .eq(b.rows.iter().map(|r| r.sum.to_bits()))
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_fixed_host_retains_only_the_phases_it_can_reach() {
         let prepare = |hz| Parallel::<()>::prepared(crate::Preparation::new(hz));
         let native = prepare(44100.);
@@ -1688,6 +1794,36 @@ mod tests {
         check::<44100>(true);
         check::<48000>(false);
         check::<96000>(false);
+    }
+
+    #[test]
+    fn half_band_skips_only_exact_zeros_in_both_directions() {
+        fn check<const RETURN: bool>(rows: &Rows) {
+            assert!(rows.half_band);
+            assert_eq!(rows.rows.len(), 1);
+            let row = &rows.rows[0];
+            let start = row.base as usize;
+            let taps = &rows.gains[start..start + row.count as usize];
+            assert!(taps[taps.len() / 2] != 0.);
+            let lag = [6, 4, 2, 0];
+            let head = 2usize;
+            for age in 0..HOST {
+                let mut history = [[0.; 2]; HOST];
+                history[head.wrapping_sub(age) & (HOST - 1)] = [1., -0.75];
+                let actual = rows.read4::<HOST, RETURN>(&history, head, [0; 4], lag);
+                for (i, &offset) in lag.iter().enumerate() {
+                    let expected = rows.read(&history, head.wrapping_sub(offset), 0);
+                    assert_eq!(actual[i].map(f64::to_bits), expected.map(f64::to_bits));
+                }
+            }
+        }
+        let grid = Window::empty(false);
+        check::<false>(&Bank::build::<44100>(&grid, 88200, Direction::Both).down);
+        check::<false>(&Bank::build::<44100>(&Window::empty(true), 88200, Direction::Both).down);
+        check::<true>(&Bank::build::<96000>(&grid, 48000, Direction::Both).up);
+        let triple = Bank::build::<44100>(&grid, 132300, Direction::Both);
+        assert!(!triple.down.half_band);
+        assert!(!triple.up.half_band);
     }
 
     #[test]

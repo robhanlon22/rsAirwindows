@@ -32,6 +32,8 @@ impl airwindows_dsp::resample::Direct<8> for State {
 }
 
 impl Kernel<8> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,

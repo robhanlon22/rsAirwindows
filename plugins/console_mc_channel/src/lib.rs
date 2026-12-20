@@ -7,7 +7,7 @@ use airwindows_dsp::{
     Kernel, Precision, bass,
     console::m,
     delay::{Fir, Weights},
-    noise, ramp,
+    noise,
 };
 
 airwindows_dsp::plugin!(
@@ -52,6 +52,8 @@ struct State {
 }
 
 impl Kernel<6> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,
@@ -64,15 +66,19 @@ impl Kernel<6> for State {
         let scale = sample_rate / m::DESIGN_RATE;
         self.treble.prepare(scale);
         let warp = bass::warp(scale);
-        for (l, r) in left.iter_mut().zip(right) {
-            let ramp = ramp::Ramp::END;
-            let input = self.noise.high_gain_input(*l, *r);
-            let [treble, mid, bass] = self.strip.split(input, ramp, &settings);
-            let treble = self.treble.process(treble, &settings);
-            let bass = self.sub.subtract_at(bass, 0.0046999 * m::SUB_SCALE, warp);
-            let output = self.strip.mix(treble, mid, bass, &settings, sample_rate);
-            [*l, *r] = self.noise.output(output, precision);
-        }
+        self.strip.frames(
+            [left, right],
+            &settings,
+            sample_rate,
+            &mut self.noise,
+            precision,
+            |treble, bass| {
+                (
+                    self.treble.process(treble, &settings),
+                    self.sub.subtract_at(bass, 0.0046999 * m::SUB_SCALE, warp),
+                )
+            },
+        );
     }
 }
 
