@@ -826,6 +826,11 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | StereoDoubler, Doublelay | Use bounded accumulated motion to resolve the seam over one sample per 2300 design ticks. Scale the first tick like later ones. Preserve the original 32-tick transition. |
 | TapeDelay | Retire stored feedback below the input guard threshold before a later gain increase. Keep regeneration available for a new signal. |
 | EQ, CStrip, CStrip2 | Apply the same quiet hold and release to the tone bands and treble phase memories as to the bypassed cut filters. Include the reference sample only in CStrip2. |
+| ADClip7, ADClip9 | Distribute the DC residual equally over the sixteen coefficients during design. This minimizes the squared perturbation and reduces the spread to 0.170 dB without changing gain at the reference or adding latency. |
+| Srsly, Srsly2, Srsly3 | Match the remaining slope at 16,537.5 Hz with a damped correction to the rejected signal. Preserve the centers, retain the Srsly3 nonlinear gain limit at its reference and transfer both filter states at a rate change. The measured spread falls to 0.100 dB. |
+| BassAmp, BassKit, DubCenter, DubSub, FathomFive | Use the original samples between design instants to distinguish silence and the polarity of the first excitation from ringing. Keep isolated zero crossings, a single intervening impulse and the original FathomFive signal path. Check the phase of a full 17 periods at 85 Hz. |
+| HipCrush, ConsoleHChannel, ConsoleHPre | Taper the trigger and quantized contribution between half and one spacing above unity in double precision. Preserve the hold, release and prominent noise on live input. |
+| DeRez, DeRez2 | Taper the quantizer excitation between half and one spacing above unity in double precision. Use the same floor when checking for an empty design interval. Keep between-tick transients and deliberate away-from-zero quantization. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 

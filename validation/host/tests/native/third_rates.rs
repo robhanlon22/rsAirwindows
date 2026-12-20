@@ -120,3 +120,46 @@ fn bright_signals_reach_the_same_detector_and_output_level() {
         }
     }
 }
+
+#[test]
+fn a_soft_onset_after_silence_keeps_the_sub_octave_polarity() {
+    // A single false crossing can flip the 85 Hz component without
+    // changing its level. Project an integer 17 periods and compare
+    // against the design-rate sine phase, including the leading gap.
+    let split = [0.57, 0.87, 0.75, 0.24, 0.91, 0.43, 0.57, 0.87, 0.75, 1.];
+    for (name, params, start, expected) in [
+        ("BassAmp", &split[..4], 0., -0.91734),
+        ("BassKit", &split[..4], 5.9, -2.08932),
+        ("DubCenter", &split[..], 5.9, 3.03837),
+        ("DubSub", &split[..], -0.001, 2.92848),
+        ("FathomFive", &[0.57, 0.87, 0.75, 1.], 0., -2.49633),
+    ] {
+        let d = find(name);
+        for rate in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+            let hz = rate as f64;
+            let delay = d.latency_at(hz) as usize;
+            for single in [false, true] {
+                let (mut left, mut right): (Vec<_>, Vec<_>) = (0..2 * (rate / 5) + delay)
+                    .map(|i| {
+                        let t = i.saturating_sub(rate / 100) as f64 / hz;
+                        let fade = 0.5 - 0.5 * (TAU * (500. * t).min(0.5)).cos();
+                        let (s, c) = (TAU * 170. * t + start).sin_cos();
+                        (0.5 * fade * s, 0.41 * fade * c)
+                    })
+                    .unzip();
+                render_in_blocks(d, params, single, hz, 127, &mut left, &mut right);
+                let (mut sine, mut cosine) = (0., 0.);
+                for (i, &x) in left[delay + rate / 5..].iter().enumerate() {
+                    let (s, c) = (TAU * 85. * i as f64 / hz).sin_cos();
+                    sine += x * s;
+                    cosine += x * c;
+                }
+                let phase = cosine.atan2(sine);
+                assert!(
+                    sine.hypot(cosine) > 0.002 * hz && (phase - expected).abs() < 0.003,
+                    "{name} {hz} Hz single={single} phase {phase}"
+                );
+            }
+        }
+    }
+}

@@ -6,10 +6,10 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
         Parameter::new("Input", 0.1).gain_db(10_000.0, 4.0),
         Parameter::new("First Frequency", 0.5)
             .short("First Freq")
-            .curve(|x| x.powf(3.0) * 20_000.0)
+            .curve(|x| (x.powf(3.0) * 20_000.0).max(3.969))
             .unit("Hz"),
         Parameter::new("Last Frequency", 0.5)
-            .curve(|x| x.powf(3.0) * 20_000.0)
+            .curve(|x| (x.powf(3.0) * 20_000.0).max(3.969))
             .unit("Hz"),
         Parameter::new("Filter Depth", 0.5)
             .linear(1.0, 5.0)

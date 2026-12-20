@@ -213,15 +213,36 @@ fn detector_levels_follow_the_program_on_the_same_timeline() {
     // controls can clamp most of the chord to silence. Single tones alone
     // do not reveal a biased detector or a displaced gain envelope.
     let tones = [40., 170., 560., 1390., 3310., 6010., 9870., 15070.];
-    for (name, count, phase, loud, expected, tolerance) in [
-        ("BeziCompMono", 8, 1.621, true, -18.90249, 0.075),
-        ("BeziComp", 5, 0., true, -29.63903, 0.07),
-        ("SoftGateMono", 8, 2.763, false, -1.71894, 0.04),
-        ("SoftGate", 8, 0.4379, false, -0.91201, 0.05),
-        ("Swell", 5, 0., true, -30.95526, 0.005),
+    let comp: &[f32] = &[0.57, 0.87, 1.];
+    let gate = &[0.57, 0.87, 0.75];
+    for (name, params, count, phase, loud, expected, tolerance) in [
+        ("BeziCompMono", comp, 8, 1.621, true, -18.90249, 0.075),
+        ("BeziComp", comp, 5, 0., true, -29.63903, 0.07),
+        ("SoftGateMono", gate, 8, 2.763, false, -1.71894, 0.04),
+        ("SoftGate", gate, 8, 0.4379, false, -0.91201, 0.05),
+        ("Swell", comp, 5, 0., true, -30.95526, 0.005),
+        // Clip Only rectifies intersample excess. Compare total power
+        // since isolated fundamental bins can be close to a null.
+        (
+            "ADClip7",
+            &[0.57, 0.87, 0.75, 0.],
+            8,
+            0.,
+            true,
+            9.0897,
+            0.05,
+        ),
+        (
+            "ADClip7",
+            &[0.57, 0.87, 0.75, 0.75],
+            8,
+            0.,
+            true,
+            7.49495,
+            0.19,
+        ),
     ] {
         let d = find(name);
-        let params = [0.57, 0.87, if loud { 1. } else { 0.75 }];
         for rate in RATES {
             let n = rate / 10;
             let lag = d.latency_at(rate as f64) as usize;
@@ -250,7 +271,7 @@ fn detector_levels_follow_the_program_on_the_same_timeline() {
             };
             let mut l = signal(true);
             let mut r = signal(false);
-            render_in_blocks(d, &params, false, rate as f64, 193, &mut l, &mut r);
+            render_in_blocks(d, params, false, rate as f64, 193, &mut l, &mut r);
             let power = l[l.len() - n..].iter().map(|x| x * x).sum::<f64>() / n as f64;
             let reference: f64 = if loud { 0.21 } else { 0.016 };
             let db = 10. * (power / reference.powi(2)).log10();

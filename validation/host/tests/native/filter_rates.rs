@@ -92,6 +92,18 @@ fn point_retains_the_alternating_detector_spacing() {
 }
 
 #[test]
+fn spatial_corrections_follow_the_same_upper_band_response() {
+    check_at(
+        &[
+            ("Srsly", Split, 19_650., 5.52451),
+            ("Srsly2", Uniform(0.68), 19_650., 2.19780),
+            ("Srsly3", Uniform(0.68), 19_650., 2.46374),
+        ],
+        [0.5, 0.41],
+    );
+}
+
+#[test]
 fn the_bezier_peak_clock_preserves_short_compression_cycles() {
     // A single active channel exercises exactly the same sidechain
     // in the linked stereo effect as in either mono instance.

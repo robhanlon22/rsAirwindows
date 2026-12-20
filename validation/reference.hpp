@@ -197,6 +197,11 @@ inline double detectorDuration(double frames,double scale) {
 
 
 
+inline double crushExcitation(double x) {
+    double u=std::clamp(2.*fabs(x)/std::numeric_limits<double>::epsilon()-1.,0.,1.);
+    return u*u*(3.-2.*u);
+}
+
 struct ControlRamp {
     double current = 0., target = 0., increment = 0.;
     int left = 0;
@@ -609,7 +614,7 @@ struct ClipClock {
             }
             double sum=0.;
             for(int j=0;j<16;++j) sum+=(weights[k-1][j]=a[j][16]);
-            weights[k-1][0]+=1.-sum;
+            for(double &gain:weights[k-1]) gain+=(1.-sum)/16.;
         }
     }
     void record(double left,double right) {
@@ -1762,7 +1767,7 @@ std::string referenceHeader(const char *name, bool upstream) {
     return std::string("AWREF1 ") + mode + (upstream ? " upstream " : " corrected ") + name + "\n";
 }
 
-inline bool silentDivider[2]{};
+inline double dividerTrigger[2]{};
 inline bool guitarSidechain = false;
 inline double guitarDetector[2]{};
 inline bool gatedStripInput=false;
@@ -2684,15 +2689,33 @@ struct DesignClock : ParallelCorrection<37> {
                         double &sample=ch ? r : l;
                         bool gap=fabs(sample)<reducerStep;
                         for(int i=first;i<=last;++i)
-                            if(input[i][ch]!=0.) gap=false;
+                            if(crushExcitation(input[i][ch])>0.) gap=false;
                         if(gap) sample=0.;
                     }
                 }
             }
-            if (effect=="FathomFive") {
-                int center=int(input.size())-1-half-int(phase>0.);
-                for(int j=0;j<2;++j)
-                    silentDivider[j]=input[center][j]==0. && input[center+1][j]==0.;
+            if (half && (effect=="FathomFive" || effect=="BassKit" || effect=="BassAmp" ||
+                         effect=="DubCenter" || effect=="DubSub")) {
+                // Count the original input frames between the last
+                // design instant and this one, before the sinc filter.
+                const int head=int(input.size())-1-half;
+                const int center=head-int(phase>0.);
+                const int prev=head-int(ceil((phase+rate)/hz));
+                for(int j=0;j<2;++j) {
+                    auto at=[&](int i){return i<0 ? 0. : input[i][j];};
+                    double &sample=j?r:l;
+                    double trigger=sample;
+                    if(at(prev)!=0. || at(prev-1)!=0.) {
+                        if(at(center)==0. && at(center+1)==0.) trigger=0.;
+                    } else {
+                        int i=prev+1;
+                        while(i<center && at(i)==0.) ++i;
+                        if(at(i)==0. || std::signbit(at(i))!=std::signbit(trigger)) trigger=at(i);
+                    }
+                    if(effect=="FathomFive")
+                        dividerTrigger[j]=fabs(trigger)<1.18e-23 ? 1. : trigger;
+                    else sample=trigger;
+                }
             }
             auto clean=effect=="DeRez5" ? openReduction(l,r,controls,liveDesign,hz) : mix>=0 ? Frame{} : effect=="BezEQ2" ? delayedTreble(treble,4094,2.*controls[0]) : direct(l,r,controls,designBypass,hz);
             if (effect=="FatEQ" || effect=="Pressure5") std::swap(clean,pendingDirect);
@@ -2851,6 +2874,7 @@ void render(const char *name, const char *signal, bool upstream, uint64_t mask =
     std::unique_ptr<MeltdownBlocks<std::conditional_t<single,float,double>>> melt;
     if (!upstream && effect=="Meltdown") melt = std::make_unique<MeltdownBlocks<std::conditional_t<single,float,double>>>();
     guitarSidechain = false;
+    dividerTrigger[0]=dividerTrigger[1]=0.;
     const bool design=!upstream && (rate!=clock.hz || effect=="Baxandall" || effect=="Baxandall2" || effect=="Baxandall3" || effect=="DubPlate2" || effect=="PocketVerbs" || DesignClock::postMix(effect)>=0);
     MidpointInput midpoints;
     const bool halfStep=!upstream && MidpointInput::needed(effect,rate);

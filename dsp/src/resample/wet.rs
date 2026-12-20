@@ -32,6 +32,15 @@ impl<const N: usize> Routing<N> for Upscale {
     const NATIVE_ABOVE: bool = true;
 }
 
+/// For bass synthesizers whose low-band zero crossings drive a divider.
+pub type Divided<T, const N: usize, R = T> = Calibrated<T, N, R, 44100, Divider>;
+
+#[derive(Debug, Default)]
+pub struct Divider;
+impl<const N: usize> Routing<N> for Divider {
+    const DIVIDER: bool = true;
+}
+
 pub fn minimum_latency<const HZ: usize>(rate: f64) -> u32 {
     if rate >= HZ as f64 {
         0
@@ -102,6 +111,7 @@ pub(crate) trait Routing<const N: usize>: Default + Send {
     const LOOKAHEAD: bool = false;
     const PER_TICK: bool = false;
     const NATIVE_ABOVE: bool = false;
+    const DIVIDER: bool = false;
     /// Advance any analysis-side control history while the design kernel
     /// runs directly, in case the host changes rate without a reset.
     fn native(&mut self, _: &[f32; N], _: usize) {}
@@ -533,7 +543,11 @@ fn convert<const N: usize, R: Direct<N>, const HZ: usize, P: Routing<N>, const W
                     start = count;
                     run = controls;
                 }
-                let frame = post.analyzed(frame, &controls, || converter.silent_interval());
+                let frame = if P::DIVIDER {
+                    converter.divider_input(frame)
+                } else {
+                    post.analyzed(frame, &controls, || converter.silent_interval())
+                };
                 [a[count], b[count]] = frame;
                 if !P::SEPARATE && split {
                     subtract[count] = post.direct::<R>(frame, &controls, HZ as f64, true);

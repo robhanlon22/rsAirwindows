@@ -9,7 +9,7 @@ use airwindows_dsp::{
     math, noise,
 };
 
-type Clocked = airwindows_dsp::resample::Calibrated<State, 4>;
+type Clocked = airwindows_dsp::resample::Divided<State, 4>;
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 4>, metadata::METADATA);
 
 #[derive(Default)]

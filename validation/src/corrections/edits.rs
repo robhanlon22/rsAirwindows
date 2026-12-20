@@ -232,8 +232,8 @@ fn feedback(name: &str) -> &'static [Edit] {
         if (vibDepth < 2.*std::numeric_limits<double>::min()) vibDepth=0.;",
         )],
         "FathomFive" => &[
-            ("if (inputSampleL > 0)", "if (silentDivider[0] || inputSampleL > 0)"),
-            ("if (inputSampleR > 0)", "if (silentDivider[1] || inputSampleR > 0)"),
+            ("if (inputSampleL > 0)", "if ((dividerTrigger[0] == 0. ? inputSampleL : dividerTrigger[0]) > 0)"),
+            ("if (inputSampleR > 0)", "if ((dividerTrigger[1] == 0. ? inputSampleR : dividerTrigger[1]) > 0)"),
             (
                 "if (iirSampleLA > 0) iirSampleLA -= dcblock;\n\t\telse iirSampleLA += dcblock;",
                 "iirSampleLA -= fmax(-dcblock, fmin(dcblock, iirSampleLA * 0.5));",
@@ -712,6 +712,20 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         "DeRez" | "DeRez2" => &[
             ("inputSampleL = fpdL * 1.18e-17;", "inputSampleL = *in1;"),
             ("inputSampleR = fpdR * 1.18e-17;", "inputSampleR = *in2;"),
+            (
+                "if (incrementB > 0.0005)",
+                "const double driveL = crushExcitation(inputSampleL);
+                 const double driveR = crushExcitation(inputSampleR);
+                 if (incrementB > 0.0005)",
+            ),
+            (
+                "inputSampleL *= (1.0 - incrementB);",
+                "inputSampleL *= (1.0 - incrementB)*driveL;",
+            ),
+            (
+                "inputSampleR *= (1.0 - incrementB);",
+                "inputSampleR *= (1.0 - incrementB)*driveR;",
+            ),
         ],
         "XLowpass" => &[
             QUIET_LEFT,
@@ -879,6 +893,7 @@ fn quiet_inputs(name: &str) -> &'static [Edit] {
         | "FatEQ"
         | "Fracture"
         | "HardVacuum"
+        | "HipCrush"
         | "Hypersoft"
         | "Logical4"
         | "Loud"

@@ -6,6 +6,18 @@ pub const HD: f64 = 8388608.0;
 // Include the last float rounding of a preceding processor.
 pub(crate) const GUARD_PEAK: f64 = ((u32::MAX as f64 * 1.18e-17) as f32).next_up() as f64;
 
+/// A zero-crossing quantizer turns an arbitrarily small rounding
+/// residue into a whole code. Resolve the transition between half
+/// and one double-precision ULP at full scale. Never gate the dry path.
+#[inline]
+pub(crate) fn excitation(sample: f64) -> f64 {
+    if sample.abs() >= f64::EPSILON {
+        return 1.;
+    }
+    let x = (sample.abs() * (2. / f64::EPSILON) - 1.).max(0.);
+    x * x * (3. - 2. * x)
+}
+
 /// The step above the lower candidate, including on an exact integer.
 /// Adding first can round -1e-20 + 1 to 1 and skip the zero code.
 #[inline]
@@ -531,6 +543,17 @@ impl Benford {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn zero_crossing_excitation_preserves_resolvable_inputs() {
+        for polarity in [-1., 1.] {
+            let ulp = polarity * f64::EPSILON;
+            assert_eq!(excitation(0.5 * ulp), 0.);
+            assert_eq!(excitation(0.75 * ulp), 0.5);
+            assert_eq!(excitation(ulp), 1.);
+            assert_eq!(excitation(polarity * 1e-6), 1.);
+        }
+    }
 
     #[test]
     fn slope_matches_the_ordered_sum_at_every_supported_depth() {

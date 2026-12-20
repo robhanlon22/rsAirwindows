@@ -16,10 +16,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let at = unique_offset(name, source, input)?;
     source.insert_str(
         at,
-        r"static unsigned remaining[2] = {};
+        r"static double remaining[2] = {};
         auto amount = [&](int ch, double x) {
-            if (fabs(x) >= 1.18e-23) remaining[ch] = 768;
-            else if (remaining[ch]) --remaining[ch];
+            remaining[ch] = std::max(768.*crushExcitation(x), remaining[ch]-1.);
             return std::min(1.0, remaining[ch] / 512.0);
         };
         const double crushL = amount(0, inputSampleL);
@@ -35,9 +34,16 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         retune(name, source, band)?;
         for side in ["L", "R"] {
             let sample = format!("{band}[biqs_out{side}]");
+            let start = format!("{sample} *= bitFactor;");
+            check_occurrences(name, source, &start, 1)?;
+            let drive = format!("drive_{band}{side}");
+            *source = source.replace(
+                &start,
+                &format!("const double {drive}=crushExcitation({sample}); {start}"),
+            );
             let step = format!("{sample} /= bitFactor;");
             check_occurrences(name, source, &step, 1)?;
-            *source = source.replace(&step, &format!("{step} {sample} *= crush{side};"));
+            *source = source.replace(&step, &format!("{step} {sample} *= crush{side}*{drive};"));
         }
     }
     Ok(())

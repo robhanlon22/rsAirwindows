@@ -478,7 +478,8 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
         self.wet.push(frame);
     }
 
-    /// Require a gap at least one design interval wide. Even an isolated
+    /// Require a gap at least one design interval wide. DeRez ignores
+    /// the same half-ULP residue here as at its quantizer. An isolated
     /// host impulse between design frames must reach a neighboring tick.
     #[inline]
     pub(super) fn silent_interval(&self) -> [bool; 2] {
@@ -493,22 +494,43 @@ impl<T: Copy, const HZ: usize, const WET: usize> Bridge<T, HZ, WET> {
         let after = ((span - s.phase) / HZ as f64) as usize;
         let start = s.host.wrapping_sub(s.delay + before) & (HOST - 1);
         std::array::from_fn(|ch| {
-            (0..=before + after).all(|n| s.input[(start + n) & (HOST - 1)][ch] == 0.)
+            (0..=before + after)
+                .all(|n| s.input[(start + n) & (HOST - 1)][ch].abs() <= f64::EPSILON * 0.5)
         })
     }
 
-    /// Is the original input silent at the center of this tick?
-    /// Use only for zero-crossing logic. The filtered signal can still
-    /// contain legitimate energy from a nearby impulse on that channel.
+    /// A divider remembers an extra crossing for the rest of a note.
+    /// Suppress pre-ringing before an onset and retain the polarity of
+    /// the first sample. Cover the preceding design interval so even a
+    /// single host impulse between ticks can excite the divider.
     #[inline]
-    pub fn silent_at_tick(&self) -> [bool; 2] {
+    pub fn divider_input(&self, frame: Frame) -> Frame {
         let s = &self.source;
         if s.delay == 0 {
-            return [false; 2];
+            return frame;
         }
-        let age = s.delay + usize::from(s.phase > 0.);
-        let i = s.host.wrapping_sub(age) & (HOST - 1);
-        std::array::from_fn(|ch| s.input[i][ch] == 0. && s.input[(i + 1) & (HOST - 1)][ch] == 0.)
+        let fraction = usize::from(s.phase > 0.);
+        let center = s.host.wrapping_sub(s.delay + fraction);
+        let width = ((s.phase + s.rate) / HZ as f64).ceil() as usize - fraction;
+        std::array::from_fn(|ch| {
+            let at = |i| s.input[center.wrapping_sub(i) & (HOST - 1)][ch];
+            if at(width) != 0. || at(width + 1) != 0. {
+                // After a hard stop a ringing negative lobe must not
+                // arm the next half-cycle. Keep isolated zero crossings.
+                let next = s.input[center.wrapping_add(1) & (HOST - 1)][ch];
+                return if at(0) == 0. && next == 0. {
+                    0.
+                } else {
+                    frame[ch]
+                };
+            }
+            let first = (0..width).rev().map(at).find(|&v| v != 0.).unwrap_or(0.);
+            if first == 0. || first.is_sign_negative() != frame[ch].is_sign_negative() {
+                first
+            } else {
+                frame[ch]
+            }
+        })
     }
 
     /// Return the aligned wet and dry pair on each host frame.
@@ -858,13 +880,13 @@ mod tests {
             let mut impulses = [false; 48];
             for i in 0..2048 {
                 // Isolated zero crossings in a fade on the left, wide
-                // gaps between single-sample impulses on the right.
+                // gaps with sub-ULP residue between impulses on the right.
                 let x = if i % 2 == 0 {
-                    1e-15 / f64::from(i + 1)
+                    f64::EPSILON * 2048. / f64::from(i + 1)
                 } else {
                     0.
                 };
-                let y = if i % 37 == 2 { 1. } else { 0. };
+                let y = if i % 37 == 2 { 1. } else { 1e-21 };
                 if src.capture([x, y], [0.; 2], ()).is_none() {
                     continue;
                 }

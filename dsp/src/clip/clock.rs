@@ -99,7 +99,13 @@ impl<const LIMIT: usize> Clock<LIMIT> {
                 }
                 b[i] = x / a[i][i];
             }
-            b[0] += 1. - b.iter().sum::<f64>();
+            // Unit gain at DC with the smallest squared change to the
+            // fit. Putting the whole error on the newest tap biases
+            // the intersample peaks used by the clipping detector.
+            let correction = (1. - b.iter().sum::<f64>()) / TAPS as f64;
+            for tap in b {
+                *tap += correction;
+            }
         }
     }
 

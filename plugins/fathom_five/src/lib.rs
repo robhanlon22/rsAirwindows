@@ -62,12 +62,11 @@ impl Kernel<4> for State {
                 self.clock.capture(raw, direct, [root, sub, frequency, wet])
             {
                 let input = self.noise.input(a, b);
-                // On digital silence the original guard is positive. Do
-                // not let ringing from the anti-alias filter add crossings.
-                let silent = self.clock.silent_at_tick();
+                let [l, r] = self.clock.divider_input([a, b]);
+                let trigger = self.noise.input(l, r);
                 self.clock.push(std::array::from_fn(|i| {
                     let channel = &mut self.channels[i];
-                    channel.octave.track(if silent[i] { 1. } else { input[i] });
+                    channel.octave.track(trigger[i]);
                     channel.generate(input[i], freq, root, sub) * mix
                 }));
             }

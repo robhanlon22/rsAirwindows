@@ -317,7 +317,8 @@ fn edits_round_trip_at_adjacent_processor_positions_and_keep_stored_clap_ranges(
 #[test]
 fn routing_and_delay_tail_bounds_follow_the_rate() {
     for rate in [
-        44100., 48000., 69999., 70000., 70001., 88200., 96000., 176400., 191999., 192000.,
+        44100_f64, 44101., 48000., 69999., 70000., 70001., 88200., 96000., 176400., 191999.,
+        192000.,
     ] {
         for name in [
             "BitDualPan",
@@ -338,13 +339,56 @@ fn routing_and_delay_tail_bounds_follow_the_rate() {
         } else {
             3
         };
-        for (name, frames) in [("SampleDelay", 4421.), ("SampleUndelay", 4511.)] {
-            let tail = (frames * rate / 44100.) as u32 + support;
-            assert_eq!(lookup(name).tail_at(rate), Some(tail), "{name} at {rate}");
-        }
+        let delay = (4421. * rate / 44100.) as u32 + support;
+        assert_eq!(lookup("SampleDelay").tail_at(rate), Some(delay), "{rate}");
+        // The positive end of SampleUndelay is +50 ms + 101 design
+        // samples after the reported dry frame. For a fractional 50 ms
+        // the maximum advance also needs the near side of the filter.
+        let undelay = lookup("SampleUndelay");
+        let latency = (rate / 20.).ceil() as u32 + if rate % 20. == 0. { 0 } else { support };
+        let last = latency + (2306. * rate / 44100.) as u32 + support;
+        assert_eq!(undelay.latency_at(rate), latency, "{rate}");
+        assert_eq!(undelay.tail_at(rate), Some(last), "{rate}");
         let window = (256. * rate / 44100.).ceil() as u32;
         assert_eq!(lookup("Meltdown").latency_at(rate), window);
         assert_eq!(lookup("Meltdown").tail_at(rate), Some(window));
         assert_eq!(lookup("SoftClock3").tail_at(rate), None);
     }
+}
+
+#[test]
+fn calibrated_controls_report_physical_units_and_actual_lower_limits() {
+    let room = lookup("Ultralight");
+    assert_eq!(room.unit(4), "ms");
+    for (position, text) in [(0., "0"), (0.5, "21.3333"), (1., "85.3333")] {
+        assert_eq!(room.display(4, position), text);
+        let parsed = room.parse_display(4, text).unwrap();
+        assert_eq!(room.display(4, f64::from(parsed as f32)), text);
+    }
+    for name in ["Energy", "Energy2"] {
+        for (i, band) in lookup(name).params[..8].iter().enumerate() {
+            assert!(
+                band.name
+                    .contains(&format!("{} samples at 44.1 kHz", i + 2))
+            );
+        }
+    }
+    for (name, floor) in [
+        ("XHighpass", "44.1"),
+        ("XLowpass", "44.1"),
+        ("XBandpass", "2.205"),
+        ("XNotch", "13.23"),
+        ("BiquadPlus", "4.41"),
+        ("XRegion", "3.969"),
+        ("ZRegion", "3.969"),
+        ("ZRegion2", "3.969"),
+    ] {
+        let d = lookup(name);
+        for slot in 1..=if name.contains("Region") { 2 } else { 1 } {
+            assert_eq!(d.unit(slot), "Hz");
+            assert_eq!(d.display(slot, 0.), floor, "{name}");
+            assert_eq!(d.display(slot, 1.), "20000");
+        }
+    }
+    assert_eq!(lookup("XHighpass").display(1, 0.25), "44.1");
 }

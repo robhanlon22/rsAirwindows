@@ -37,7 +37,7 @@ impl Kernel<10> for State {
             band(lf, lo, lc, 3000.0, 20.0, 1e-5),
         ]);
         for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
+            let dry = self.noise.high_gain_input(*l, *r);
             let crushed = self.bands.process(dry, [*l, *r]);
             let frame = std::array::from_fn(|i| dry[i] * (1.0 - wet) + crushed[i] * wet);
             [*l, *r] = self.noise.output(frame, precision);

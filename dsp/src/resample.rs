@@ -5,8 +5,8 @@ pub(crate) use parallel::GainReturn;
 pub use parallel::{Detector, Generator, Parallel, latency, parallel_latency};
 pub(crate) use wet::Routing;
 pub use wet::{
-    Balance, Blend, Calibrated, Direct, Linear, Lookahead, MinimumRate, Ramped, RampedSplit,
-    Return, Serial, Switched, Tapered, Wet, minimum_latency,
+    Balance, Blend, Calibrated, Direct, Divided, Linear, Lookahead, MinimumRate, Ramped,
+    RampedSplit, Return, Serial, Switched, Tapered, Wet, minimum_latency,
 };
 
 /// A parallel correction that adds to or subtracts from the original

@@ -221,7 +221,7 @@ impl Reducer {
         if self.step <= MIN_STEP {
             return frame;
         }
-        frame.map(|x| round_away(x, self.step) * (1.0 - self.step))
+        frame.map(|x| round_away(x, self.step) * (1.0 - self.step) * crate::quantize::excitation(x))
     }
 }
 

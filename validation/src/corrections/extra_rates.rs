@@ -129,33 +129,94 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
     }
     if matches!(name, "Srsly" | "Srsly2" | "Srsly3") {
-        let anchor = "double K = tan(M_PI * biquadM2[0]);";
-        let sections = [
-            "biquadM2",
-            "biquadM7",
-            "biquadM10",
-            "biquadS3",
-            "biquadS5",
-            "biquadL3",
-            "biquadL7",
-            "biquadR3",
-            "biquadR7",
-        ];
-        let mut fit = String::from("if (getSampleRate()!=44100.) {\n");
-        for band in sections {
-            use std::fmt::Write as _;
-            write!(
-                fit,
-                "{{ double a=2.*M_PI*{band}[0],b=a*getSampleRate()/44100.;
-              {band}[1]*=(sin(a)/a)/(sin(b)/b); }}\n"
-            )
-            .expect("write to string");
-        }
-        fit.push_str("}\n");
-        fit.push_str(anchor);
-        replace(name, source, anchor, 1, &fit)?;
+        spatial(name, source)?;
     }
     Ok(())
+}
+
+// Keep the original coefficient setup and 44.1 kHz loop. Above
+// the reference, solve a second bandpass on the rejected signal.
+fn spatial(name: &str, source: &mut String) -> io::Result<()> {
+    use std::fmt::Write as _;
+    let anchor = "double K = tan(M_PI * biquadM2[0]);";
+    let mut setup = String::from(
+        r"
+        struct SpatialTail {
+            double z1=0., z2=0., gain=0., pole=0., limit=0.;
+            void tune(double *p,double rate) {
+                double a=2.*M_PI*p[0], b=a*rate/44100., q=p[1];
+                double ratio=(sin(a)/a)/(sin(b)/b);
+                p[1] *= ratio;
+                double k=tan(a/2.), ref=tan(b/2.);
+                double x=tan(M_PI*16537.5/rate), y=tan(M_PI*0.375);
+                double slope=fmax(0., k/((x*x-k*k)*ratio) - ref*y/(x*(y*y-ref*ref)))/q;
+                double tau=fmax(2.*slope,rate/(4.*M_PI*44100.));
+                gain=slope/((1.+tau)*(1.+tau));
+                pole=(1.-tau)/(1.+tau);
+                limit=1.+(1.+ref*ref)/ref*q;
+            }
+            double process(double *p,int n,double x,double drive) {
+                x *= fmin(fabs(1.+x*drive),limit);
+                const double c=(z1 + gain*((1.-p[2])*x-p[n])) / (1.+gain*(1.-p[2]));
+                double y=(x-c)*p[2]+p[n];
+                p[n]=p[n+1]-y*p[5];
+                p[n+1]=(x-c)*p[4]-y*p[6];
+                y += c;
+                z1=z2-2.*pole*c;
+                z2=-gain*(x-y)-pole*pole*c;
+                return y;
+            }
+        };
+        static SpatialTail tails[9];
+        if (getSampleRate()>44100.) {
+    ",
+    );
+    let driven = name == "Srsly3";
+    if driven {
+        replace(
+            name,
+            source,
+            "double tempSample = (mid * dia0)",
+            1,
+            "double tempSample; tempSample = (mid * dia0)",
+        )?;
+    }
+    for (index, suffix) in ["M2", "M7", "M10", "S3", "S5", "L3", "L7", "R3", "R7"]
+        .into_iter()
+        .enumerate()
+    {
+        let band = format!("biquad{suffix}");
+        let right = suffix.starts_with('R');
+        let state = if right && !driven { 9 } else { 7 };
+        let input = match suffix.as_bytes()[0] {
+            b'M' => "mid",
+            b'S' => "side",
+            b'L' => "isoSampleL",
+            _ => "isoSampleR",
+        };
+        let factor = if driven {
+            "dia0".to_owned()
+        } else {
+            format!("{band}[2]")
+        };
+        let drive = if driven { "nonLin" } else { "0." };
+        let start = unique_offset(
+            name,
+            source,
+            &format!("tempSample = ({input} * {factor}) + {band}[{state}];"),
+        )?;
+        let end = unique_offset(name, source, &format!("double {suffix}Sample ="))?;
+        let original = &source[start..end];
+        let edit = format!(
+            "if(getSampleRate()>44100.) tempSample=tails[{index}].process({band},{state},{input},{drive}); else {{ {original} }}\n"
+        );
+        source.replace_range(start..end, &edit);
+        writeln!(setup, "tails[{index}].tune({band},getSampleRate());")
+            .expect("writing to a string cannot fail");
+    }
+    setup.push_str("}\n");
+    setup.push_str(anchor);
+    replace(name, source, anchor, 1, &setup)
 }
 
 fn pear(name: &str, source: &mut String) -> io::Result<()> {

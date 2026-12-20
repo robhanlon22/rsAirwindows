@@ -10,8 +10,8 @@ pub(super) const METADATA: Metadata = Metadata::stereo(
             .short("Reflectivity")
             .curve(|x| (x * 4.99).trunc()),
         Parameter::new("Predelay", 0.54)
-            .curve(|x| (x * 64.0 * x * 64.0).trunc())
-            .unit("samples"),
+            .curve(|x| (x * 64.0 * x * 64.0).trunc() / 48.0)
+            .unit("ms"),
         Parameter::percent("Dry/Wet", 0.5),
         Parameter::percent("Distance", 0.0),
     ],

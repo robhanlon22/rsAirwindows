@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, linked::dub, noise};
 
-type Clocked = airwindows_dsp::resample::Wet<State, 10, 9>;
+type Clocked = airwindows_dsp::resample::Divided<State, 10, airwindows_dsp::resample::Linear<9>>;
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 10>, metadata::METADATA);
 
 #[derive(Debug, Default)]
