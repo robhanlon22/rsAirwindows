@@ -270,3 +270,42 @@ fn triangular_dither_keeps_native_word_statistics() {
         }
     }
 }
+
+#[test]
+fn small_speakers_do_not_turn_a_decayed_filter_tail_into_new_codes() {
+    let d = find("Monitoring");
+    let mut fx = load_small(d);
+    for rate in [44100., 48000., 88200., 96000., 132300., 192000.] {
+        let fade = (rate / 500_f64).ceil() as usize;
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            for (mode, frames, level) in [
+                (7, 256, 0.),
+                (8, fade / 3, 0.125),
+                (7, 1, 0.125),
+                (8, fade, -0.0625),
+                (8, 1, 0.1875),
+            ] {
+                let mut l = vec![level; frames];
+                let mut r = vec![level * 0.5; frames];
+                process(&mut fx, rate, &select(d, mode), &mut l, &mut r);
+            }
+            let mut last = 0;
+            for offset in (0..4096).step_by(256) {
+                let mut l = [0.; 256];
+                let mut r = l;
+                process(&mut fx, rate, &select(d, 8), &mut l, &mut r);
+                if let Some(i) = l.iter().zip(r).rposition(|(&a, b)| a != 0. || b != 0.) {
+                    last = offset + i;
+                }
+            }
+            // The slowest matched section here (48 kHz) decays in
+            // 11.7 ms. Keep the ring-out, allow for a quantization step
+            // either way and reject the old 29+ ms stream of new codes.
+            assert!(
+                last > 10 && last < (rate * 0.015) as usize,
+                "{rate} Hz, last code {last}"
+            );
+        }
+    }
+}

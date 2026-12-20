@@ -260,8 +260,25 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
     let legacy = cases
         .get(band_start..band_end)
         .ok_or_else(|| super::source_changed(name, "monitor band order"))?;
+    let clear = if first {
+        "finish(quietL,inputSampleL,biquadL[7],biquadL[8],u,v);
+         finish(quietR,inputSampleR,biquadR[7],biquadR[8],u,v);"
+    } else {
+        "finish(quietL,inputSampleL,biquad[fix_sL1],biquad[fix_sL2],u,v);
+         finish(quietR,inputSampleR,biquad[fix_sR1],biquad[fix_sR2],u,v);"
+    };
     let condition = format!(
-        "if(overallscale==1.){{{legacy}}}else{{
+        "{{
+        bool quietL=fabs(inputSampleL)<1.18e-23,quietR=fabs(inputSampleR)<1.18e-23;
+        auto finish=[](bool quiet,double &x,double &a,double &b,double &c,double &d){{
+            if(quiet && std::max({{fabs(x),fabs(a),fabs(b),fabs(c),fabs(d)}})<.5/8388608.)
+                x=a=b=c=d=0.;
+        }};
+        if(overallscale==1.){{
+            {legacy}
+            double u=0.,v=0.;
+            {clear}
+        }}else{{
         static SpeakerFit profiles[5];
         auto &s=profiles[processing-7];
         if(fresh)s.setup(overallscale,
@@ -269,7 +286,10 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
             processing==7?.0825:processing==11?.46:.1575);
         inputSampleL=s.run(0,inputSampleL);
         inputSampleR=s.run(1,inputSampleR);
-    }}"
+        auto &a=s.memory[0], &b=s.memory[1];
+        finish(quietL,inputSampleL,a[0][0],a[0][1],a[1][0],a[1][1]);
+        finish(quietR,inputSampleR,b[0][0],b[0][1],b[1][0],b[1][1]);
+    }} }}"
     );
     cases.replace_range(band_start..band_end, &condition);
     let band = if first {

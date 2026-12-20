@@ -37,9 +37,23 @@ impl Speaker {
     #[inline]
     pub(super) fn filter(&mut self, mut frame: Frame) -> Frame {
         for (x, [first, last]) in frame.iter_mut().zip(&mut self.memory) {
+            let silent = x.abs() < crate::noise::DENORMAL_THRESHOLD;
             *x = first.bandpass(*x, self.peak);
             if let Some(c) = self.edge {
                 *x = last.filter(*x, c);
+            }
+            // A positive residual arbitrarily close to zero can make
+            // the digit scorer emit a full code. Retire only a silent
+            // speaker whose output and *both* sections have all fallen
+            // below half a code. Preserve quiet program and zero crossings.
+            if silent
+                && [*x, first.z1, first.z2, last.z1, last.z2]
+                    .into_iter()
+                    .all(|v| v.abs() < 0.5 / crate::quantize::HD)
+            {
+                *x = 0.;
+                *first = TransposedState::default();
+                *last = TransposedState::default();
             }
         }
         frame
@@ -114,6 +128,19 @@ mod tests {
                         "{rate} mode {mode}: {c:?}"
                     );
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn quiet_program_still_reaches_the_speaker() {
+        for mode in [7, 8, 9, 10, 11] {
+            for scale in [1., 48000. / 44100., 2., 192000. / 44100.] {
+                let mut s = Speaker::new(mode, scale);
+                let small = 1e-12;
+                let tick = s.filter([small, -small]);
+                assert!(tick[0] > 0. && tick[1] < 0.);
+                assert_eq!(s.filter([0., 0.]), [0., 0.]);
             }
         }
     }

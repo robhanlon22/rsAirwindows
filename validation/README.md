@@ -719,6 +719,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | AngleEQ, ConsoleX3, ConsoleX3Mono, ChimeyGuitar, ChimeyGuitar2, PointyGuitar, PunchyGuitar | Blend neighboring stage outputs over 1/32 of a pole at each boundary. Keep the original integer endpoint and limit motion to the existing two-millisecond fade. |
 | GlitchShifter, TripleSpread | Keep the cursor moving. Approach the current recording continuously within one tick of travel per full window (0.0265 cents). Overlap two cursors during width edits with shared recording, crossing and feedback histories. |
 | GlitchShifter, TripleSpread, StereoChorus, Chorus, ChorusEnsemble, Ensemble, ADT, Vibrato, Doublelay, StereoDoubler | Interpolate adjacent second differences with the same fraction as the signal. Read the next neighbor across wrap and preserve the integer endpoint. |
+| Monitoring, Monitoring2, Monitoring3 | On a silent input retire each speaker separately once the output and all active section states have decayed below half a code. Keep the full decay above that floor and admit low-level audio. |
 
 The [comparison results](../VALIDATION.md#c-audio-comparison) include both profiles. The separate Rust stress tests cover extreme levels and very quiet tails outside these reference signals.
 
