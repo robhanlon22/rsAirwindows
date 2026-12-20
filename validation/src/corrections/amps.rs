@@ -14,7 +14,7 @@ const FILTER: &str = r"const auto ampLoss = [](double input, unsigned &quiet) {
         if (level >= 1.) quiet = 0;
         else if (quiet < 2049) ++quiet;
         if (quiet <= 2048) return 0.;
-        return (1. - level) * (1. - level) / 128.;
+        return (1. - level) * (1. - level) / 80.;
     };
     const auto ampLowpass = [](double state, double signal, double k, double loss, double eq) {
         const double slow = fmax(0., 1. - 512. * eq);

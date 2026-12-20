@@ -1,20 +1,20 @@
 //! Keep the original two-point average and its slew detector one
 //! design sample apart, including between integer multiples of 44.1 kHz.
-pub(crate) use crate::delay::FractionalTap as AverageWindow;
+use super::FractionalTap;
 
 #[derive(Debug, Default)]
-pub(crate) struct Averages([f64; 7]);
+pub struct Interval([f64; 7]);
 
-impl Averages {
+impl Interval {
     #[inline]
-    pub(crate) fn delay(&mut self, input: f64, window: AverageWindow) -> f64 {
+    pub fn delay(&mut self, input: f64, window: FractionalTap) -> f64 {
         self.0.copy_within(..6, 1);
         self.0[0] = input;
         window.read(|age| self.0[age])
     }
 
     #[inline]
-    pub(crate) fn process(&mut self, input: f64, window: AverageWindow) -> f64 {
+    pub fn process(&mut self, input: f64, window: FractionalTap) -> f64 {
         let previous = self.delay(input, window);
         (0.0 + previous + input) * 0.5
     }
@@ -28,9 +28,9 @@ mod tests {
         let values = [-0.0, 0.0, -0.125, 1e-12, 1.75, f64::from(f32::MAX)];
         for previous in values {
             for input in values {
-                let mut bank = Averages::default();
-                bank.process(previous, AverageWindow::default());
-                let output = bank.process(input, AverageWindow::default());
+                let mut bank = Interval::default();
+                bank.process(previous, FractionalTap::default());
+                let output = bank.process(input, FractionalTap::default());
                 for sum in [0. + previous + input, 0. + input + previous] {
                     assert_eq!(output.to_bits(), (sum / 2.).to_bits());
                 }
@@ -40,7 +40,7 @@ mod tests {
 
     #[test]
     fn changing_the_lag_reads_contiguous_independent_input_histories() {
-        let mut banks = [Averages::default(), Averages::default()];
+        let mut banks = [Interval::default(), Interval::default()];
         for (i, rate) in [44100., 88199., 88200., 176399., 176400., 192000., 48000.]
             .into_iter()
             .cycle()
@@ -48,7 +48,7 @@ mod tests {
             .enumerate()
         {
             let scale = rate / 44100.;
-            let tap = AverageWindow::new(scale);
+            let tap = FractionalTap::new(scale);
             let ramp = banks[0].process(i as f64, tap);
             let constant = banks[1].process(-0.125, tap);
             if i >= 6 {

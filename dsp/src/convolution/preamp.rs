@@ -28,7 +28,9 @@ impl Personality {
         let drive = self.drive.at_rate(target, rate);
         let active = drive > 0. || self.tail > 0;
         self.tail = if drive > 0. {
-            taps
+            // A rate change after muting must not reveal the end of an
+            // older, longer window, including its two cubic neighbours.
+            (taps * 192000).div_ceil(44100) + 2
         } else {
             self.tail.saturating_sub(1)
         };
@@ -39,7 +41,24 @@ impl Personality {
 #[derive(Debug, Default)]
 struct Channel {
     history: History<33>,
-    previous: f64,
+    previous: Smear,
+}
+
+/// Feed the previous output back after one 44.1 kHz interval. Both
+/// read points must precede the new output to avoid an algebraic loop.
+#[derive(Debug, Default)]
+pub struct Smear([f64; 5]);
+
+impl Smear {
+    pub fn previous(&self, scale: f64) -> f64 {
+        let i = (scale as usize).clamp(1, 4);
+        let a = self.0[i - 1];
+        a + (self.0[i] - a) * scale.fract()
+    }
+    pub fn record(&mut self, value: f64) {
+        self.0.copy_within(..4, 1);
+        self.0[0] = value;
+    }
 }
 
 #[derive(Debug, Default)]
@@ -53,6 +72,7 @@ pub struct Preamp<M> {
 
 #[derive(Debug)]
 struct Settings {
+    scale: f64,
     threshold: f64,
     hardness: f64,
     breakup: f64,
@@ -71,10 +91,11 @@ impl Settings {
         clippy::approx_constant,
         reason = "Keep the original rounded breakup angle"
     )]
-    fn new<M: Model>(params: &[f32; 4]) -> Self {
+    fn new<M: Model>(params: &[f32; 4], rate: f64) -> Self {
         let [threshold, color, drive, output] = params.map(f64::from);
         let personality = boost(M::personality(color)).sqrt();
         Self {
+            scale: crate::math::scale(rate),
             threshold,
             hardness: if threshold < 1.0 {
                 1.0 / (1.0 - threshold)
@@ -115,9 +136,11 @@ impl Channel {
             settings.saturate(self.color::<M>(driven, settings))
         };
         let smear = f64::from(random) / noise::UINT_MAX * M::SMEAR;
-        let output = (shaped * (1.0 - smear) + self.previous * smear) * settings.output;
+        let output = (shaped * (1.0 - smear) + self.previous.previous(settings.scale) * smear)
+            * settings.output;
         // Crystal remembers the sample before the output blend.
-        self.previous = if M::FEEDBACK { output } else { shaped };
+        self.previous
+            .record(if M::FEEDBACK { output } else { shaped });
         output
     }
 }
@@ -131,7 +154,10 @@ impl<M: Model> Kernel<4> for Preamp<M> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let mut settings = Settings::new::<M>(params);
+        let mut settings = Settings::new::<M>(params, rate);
+        for channel in &mut self.channels {
+            channel.history.configure(rate);
+        }
         let color = settings.personality;
         let levels = [settings.drive, settings.output];
         for (l, r) in left.iter_mut().zip(right) {

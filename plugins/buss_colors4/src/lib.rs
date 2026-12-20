@@ -6,7 +6,7 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, clip,
     convolution::{Tap, consoles},
-    delay::History,
+    delay::TapHistory,
     math, noise, ramp, sag,
 };
 use metadata::MODES;
@@ -47,7 +47,6 @@ struct Settings {
     input_gain: f64,
     output_gain: f64,
     window: usize,
-    delays: [usize; 33],
 }
 
 impl Settings {
@@ -61,7 +60,6 @@ impl Settings {
             input_gain: gain(console.input_db) * gain(f64::from(input) * 36.0 - 18.0),
             output_gain: gain(console.output_db) * gain(f64::from(output) * 36.0 - 18.0 + 3.3),
             window: (console.window as f64 * scale) as usize,
-            delays: std::array::from_fn(|i| ((i + 1) as f64 * scale) as usize),
         }
     }
 }
@@ -109,7 +107,7 @@ struct State {
     channels: [Channel; 2],
     // Tap 33 reaches frame 148 at the maximum scale of 4.5. Write every frame
     // even at low rates so changing the tap spacing cannot revive old audio.
-    history: History<[f64; 2], 149>,
+    history: TapHistory<33>,
     noise: noise::Stereo,
 }
 
@@ -124,8 +122,7 @@ impl State {
         // and advancing the sag envelope only once during a model change.
         let output = self.colors.render(settings.model, rate, |model| {
             let mut output = driven;
-            for (&delay, &tap) in settings.delays.iter().zip(CONSOLES[model].response) {
-                let delayed = self.history.at(delay);
+            for (delayed, &tap) in self.history.frames().zip(CONSOLES[model].response) {
                 for ch in 0..2 {
                     output[ch] += delayed[ch] * tap.gain(level[ch]);
                 }
@@ -157,6 +154,7 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let &[color, input, output, wet] = params;
+        self.history.prepare(math::scale(rate));
         let mut settings = Settings::new(rate, color, input, output);
         let targets = [settings.input_gain, settings.output_gain, f64::from(wet)];
         if self.window != settings.window {

@@ -2,13 +2,12 @@
 
 use crate::{biquad, clip, math, noise, stages::DampedIdle};
 
-mod averages;
 mod deck;
 mod eq;
 pub mod fatness;
 pub mod tone;
 mod transport;
-pub(crate) use averages::{AverageWindow, Averages};
+pub(crate) use crate::delay::{FractionalTap as AverageWindow, Interval as Averages};
 pub use deck::{MonoDeck, Recording, StereoDeck};
 pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
 pub use transport::{Flutter, LinkedFlutter, LinkedSettings, Transport};

@@ -3,6 +3,7 @@
 mod amps;
 mod angle;
 mod automation;
+mod cabinets;
 mod chase;
 mod crush;
 mod cut_fades;
@@ -337,6 +338,7 @@ fn apply_path(name: &str, source: &mut String, path: Path) -> io::Result<()> {
     stages::apply(name, source)?;
     angle::apply(name, source)?;
     grid::apply(name, source)?;
+    cabinets::apply(name, source)?;
     poles::apply(name, source)?;
     cut_fades::apply(name, source)?;
     recovery::apply(name, source)?;

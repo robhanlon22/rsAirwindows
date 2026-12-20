@@ -104,6 +104,7 @@ impl State {
 
 #[derive(Debug, Default)]
 struct State {
+    clock: airwindows_dsp::resample::WetClock,
     channels: [Channel; 2],
     ultrasonic: AmpUltrasonic,
     cabinets: amp::Cabinets<{ cabinets::HP_STACK.len() }>,
@@ -114,11 +115,12 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        rate: f64,
+        host_rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        let rate = airwindows_dsp::resample::WetClock::BASE;
         let [gain, tone, output, wet] = params.map(f64::from);
 
         let tone_eq = (1.1 - tone) / 1.2;
@@ -141,11 +143,15 @@ impl Kernel<4> for State {
         };
         self.ultrasonic
             .tune(((18000.0 + tone * 1000.0) / rate).clamp(0.001, 0.49));
-        self.cabinets.configure(rate);
+        self.cabinets.configure(host_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);
             let random = amp::fractions(&self.noise);
-            let driven = self.amplify(dry, random, &settings);
+            if let Some(sample) = self.clock.input(dry, host_rate) {
+                let wet = self.amplify(sample, random, &settings);
+                self.clock.push(wet);
+            }
+            let driven = self.clock.smooth();
             let frame = self.cabinets.process(dry, driven, random, &mix);
             [*l, *r] = self.noise.output(frame, precision);
         }

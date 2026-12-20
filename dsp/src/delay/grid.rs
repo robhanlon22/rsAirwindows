@@ -39,21 +39,23 @@ impl FractionalTap {
     }
 }
 
-/// The longest lag is 63 * 192000 / 44100, plus two interpolation points.
+/// Keep one continuous input timeline per channel. At 192 kHz,
+/// 115 design lags plus interpolation support fit in 512 frames.
 #[derive(Debug)]
-pub struct FirHistory {
-    samples: [[f64; 2]; 512],
+pub struct TapHistory<const N: usize, const C: usize = 2> {
+    samples: [[f64; C]; 512],
     position: usize,
-    taps: [FractionalTap; 63],
+    taps: [FractionalTap; N],
     scale: f64,
 }
 
-impl Default for FirHistory {
+impl<const N: usize, const C: usize> Default for TapHistory<N, C> {
     fn default() -> Self {
+        const { assert!(N > 0 && N <= 115 && C > 0) }
         let mut state = Self {
-            samples: [[0.; 2]; 512],
+            samples: [[0.; C]; 512],
             position: 0,
-            taps: [FractionalTap::default(); 63],
+            taps: [FractionalTap::default(); N],
             scale: 0.,
         };
         state.prepare(1.);
@@ -61,7 +63,7 @@ impl Default for FirHistory {
     }
 }
 
-impl FirHistory {
+impl<const N: usize, const C: usize> TapHistory<N, C> {
     pub fn prepare(&mut self, scale: f64) {
         if self.scale != scale {
             self.scale = scale;
@@ -73,18 +75,32 @@ impl FirHistory {
 
     pub fn reset(&mut self) {
         self.position = 0;
-        self.samples.fill([0.; 2]);
+        self.samples.fill([0.; C]);
     }
 
-    /// Start with the tap one design sample behind the input.
     #[inline]
-    pub fn process(&mut self, input: [f64; 2], taps: &[f64]) -> [f64; 2] {
+    pub fn push(&mut self, input: [f64; C]) {
         self.position = (self.position + 511) % 512;
         self.samples[self.position] = input;
+    }
+
+    /// Tap one starts one design sample behind the current input.
+    #[inline]
+    pub fn frames(&self) -> impl Iterator<Item = [f64; C]> + '_ {
+        self.taps.iter().map(|tap| {
+            std::array::from_fn(|ch| tap.read(|i| self.samples[(self.position + i) % 512][ch]))
+        })
+    }
+}
+
+pub type FirHistory = TapHistory<63>;
+
+impl FirHistory {
+    #[inline]
+    pub fn process(&mut self, input: [f64; 2], taps: &[f64]) -> [f64; 2] {
+        self.push(input);
         let mut sum = [0.; 2];
-        for (tap, &weight) in self.taps.iter().zip(taps) {
-            let frame: [f64; 2] =
-                std::array::from_fn(|ch| tap.read(|i| self.samples[(self.position + i) % 512][ch]));
+        for (frame, &weight) in self.frames().zip(taps) {
             sum[0] += frame[0] * weight;
             sum[1] += frame[1] * weight;
         }

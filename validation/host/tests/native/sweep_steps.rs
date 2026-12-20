@@ -591,6 +591,20 @@ fn tape_trim_steps_and_bypass_reversals_are_continuous() {
     }
 }
 
+#[test]
+fn cabinet_switches_and_stereo_depth_overlap_live_histories() {
+    for rate in [44100., 96000.] {
+        for (name, parameters, limit) in [
+            ("Cabs", &[0, 1, 2, 4, 5][..], 0.018),
+            ("StereoChorus", &[0, 1], 0.019),
+            ("StereoEnsemble", &[0, 1], 0.046),
+        ] {
+            let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+            repeated_sweep(name, parameters, &p, limit, rate);
+        }
+    }
+}
+
 fn repeated_sweep(name: &str, parameters: &[usize], controls: &[f32], limit: f64, hz: f64) {
     let mut fx = load(find(name));
     let lead = 48000;

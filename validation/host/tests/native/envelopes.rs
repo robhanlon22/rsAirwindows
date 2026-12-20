@@ -330,10 +330,15 @@ fn cabs_size_automation_between_updates_does_not_touch_the_envelope() {
             p.reset();
             let mut input = [0., 1., 0.33, 0., 0., 1.];
             let mut out = Vec::new();
-            for i in 0..512 {
-                // Four host frames per cabinet update. A size change on
-                // any of the first three should not rebalance the history.
-                input[3] = if change && i % 4 != 3 { 1. } else { 0. };
+            for i in 0_usize..512 {
+                // Cabinet controls belong to the frame at or immediately
+                // before the center of the input window. A 192 kHz host
+                // alternates between four and five frames per update.
+                let half = 105; // ceil(24 * 192000 / 44100)
+                let age = i + half;
+                let center = (age * 44100).div_ceil(192000) * 192000 / 44100;
+                let captured = i == 0 || center == age;
+                input[3] = if change && !captured { 1. } else { 0. };
                 let mut l = [if i % 7 == 0 { 0.125 } else { -0.375 }];
                 let mut r = [0.125];
                 process(&mut p, 192_000., &input, &mut l, &mut r);

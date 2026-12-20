@@ -716,20 +716,61 @@ fn chorus_ensemble(source: &mut String) -> io::Result<()> {
     )
 }
 fn stereo_ensemble(source: &mut String) -> io::Result<()> {
-    // Keep twelve separate rings. Read the selected age in each complete
-    // array before advancing its write head.
-    for id in 'A'..='L' {
-        let op = if "ACEGIK".contains(id) { "=" } else { "+=" };
+    let name = "StereoEnsemble";
+    replace(
+        name,
+        source,
+        "int cycleEnd = floor(overallscale);",
+        1,
+        "int cycleEnd = 1;",
+    )?;
+    let start = super::unique_offset(name, source, "double temp = 0.0;")?;
+    let end = super::unique_offset(name, source, "inputSampleL = (outL * outlevel)")?;
+    let mut sum = source[start..end].to_owned();
+    for (i, id) in ('A'..='L').enumerate() {
+        let (ch, op) = if i % 2 == 0 { ("L", "=") } else { ("R", "+=") };
         let old = format!(
             "one{id}--; if (one{id} < 0 || one{id} > maxdelay{id}) {{one{id} = maxdelay{id};}} temp {op} d{id}[one{id}];"
         );
-        let new = format!(
-            "const int len{id} = sizeof(d{id}) / sizeof(d{id}[0]);
-            temp {op} d{id}[(one{id}+maxdelay{id}) % len{id}];
-            if (--one{id} < 0) one{id} = len{id}-1;"
-        );
-        replace("StereoEnsemble", source, &old, 1, &new)?;
+        replace(
+            name,
+            &mut sum,
+            &format!("d{id}[one{id}] = inputSample{ch};"),
+            1,
+            "",
+        )?;
+        replace(
+            name,
+            &mut sum,
+            &old,
+            1,
+            &format!("temp {op} ensemble{ch}.read(ages[{i}]*overallscale);"),
+        )?;
     }
+    source.replace_range(start..end,&format!(
+        "static TimedHistory ensembleL,ensembleR;
+        ensembleL.data.push_back(inputSampleL); ensembleR.data.push_back(inputSampleR);
+        static SettingFade voices;
+        static std::array<int,12> delays[2];
+        std::array<int,12> request={{maxdelayA,maxdelayB,maxdelayC,maxdelayD,maxdelayE,maxdelayF,maxdelayG,maxdelayH,maxdelayI,maxdelayJ,maxdelayK,maxdelayL}};
+        if(voices.a<0) delays[0]=request;
+        int slot=voices.a<0?0:voices.a;
+        voices.follow(delays[slot]==request?slot:1-slot,getSampleRate());
+        if(voices.start) delays[voices.b]=request;
+        auto mix=[&](auto ages){{
+            double outL=0.,outR=0.;
+            {sum}
+            return std::array<double,2>{{outL,outR}};
+        }};
+        auto a=mix(delays[voices.a]), b=mix(delays[voices.b]);
+        outL=a[0]*(1.-voices.mix)+b[0]*voices.mix;
+        outR=a[1]*(1.-voices.mix)+b[1]*voices.mix;
+        static ControlRamp blend;
+        double target=outlevel;
+        double outlevel=blend.follow(target,int(getSampleRate()*0.002));
+        dryL=dryR=1.-outlevel*0.65;
+        "
+    ));
     Ok(())
 }
 fn take_care(source: &mut String) -> io::Result<()> {

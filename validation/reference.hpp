@@ -298,7 +298,10 @@ struct TapeBand {
     double last=0.,older=0.,out1=0.,out2=0.;
     double apply(double x,double scale) {
         if(scale<=1.) return x;
-        double g=tan(M_PI*fmin(0.499,0.5/scale));
+        return lowpass(x,fmin(0.499,0.5/scale));
+    }
+    double lowpass(double x,double cutoff) {
+        double g=tan(M_PI*cutoff);
         double denom=1.+sqrt(2.)*g+g*g;
         double y=(g*g*(x+2.*last+older)-2.*(g*g-1.)*out1-(1.-sqrt(2.)*g+g*g)*out2)/denom;
         older=last; last=x; out2=out1; out1=y;

@@ -31,6 +31,9 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             replace(name, source, &old, 1, &new)?;
         }
     }
+    if name == "StereoChorus" {
+        stereo_chorus(source)?;
+    }
     if name == "Doublelay" {
         for (channel, other) in [('L', 'R'), ('R', 'L')] {
             let old = format!("inputSample{channel} += feedback{channel}*feedbackDirect;");
@@ -416,4 +419,68 @@ fn blend(source: &mut String, start: usize, end: usize, render: &str, after: &st
         "
         ),
     );
+}
+
+fn stereo_chorus(source: &mut String) -> io::Result<()> {
+    let name = "StereoChorus";
+    replace(
+        name,
+        source,
+        "int cycleEnd = floor(overallscale);",
+        1,
+        "int cycleEnd=1;",
+    )?;
+    replace(
+        name,
+        source,
+        "cycle++;",
+        1,
+        "static ParallelCorrection<2> converter(getSampleRate());
+        if(converter.capture(inputSampleL,inputSampleR,{0.,0.},{A,B})){
+            static ControlRamp lfo; static TapFade heads;
+            double target=pow(0.32+(float(converter.controls[0])/6),10);
+            double depth=(float(converter.controls[1])/60)/target;
+            heads.select(depth,0.,44100.);
+            double speed=lfo.follow(target,88);
+            cycle++;",
+    )?;
+    for (ch, init) in [('L', "double "), ('R', "")] {
+        let offset = format!("{init}offset = depth + (depth * sin(sweep{ch}));");
+        let i = unique_offset(name, source, &offset)?;
+        let tail = format!("p{ch}[count+2]))/50);");
+        let j = unique_offset(name, source, &tail)? + tail.len();
+        let body = source[i..j].trim_start_matches("double ");
+        let code=format!("auto read{ch}=[&](double depth){{
+            int count=gcount,temp{ch}=0;
+            double {body}
+            return double(temp{ch})/16776704.;
+        }};
+        inputSample{ch}=read{ch}(heads.x[heads.a])*(1.-heads.mix)+read{ch}(heads.x[heads.b])*heads.mix;");
+        source.replace_range(i..j, &code);
+        replace(
+            name,
+            source,
+            &format!("inputSample{ch} = ((double)(temp{ch}/16776704.0));"),
+            1,
+            "",
+        )?;
+    }
+    let marker = if source.contains("//begin 32 bit stereo") {
+        "//begin 32 bit stereo"
+    } else {
+        "//begin 64 bit stereo"
+    };
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        &format!(
+            "converter.wet.push_back({{inputSampleL,inputSampleR}});
+        }}
+        double unusedL,unusedR;
+        converter.output(inputSampleL,inputSampleR,unusedL,unusedR);
+        {marker}"
+        ),
+    )
 }

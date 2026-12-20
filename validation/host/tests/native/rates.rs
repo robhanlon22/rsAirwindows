@@ -744,26 +744,64 @@ fn moving_heads_keep_the_design_drive_and_lag() {
     check_response("Discontapeity", &[0.68], 5.3159, 0.16);
 }
 
+fn rate_controls(name: &str) -> Vec<f32> {
+    let d = find(name);
+    d.params
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            if d.menu_steps(i) > 0 {
+                p.default
+            } else if p.name == "Dry/Wet" {
+                1.
+            } else {
+                0.68
+            }
+        })
+        .collect()
+}
+
+#[test]
+fn amplifier_and_modulation_clocks_keep_the_design_response() {
+    // Gains for the same five tones at 44.1 kHz. The nonlinear amps
+    // also have a signal-dependent contribution from the speaker.
+    for (name, gain, limit) in [
+        ("Apicolypse", 8.7024, 0.01),
+        ("BigAmp", 7.413, 0.06),
+        ("BussColors4", 16.7114, 0.01),
+        ("Cabs", -10.115, 0.02),
+        ("Calibre", 8.0072, 0.01),
+        ("Cider", 8.6795, 0.02),
+        ("CrickBass", 10.3249, 0.025),
+        ("Crystal", 9.2865, 0.01),
+        ("Elation", 5.9991, 0.24),
+        ("FireAmp", 6.8527, 0.06),
+        ("GrindAmp", 7.6482, 0.06),
+        ("LeadAmp", 2.9756, 0.08),
+        ("LilAmp", 2.7928, 0.01),
+        ("Luxor", 8.3787, 0.01),
+        ("MidAmp", 2.1436, 0.27),
+        ("Neverland", 8.9842, 0.01),
+        ("Precious", 8.8361, 0.02),
+        ("StereoChorus", -0.3689, 0.05),
+        ("StereoEnsemble", -1.9067, 0.15),
+    ] {
+        check_response(name, &rate_controls(name), gain, limit);
+    }
+    compare_neighbors(
+        &["Cabs", "StereoEnsemble", "StereoChorus"],
+        &[88200, 132300, 176400],
+        0.01,
+    );
+}
+
 fn compare_neighbors(names: &[&str], boundaries: &[usize], limit: f64) {
     for &rate in boundaries {
         let signals = [rate - 1, rate].map(|hz| (hz, tones(hz), multitone(hz, 0.062, -0.817)));
         for &name in names {
             let d = find(name);
             let mut fx = load(d);
-            let params: Vec<_> = d
-                .params
-                .iter()
-                .enumerate()
-                .map(|(i, p)| {
-                    if d.menu_steps(i) > 0 {
-                        p.default
-                    } else if p.name == "Dry/Wet" {
-                        1.
-                    } else {
-                        0.68
-                    }
-                })
-                .collect();
+            let params = rate_controls(name);
             for process in [Vst3::process, Vst3::process_f32] {
                 let [a, b] = signals.each_ref().map(|(hz, signal, side)| {
                     fx.reset();

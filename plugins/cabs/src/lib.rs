@@ -7,7 +7,7 @@ use airwindows_dsp::{
     Kernel, Precision,
     bass::resonance::discharge,
     convolution::{StereoHistory, Tap, cabinets},
-    math, noise, resample, sag,
+    noise, ramp, resample, sag,
 };
 use metadata::MODES;
 
@@ -60,7 +60,6 @@ impl Slew {
 }
 
 struct Settings {
-    speaker: &'static [Tap],
     intensity: f64,
     dynamics: f64,
     window: usize,
@@ -75,19 +74,21 @@ struct Settings {
 }
 
 impl Settings {
-    fn new(params: &[f32; 6]) -> Self {
-        let [_, intensity, loudness, size, axis, gain] = params.map(f64::from);
+    // A model change shares the recording with its predecessor.
+    // Continue recording even if the return is muted.
+    fn response(&self, model: usize) -> &'static [Tap] {
+        if self.intensity == 0. {
+            &[]
+        } else {
+            SPEAKERS[model]
+        }
+    }
+
+    fn new([intensity, loudness, size, axis, gain]: [f64; 5]) -> Self {
         let slew = Slew::new((1.0 - loudness).powf(5.0) + 0.021);
         let output_slew = Slew::new(slew.fall.sqrt());
         let resonance = 0.0298 + (1.0 - size) / 8.0;
         Self {
-            // Keep recording the input at zero Intense. A model switch
-            // can use any of those samples on the next frame.
-            speaker: if intensity == 0.0 {
-                &[]
-            } else {
-                SPEAKERS[MODES.index(params[0])]
-            },
             intensity: intensity.powf(4.0),
             dynamics: 5.0 * intensity.powf(2.0) * loudness.powf(2.0),
             window: 4 + (size * 5.0) as usize,
@@ -184,7 +185,11 @@ struct State {
     window: usize,
     channels: [Channel; 2],
     cabinet: Cabinet,
-    interpolation: resample::Interpolator,
+    band: airwindows_dsp::biquad::Stereo,
+    previous: Option<([f64; 5], Settings)>,
+    clock: resample::Parallel<[f32; 6]>,
+    mode: ramp::Crossfade<usize>,
+    levels: ramp::Controls<4>,
     noise: noise::Stereo,
 }
 
@@ -197,30 +202,51 @@ impl Kernel<6> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let settings = Settings::new(params);
-        self.interpolation.configure(math::scale(rate));
-        if self.window != settings.window && self.interpolation.updates(left.len()).has_tick() {
-            for channel in &mut self.channels {
-                channel.envelope.resize(self.window, settings.window);
-            }
-            self.window = settings.window;
-        }
+        self.clock.configure(rate);
+        // The alternating correction emphasizes energy just below the
+        // internal Nyquist frequency. Roll off there before reconstruction
+        // so the two images cannot reinforce at the original rate.
+        self.band.tune_lowpass(
+            21300. / resample::WetClock::BASE,
+            std::f64::consts::FRAC_1_SQRT_2,
+        );
         for (l, r) in left.iter_mut().zip(right) {
-            if self.interpolation.advance() {
-                let input = self.noise.high_gain_input(*l, *r);
+            let sample = self.noise.high_gain_input(*l, *r);
+            if let Some((input, controls)) = self.clock.capture(sample, [0.; 2], *params) {
+                let [_, intense, loud, size, axis, output] = controls.map(f64::from);
+                let [intense, loud, axis, output] = self
+                    .levels
+                    .follow([intense, loud, axis, output], resample::WetClock::BASE);
+                let targets = [intense, loud, size, axis, output];
+                if self
+                    .previous
+                    .as_ref()
+                    .is_none_or(|(old, _)| *old != targets)
+                {
+                    self.previous = Some((targets, Settings::new(targets)));
+                }
+                let (_, settings) = self.previous.as_ref().expect("initialized cabinet");
+                if self.window != settings.window {
+                    for channel in &mut self.channels {
+                        channel.envelope.resize(self.window, settings.window);
+                    }
+                    self.window = settings.window;
+                }
                 let drive: [Drive; 2] =
-                    std::array::from_fn(|i| self.channels[i].drive(input[i], &settings));
-                let response = self.cabinet.convolve(
-                    drive.each_ref().map(|d| d.direct),
-                    drive.each_ref().map(|d| d.level),
-                    settings.speaker,
+                    std::array::from_fn(|i| self.channels[i].drive(input[i], settings));
+                let level = drive.each_ref().map(|d| d.level);
+                let response = self.mode.render(
+                    MODES.index(controls[0]),
+                    resample::WetClock::BASE,
+                    |model| self.cabinet.response(level, settings.response(model)),
                 );
+                self.cabinet.record(drive.each_ref().map(|d| d.direct));
                 let frame = std::array::from_fn(|i| {
-                    self.channels[i].output(input[i], &drive[i], response[i], &settings)
+                    self.channels[i].output(input[i], &drive[i], response[i], settings)
                 });
-                self.interpolation.push(frame);
+                self.clock.push(self.band.frame(frame));
             }
-            [*l, *r] = self.noise.output(self.interpolation.frame(), precision);
+            [*l, *r] = self.noise.output(self.clock.frame().0, precision);
         }
     }
 }
@@ -232,7 +258,7 @@ mod tests {
     #[test]
     fn bass_discharge_preserves_quiet_sample_polarity_and_full_level_decay() {
         for size in [0., 0.5, 1.] {
-            let settings = Settings::new(&[0., 0., 0., size, 1., 1.]);
+            let settings = Settings::new([0., 0., size, 1., 1.]);
             for sample in [0.005, -0.005, 0.5, -0.5] {
                 let mut ch = Channel::default();
                 let output = ch.head_bump(0, sample, &settings);
@@ -252,15 +278,15 @@ mod tests {
 
     #[test]
     fn zero_intensity_still_records_the_longest_response() {
-        let muted = Settings::new(&[1., 0., 0., 0., 0., 1.]);
-        assert!(muted.speaker.is_empty());
+        let muted = Settings::new([0., 0., 0., 0., 1.]);
+        assert!(muted.response(5).is_empty());
         let mut cab = Cabinet::default();
         let active = cabinets::LARGE_COMBO;
         let level = [0.25, 0.75];
         for _ in 0..3 {
             for i in 0..MAX_TAPS {
                 let frame = if i == 0 { [0.5, -0.25] } else { [0.; 2] };
-                assert_eq!(cab.convolve(frame, level, muted.speaker), [0.; 2]);
+                assert_eq!(cab.convolve(frame, level, muted.response(5)), [0.; 2]);
             }
             let last = active[MAX_TAPS - 1];
             assert_eq!(
