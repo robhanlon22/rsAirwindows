@@ -425,6 +425,9 @@ fn room_and_internal_rate_sweeps_cannot_cut_a_later_lap() {
         ("kCathedral5", 4, 0.015),
         ("kStation", 4, 0.015),
         ("kWoodRoom", 4, 0.025),
+        ("CreamCoat", 0, 0.02),
+        ("ClearCoat", 0, 0.01),
+        ("CrunchCoat", 0, 0.01),
         ("CansAW", 0, 0.02),
         ("Cans", 0, 0.02),
         ("Cans", 1, 0.02),
@@ -548,4 +551,40 @@ fn a_room_filter_edit_keeps_both_sides_of_the_current_interval() {
 fn capture_subdivisions_and_short_bypass_reversals_keep_the_clock_continuous() {
     adjacent("DeRez4", 0, 32, 835, 0.798969, 1e-5);
     compare("DeRez5", 1, 32, 1057, [0.96875, 1.], 0, 0.01);
+}
+
+#[test]
+fn coat_changes_follow_the_old_return_until_it_is_silent() {
+    // A high-Sustain allpass can have sharp steps on its own. Compare
+    // each sample against an identical performance with the knob held.
+    const LEAD: usize = 48_000 + 64;
+    for name in ["CloudCoat", "ClearCoat", "CreamCoat", "CrunchCoat"] {
+        let descriptor = find(name);
+        let mut fx = load(descriptor);
+        for process in [Vst3::process, Vst3::process_f32] {
+            let mut run = |pattern: f32| {
+                fx.reset();
+                let mut knobs: Vec<_> = descriptor.params.iter().map(|p| p.default).collect();
+                knobs[0] = 0.;
+                *knobs.last_mut().unwrap() = 1.;
+                let (mut l, mut r): (Vec<_>, Vec<_>) =
+                    (0..LEAD + 96).map(|i| <(f64, f64)>::from(input(i))).unzip();
+                for (x, y) in l[..LEAD].chunks_mut(512).zip(r[..LEAD].chunks_mut(512)) {
+                    process(&mut fx, 48_000., &knobs, x, y);
+                }
+                knobs[0] = pattern;
+                process(&mut fx, 48_000., &knobs, &mut l[LEAD..], &mut r[LEAD..]);
+                [l, r]
+            };
+            let held = run(0.);
+            for (a, b) in held.into_iter().zip(run(1. / 16.)) {
+                let peak = a[LEAD..].iter().copied().map(f64::abs).fold(0., f64::max);
+                assert!(peak > 0.001, "{name} needs a live return");
+                for i in 0..96 {
+                    let expected = a[LEAD + i] * (1. - (i + 1) as f64 / 96.);
+                    assert!((b[LEAD + i] - expected).abs() < 3e-7, "{name} frame {i}");
+                }
+            }
+        }
+    }
 }

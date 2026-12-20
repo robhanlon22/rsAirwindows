@@ -577,3 +577,11 @@ fn room_subdivisions_preserve_level_and_predelay_in_seconds() {
         check_response(name, p, db, 0.15);
     }
 }
+
+#[test]
+fn coat_tanks_keep_their_design_rate() {
+    check_first_reflection("ClearCoat", &[0.5, 1.], 8.753);
+    check_first_reflection("CrunchCoat", &[0.5, 0., 1., 1.], 8.934);
+    check_response("ClearCoat", &[0.5, 1.], 8.466, 0.4);
+    check_response("CloudCoat", &[0.5, 0.5, 1.], 12.022, 0.17);
+}

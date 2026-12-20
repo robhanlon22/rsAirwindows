@@ -207,6 +207,7 @@ const STUDIOS: [[usize; 16]; 5] = [
 
 #[derive(Debug)]
 pub struct Coat {
+    pattern: Pattern,
     tank: Tank,
     feedback: Lines,
     gain: f64,
@@ -215,6 +216,7 @@ pub struct Coat {
 impl Default for Coat {
     fn default() -> Self {
         Self {
+            pattern: Default::default(),
             tank: Tank::new(&COATS),
             feedback: Lines::default(),
             gain: 0.0,
@@ -224,13 +226,28 @@ impl Default for Coat {
 
 impl Coat {
     pub fn reset(&mut self) {
+        self.pattern = Default::default();
         self.tank.reset();
         self.feedback = Lines::default();
     }
 
-    pub fn tune(&mut self, select: f32, regen: f32) {
-        self.tank.select(&COATS[PATTERNS.index(select)]);
+    pub fn invalidate(&mut self) {
+        let active = self.tank.active;
+        self.tank.reset();
+        self.tank.select(active);
+        self.feedback = Lines::default();
+    }
+
+    pub fn regeneration(&mut self, regen: f32) {
         self.gain = (1.0 - (1.0 - f64::from(regen)).powf(2.0)) * 0.0625;
+    }
+
+    pub fn select(&mut self, preset: f32, rate: f64) -> (bool, f64) {
+        let result = self.pattern.coat(&mut self.tank, preset, rate);
+        if result.0 {
+            self.feedback = Lines::default();
+        }
+        result
     }
 
     pub fn process(&mut self, input: Frame) -> Frame {
@@ -246,6 +263,7 @@ impl Coat {
 /// matrix and output sum. A preset change resets the delays alone.
 #[derive(Debug)]
 pub struct CoatReflections {
+    pattern: Pattern,
     tank: Tank,
     previous: Frame,
 }
@@ -253,6 +271,7 @@ pub struct CoatReflections {
 impl Default for CoatReflections {
     fn default() -> Self {
         Self {
+            pattern: Default::default(),
             tank: Tank::new(&COATS),
             previous: Frame::default(),
         }
@@ -261,12 +280,17 @@ impl Default for CoatReflections {
 
 impl CoatReflections {
     pub fn reset(&mut self) {
+        self.pattern = Default::default();
         self.tank.reset();
         self.previous = Frame::default();
     }
 
-    pub fn select(&mut self, preset: f32) {
-        self.tank.select(&COATS[PATTERNS.index(preset)]);
+    pub fn select(&mut self, preset: f32, rate: f64) -> (bool, f64) {
+        let result = self.pattern.coat(&mut self.tank, preset, rate);
+        if result.0 {
+            self.previous = Frame::default();
+        }
+        result
     }
 
     pub fn delays(&mut self, input: Frame, feedback: Lines, gain: f64) -> (Frame, Lines) {
@@ -438,6 +462,15 @@ struct Pattern {
     level: Switch,
 }
 impl Pattern {
+    fn coat(&mut self, tank: &mut Tank, preset: f32, rate: f64) -> (bool, f64) {
+        let index = PATTERNS.index(preset);
+        // Two milliseconds each way for these near-unity feedback paths.
+        let (change, level) = self.advance(index, 2. * rate);
+        if change {
+            tank.select(&COATS[index]);
+        }
+        (change, level)
+    }
     fn advance(&mut self, index: usize, rate: f64) -> (bool, f64) {
         let first = self.selected.is_none();
         let stable = self.selected == Some(index);

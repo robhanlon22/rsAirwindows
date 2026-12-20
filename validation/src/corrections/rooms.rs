@@ -11,7 +11,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "VerbThic" | "VerbTiny" => wide(name, source),
         "kCathedral5" | "kStation" | "kAlienSpaceship" | "kGuitarHall2" | "kWoodRoom"
         | "kBeyond" | "kCathedral4" | "VerbSixes" | "TakeCare" | "kPlate140" | "kPlate240"
-        | "CreamCoat" | "kGuitarHall" | "kCathedral3" | "kCosmos" => subdivision(name, source),
+        | "kGuitarHall" | "kCathedral3" | "kCosmos" => subdivision(name, source),
+        "CreamCoat" | "ClearCoat" | "CloudCoat" | "CrunchCoat" => coat(name, source),
         "Chamber" | "Chamber2" | "Verbity" | "Verbity2" | "Galactic" | "Galactic3" => {
             tank(name, source)
         }
@@ -714,4 +715,108 @@ fn on_clock(name: &str, source: &mut String, before: &str, after: &str) -> io::R
         ),
     );
     Ok(())
+}
+
+fn coat(name: &str, source: &mut String) -> io::Result<()> {
+    let key = if name == "CloudCoat" {
+        "cloudcoat"
+    } else {
+        "clearcoat"
+    };
+    let mut select = String::new();
+    blocks(
+        name,
+        source,
+        &format!("if ({key} != prev{key}) {{"),
+        1,
+        |_, body| {
+            select.push_str(body);
+            Ok(String::new())
+        },
+    )?;
+    let mix = "if (wet < 1.0) {";
+    let start = "double drySampleR = inputSampleR;";
+    let clear = if name == "CreamCoat" {
+        subdivision(name, source)?;
+        "for(double &v:bez) v=0.; bez[bez_cycle]=1.;"
+    } else {
+        replace(
+            name,
+            source,
+            "overallscale *= getSampleRate();",
+            1,
+            "overallscale = 1.;",
+        )?;
+        let targets = if name == "CloudCoat" {
+            &["wet", "dry", "gaintrim", "sustain"][..]
+        } else {
+            &["wet", "dry"][..]
+        };
+        super::automation::smooth(name, source, "double drySampleL = inputSampleL;", targets)?;
+        match name {
+            "CrunchCoat" => {
+                replace(
+                    name,
+                    source,
+                    "derez*getSampleRate() >= 1.",
+                    1,
+                    "derez*44100. >= 1.",
+                )?;
+                replace(
+                    name,
+                    source,
+                    "++idleFrames == 2048) {",
+                    1,
+                    "++idleFrames == 2048) { monitor=WetClock{};",
+                )?;
+                on_clock(
+                    name,
+                    source,
+                    "if (idleFrames < 2048) {",
+                    "inputSampleL *= roomFade;",
+                )?;
+                "lastTwoL=lastTwoR=lastRefL=lastRefR=lastStepL=lastStepR=0.;
+                 cycle=1.; lastVerb=0.001;"
+            }
+            "CloudCoat" => {
+                on_clock(name, source, start, "inputSampleL *= sqrt(gaintrim);")?;
+                "avgAL=avgBL=avgCL=avgDL=avgDR=avgHR=avgLR=avgPR=0.;
+                 prevMulchAL=prevMulchAR=0.;"
+            }
+            _ => {
+                on_clock(name, source, start, mix)?;
+                "prevMulchAL=prevMulchAR=0.;
+                 subAL=subBL=subCL=subDL=subAR=subBR=subCR=subDR=0.;"
+            }
+        }
+    };
+    replace(name, source, "static WetClock monitor;", 1, "")?;
+    replace(
+        name,
+        source,
+        start,
+        1,
+        &format!(
+            "{start}
+         static WetClock monitor;
+         static BypassFade transition;
+         static int chosen=-1;
+         double level=transition.follow(chosen<0||chosen=={key},getSampleRate());
+         if(chosen<0||(chosen!={key}&&level==0.)){{
+            chosen={key};
+            {select}
+            feedbackAL=feedbackBL=feedbackCL=feedbackDL=0.;
+            feedbackDR=feedbackHR=feedbackLR=feedbackPR=0.;
+            monitor=WetClock{{}};
+            {clear}
+         }}"
+        ),
+    )?;
+    replace(
+        name,
+        source,
+        mix,
+        1,
+        &format!("inputSampleL *= level; inputSampleR *= level; {mix}"),
+    )
 }

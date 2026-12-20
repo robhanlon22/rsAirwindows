@@ -40,7 +40,7 @@ impl Kernel<5> for State {
         right: &mut [f64],
     ) {
         let [select, regen, resolution, predelay, mix] = *params;
-        self.tank.tune(select, regen);
+        self.tank.regeneration(regen);
         let clock = Clock::fixed(resolution, rate);
         let length = Predelay::length(predelay, &clock);
         let balance = f64::from(mix) * 2.0;
@@ -48,6 +48,12 @@ impl Kernel<5> for State {
         let wet_gain = balance.min(1.0) * balance.min(1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
+            let (change, level) = self.tank.select(select, rate);
+            if change {
+                self.sampler = Default::default();
+                self.monitor = Default::default();
+                self.previous = [0.; 2];
+            }
             // Unity regeneration would integrate the dry path's noise.
             let input = [*l, *r].map(noise::flush_tiny);
             if let Some(sample) = self.monitor.input(input, rate) {
@@ -63,8 +69,9 @@ impl Kernel<5> for State {
             }
             let [wet_gain, dry_gain] = self.mix.follow([wet_gain, dry_gain], rate);
             let wet = self.monitor.smooth();
-            let mixed =
-                std::array::from_fn(|i| wet[i].clamp(-1.0, 1.0) * wet_gain + dry[i] * dry_gain);
+            let mixed = std::array::from_fn(|i| {
+                wet[i].clamp(-1.0, 1.0) * level * wet_gain + dry[i] * dry_gain
+            });
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }

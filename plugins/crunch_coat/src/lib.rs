@@ -3,7 +3,12 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, ramp::Switch, stages::HISTORY_FRAMES};
+use airwindows_dsp::{
+    Kernel, Precision, noise,
+    ramp::{Controls, Switch},
+    resample::WetClock,
+    stages::HISTORY_FRAMES,
+};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
@@ -11,6 +16,8 @@ use airwindows_dsp::reverb::four::Coat;
 
 struct State {
     tank: Coat,
+    monitor: WetClock,
+    mix: Controls<2>,
     phase: f64,
     idle: usize,
     audible: Switch,
@@ -24,6 +31,8 @@ impl Default for State {
     fn default() -> Self {
         Self {
             tank: Coat::default(),
+            monitor: Default::default(),
+            mix: Default::default(),
             phase: 1.0,
             idle: 0,
             audible: Switch::default(),
@@ -36,6 +45,14 @@ impl Default for State {
 }
 
 impl State {
+    fn restart(&mut self) {
+        self.monitor = Default::default();
+        self.phase = 1.;
+        self.modulation = 0.001;
+        self.previous = [0.; 2];
+        self.current = [0.; 2];
+    }
+
     fn reflections(&mut self, input: [f64; 2], step: f64) -> [f64; 2] {
         // Only one tick fits in a host frame. Excess phase would
         // persist after slowing down. A previous negative modulation
@@ -62,10 +79,8 @@ impl Kernel<4> for State {
         self.tank.reset();
         self.idle = 0;
         self.audible = Switch::default();
-        self.phase = 1.0;
-        self.modulation = 0.001;
-        self.previous = [0.0; 2];
-        self.current = [0.0; 2];
+        self.restart();
+        self.mix = Default::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -78,11 +93,11 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let [select, regen, resolution, mix] = *params;
-        self.tank.tune(select, regen);
-        let step = (f64::from(resolution) * 0.99).powf(2.0) / math::scale(rate);
+        self.tank.regeneration(regen);
+        let step = (f64::from(resolution) * 0.99).powf(2.0);
         // A clock below one update per second is effectively stopped.
         // A single live sample between holds must not preserve an old room.
-        let running = step * rate >= 1.;
+        let running = step * WetClock::BASE >= 1.;
         let balance = f64::from(mix) * 2.0;
         let dry_gain = (2.0 - balance).min(1.0);
         let wet_gain = balance.min(1.0);
@@ -90,6 +105,10 @@ impl Kernel<4> for State {
             let dry = self.noise.input(*l, *r);
             // Unity regeneration would integrate the dry path's noise.
             let input = [*l, *r].map(noise::flush_tiny);
+            let (change, pattern) = self.tank.select(select, rate);
+            if change {
+                self.restart();
+            }
             let level = self.audible.advance(running, rate);
             let wet = if !running && self.idle >= HISTORY_FRAMES {
                 [0.; 2]
@@ -101,18 +120,19 @@ impl Kernel<4> for State {
                 };
                 if self.idle == HISTORY_FRAMES {
                     // The tank invalidates its reads by age in constant time.
-                    self.tank.reset();
-                    self.tank.tune(select, regen);
-                    self.phase = 1.;
-                    self.modulation = 0.001;
-                    self.previous = [0.; 2];
-                    self.current = [0.; 2];
+                    self.tank.invalidate();
+                    self.restart();
                     [0.; 2]
                 } else {
-                    self.reflections(input, step).map(|x| x * level)
+                    if let Some(sample) = self.monitor.input(input, rate) {
+                        let frame = self.reflections(sample, step);
+                        self.monitor.push(frame);
+                    }
+                    self.monitor.smooth().map(|x| x * level)
                 }
             };
-            let mixed = std::array::from_fn(|i| wet[i] * wet_gain + dry[i] * dry_gain);
+            let [wet_gain, dry_gain] = self.mix.follow([wet_gain, dry_gain], rate);
+            let mixed = std::array::from_fn(|i| wet[i] * pattern * wet_gain + dry[i] * dry_gain);
             [*l, *r] = self.noise.output(mixed, precision);
         }
     }
