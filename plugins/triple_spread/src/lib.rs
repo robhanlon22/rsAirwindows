@@ -20,7 +20,7 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
@@ -33,6 +33,6 @@ impl Kernel<3> for State {
             feedback: 0.0,
             wet: f64::from(mix),
         };
-        self.0.render(precision, tuning, left, right);
+        self.0.render(precision, sample_rate, tuning, left, right);
     }
 }

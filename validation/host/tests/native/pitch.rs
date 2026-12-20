@@ -107,36 +107,39 @@ fn glitch_shifter_tracks_the_displayed_interval_and_trim() {
             .parse_display(0, &note.to_string())
             .expect("valid semitones") as f32;
         let params = [control, trim, 0., 0., 1.];
-        let mut left: Vec<_> = (0..90_000)
-            .map(|i| 0.25 * (f64::from(i) * TAU * 220. / 48_000.).sin())
-            .collect();
-        let mut right = left.clone();
-        render_in_blocks(desc, &params, false, 48_000., 509, &mut left, &mut right);
-        // Measure settled periods before the first splice. Rising voices
-        // enter when the read head reaches the first recorded sample.
-        let start = if expected_hz > 220. {
-            (65_536. * 220. / expected_hz) as usize + 64
-        } else {
-            64
-        };
-        let mut rises = left[start..start + 4800]
-            .windows(2)
-            .enumerate()
-            .filter(|(_, w)| w[0] < 0. && w[1] >= 0.)
-            .map(|(index, w)| index as f64 - w[0] / (w[1] - w[0]));
-        let first = rises.next().expect("at least one rising zero crossing");
-        let (periods, last) = rises.enumerate().last().expect("at least two rising edges");
-        let actual = (periods + 1) as f64 * 48_000. / (last - first);
-        assert!(
-            (actual - expected_hz).abs() < 0.01,
-            "Note {note}, Trim {trim}: {actual} Hz"
-        );
+        for rate in [44100usize, 48000, 88200, 96000, 176400, 192000] {
+            let hz = rate as f64;
+            let mut left: Vec<_> = (0..rate * 2)
+                .map(|i| 0.25 * (i as f64 * TAU * 220. / hz).sin())
+                .collect();
+            let mut right = left.clone();
+            render_in_blocks(desc, &params, false, hz, 509, &mut left, &mut right);
+            // Measure settled periods before the first splice. Rising voices
+            // enter when the read head reaches the first recorded sample.
+            let start = if expected_hz > 220. {
+                ((65_536_f64 * hz / 44100.).round() * 220. / expected_hz) as usize + 64
+            } else {
+                64
+            };
+            let mut rises = left[start..start + rate / 10]
+                .windows(2)
+                .enumerate()
+                .filter(|(_, w)| w[0] < 0. && w[1] >= 0.)
+                .map(|(index, w)| index as f64 - w[0] / (w[1] - w[0]));
+            let first = rises.next().expect("at least one rising zero crossing");
+            let (periods, last) = rises.enumerate().last().expect("at least two rising edges");
+            let actual = (periods + 1) as f64 * hz / (last - first);
+            assert!(
+                (actual - expected_hz).abs() < 0.01,
+                "{rate} Hz, Note {note}, Trim {trim}: {actual} Hz"
+            );
+        }
     }
 }
 
 #[test]
 fn crossing_matches_stay_in_phase_across_repeated_upward_splices() {
-    let mut left: Vec<_> = (0..180_000)
+    let mut left: Vec<_> = (0..360_000)
         .map(|i| 0.25 * (f64::from(i) * TAU * 220. / 88_200.).sin())
         .collect();
     let mut right = left.clone();
@@ -151,7 +154,7 @@ fn crossing_matches_stay_in_phase_across_repeated_upward_splices() {
     );
     // A 440 Hz sine at this level steps by at most 0.00784.
     for channel in [&left, &right] {
-        let settled = &channel[40_000..];
+        let settled = &channel[70_000..];
         assert!(settled.windows(2).all(|w| (w[1] - w[0]).abs() < 0.016));
         assert!(
             settled

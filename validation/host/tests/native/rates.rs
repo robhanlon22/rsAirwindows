@@ -502,3 +502,11 @@ fn a_room_keeps_its_predelay_and_first_echo_in_seconds() {
         check_first_reflection(name, controls, ms);
     }
 }
+
+#[test]
+fn pitch_windows_hold_their_attack_and_unison_phase() {
+    check_first_reflection("TripleSpread", &[0.68, 0.68, 1.], 149.909);
+    check_first_reflection("GlitchShifter", &[0.68, 0.68, 0.68, 0.68, 1.], 84.717);
+    check_response("TripleSpread", &[0.5; 3], -0.67, 0.03);
+    check_response("GlitchShifter", &[0.5, 0.5, 0.5, 0., 0.5], -0.67, 0.03);
+}

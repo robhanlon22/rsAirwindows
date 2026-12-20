@@ -52,8 +52,11 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 // Each reference process runs one case and constructs one instance.
-// The upstream constructor initializes the first 131,074 entries.
+// A separate, zero-initialized buffer fits the full window at 192 kHz.
 const READER: &str = r"
+        const double stretch=(1./44100.)*getSampleRate();
+        const double offset=(stretch-1.)*(17./16.);
+        const int window=int(round(width*stretch)),width=window;
         static int available = 0;
         if (available == 0 || lastwidth != width) {
             available = 0;
@@ -61,12 +64,13 @@ const READER: &str = r"
             lastwidth = width;
         }
         available = std::min(width,available+1);
-        const int length = 131074;
+        constexpr int length=(65536*1920+440)/441 + 13;
+        static int history[2][length]={};
         gcount = (gcount+1)%length;
         auto crossed = [](int a, int b){ return a<0 ? b>=0 : a>0 && b<=0; };
         for (int side=0; side<2; ++side) {
             const double delta = speeds[side];
-            auto *line = side ? pR : pL;
+            auto *line=history[side];
             auto ago = [&](int age){ return line[(gcount+length-age)%length]; };
             const int prior[] = {side ? lasttempR : lasttempL,
                                  side ? thirdtempR : thirdtempL,
@@ -82,24 +86,24 @@ const READER: &str = r"
             if (splice) {
                 delay = fmod(delay,width);
                 if (delay < 0) delay += width;
-                const double margin = std::min(32*fabs(delta),width/4.0);
+                const double margin = std::min(fabs(delta)*(32*stretch),width/4.0);
                 const double stride = 1+delta;
                 double best = INFINITY;
                 int rank = 0;
                 for (int age=0; since>=0 && age<available && rank<256; ++age) {
                     if (!crossed(ago(age+1),ago(age))) continue;
                     double cost = rank++ * bias;
-                    double tap = age-(since+1)*stride;
+                    double tap = age-(since+1)*stride-offset;
                     if (tap < (delta>0 ? margin : 0) || tap >= width-(delta>0 ? 0 : margin)) continue;
-                    for (int i=0; i<3; ++i) cost += fabs(double(ago(int(tap+(i+1)*stride+1)))-prior[i]);
+                    for (int i=0; i<3; ++i) cost += fabs(double(ago(int(tap+offset+(i+1)*stride+1)))-prior[i]);
                     if (cost < best) {
                         delay = tap;
                         best = cost;
                     }
                 }
             }
-            int base = int(delay);
-            double f = delay-base;
+            int base=int(delay+offset);
+            double f=delay+offset-base;
             int64_t a = ago(base), b = ago(base+1), c = ago(base+2);
             int64_t sum = int64_t(a*(1-f))+b+int64_t(c*f)-((a-b)-(b-c))/50;
             double x = sum/2;
