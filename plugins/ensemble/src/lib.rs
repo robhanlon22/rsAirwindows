@@ -53,13 +53,7 @@ impl Default for Voices {
 }
 
 impl Voices {
-    fn read(
-        &mut self,
-        layout: Layout,
-        delay: &ChorusLine<SPAN>,
-        mut sum: [f64; 2],
-        scale: f64,
-    ) -> [f64; 2] {
+    fn read(&mut self, layout: Layout, delay: &ChorusLine<SPAN>, mut sum: [f64; 2]) -> [f64; 2] {
         let taps = &mut self.taps[..layout.count];
         if self.layout != Some(layout) {
             self.layout = Some(layout);
@@ -74,13 +68,19 @@ impl Voices {
                 );
             }
         }
-        for (&(start, phase, step), sweep) in taps.iter().zip(&mut self.phase) {
-            delay.tap(
-                &mut sum,
-                start + layout.depth * (*sweep + phase).sin(),
-                scale,
-            );
+        // Calculate the independent oscillators before the ordered
+        // accumulation. Each voice keeps its own phase, including
+        // voices outside the current layout.
+        let mut offsets = [0.; 48];
+        let active = &mut offsets[..layout.count];
+        for ((&(start, phase, step), sweep), offset) in
+            taps.iter().zip(&mut self.phase).zip(&mut *active)
+        {
+            *offset = start + layout.depth * (*sweep + phase).sin();
             advance_phase(sweep, step);
+        }
+        for &offset in &*active {
+            delay.add(&mut sum, offset);
         }
         sum.map(|x| x / layout.volume)
     }
@@ -128,7 +128,7 @@ impl Kernel<4> for State {
             let echo = self
                 .fade
                 .render_with(layout, rate, &mut self.voices, |layout, voices| {
-                    voices.read(layout, &self.delay, direct, scale)
+                    voices.read(layout, &self.delay, direct)
                 });
             [*l, *r] = self.noise.output(echo, precision);
         }

@@ -4,8 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, noise,
-    stages::SilentFrames,
+    convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, stages::SilentFrames,
 };
 
 airwindows_dsp::plugin!(
@@ -34,12 +33,36 @@ struct Channel {
     previous: f64,
 }
 
-impl State {
+impl amp::Model for Drive {
+    type Settings = amp::BassSettings;
+    const RESPONSE: &'static [airwindows_dsp::convolution::Tap] = cabinets::BASS_AMP;
+    const VARIATION: [f64; 2] = [0.05; 2];
+
+    fn tune(&mut self, rate: f64, params: &[f32; 4]) -> Self::Settings {
+        let [gain, tone, output, _] = params.map(f64::from);
+
+        let bleed = output / 16.0;
+        let settings = amp::BassSettings {
+            drive: gain * 3.0,
+            trim: tone,
+            eq: tone / rate * 22050.0,
+            bleed,
+            speaker_eq: bleed / rate * 22050.0,
+            fill: gain,
+            taps: amp::geometry(rate),
+            output,
+        };
+
+        self.ultrasonic.tune(amp::cutoff(tone, rate));
+
+        settings
+    }
+
     fn amplify(
         &mut self,
         dry: [f64; 2],
         random: [f64; 2],
-        settings: &amp::BassSettings,
+        settings: &mut amp::BassSettings,
     ) -> [f64; 2] {
         let mut bias = [amp::Bias::default(); 2];
         for (channel, input) in self.channels.iter_mut().zip(dry) {
@@ -98,66 +121,23 @@ impl State {
     }
 }
 
+type State = amp::Chain<Drive, { cabinets::BASS_AMP.len() }>;
 #[derive(Debug, Default)]
-struct State {
+struct Drive {
     channels: [Channel; 2],
     ultrasonic: AmpUltrasonic,
-    cabinets: amp::Cabinets<{ cabinets::BASS_AMP.len() }>,
-    noise: noise::Stereo,
-}
-
-impl Kernel<4> for State {
-    const GROUP_TICKS: bool = true;
-
-    fn render(
-        &mut self,
-        precision: Precision,
-        rate: f64,
-        params: &[f32; 4],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        let [gain, tone, output, wet] = params.map(f64::from);
-
-        let bleed = output / 16.0;
-        let settings = amp::BassSettings {
-            drive: gain * 3.0,
-            trim: tone,
-            eq: tone / rate * 22050.0,
-            bleed,
-            speaker_eq: bleed / rate * 22050.0,
-            fill: gain,
-            taps: amp::geometry(rate),
-            output,
-        };
-
-        let mix = amp::Mix {
-            response: cabinets::BASS_AMP,
-            variation: [0.05; 2],
-            output,
-            wet,
-        };
-        self.ultrasonic.tune(amp::cutoff(tone, rate));
-        self.cabinets.configure(rate);
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.high_gain_input(*l, *r);
-            let random = amp::fractions(&self.noise);
-            let driven = self.amplify(dry, random, &settings);
-            let frame = self.cabinets.process(dry, driven, random, &mix);
-            [*l, *r] = self.noise.output(frame, precision);
-        }
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use amp::Model;
 
     #[test]
     fn equal_inputs_keep_the_right_channels_stronger_skew() {
-        let mut amp = State::default();
+        let mut amp = Drive::default();
         // Remove random cabinet and output blending from the comparison.
-        let settings = amp::BassSettings {
+        let mut settings = amp::BassSettings {
             drive: 2.1,
             trim: 0.8,
             eq: 0.4,
@@ -168,7 +148,7 @@ mod tests {
             output: 0.8,
         };
         amp.ultrasonic.tune(amp::cutoff(0.8, 44100.0));
-        let [l, r] = amp.amplify([0.7; 2], [0.0; 2], &settings);
+        let [l, r] = amp.amplify([0.7; 2], [0.0; 2], &mut settings);
         assert_ne!(l, r);
     }
 }

@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, delay::Weights, math, noise};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect = airwindows_dsp::ramp::Continuous<Color, 6, 0b111001>;
@@ -128,7 +128,7 @@ struct Color {
     source: airwindows_dsp::resample::Calibrated<State, 6>,
     distance: airwindows_dsp::delay::History<f32, 256>,
     fir: airwindows_dsp::delay::Fir<64>,
-    weights: airwindows_dsp::delay::Weights<64>,
+    weights: Weights<64>,
     setting: (f64, f32),
 }
 impl Kernel<6> for Color {
@@ -147,6 +147,27 @@ impl Kernel<6> for Color {
         self.fir = Default::default();
         self.setting = (0., 0.);
     }
+    fn accepts_curve(rate: f64) -> bool {
+        <airwindows_dsp::resample::Calibrated<State, 6> as Kernel<6>>::accepts_curve(rate)
+    }
+    fn render_curve(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        curve: &[[f32; 6]],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.source
+            .render_curve(precision, rate, curve, left, right);
+        self.filter(
+            rate,
+            curve.iter().map(|p| p[4]),
+            left,
+            right,
+            Weights::audio_curve(rate, 44100., curve.len()),
+        );
+    }
     fn render(
         &mut self,
         precision: Precision,
@@ -156,16 +177,26 @@ impl Kernel<6> for Color {
         right: &mut [f64],
     ) {
         self.source.render(precision, rate, params, left, right);
+        self.filter(rate, std::iter::repeat(params[4]), left, right, |weights| {
+            Weights::audio(rate, 44100., weights)
+        });
+    }
+}
+impl Color {
+    fn filter(
+        &mut self,
+        rate: f64,
+        settings: impl Iterator<Item = f32>,
+        left: &mut [f64],
+        right: &mut [f64],
+        mut project: impl FnMut([f64; 10]) -> Weights<64>,
+    ) {
         let lag = airwindows_dsp::resample::parallel_latency(rate) as usize;
-        for (l, r) in left.iter_mut().zip(right) {
-            self.distance.push(params[4]);
+        for ((l, r), distance) in left.iter_mut().zip(right).zip(settings) {
+            self.distance.push(distance);
             let distance = self.distance.at(lag);
             if self.setting != (rate, distance) {
-                self.weights = airwindows_dsp::delay::Weights::audio(
-                    rate,
-                    44100.,
-                    smoothing_weights(f64::from(distance)),
-                );
+                self.weights = project(smoothing_weights(f64::from(distance)));
                 self.setting = (rate, distance);
             }
             [*l, *r] = self.fir.process([*l, *r], &self.weights);

@@ -26,7 +26,34 @@ namespace phase_probe {
     };
 }
 
+// A real future sample must give the same result as the padded edge.
+// Compare whole input, control and dry histories at the same design tick.
+static void checkDesignWindow(double rate, std::string_view name) {
+    DesignClock padded(rate, name);
+    ParallelCorrection<37> full = padded;
+    auto render = [](auto &clock, int i) {
+        double l=sin(i*.13), r=cos(i*.57), dl, dr;
+        DesignClock::Settings p{};
+        p[0]=i*.001;
+        for(bool live=clock.capture(l,r,{r,l},p);live;live=clock.half && clock.tick(l,r))
+            clock.wet.push_back({l+clock.controls[0],r-clock.controls[0]});
+        clock.output(l,r,dl,dr);
+        return std::array<double,4>{l,r,dl,dr};
+    };
+    if(padded.half) render(full,0);
+    for(int i=0;i<512;++i) {
+        auto expected=render(full,i+int(padded.half!=0));
+        auto actual=render(padded,i);
+        assert(expected==actual);
+        assert(full.wet.size()==padded.wet.size());
+        assert(full.controls==padded.controls);
+    }
+}
+
 int main() {
+    for(auto effect : {"Edge","GoldenSlew","ConsoleXChannel","Air"})
+        for(double rate : {44100.,47952.048,48000.,88200.,96000.,192000.})
+            checkDesignWindow(rate,effect);
     reference_random::reset();
     phase_probe::Processor probe;
     assert(probe.first == 16807);

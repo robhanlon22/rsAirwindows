@@ -491,7 +491,9 @@ impl Clock {
     }
 
     pub fn fixed(control: f32) -> Self {
-        let period = (1. / f64::from(control)).floor().clamp(1., 2000.);
+        // Clamp before division. Otherwise -0.0 selects a one-tick
+        // period while +0.0 selects the longest possible period.
+        let period = (1. / f64::from(control).clamp(0.0005, 1.)).floor();
         Self::legacy(1. / period)
     }
 
@@ -790,6 +792,29 @@ impl<R: Room> crate::Kernel<6> for Reverb<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn fixed_clock_treats_both_signs_of_zero_as_the_slowest_subdivision() {
+        let slow = Clock::legacy(1. / 2000.);
+        for control in [
+            -0.,
+            0.,
+            f32::from_bits(1),
+            f32::MIN_POSITIVE,
+            0.0005_f32.next_down(),
+        ] {
+            assert_eq!(Clock::fixed(control), slow);
+        }
+        // 0.0005 rounds upward in f32. Keep the original division and
+        // truncation for positive values around each period boundary.
+        for n in 1..=2000 {
+            let boundary = 1. / n as f32;
+            for control in [boundary.next_down(), boundary, boundary.next_up()] {
+                let period = (1. / f64::from(control)).floor().clamp(1., 2000.);
+                assert_eq!(Clock::fixed(control), Clock::legacy(1. / period));
+            }
+        }
+    }
 
     #[test]
     fn shortening_a_delay_preserves_the_previous_write_position() {

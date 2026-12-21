@@ -1,6 +1,7 @@
 //! Low- and high-pass banks, first-difference shaping and moving biquads.
 use super::{
-    CoefficientRamp, Coefficients, Lowpass, MovingSection, Response, integrator, limits::Direct,
+    CoefficientRamp, Coefficients, Lowpass, MovingSection, Response, feedback::Swept, integrator,
+    limits::Direct,
 };
 use crate::{ramp::Ramp, stages};
 
@@ -19,8 +20,8 @@ impl<const N: usize> Tuning<N> {
 /// transfer and a fade at the dry end of each independent section.
 #[derive(Debug)]
 pub struct Cut<const N: usize = 3> {
-    sections: [MovingSection; N],
-    tuning: Option<Tuning<N>>,
+    sections: [Swept; N],
+    tuned: bool,
     idle: stages::DampedIdle,
     enabled: bool,
     amount: f64,
@@ -33,8 +34,8 @@ pub struct Cut<const N: usize = 3> {
 impl<const N: usize> Default for Cut<N> {
     fn default() -> Self {
         Self {
-            sections: std::array::from_fn(|_| MovingSection::default()),
-            tuning: None,
+            sections: std::array::from_fn(|_| Swept::default()),
+            tuned: false,
             idle: Default::default(),
             enabled: false,
             amount: 0.,
@@ -51,7 +52,7 @@ impl Cut<3> {
     pub fn prepare(&mut self, tuning: Option<Tuning<3>>, frames: usize, quiet: [usize; 2]) {
         self.observe(tuning.is_some(), frames, quiet);
         if let Some(next) = tuning {
-            self.retune(next);
+            self.retune(next.0);
         }
     }
 
@@ -84,7 +85,7 @@ impl Cut<3> {
         self.enabled = active;
         self.amount = f64::from(active);
         match self.idle.advance(active, frames, quiet) {
-            stages::Resume::Reset => self.sections = Default::default(),
+            stages::Resume::Reset => self.sections.iter_mut().for_each(Swept::clear_history),
             stages::Resume::Release(missed) => {
                 for stage in &mut self.sections[1..] {
                     stage.release(missed);
@@ -122,12 +123,12 @@ impl<const N: usize> Cut<N> {
         self.amount = mix;
     }
 
-    #[inline]
-    fn retune(&mut self, next: Tuning<N>) {
-        for (section, coefficients) in self.sections.iter_mut().zip(next.0) {
+    #[inline(always)]
+    fn retune(&mut self, next: [Coefficients; N]) {
+        for (section, coefficients) in self.sections.iter_mut().zip(next) {
             section.retune(coefficients);
         }
-        self.tuning = Some(next);
+        self.tuned = true;
     }
 
     /// Recompute only while the cutoff is moving. Keep the last audible
@@ -140,12 +141,12 @@ impl<const N: usize> Cut<N> {
 
     #[inline]
     fn sweep_to<R: Response>(&mut self, q: [f64; N]) {
-        if self.enabled && (self.amount > 0. || self.tuning.is_some()) {
+        if self.enabled && (self.amount > 0. || self.tuned) {
             let previous = self.sweep.current();
             let frequency = self.sweep.at_rate(self.frequency, self.rate);
-            if previous != Some(frequency) || self.tuning.is_none() {
+            if previous != Some(frequency) || !self.tuned {
                 let k = (std::f64::consts::PI * frequency).tan();
-                self.retune(Tuning(q.map(|res| Coefficients::from_warped::<R>(k, res))));
+                self.retune(q.map(|res| Coefficients::from_warped::<R>(k, res)));
             }
         }
     }
@@ -156,10 +157,10 @@ impl<const N: usize> Cut<N> {
     pub(crate) fn advance_sections<R: Response>(&mut self, q: [f64; N]) -> f64 {
         self.sweep_to::<R>(q);
         let mix = self.fade.toward(self.amount, self.rate);
-        if mix == 0. && self.tuning.take().is_some() {
+        if mix == 0. && std::mem::take(&mut self.tuned) {
             // Each section was previously the first of a separate cut.
             // Clear all three histories only after their fade reaches dry.
-            self.sections = std::array::from_fn(|_| MovingSection::default());
+            self.sections = std::array::from_fn(|_| Swept::default());
             self.sweep = Default::default();
         }
         mix
@@ -167,15 +168,12 @@ impl<const N: usize> Cut<N> {
 
     #[inline]
     pub(crate) fn section(&mut self, index: usize, input: Frame, mix: f64) -> Frame {
-        if mix == 0. {
+        if mix == 0. || !self.tuned {
             return input;
         }
-        let Some(tuning) = &self.tuning else {
-            return input;
-        };
-        let stage = &mut self.sections[index].state;
-        let wet = stage.filter(input, tuning.0[index]);
-        stage.bound::<16>();
+        let stage = &mut self.sections[index];
+        let wet = stage.state.filter(input, stage.coefficients);
+        stage.state.bound::<16>();
         crate::math::mix(input, wet, mix)
     }
 
@@ -185,18 +183,18 @@ impl<const N: usize> Cut<N> {
         if mix == 0. {
             // The original resets just the first section. Finish the
             // outgoing response before discarding that history.
-            if self.tuning.take().is_some() {
+            if std::mem::take(&mut self.tuned) {
                 if let Some(first) = self.sections.first_mut() {
-                    *first = MovingSection::default();
+                    *first = Swept::default();
                 }
                 self.sweep = Default::default();
             }
             return input;
         }
         let dry = input;
-        if let Some(tuning) = &self.tuning {
-            for (section, coefficients) in self.sections.iter_mut().zip(tuning.0) {
-                input = section.state.filter(input, coefficients);
+        if self.tuned {
+            for section in &mut self.sections {
+                input = section.state.filter(input, section.coefficients);
                 section.state.bound::<16>();
             }
         }
@@ -341,17 +339,6 @@ impl RampedSection {
         self.coefficients.end = target;
     }
 
-    pub(super) fn attenuate(&mut self, gain: f64) {
-        for z in &mut self.section.state.history {
-            z.z1 *= gain;
-            z.z2 *= gain;
-        }
-    }
-
-    pub(super) fn release(&mut self, quiet: [usize; 2]) {
-        self.section.release(quiet);
-    }
-
     /// Clear signal history without discarding the coefficient ramp.
     pub fn clear(&mut self) {
         self.section = MovingSection::default();
@@ -391,34 +378,40 @@ impl RampedSection {
 
 /// The seven low-pass stages in Isolator2 and Isolator3.
 #[derive(Debug, Default)]
-pub struct IsolatorBank(integrator::Bank<7>);
+pub struct IsolatorBank {
+    stages: [integrator::Stereo; 7],
+    tuning: [integrator::Tuning; 7],
+    target: [f64; 2],
+}
 
 impl IsolatorBank {
     /// Lower both integrator coordinates of every section together.
     pub fn attenuate(&mut self, factor: f64) {
-        for stage in &mut self.0.stages {
+        for stage in &mut self.stages {
             stage.attenuate(factor);
         }
     }
 
+    /// Both isolators smooth controls before tuning. There is no partial
+    /// coefficient ramp to retain or advance between control samples.
     pub fn tune(&mut self, cutoff: f64, boost: f64) {
-        self.0.tune(
-            cutoff,
-            super::limits::SEVEN.map(|q| q * boost),
-            integrator::Pass::Low,
-        );
+        if self.target == [cutoff, boost] {
+            return;
+        }
+        self.target = [cutoff, boost];
+        let warped = (std::f64::consts::PI * cutoff).tan();
+        for (tuning, q) in self.tuning.iter_mut().zip(super::limits::SEVEN) {
+            *tuning = integrator::Tuning::from_warped(warped, q * boost, integrator::Pass::Low);
+        }
     }
 
     #[inline]
-    pub fn filter(&mut self, frame: Frame, ramp: Ramp) -> Frame {
-        self.0.cascade(frame, ramp)
-    }
-
-    #[inline]
-    pub fn bound<const LIMIT: u16>(&mut self) {
-        for stage in &mut self.0.stages {
+    pub fn filter<const LIMIT: u16>(&mut self, mut frame: Frame) -> Frame {
+        for (stage, &tuning) in self.stages.iter_mut().zip(&self.tuning) {
+            frame = stage.filter(frame, tuning);
             stage.bound::<LIMIT>();
         }
+        frame
     }
 }
 
@@ -426,8 +419,7 @@ impl IsolatorBank {
 #[derive(Debug, Default)]
 pub struct AmpUltrasonic {
     cutoff: f64,
-    coefficients: [Coefficients; 6],
-    stages: [MovingSection; 6],
+    stages: [Swept; 6],
 }
 
 impl AmpUltrasonic {
@@ -441,18 +433,16 @@ impl AmpUltrasonic {
         // The amps omit the fifth resonance of the seven-section bank.
         let [a, b, c, d, _, e, f] = super::limits::SEVEN;
         let warped = (std::f64::consts::PI * cutoff).tan();
-        self.coefficients =
-            [a, b, c, d, e, f].map(|q| Coefficients::from_warped::<Lowpass>(warped, q));
-        for (stage, coefficients) in self.stages.iter_mut().zip(self.coefficients) {
-            stage.retune(coefficients);
+        for (stage, q) in self.stages.iter_mut().zip([a, b, c, d, e, f]) {
+            stage.retune(Coefficients::from_warped::<Lowpass>(warped, q));
         }
     }
 
     #[inline]
     pub fn stage(&mut self, index: usize, input: Frame) -> Frame {
-        let stage = &mut self.stages[index].state;
-        let frame = stage.filter(input, self.coefficients[index]);
-        stage.bound::<64>();
+        let stage = &mut self.stages[index];
+        let frame = stage.state.filter(input, stage.coefficients);
+        stage.state.bound::<64>();
         frame
     }
 }
@@ -502,7 +492,7 @@ mod tests {
             }
             for (i, (_, step)) in ramp::mono_frames(&mut vec![0.; 8192]).enumerate() {
                 let input = [if i == 0 { 1. } else { 0. }, (i as f64 * 0.017).sin() * 0.5];
-                let actual = bank.filter(input, step);
+                let actual = bank.filter::<4096>(input);
                 let expected = reference
                     .iter_mut()
                     .fold(input, |x, stage| stage.filter(x, step));

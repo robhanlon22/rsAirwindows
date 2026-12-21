@@ -24,6 +24,15 @@ fn soften(previous: &mut f64, input: f64) -> f64 {
 }
 
 impl Kernel<3> for State {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self {
+            filter: Moving::prepared(c),
+            wet: Default::default(),
+            noise: Default::default(),
+            previous: [0.; 2],
+        }
+    }
+
     fn reset(&mut self) {
         self.filter.reset();
         self.wet = Default::default();

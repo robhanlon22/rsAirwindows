@@ -295,11 +295,7 @@ impl Sample for f32 {
 impl Sample for f64 {
     const SINGLE: bool = false;
     fn input(self) -> f64 {
-        if self.is_normal() && (self as f32).is_finite() {
-            self
-        } else {
-            0.
-        }
+        airwindows_dsp::Precision::double_input(self)
     }
     fn output(x: f64) -> Self {
         if x.is_normal() { x } else { 0. }

@@ -33,19 +33,33 @@ impl Compression {
     }
 }
 
+/// A common gain for the original stereo BeziComp or the mono AU.
+pub type TimedEnvelope = TimedEnvelopes<1>;
+
 /// Sample the signed input before peak detection. Short control cycles
 /// can cover just two samples, so interpolating absolute peaks or the
 /// resulting gain alone biases the remaining signal toward silence.
-#[derive(Debug, Default)]
-pub struct TimedEnvelope {
-    envelope: Envelope,
+/// A mono pair shares its phase and analysis clock. Each detector has
+/// independent control points and its own high-band return gain.
+#[derive(Debug)]
+pub struct TimedEnvelopes<const D: usize> {
+    phase: Phase,
+    points: [Points; D],
     clock: crate::resample::Parallel<Compression>,
-    program: crate::resample::GainReturn,
+    program: crate::resample::GainReturn<D>,
 }
-impl TimedEnvelope {
+
+impl<const D: usize> Default for TimedEnvelopes<D> {
+    fn default() -> Self {
+        Self::prepared(crate::Preparation::default())
+    }
+}
+
+impl<const D: usize> TimedEnvelopes<D> {
     pub fn prepared(c: crate::Preparation) -> Self {
         Self {
-            envelope: Default::default(),
+            phase: Phase::default(),
+            points: [Points::default(); D],
             clock: crate::resample::Parallel::prepared(c),
             program: Default::default(),
         }
@@ -53,82 +67,136 @@ impl TimedEnvelope {
     /// Retain the converter's initialized tables when the host stops.
     pub fn reset(&mut self) {
         self.clock.reset();
-        self.envelope = Envelope::default();
+        self.phase = Phase::default();
+        self.points = [Points::default(); D];
         self.program = Default::default();
     }
 
     pub fn latency(rate: f64) -> u32 {
-        crate::resample::parallel_latency(rate) + crate::clip::TimedClipOnly2::latency(rate)
+        crate::resample::full_window_latency(rate) + crate::clip::TimedClipOnly2::latency(rate)
     }
+
+    #[inline]
+    fn gains(&mut self, input: [f64; 2], settings: &Compression) -> [f64; D] {
+        let tick = self.phase.advance(settings.step);
+        std::array::from_fn(|i| {
+            let peak = if D == 1 {
+                crate::math::peak(input)
+            } else {
+                crate::math::peak([input[i]])
+            };
+            self.points[i].gain(peak, tick, settings.threshold)
+        })
+    }
+
     #[inline]
     pub fn frame<const N: usize>(&mut self, dry: [f64; N], settings: &Compression) -> [f64; N] {
         const {
             assert!(N == 1 || N == 2);
+            assert!(D == 1 || D == N);
         }
         self.program.prepare(&mut self.clock, settings.rate);
-        if settings.rate == 44100. {
-            let gain = self.envelope.gain(crate::math::peak(dry), settings);
-            return dry.map(|x| settings.apply(x, gain));
-        }
         let dry = [dry[0], if N == 1 { 0. } else { dry[1] }];
+        let channel = |i: usize| if D == 1 { 0 } else { i };
+        if settings.rate == 44100. {
+            let gains = self.gains(dry, settings);
+            return std::array::from_fn(|i| settings.apply(dry[i], gains[channel(i)]));
+        }
         if let Some((input, parameters)) = self.clock.capture(dry, dry, *settings) {
-            let gain = self.envelope.gain(crate::math::peak(input), &parameters);
-            let wet: [f64; N] = std::array::from_fn(|i| parameters.apply(input[i], gain));
-            self.program
-                .push(&mut self.clock, input, wet, parameters.apply(1., gain));
+            let gains = self.gains(input, &parameters);
+            let wet: [f64; N] =
+                std::array::from_fn(|i| parameters.apply(input[i], gains[channel(i)]));
+            self.program.push(
+                &mut self.clock,
+                input,
+                wet,
+                gains.map(|gain| parameters.apply(1., gain)),
+            );
         }
         self.program.output(&self.clock)
     }
 }
 
-#[derive(Debug, Copy, Clone)]
-pub struct Envelope {
+/// A bank of synchronized detectors advances the clock once, then
+/// integrates each independent peak at the same point on the curve.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Phase(f64);
+impl Default for Phase {
+    fn default() -> Self {
+        // Prime the first control point on the very first input sample.
+        Self(1.)
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub struct Tick {
+    step: f64,
+    t: f64,
+    wrap: bool,
+}
+
+impl Phase {
+    #[inline]
+    pub fn advance(&mut self, step: f64) -> Tick {
+        self.0 += step;
+        let wrap = self.0 > 1.;
+        if wrap {
+            self.0 -= 1.;
+        }
+        Tick {
+            step,
+            t: self.0,
+            wrap,
+        }
+    }
+}
+
+#[derive(Debug, Default, Copy, Clone)]
+pub struct Points {
     oldest: f64,
     middle: f64,
     newest: f64,
     sum: f64,
-    phase: f64,
 }
 
-impl Default for Envelope {
-    fn default() -> Self {
-        // Prime the first control point on the very first input sample.
-        Self {
-            oldest: 0.0,
-            middle: 0.0,
-            newest: 0.0,
-            sum: 0.0,
-            phase: 1.0,
-        }
+impl Points {
+    #[inline]
+    fn gain(&mut self, peak: f64, tick: Tick, threshold: f64) -> f64 {
+        1.0 - (self.track(peak, tick) * threshold).min(1.0)
     }
+    #[inline]
+    pub fn track(&mut self, peak: f64, tick: Tick) -> f64 {
+        self.sum += peak * tick.step;
+        if tick.wrap {
+            self.oldest = self.middle;
+            self.middle = self.newest;
+            self.newest = std::mem::take(&mut self.sum);
+        }
+        // Blend the quadratic Bézier curve with its middle control point.
+        let t = tick.t;
+        let early = self.oldest * (1.0 - t) + self.middle * t;
+        let late = self.middle * (1.0 - t) + self.newest * t;
+        (self.middle + early * (1.0 - t) + late * t) * 0.5
+    }
+}
+
+#[derive(Debug, Default, Copy, Clone)]
+pub struct Envelope {
+    points: Points,
+    phase: Phase,
 }
 
 impl Envelope {
     #[inline]
     pub fn gain(&mut self, peak: f64, settings: &Compression) -> f64 {
-        1.0 - (self.track(peak, settings.step) * settings.threshold).min(1.0)
+        self.points
+            .gain(peak, self.phase.advance(settings.step), settings.threshold)
     }
 
     /// Follow the peak before applying the effect's gain curve.
     #[inline]
     pub fn track(&mut self, peak: f64, step: f64) -> f64 {
-        self.phase += step;
-        self.sum += peak * step;
-        if self.phase > 1.0 {
-            self.phase -= 1.0;
-            self.oldest = self.middle;
-            self.middle = self.newest;
-            self.newest = std::mem::take(&mut self.sum);
-        }
-        self.level()
-    }
-
-    // Blend the quadratic Bézier curve with its middle control point.
-    fn level(&self) -> f64 {
-        let t = self.phase;
-        let early = self.oldest * (1.0 - t) + self.middle * t;
-        let late = self.middle * (1.0 - t) + self.newest * t;
-        (self.middle + early * (1.0 - t) + late * t) * 0.5
+        self.points.track(peak, self.phase.advance(step))
     }
 }
 
@@ -149,13 +217,13 @@ impl FractionalEnvelope {
         let mut rest = peak;
         if self.pending > 0. {
             let portion = self.pending * peak;
-            self.curve.newest += portion * step;
+            self.curve.points.newest += portion * step;
             rest -= portion;
             self.pending = 0.;
         }
         let level = self.curve.track(rest, step);
-        if self.curve.phase < step {
-            self.pending = 1. - self.curve.phase / step;
+        if self.curve.phase.0 < step {
+            self.pending = 1. - self.curve.phase.0 / step;
         }
         level
     }
@@ -197,7 +265,7 @@ mod tests {
             let settings = Compression::new([0.21, 0.87, 1.], hz);
             let mut timed = TimedEnvelope::default();
             let mut reference = Envelope::default();
-            let half = crate::resample::parallel_latency(hz) / 2;
+            let half = crate::resample::full_window_latency(hz) / 2;
             for i in 0..4096_u32 {
                 let x = (f64::from(i) * 0.041).sin();
                 timed.frame([x, -x], &settings);
@@ -206,7 +274,38 @@ mod tests {
                 if i >= half && (i - half) * 44100 % rate < 44100 {
                     reference.gain(x.abs(), &settings);
                 }
-                assert_eq!(timed.envelope.phase, reference.phase);
+                assert_eq!(timed.phase, reference.phase);
+            }
+        }
+    }
+
+    #[test]
+    fn separate_envelopes_keep_independent_program_and_gain_returns() {
+        let mut pair = TimedEnvelopes::<2>::default();
+        let mut mono = [TimedEnvelope::default(), TimedEnvelope::default()];
+        for rate in [44_100., 44_101., 48_000., 47_952.048, 96_000., 192_000.] {
+            for i in 0..4096 {
+                if i == 3072 {
+                    pair.reset();
+                    for channel in &mut mono {
+                        channel.reset();
+                    }
+                }
+                let speed = (i % 64) as f32 / 63.;
+                let settings =
+                    Compression::new([0.85, speed, if i % 500 < 400 { 1. } else { 0.5 }], rate);
+                let x = (f64::from(i) * 0.07).cos();
+                let input = if i < 2048 {
+                    [x, -0.]
+                } else {
+                    [-x * 0.001, x * 3.]
+                };
+                let expected: [f64; 2] =
+                    std::array::from_fn(|j| mono[j].frame([input[j]], &settings)[0]);
+                assert_eq!(
+                    pair.frame(input, &settings).map(f64::to_bits),
+                    expected.map(f64::to_bits)
+                );
             }
         }
     }
@@ -219,7 +318,7 @@ mod tests {
             for wet in [0., 0.5, 1.] {
                 let settings = Compression::new([0.75, 0.86, wet], rate);
                 let mut compressor = TimedEnvelope::default();
-                let lag = crate::resample::parallel_latency(rate);
+                let lag = crate::resample::full_window_latency(rate);
                 let signal =
                     |i: u32| 0.625 + (std::f64::consts::TAU * 0.43 * f64::from(i)).sin() * 0.125;
                 for i in 0..2048 {

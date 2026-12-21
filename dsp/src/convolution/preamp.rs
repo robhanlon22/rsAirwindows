@@ -48,6 +48,7 @@ pub trait Transfer: Default + Send {
 #[derive(Debug, Default)]
 pub struct Branches<F>([F; 2]);
 impl<F: Transfer> crate::resample::Routing<4> for Branches<F> {
+    #[inline]
     fn direct<R: crate::resample::Direct<4>>(
         &mut self,
         input: [f64; 2],
@@ -75,6 +76,7 @@ pub struct Core<M> {
 pub struct Saturator<M>(ramp::Levels<2>, std::marker::PhantomData<M>);
 
 impl<M: Model> Transfer for Saturator<M> {
+    #[inline]
     fn sample(&mut self, input: [f64; 2], params: &[f32; 4], rate: f64) -> [f64; 2] {
         let s = Settings::new::<M>(params);
         let [drive, output] = self.0.follow([s.drive, s.output], rate);
@@ -128,6 +130,8 @@ impl Settings {
 }
 
 impl<M: Model> Kernel<4> for Core<M> {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,

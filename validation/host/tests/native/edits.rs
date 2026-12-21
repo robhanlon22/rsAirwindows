@@ -6,10 +6,22 @@ use airwindows_host::{MAX_FRAMES, Vst3};
 /// Largest absolute change at the edit, at reported latency, and over
 /// the entire response through eight milliseconds after that latency.
 pub(super) fn pulse(name: &str, index: usize, rate: f64, from: f32, split: bool) -> [f64; 3] {
+    pulse_at(name, index, rate, from, split, None)
+}
+
+/// Pin the input phase independently of the reported output delay.
+pub(super) fn pulse_at(
+    name: &str,
+    index: usize,
+    rate: f64,
+    from: f32,
+    split: bool,
+    warm: Option<usize>,
+) -> [f64; 3] {
     let d = find(name);
     let mut fx = load(d);
     let lag = (d.latency_at(rate) as usize).min(32768);
-    let warm = lag + (rate * 0.019) as usize;
+    let warm = warm.unwrap_or(lag + (rate * 0.019) as usize);
     let len = warm + lag + (rate * 0.008) as usize;
     let input: (Vec<_>, Vec<_>) = (0..len)
         .map(|i| {

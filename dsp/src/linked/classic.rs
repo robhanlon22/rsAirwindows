@@ -61,6 +61,12 @@ pub struct Settings {
     gate: f64,
     wet: f64,
 }
+impl Settings {
+    fn drive(value: f32) -> f64 {
+        f64::from(value).powf(5.0) * 35.0 + 1.0
+    }
+}
+
 impl Dynamics<4> for Classic {
     type Settings = Settings;
     fn observe_input<const N: usize>(&mut self, raw: [f64; N]) {
@@ -75,7 +81,7 @@ impl Dynamics<4> for Classic {
         &[drive, speed, gate, wet]: &[f32; 4],
     ) -> Settings {
         Settings {
-            drive: f64::from(drive).powf(5.0) * 35.0 + 1.0,
+            drive: Settings::drive(drive),
             speed: self.speed.at(
                 f64::from(speed).powf(4.0) * 0.01 + 0.0005,
                 crate::math::scale(rate),
@@ -83,6 +89,20 @@ impl Dynamics<4> for Classic {
             scale: crate::math::scale(rate),
             gate: f64::from(gate).powf(3.0) / 3.0 + 0.00018,
             wet: f64::from(wet),
+        }
+    }
+    fn edit<const N: usize>(
+        &mut self,
+        rate: f64,
+        old: &[f32; 4],
+        p: &[f32; 4],
+        s: &mut Self::Settings,
+    ) {
+        if old[1..3] == p[1..3] {
+            s.drive = Settings::drive(p[0]);
+            s.wet = f64::from(p[3]);
+        } else {
+            *s = self.prepare::<N>(rate, p);
         }
     }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {

@@ -25,7 +25,7 @@ pub fn floor_depth(depth: f64) -> f64 {
 /// pole. Level i is the fraction routed through at least i + 1 stages.
 /// These fractions remain ordered even when the request reverses, so the
 /// differences between neighbors are nonnegative and sum to unity.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Selection<const N: usize> {
     through: [f64; N],
     full: usize,
@@ -456,6 +456,7 @@ impl StereoSilence {
     }
     /// Skip per-frame observation when neither side can reach the end
     /// of the hold and the last live frame will reset both counters.
+    #[cfg(test)]
     pub(crate) fn needs_scan(&mut self, [left, right]: [&[f64]; 2]) -> bool {
         self.needs_scan_at([left, right], Hold::ORIGINAL)
     }

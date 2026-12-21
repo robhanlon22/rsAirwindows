@@ -6,7 +6,7 @@ use crate::{
     filters::{Highpass, Lowpass, kalman, limits::THREE, parametric, sections::Cut},
     linked::pop,
     math, noise,
-    propagation::{Discontinuity, Drive},
+    propagation::{ConsoleHead, Drive},
     ramp::Ramp,
 };
 
@@ -99,40 +99,57 @@ impl Cuts {
 
 #[derive(Debug, Default)]
 struct EqBand {
-    band: parametric::Band,
+    band: parametric::SweptBand,
     settings: Option<([f32; 3], f64)>,
     driven: bool,
-    tuning: parametric::Tuning,
 }
 
 impl EqBand {
-    #[inline]
-    fn prepare(&mut self, controls: [f32; 3], span: f64, base: f64, rate: f64) {
-        // A second design tick often shares this host frame's settings.
-        // Compare the controls before the frequency law and prewarp.
+    #[inline(always)]
+    fn prepare(
+        &mut self,
+        controls: [f32; 3],
+        span: f64,
+        base: f64,
+        rate: f64,
+        curve: &mut Option<(f64, f64)>,
+    ) -> Option<parametric::Tuning> {
         if self.settings == Some((controls, rate)) {
-            return;
+            return None;
         }
         self.settings = Some((controls, rate));
         let [frequency, drive, resonance] = controls.map(f64::from);
-        self.tune((frequency.powf(3.) * span + base) / rate, drive, resonance);
+        let position = match *curve {
+            Some((last, y)) if last == frequency => y,
+            _ => {
+                let y = frequency.powf(3.);
+                *curve = Some((frequency, y));
+                y
+            }
+        };
+        self.design((position * span + base) / rate, drive, resonance)
     }
 
-    fn tune(&mut self, frequency: f64, drive: f64, resonance: f64) {
+    #[inline(always)]
+    fn design(&mut self, frequency: f64, drive: f64, resonance: f64) -> Option<parametric::Tuning> {
         // A neutral band with empty history produces zero. Once driven,
         // keep ticking it even after the control returns to neutral.
         self.driven |= drive != 0.5;
-        self.tuning = parametric::Tuning::new(frequency.max(0.0001), drive, resonance);
-        if self.driven {
-            self.band.retune(&self.tuning);
+        self.driven
+            .then(|| parametric::Tuning::new(frequency.max(0.0001), drive, resonance))
+    }
+
+    #[inline]
+    fn apply(&mut self, target: Option<parametric::Tuning>) {
+        if let Some(tuning) = target {
+            self.band.retune(tuning);
         }
     }
 
     #[inline(always)]
     fn process(&mut self, input: [f64; 2]) -> [f64; 2] {
         if self.driven {
-            self.band
-                .process_bounded::<{ u16::MAX }>(input, &self.tuning)
+            self.band.process::<{ u16::MAX }>(input)
         } else {
             [0.0; 2]
         }
@@ -163,9 +180,27 @@ struct Faders {
     output: LinearControl,
 }
 
+/// Fader curves and pan weights at one point on the audible ramp.
+/// A run of identical design ticks reuses these exact endpoint values.
+#[derive(Debug, Clone, Copy)]
+pub struct Gains {
+    air: f64,
+    fire: f64,
+    stone: f64,
+    output: f64,
+    pan: [f64; 2],
+}
+
 impl Faders {
-    fn apply(&mut self, frame: [f64; 2], ramp: Ramp, trim: f64) -> [f64; 2] {
-        self.pan.apply(frame, self.output.gain(ramp) * trim, ramp)
+    #[inline]
+    fn at(&mut self, ramp: Ramp) -> Gains {
+        Gains {
+            air: self.air.gain(ramp),
+            fire: self.fire.gain(ramp),
+            stone: self.stone.gain(ramp),
+            output: self.output.gain(ramp),
+            pan: Pan::weights(self.pan.angle(ramp)),
+        }
     }
 }
 
@@ -175,7 +210,7 @@ pub struct Block {
     range: f64,
     fire: pop::Settings,
     stone: pop::Settings,
-    top_db: Drive,
+    top_db: f64,
     rate: f64,
 }
 
@@ -198,10 +233,10 @@ pub struct Mixer {
     stone: pop::Band,
     faders: Faders,
     // Drive runs at unity scale after the strip converts to 96 kHz.
-    top_db: [Discontinuity<90, 1>; 2],
+    top_db: [ConsoleHead; 2],
     level: crate::ramp::Control,
     dynamics: Option<([f32; 16], f64, [pop::Settings; 2])>,
-    drive: Option<(f32, f64, Drive)>,
+    drive: Option<(f32, f64, f64)>,
 }
 
 impl Mixer {
@@ -210,10 +245,17 @@ impl Mixer {
         let [air, fire, stone, range] = [params[2], params[3], params[4], params[5]].map(f64::from);
         let [pan, fader] = [params[35], params[36]].map(f64::from);
         let eq = |i: usize| [params[i], params[i + 1], params[i + 2]];
-        self.treble.prepare(eq(22), 14500., 1500., rate);
-        self.high_mid.prepare(eq(25), 6400., 600., rate);
-        self.low_mid.prepare(eq(28), 2200., 200., rate);
-        self.bass.prepare(eq(31), 570., 30., rate);
+        // Resolve all independent targets before touching the four
+        // histories. Only linked frequencies share the control curve.
+        let mut curve = None;
+        let treble = self.treble.prepare(eq(22), 14500., 1500., rate, &mut curve);
+        let high = self.high_mid.prepare(eq(25), 6400., 600., rate, &mut curve);
+        let low = self.low_mid.prepare(eq(28), 2200., 200., rate, &mut curve);
+        let bass = self.bass.prepare(eq(31), 570., 30., rate, &mut curve);
+        self.treble.apply(treble);
+        self.high_mid.apply(high);
+        self.low_mid.apply(low);
+        self.bass.apply(bass);
 
         self.faders.air.set(air * 2.0);
         self.faders.fire.set(fire * 2.0);
@@ -251,7 +293,7 @@ impl Mixer {
             _ => {
                 // Retain the high-rate gain without expanding the head
                 // delay a second time inside the 96 kHz console.
-                let drive = Drive::new(Drive::top(params[34], rate).gain * scale, 1.);
+                let drive = Drive::top(params[34], rate).gain * scale;
                 self.drive = Some((params[34], rate, drive));
                 drive
             }
@@ -266,11 +308,16 @@ impl Mixer {
         }
     }
 
+    #[inline]
+    pub fn gains(&mut self, ramp: Ramp) -> Gains {
+        self.faders.at(ramp)
+    }
+
     #[inline(always)]
     fn mix(
         &mut self,
         input: [f64; 2],
-        ramp: Ramp,
+        gains: Gains,
         block: &Block,
         middle: impl FnOnce([f64; 2]) -> [f64; 2],
     ) -> [f64; 2] {
@@ -281,16 +328,14 @@ impl Mixer {
 
         let [air_l, fire_l, stone_l] = self.bands[0].split(input[0], block);
         let [air_r, fire_r, stone_r] = self.bands[1].split(input[1], block);
-        let air_gain = self.faders.air.gain(ramp);
+        let air_gain = gains.air;
         let air = [air_l, air_r].map(|x| x * air_gain);
         let mut fire = [fire_l, fire_r];
         let mut stone = [stone_l, stone_r];
-        let upper_gate =
-            self.fire
-                .process_band(&mut fire, self.faders.fire.gain(ramp), &block.fire);
-        let lower_gate =
-            self.stone
-                .process_band(&mut stone, self.faders.stone.gain(ramp), &block.stone);
+        let upper_gate = self.fire.process_band(&mut fire, gains.fire, &block.fire);
+        let lower_gate = self
+            .stone
+            .process_band(&mut stone, gains.stone, &block.stone);
 
         let bands = std::array::from_fn(|i| {
             stone[i] * lower_gate + fire[i] * upper_gate + air[i] * upper_gate
@@ -308,23 +353,24 @@ impl Mixer {
     }
 
     #[inline(always)]
-    fn finish(&mut self, mix: [f64; 2], ramp: Ramp, block: &Block, trim: f64) -> [f64; 2] {
-        let frame = self.faders.apply(mix, ramp, trim);
-        let mut drive = block.top_db;
-        drive.gain = self.level.at_rate(drive.gain, block.rate);
-        std::array::from_fn(|i| self.top_db[i].limited(frame[i], drive))
+    fn finish(&mut self, mix: [f64; 2], gains: Gains, block: &Block, trim: f64) -> [f64; 2] {
+        let frame: [f64; 2] =
+            std::array::from_fn(|i| mix[i] * gains.pan[i] * (gains.output * trim));
+        let gain = self.level.at_rate(block.top_db, block.rate);
+        let [left, right] = &mut self.top_db;
+        [left.process(frame[0], gain), right.process(frame[1], gain)]
     }
 
     #[inline(always)]
     pub fn process_buss(
         &mut self,
         input: [f64; 2],
-        ramp: Ramp,
+        gains: Gains,
         block: &Block,
         middle: impl FnOnce([f64; 2]) -> [f64; 2],
     ) -> [f64; 2] {
-        let mix = self.mix(input, ramp, block, middle);
-        self.finish(mix, ramp, block, 1.527864045000421)
+        let mix = self.mix(input, gains, block, middle);
+        self.finish(mix, gains, block, 1.527864045000421)
     }
 }
 
@@ -342,12 +388,13 @@ impl Strip {
         encode: impl Fn([f64; 2]) -> [f64; 2],
     ) {
         let block = self.prepare(rate, params);
+        let gains = self.mixer.gains(Ramp::END);
         for (index, (l, r)) in left.iter_mut().zip(right).enumerate() {
             if index == 1 {
                 self.cuts.high.settle();
                 self.cuts.low.settle();
             }
-            let frame = self.process([*l, *r], Ramp::END, &block);
+            let frame = self.process_at([*l, *r], gains, &block);
             [*l, *r] = self.output(encode(frame), Precision::Double);
         }
     }
@@ -359,12 +406,18 @@ impl Strip {
     }
 
     #[inline(always)]
-    pub fn process(&mut self, [left, right]: [f64; 2], ramp: Ramp, block: &Block) -> [f64; 2] {
+    pub fn process(&mut self, frame: [f64; 2], ramp: Ramp, block: &Block) -> [f64; 2] {
+        let gains = self.mixer.gains(ramp);
+        self.process_at(frame, gains, block)
+    }
+
+    #[inline(always)]
+    fn process_at(&mut self, [left, right]: [f64; 2], gains: Gains, block: &Block) -> [f64; 2] {
         let input = self.cuts.process(self.noise.high_gain_input(left, right));
         let mix = self
             .mixer
-            .mix(input, ramp, block, |bands| self.cuts.stage(1, bands));
-        self.mixer.finish(mix, ramp, block, 0.763932022500211)
+            .mix(input, gains, block, |bands| self.cuts.stage(1, bands));
+        self.mixer.finish(mix, gains, block, 0.763932022500211)
     }
 
     #[inline(always)]
@@ -414,7 +467,8 @@ mod tests {
                     }
                     let run = |m: &mut super::Mixer| {
                         let block = m.prepare(rate, &params);
-                        m.process_buss([0.32, -0.27], crate::ramp::Ramp::END, &block, |x| x)
+                        let gains = m.gains(crate::ramp::Ramp::END);
+                        m.process_buss([0.32, -0.27], gains, &block, |x| x)
                     };
                     assert_eq!(run(&mut cached), run(&mut full), "{i} at {rate}");
                 }
@@ -452,14 +506,61 @@ mod tests {
     }
 
     #[test]
+    fn shared_frequency_curve_keeps_independent_resonance_and_late_edits() {
+        use super::{EqBand, Mixer};
+        let mut combined = Mixer::default();
+        let mut separate: [EqBand; 4] = Default::default();
+        for tick in 0..512 {
+            let mut controls = [0.5; 37];
+            let shared = ((tick * 7) % 127) as f32 / 126.;
+            for i in 0..4 {
+                let j = 22 + 3 * i;
+                controls[j] = if i == 2 && tick % 3 == 1 {
+                    1. - shared
+                } else {
+                    shared
+                };
+                controls[j + 1] = ((tick * 13 + i * 3) % 53) as f32 / 52.;
+                controls[j + 2] = ((tick * 11 + i * 7) % 29) as f32 / 28.;
+            }
+            let rate = if tick < 256 { 96000. } else { 44100. };
+            let _ = combined.prepare(rate, &controls);
+            let bands = [
+                &mut combined.treble,
+                &mut combined.high_mid,
+                &mut combined.low_mid,
+                &mut combined.bass,
+            ];
+            for (i, (actual, reference)) in bands.into_iter().zip(&mut separate).enumerate() {
+                let j = 22 + 3 * i;
+                let (span, base) = [(14500., 1500.), (6400., 600.), (2200., 200.), (570., 30.)][i];
+                let frequency = (f64::from(controls[j]).powf(3.) * span + base) / rate;
+                let tuning = reference.design(
+                    frequency,
+                    f64::from(controls[j + 1]),
+                    f64::from(controls[j + 2]),
+                );
+                reference.apply(tuning);
+                let input = [f64::from(shared) - 0.5, -0.];
+                assert_eq!(
+                    actual.process(input).map(f64::to_bits),
+                    reference.process(input).map(f64::to_bits)
+                );
+            }
+        }
+    }
+
+    #[test]
     fn returning_to_neutral_keeps_clocking_the_eq_history() {
         let mut band = super::EqBand::default();
         let mut reference = super::parametric::Band::default();
         for drive in [0.5, 1.0, 0.5, 0.5, 0.8] {
-            band.tune(0.2, drive, 0.3);
-            reference.retune(&band.tuning);
+            let tuning = band.design(0.2, drive, 0.3);
+            band.apply(tuning);
+            let tuning = super::parametric::Tuning::new(0.2, drive, 0.3);
+            reference.retune(&tuning);
             for input in [[0.5, -0.25], [0.0; 2]] {
-                assert_eq!(band.process(input), reference.process(input, &band.tuning));
+                assert_eq!(band.process(input), reference.process(input, &tuning));
             }
         }
     }

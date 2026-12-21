@@ -162,7 +162,7 @@ impl Default for Room {
 
 struct Block {
     predelay: usize,
-    filter: Filter,
+    filter: Option<Filter>,
     tone: f32,
     early_mix: f64,
     regen_max: f64,
@@ -177,10 +177,13 @@ impl Room {
         self.feedback = Feedback::default();
     }
 
-    fn reflect(&mut self, input: Frame, block: &Block, frame: usize) -> Frame {
+    fn reflect(&mut self, input: Frame, block: &mut Block, frame: usize) -> Frame {
         let delayed = self.predelay.process_at(input, block.predelay, frame);
         let early = self.early.process(delayed, diffuse_five).map(sum);
-        let [l, r] = self.filter.process(early, &block.filter);
+        let [l, r] = self.filter.process(
+            early,
+            block.filter.get_or_insert_with(|| Filter::new(block.tone)),
+        );
         let attenuation = (self.feedback.level * 1e-5 + l.abs() + r.abs()) * 3e-5;
         let regen = (block.regen_max - attenuation).max(0.0);
         let sends = self.feedback.excite([l, r], regen, block.tone);
@@ -228,9 +231,10 @@ impl Kernel<6> for State {
         } else {
             (f64::from(derez) * 0.5).max(0.0005)
         };
-        let block = Block {
+        let mut block = Block {
             predelay: Predelay::length(predelay, &Clock::legacy(target)),
-            filter: Filter::new(tone),
+            // A short render may interpolate without advancing the room.
+            filter: None,
             tone,
             early_mix: f64::from(early),
             regen_max: (1.0 - (1.0 - f64::from(regen)).powf(3.0)) * 0.000321,
@@ -242,7 +246,7 @@ impl Kernel<6> for State {
             let pair = [sample[0] + self.previous[0], sample[1] + self.previous[1]];
             self.previous = sample;
             if let Some(input) = self.clock.accumulate(pair, step, 1.0, reset) {
-                self.clock.push(self.room.reflect(input, &block, at));
+                self.clock.push(self.room.reflect(input, &mut block, at));
             }
             let output = self.clock.interpolate(1., 0.125);
             [*l, *r] = self.noise.output(output, precision);

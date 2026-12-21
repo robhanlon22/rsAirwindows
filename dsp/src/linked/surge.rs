@@ -1,5 +1,5 @@
-use super::Sidechain;
-use super::{Dynamics, peak};
+use super::{Dynamics, Sidechain, peak};
+
 #[derive(Debug, Clone, Copy)]
 pub struct Settings {
     intensity: f64,
@@ -29,32 +29,10 @@ impl Settings {
 
 #[derive(Debug, Default)]
 struct Chase {
-    clock: Sidechain<3>,
     acceleration: f64,
     velocity: f64,
 }
 impl Chase {
-    fn reset(&mut self) {
-        self.clock.reset();
-        self.acceleration = 0.;
-        self.velocity = 0.;
-    }
-
-    fn sense<const N: usize>(&mut self, input: [f64; N], s: &Settings) -> Option<(f64, Settings)> {
-        let (frame, [intensity, attack, decay]) = self.clock.input(
-            [input[0], input[N - 1]],
-            s.rate,
-            [s.intensity, s.attack, s.decay],
-        )?;
-        let timed = Settings {
-            intensity,
-            attack,
-            decay,
-            ..*s
-        };
-        Some((timed.drive(peak(frame)), timed))
-    }
-
     fn advance(&mut self, target: f64, current: f64, s: &Settings) -> f64 {
         if current < target {
             self.acceleration += s.attack;
@@ -68,85 +46,131 @@ impl Chase {
     }
 }
 
+fn sense<const D: usize, const N: usize>(
+    clock: &mut Sidechain<3>,
+    input: [f64; N],
+    s: &Settings,
+) -> Option<([f64; D], Settings)> {
+    let (frame, [intensity, attack, decay]) = clock.input(
+        [input[0], input[N - 1]],
+        s.rate,
+        [s.intensity, s.attack, s.decay],
+    )?;
+    let timed = Settings {
+        intensity,
+        attack,
+        decay,
+        ..*s
+    };
+    const { assert!(D == 1 || D == N) }
+    let targets = std::array::from_fn(|i| {
+        timed.drive(if D == 1 {
+            peak(frame)
+        } else {
+            peak([frame[i]])
+        })
+    });
+    Some((targets, timed))
+}
+
 #[derive(Debug, Default)]
-pub struct Tide {
+pub struct TideState {
     chase: Chase,
     level: f64,
 }
-impl Dynamics<3> for Tide {
-    fn prepared(c: crate::Preparation) -> Self {
-        Self {
-            chase: Chase {
-                clock: Sidechain::prepared(c),
-                acceleration: Default::default(),
-                velocity: Default::default(),
-            },
-            level: Default::default(),
-        }
-    }
-    type Settings = Settings;
-    fn reset(&mut self) {
-        self.chase.reset();
-        self.level = 0.;
-    }
-
-    fn prepare<const N: usize>(&mut self, rate: f64, &[node, speed, wet]: &[f32; 3]) -> Settings {
-        Settings::new(rate, f64::from(node), f64::from(speed), wet)
-    }
-    fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        if let Some((target, timed)) = self.chase.sense(dry, s) {
-            self.level =
-                (self.level + self.chase.advance(target, self.level, &timed)).clamp(0.0, 1.0);
-        }
-        dry.map(|x| s.mix(x, self.level))
-    }
-}
 
 #[derive(Debug, Default)]
-pub struct Surge {
+pub struct SurgeState {
     chase: Chase,
     slope: f64,
     level: f64,
-    // The next frame uses the last maximum even across a host callback.
+    // Keep the last maximum between detector ticks and across blocks.
     maximum: f64,
 }
-impl Dynamics<2> for Surge {
-    fn prepared(c: crate::Preparation) -> Self {
+
+/// One analysis clock and control history. A stereo detector receives
+/// the frame peak. Paired mono detectors each follow their own input.
+#[derive(Debug)]
+pub struct Bank<T, const D: usize> {
+    clock: Sidechain<3>,
+    detectors: [T; D],
+}
+
+impl<T: Default, const D: usize> Bank<T, D> {
+    fn new(c: crate::Preparation) -> Self {
         Self {
-            chase: Chase {
-                clock: Sidechain::prepared(c),
-                acceleration: Default::default(),
-                velocity: Default::default(),
-            },
-            slope: Default::default(),
-            level: Default::default(),
-            maximum: Default::default(),
+            clock: Sidechain::prepared(c),
+            detectors: std::array::from_fn(|_| T::default()),
         }
     }
-    type Settings = Settings;
-    fn reset(&mut self) {
-        self.chase.reset();
-        self.slope = 0.;
-        self.level = 0.;
-        self.maximum = 0.;
+    fn clear(&mut self) {
+        self.clock.reset();
+        self.detectors = std::array::from_fn(|_| T::default());
     }
+}
 
+impl<T: Default, const D: usize> Default for Bank<T, D> {
+    fn default() -> Self {
+        Self::new(Default::default())
+    }
+}
+
+pub type Tide = Bank<TideState, 1>;
+pub type TidePair = Bank<TideState, 2>;
+pub type Surge = Bank<SurgeState, 1>;
+pub type SurgePair = Bank<SurgeState, 2>;
+
+impl<const D: usize> Dynamics<3> for Bank<TideState, D> {
+    const MONO_PAIR: bool = D == 2;
+    type Settings = Settings;
+    fn prepared(c: crate::Preparation) -> Self {
+        Self::new(c)
+    }
+    fn reset(&mut self) {
+        self.clear();
+    }
+    fn prepare<const N: usize>(&mut self, rate: f64, &[node, speed, wet]: &[f32; 3]) -> Settings {
+        Settings::new(rate, f64::from(node), f64::from(speed), wet)
+    }
+    #[inline(always)]
+    fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
+        if let Some((targets, timed)) = sense::<D, N>(&mut self.clock, dry, s) {
+            for (d, target) in self.detectors.iter_mut().zip(targets) {
+                d.level = (d.level + d.chase.advance(target, d.level, &timed)).clamp(0.0, 1.0);
+            }
+        }
+        std::array::from_fn(|i| s.mix(dry[i], self.detectors[if D == 1 { 0 } else { i }].level))
+    }
+}
+
+impl<const D: usize> Dynamics<2> for Bank<SurgeState, D> {
+    const MONO_PAIR: bool = D == 2;
+    type Settings = Settings;
+    fn prepared(c: crate::Preparation) -> Self {
+        Self::new(c)
+    }
+    fn reset(&mut self) {
+        self.clear();
+    }
     fn prepare<const N: usize>(&mut self, rate: f64, &[surge, wet]: &[f32; 2]) -> Settings {
         let intensity = (1.0 - (1.0 - f64::from(surge)).powf(2.0)) * 0.7;
         Settings::new(rate, intensity, intensity, wet)
     }
+    #[inline(always)]
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
-        if let Some((target, timed)) = self.chase.sense(dry, s) {
-            self.slope = (self.slope + self.chase.advance(target, self.maximum, &timed))
-                .clamp(-timed.attack, timed.decay);
-            self.level = (self.level + self.slope).clamp(0.0, 1.0);
-            self.maximum = self
-                .chase
-                .acceleration
-                .max(self.chase.velocity)
-                .max(self.slope)
-                .max(self.level);
+        if let Some((targets, timed)) = sense::<D, N>(&mut self.clock, dry, s) {
+            for (d, target) in self.detectors.iter_mut().zip(targets) {
+                d.slope = (d.slope + d.chase.advance(target, d.maximum, &timed))
+                    .clamp(-timed.attack, timed.decay);
+                d.level = (d.level + d.slope).clamp(0.0, 1.0);
+                d.maximum = d
+                    .chase
+                    .acceleration
+                    .max(d.chase.velocity)
+                    .max(d.slope)
+                    .max(d.level);
+            }
         }
-        dry.map(|x| s.mix(x, self.maximum))
+        std::array::from_fn(|i| s.mix(dry[i], self.detectors[if D == 1 { 0 } else { i }].maximum))
     }
 }

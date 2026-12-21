@@ -2,22 +2,27 @@
 //! still follows the native signal, in time with the detector.
 use super::{Aligned, Dynamics, peak};
 
+/// One gate links both stereo channels. A mono pair shares only the
+/// analysis clock and delayed control settings.
+pub type SoftGate = GateBank<1>;
+pub type SoftGatePair = GateBank<2>;
+
 #[derive(Debug)]
-pub struct SoftGate {
+pub struct GateBank<const D: usize> {
     previous: [f64; 2],
-    clock: Aligned<3, 1, true>,
+    clock: Aligned<3, D, true>,
     memory: [f64; 2],
-    gate: f64,
+    gate: [f64; D],
 }
 const OPEN: f64 = 1.1;
 
-impl Default for SoftGate {
+impl<const D: usize> Default for GateBank<D> {
     fn default() -> Self {
         Self {
             previous: [0.0; 2],
             clock: Default::default(),
             memory: [0.; 2],
-            gate: OPEN,
+            gate: [OPEN; D],
         }
     }
 }
@@ -41,14 +46,14 @@ fn lowpass(previous: &mut f64, x: f64, gate: f64, rate: f64) -> f64 {
     };
     x * gate + filtered * (1. - gate)
 }
-impl Dynamics<3> for SoftGate {
+impl<const D: usize> Dynamics<3> for GateBank<D> {
+    const MONO_PAIR: bool = D == 2;
     fn prepared(c: crate::Preparation) -> Self {
         Self {
             previous: [0.0; 2],
-
             clock: Aligned::prepared(c),
             memory: [0.; 2],
-            gate: OPEN,
+            gate: [OPEN; D],
         }
     }
     type Settings = Settings;
@@ -56,7 +61,7 @@ impl Dynamics<3> for SoftGate {
         self.clock.reset();
         self.previous = [0.; 2];
         self.memory = [0.; 2];
-        self.gate = OPEN;
+        self.gate = [OPEN; D];
     }
 
     fn prepare<const N: usize>(&mut self, sample_rate: f64, params: &[f32; 3]) -> Settings {
@@ -70,42 +75,62 @@ impl Dynamics<3> for SoftGate {
             rate: sample_rate,
         }
     }
+    fn edit<const N: usize>(
+        &mut self,
+        rate: f64,
+        old: &[f32; 3],
+        p: &[f32; 3],
+        s: &mut Self::Settings,
+    ) {
+        if old[1..] == p[1..] {
+            s.controls[0] = f64::from(p[0]).powf(6.);
+        } else {
+            *s = self.prepare::<N>(rate, p);
+        }
+    }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {
         let mut input = [0.; 2];
         input[..N].copy_from_slice(&dry);
-        let gate = &mut self.gate;
+        const { assert!(D == 1 || D == N) }
+        let gates = &mut self.gate;
         let previous = &mut self.previous;
         let mut result = [0.; N];
-        let (aligned, [level]) = self.clock.frame(
+        let lane = |ch: usize| if D == 1 { 0 } else { ch };
+        let (aligned, levels) = self.clock.frame(
             input,
             s.rate,
             s.controls,
             |frame, [threshold, recovery, baseline]| {
                 let diff: [f64; N] = std::array::from_fn(|i| frame[i] - previous[i]);
                 let invrec = 1. - recovery;
-                if *gate > 0. {
-                    *gate = (*gate - baseline) * invrec + baseline;
-                }
-                if peak(diff) > threshold {
-                    *gate = OPEN;
-                } else {
-                    *gate *= invrec;
-                    if threshold > 0. {
-                        for x in &frame[..N] {
-                            *gate += x.abs() / threshold * recovery;
+                for (i, gate) in gates.iter_mut().enumerate() {
+                    let change = if D == 1 { peak(diff) } else { peak([diff[i]]) };
+                    if *gate > 0. {
+                        *gate = (*gate - baseline) * invrec + baseline;
+                    }
+                    if change > threshold {
+                        *gate = OPEN;
+                    } else {
+                        *gate *= invrec;
+                        if threshold > 0. {
+                            let linked = if D == 1 { &frame[..N] } else { &frame[i..=i] };
+                            for x in linked {
+                                *gate += x.abs() / threshold * recovery;
+                            }
                         }
                     }
+                    *gate = gate.max(0.);
                 }
-                *gate = gate.max(0.);
-                result =
-                    std::array::from_fn(|i| lowpass(&mut previous[i], frame[i], *gate, 44100.));
-                [gate.min(1.)]
+                result = std::array::from_fn(|i| {
+                    lowpass(&mut previous[i], frame[i], gates[lane(i)], 44100.)
+                });
+                gates.map(|value| value.min(1.))
             },
         );
         if s.rate == 44100. {
             return result;
         }
-        std::array::from_fn(|i| lowpass(&mut self.memory[i], aligned[i], level, s.rate))
+        std::array::from_fn(|i| lowpass(&mut self.memory[i], aligned[i], levels[lane(i)], s.rate))
     }
 }
 
@@ -155,7 +180,7 @@ mod tests {
     fn partial_gate_preserves_the_original_smoothing_and_mix() {
         let mut gate = SoftGate {
             previous: [0.125, -0.25],
-            gate: 0.5,
+            gate: [0.5],
             ..Default::default()
         };
         let settings = gate.prepare::<2>(44_100., &[1., 0., 0.]);

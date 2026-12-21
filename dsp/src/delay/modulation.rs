@@ -84,7 +84,7 @@ impl<const N: usize> Playback<N> {
         }
         let current = self.current.expect("the first frame initializes the head");
         let grid = &self.grid;
-        let lag = playback_latency(rate) as usize;
+        let lag = grid.lag as usize;
         let offsets =
             std::array::from_fn(|ch| current[ch] + left * (self.previous[ch] - current[ch]));
         let (ages, wet) = if lag == 0 {
@@ -96,11 +96,30 @@ impl<const N: usize> Playback<N> {
         };
         let dry = self.history.at(lag);
         let frames = self.history.recorded();
+        // Linked reads share the same tap positions, but each channel
+        // retains its own fractional weight and each tap's sum order.
+        if ages[0] as usize == ages[1] as usize {
+            let start = ages[0] as usize;
+            let [a, b] = if let Some(pair) = grid.exact_pair(start) {
+                pair.map(|index| self.history.at(index))
+            } else {
+                let [a, b] = self.bank[0].sequence(grid, start);
+                [frames.stereo(a), frames.stereo(b)]
+            };
+            return std::array::from_fn(|ch| {
+                let fraction = ages[ch].fract();
+                let out = a[ch] * (1. - fraction) + b[ch] * fraction;
+                dry[ch] * (1. - wet) + out * wet
+            });
+        }
         std::array::from_fn(|ch| {
             let age = ages[ch];
-            let [first, second] = self.bank[ch].sequence(grid, age as usize);
-            let a = frames.channel(first, ch);
-            let b = frames.channel(second, ch);
+            let [a, b] = if let Some(pair) = grid.exact_pair(age as usize) {
+                pair.map(|index| self.history.at(index)[ch])
+            } else {
+                let [a, b] = self.bank[ch].sequence(grid, age as usize);
+                [frames.channel(a, ch), frames.channel(b, ch)]
+            };
             let fraction = age.fract();
             let out = a * (1. - fraction) + b * fraction;
             dry[ch] * (1. - wet) + out * wet
@@ -148,9 +167,20 @@ impl<const SPAN: usize> ModulatedDelay<SPAN> {
         let base = delay.floor();
         let fraction = delay - base;
         let i = base as usize;
-        let [a, b, c, d] = bank.sequence(grid, i);
-        let frames = [a, b, c].map(|tap| self.0.recorded().stereo(tap));
-        let next = (fraction != 0.).then(|| self.0.recorded().stereo(d));
+        let (frames, next) = if let Some([a, b]) = grid.exact_pair(i) {
+            let step = b - a;
+            (
+                [a, b, b + step].map(|j| self.0.at(j)),
+                (fraction != 0.).then(|| self.0.at(b + step * 2)),
+            )
+        } else {
+            let [a, b, c, d] = bank.sequence(grid, i);
+            let history = self.0.recorded();
+            (
+                [a, b, c].map(|tap| history.stereo(tap)),
+                (fraction != 0.).then(|| history.stereo(d)),
+            )
+        };
         std::array::from_fn(|ch| {
             curved_tap(
                 fraction,
@@ -244,8 +274,9 @@ impl<const SPAN: usize> ChorusLine<SPAN> {
     /// The curvature correction is rounded to single precision first.
     #[inline]
     pub fn add(&self, sum: &mut [f64; 2], delay: f64) {
-        let index = delay.floor() as usize;
-        let fraction = delay.fract();
+        // The modulated offset always lies inside the recorded line.
+        let index = delay as usize;
+        let fraction = delay - index as f64;
         let taps = [index, index + 1, index + 2].map(|i| self.line.at(i));
         let next = (fraction != 0.).then(|| self.line.at(index + 3));
         for (ch, value) in sum.iter_mut().enumerate() {
@@ -375,6 +406,27 @@ mod tests {
             }
             assert_eq!(filter.apply(input, weight, 1.), input);
             assert_eq!(filter.correction, [0.0; 2]);
+        }
+    }
+
+    #[test]
+    fn linked_playback_keeps_independent_fractions_and_rejoins_after_wrap() {
+        for rate in [44100., 47952.048, 48000., 88200., 96000., 192000.] {
+            let make = || Playback::<256>::prepared(crate::Preparation::new(rate));
+            let (mut linked, mut left, mut right) = (make(), make(), make());
+            for i in 0..1200 {
+                let t = f64::from(i);
+                let input = [(0.23 * t).sin(), (0.17 * t).cos()];
+                let wet = f64::from(i % 19) / 18.;
+                let head = f64::from(i / 23 % 4) + 0.13;
+                let tail = head + if i % 83 < 71 { 0.57 } else { 4.12 };
+                let pair = linked.process(input, rate, wet, |_| [head, tail]);
+                // Keep the companion head far enough away to force
+                // independent tap banks for the reference channels.
+                let a = left.process(input, rate, wet, |_| [head, 12.])[0];
+                let b = right.process(input, rate, wet, |_| [12., tail])[1];
+                assert_eq!(pair.map(f64::to_bits), [a, b].map(f64::to_bits));
+            }
         }
     }
 

@@ -3,14 +3,17 @@
 
 mod metadata;
 
-use airwindows_dsp::linked::{Mono, orbit_kick::OrbitKick};
+use airwindows_dsp::linked::{Mono, MonoPair, orbit_kick::OrbitKick};
+
+type Processor<T> = airwindows_dsp::ramp::Continuous<
+    airwindows_dsp::resample::Calibrated<T, 6, OrbitKick>,
+    6,
+    0b100000,
+>;
 
 airwindows_dsp::plugin!(
-    mono,
-    airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Calibrated<Mono<OrbitKick>, 6, OrbitKick>,
-        6,
-        0b100000,
-    >,
-    metadata::METADATA
+    paired,
+    Processor<Mono<OrbitKick>>,
+    metadata::METADATA,
+    Processor<MonoPair<OrbitKick>>
 );

@@ -168,7 +168,7 @@ impl Stereo {
         if left.is_empty() {
             return;
         }
-        self.analog.clock.start_at_zero(settings.rate);
+        self.analog.clock.start_full_window(settings.rate);
         self.left.dither.begin(settings.dither, settings.rate);
         self.right.dither.begin(settings.dither, settings.rate);
         for (l, r) in left.iter_mut().zip(right) {
@@ -228,7 +228,7 @@ impl Mono {
         if samples.is_empty() {
             return;
         }
-        self.analog.clock.start_at_zero(settings.rate);
+        self.analog.clock.start_full_window(settings.rate);
         self.channel.dither.begin(settings.dither, settings.rate);
         for sample in samples {
             let input = if matches!(settings.dither, Mode::Njad | Mode::Dark(_)) {

@@ -4,17 +4,21 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision,
+    Precision,
     clip::{
         Lookahead, SlewLimits,
         clock::{Clock, PHASES, STEPS},
     },
     noise,
-    ramp::Crossfade,
+    ramp::{Batched, Crossfade, Segment, Segments},
 };
 use metadata::MODES;
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5, 0b1111>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    airwindows_dsp::ramp::Continuous<Batched<State>, 5, 0b1111>,
+    metadata::METADATA
+);
 
 #[derive(Clone, Copy)]
 struct Clipper {
@@ -71,27 +75,17 @@ enum Mode {
     ClipOnly,
 }
 
-struct Settings {
-    gain: f64,
-    matched: f64,
-    limits: SlewLimits,
+fn gain(control: f32) -> f64 {
+    10.0_f64.powf(f64::from(control) * 18.0 / 20.0)
 }
 
-impl Settings {
-    fn new([boost, match_gain, noise, ceiling, _]: [f32; 5]) -> Self {
-        let gain = |x: f32| 10.0_f64.powf(f64::from(x) * 18.0 / 20.0);
-        let threshold = 1.0 - (1.0 - f64::from(noise)).powf(2.0);
-        let limits = SlewLimits {
-            threshold,
-            ceiling: 1.0 - (1.0 - f64::from(ceiling)).powf(2.0),
-            variation: 1.0 - threshold,
-            spacing: 1,
-        };
-        Self {
-            gain: gain(boost),
-            matched: gain(match_gain),
-            limits,
-        }
+fn limits([_, _, noise, ceiling, _]: [f32; 5]) -> SlewLimits {
+    let threshold = 1.0 - (1.0 - f64::from(noise)).powf(2.0);
+    SlewLimits {
+        threshold,
+        ceiling: 1.0 - (1.0 - f64::from(ceiling)).powf(2.0),
+        variation: 1.0 - threshold,
+        spacing: 1,
     }
 }
 
@@ -109,7 +103,7 @@ impl State {
     }
 }
 
-impl Kernel<5> for State {
+impl Segments<5> for State {
     fn reset(&mut self) {
         self.clock.reset();
         self.clear_clips();
@@ -117,13 +111,11 @@ impl Kernel<5> for State {
         self.noise = Default::default();
     }
 
-    fn render(
+    fn process<'a>(
         &mut self,
         _precision: Precision,
         sample_rate: f64,
-        params: &[f32; 5],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = Segment<'a, 5>>,
     ) {
         // Match ClipOnly3's lift without exceeding it at zero Noise.
         const EDGE: SlewLimits = SlewLimits::clip_only3(1);
@@ -131,77 +123,81 @@ impl Kernel<5> for State {
         if self.clock.prepare(sample_rate) {
             self.clear_clips();
         }
-        let settings = Settings::new(*params);
-        let mode = match MODES.index(params[4]) {
-            1 => Mode::Match,
-            2 => Mode::ClipOnly,
-            _ => Mode::Boost,
-        };
         let receive = self.clock.receive();
         let pad = self.clock.pad();
         let phases = self.clock.phases();
         let interval = phases.div_ceil(self.clock.steps());
         let mut frames = [[0.; 2]; STEPS];
-        for (l, r) in left.iter_mut().zip(right) {
-            let input = [*l, *r].map(noise::flush_tiny);
-            let visits = self.clock.samples(input, &mut frames);
-            [*l, *r] =
-                self.fade
-                    .render_with(mode, sample_rate, &mut self.clips, |choice, clips| {
-                        let gain = if choice == Mode::Match {
-                            settings.matched
-                        } else {
-                            settings.gain
-                        };
-                        // Only the exact host sample is returned on a
-                        // future visit. Keep its drive and gain once per
-                        // frame, independently for each side of the fade.
-                        let dry = input.map(|x| x * gain);
-                        let (previous_dry, previous_gain) = clips.source[clips.cursor]
-                            .replace((dry, gain))
-                            .unwrap_or(([0.; 2], gain));
-                        clips.cursor += 1;
-                        if clips.cursor == interval {
-                            clips.cursor = 0;
-                        }
-                        let mut result = None;
-                        for (k, x) in visits.iter().enumerate() {
-                            let stereo = &mut clips.phases[clips.tick];
-                            clips.tick += 1;
-                            if clips.tick == phases {
-                                clips.tick = 0;
+        let mut gains = [None; 2];
+        for (params, left, right) in segments {
+            let limits = limits(*params);
+            let mode = match MODES.index(params[4]) {
+                1 => Mode::Match,
+                2 => Mode::ClipOnly,
+                _ => Mode::Boost,
+            };
+            for (l, r) in left.iter_mut().zip(right) {
+                let input = [*l, *r].map(noise::flush_tiny);
+                let visits = self.clock.samples(input, &mut frames);
+                [*l, *r] =
+                    self.fade
+                        .render_with(mode, sample_rate, &mut self.clips, |choice, clips| {
+                            // Only compute a drive for an audible monitor.
+                            let index = usize::from(choice == Mode::Match);
+                            let gain = match gains[index] {
+                                Some((control, drive)) if control == params[index] => drive,
+                                _ => {
+                                    let drive = gain(params[index]);
+                                    gains[index] = Some((params[index], drive));
+                                    drive
+                                }
+                            };
+                            // Only the exact host sample is returned on a
+                            // future visit. Keep its drive and gain once per
+                            // frame, independently for each side of the fade.
+                            let dry = input.map(|x| x * gain);
+                            let (previous_dry, previous_gain) = clips.source[clips.cursor]
+                                .replace((dry, gain))
+                                .unwrap_or(([0.; 2], gain));
+                            clips.cursor += 1;
+                            if clips.cursor == interval {
+                                clips.cursor = 0;
                             }
-                            let driven = x.map(|v| v * gain);
-                            if k != receive {
-                                stereo[0].advance_slew(driven[0], self.noise.left, settings.limits);
-                                stereo[1].advance_slew(
-                                    driven[1],
-                                    self.noise.right,
-                                    settings.limits,
-                                );
-                                continue;
+                            let mut result = None;
+                            for (k, x) in visits.iter().enumerate() {
+                                let stereo = &mut clips.phases[clips.tick];
+                                clips.tick += 1;
+                                if clips.tick == phases {
+                                    clips.tick = 0;
+                                }
+                                let driven = x.map(|v| v * gain);
+                                if k != receive {
+                                    stereo[0].advance_slew(driven[0], self.noise.left, limits);
+                                    stereo[1].advance_slew(driven[1], self.noise.right, limits);
+                                    continue;
+                                }
+                                let seeds = [self.noise.left, self.noise.right];
+                                let wet = std::array::from_fn(|ch| {
+                                    let peak = previous_dry[ch].abs() * MAX_LIFT;
+                                    stereo[ch]
+                                        .slew_clip(driven[ch], seeds[ch], limits)
+                                        .clamp(-peak, peak)
+                                });
+                                result = Some(Output {
+                                    wet,
+                                    dry: previous_dry,
+                                    gain: previous_gain,
+                                });
                             }
-                            let seeds = [self.noise.left, self.noise.right];
-                            let wet = std::array::from_fn(|ch| {
-                                let peak = previous_dry[ch].abs() * MAX_LIFT;
-                                stereo[ch]
-                                    .slew_clip(driven[ch], seeds[ch], settings.limits)
-                                    .clamp(-peak, peak)
-                            });
-                            result = Some(Output {
-                                wet,
-                                dry: previous_dry,
-                                gain: previous_gain,
-                            });
-                        }
-                        // Pad audio, never the live monitor switch, at
-                        // rates just above a whole lookahead period.
-                        if pad {
-                            std::mem::swap(&mut clips.pending, &mut result);
-                        }
-                        result.map_or([0.; 2], |frame| frame.monitor(choice))
-                    });
-            self.noise.advance_decorrelated();
+                            // Pad audio, never the live monitor switch, at
+                            // rates just above a whole lookahead period.
+                            if pad {
+                                std::mem::swap(&mut clips.pending, &mut result);
+                            }
+                            result.map_or([0.; 2], |frame| frame.monitor(choice))
+                        });
+                self.noise.advance_decorrelated();
+            }
         }
     }
 }
@@ -221,9 +217,13 @@ fn gain_match_uses_the_exact_host_sample_and_its_drive() {
                 let mut left = [x];
                 let mut right = [-0.7 * x];
                 let params = [0., (i % 23) as f32 / 22., 1., 1., 0.5];
-                let gain = Settings::new(params).matched;
+                let gain = gain(params[1]);
                 due[(i + delay) % 6] = [left[0], right[0]].map(|v| v * gain / gain);
-                state.render(Precision::Double, rate, &params, &mut left, &mut right);
+                state.process(
+                    Precision::Double,
+                    rate,
+                    std::iter::once((&params, &mut left[..], &mut right[..])),
+                );
                 assert_eq!([left[0], right[0]], due[i % 6], "rate {rate}, frame {i}");
             }
         }

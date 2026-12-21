@@ -26,6 +26,7 @@ impl Tuning {
         self.mode.coefficients(self.g, self.q)
     }
 
+    #[inline]
     fn basis(self) -> Basis {
         let Self { mode, g, q } = self;
         let square = g * g;
@@ -80,6 +81,7 @@ pub(super) fn band_overlap(previous: f64, next: f64, q: f64) -> f64 {
     (1.0 + detuning * detuning).sqrt().recip()
 }
 
+#[derive(Debug, Clone, Copy)]
 struct Basis {
     along: f64,
     across: f64,
@@ -105,10 +107,13 @@ impl Transition {
         (self.to.gain / self.from.gain).min(1.0)
     }
 
-    pub(super) fn apply(&self, z: &mut TransposedState, gain: f64) {
-        let quadrature = (z.z2 - self.from.along * z.z1) / self.from.across;
-        z.z2 = gain * (self.to.along * z.z1 + self.to.across * quadrature);
-        z.z1 *= gain;
+    #[inline]
+    pub(super) fn apply(&self, channels: &mut [TransposedState; 2], gain: f64) {
+        for z in channels {
+            let quadrature = (z.z2 - self.from.along * z.z1) / self.from.across;
+            z.z2 = gain * (self.to.along * z.z1 + self.to.across * quadrature);
+            z.z1 *= gain;
+        }
     }
 }
 
@@ -120,21 +125,23 @@ pub(super) fn upstream_gain(previous: f64, next: f64, wet: f64) -> f64 {
 }
 
 #[derive(Debug, Default, Clone)]
-pub(super) struct History(Option<Tuning>);
+pub(super) struct History(Option<(Tuning, Basis)>);
 
 impl History {
     pub(super) fn changes_mode(&self, next: Tuning) -> bool {
-        self.0.is_some_and(|old| old.mode != next.mode)
+        self.0.is_some_and(|(old, _)| old.mode != next.mode)
     }
     pub(super) fn retune(&mut self, next: Tuning, stages: &mut [Section]) {
-        let Some(old) = self.0.replace(next) else {
-            return;
-        };
-        if old == next {
+        if self.0.is_some_and(|(old, _)| old == next) {
             return;
         }
-
-        let change = Transition::new(old, next);
+        // The old basis is exactly the destination of the previous
+        // transition, including on an interleaved one-sample edit.
+        let to = next.basis();
+        let Some((old, from)) = self.0.replace((next, to)) else {
+            return;
+        };
+        let change = Transition { from, to };
         let mut gain = change.gain();
         let carry = if stages.len() > 1 {
             old.downstream_gain(next)
@@ -142,9 +149,7 @@ impl History {
             1.
         };
         for stage in stages.iter_mut().rev() {
-            for z in &mut stage.history {
-                change.apply(z, gain);
-            }
+            change.apply(&mut stage.history, gain);
             // Earlier stages must also pass through the retuned stages
             // downstream. Independent phases each get their own history.
             gain *= carry;
@@ -172,7 +177,7 @@ mod tests {
             for &next in &tunings {
                 let from = old.basis();
                 let to = next.basis();
-                let mut history = History(Some(old));
+                let mut history = History(Some((old, from)));
                 let mut stage = Section::default();
                 for (i, z) in stage.history.iter_mut().enumerate() {
                     let (x, y) = if i == 0 { (0.6, 0.8) } else { (-0.8, 0.6) };

@@ -107,6 +107,28 @@ impl Lookahead {
         self.pending
     }
 
+    // Discarding the previous output makes its edge corrections
+    // irrelevant when the incoming sample is inside both limits.
+    #[inline]
+    fn store_in_range(&mut self, input: f64, threshold: f64) -> bool {
+        if input.abs() <= threshold {
+            self.pending = input;
+            self.clipped_high = false;
+            self.clipped_low = false;
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Advance a final intersample stage whose output is discarded.
+    #[inline]
+    pub fn advance_soft(&mut self, input: f64, curve: Curve) {
+        if !self.store_in_range(input, curve.threshold) {
+            self.soft_clip(input, curve, Precision::Double);
+        }
+    }
+
     /// Resolve each edge of the pending sample before saving the new one.
     /// The positive pass can change the input to the negative pass during
     /// a sudden polarity reversal. Keep that order even in the float path.
@@ -256,7 +278,9 @@ impl Lookahead {
     /// visit, but its output-only slew ceiling never reaches the host.
     #[inline]
     pub fn advance_slew(&mut self, input: f64, seed: u32, limits: SlewLimits) {
-        self.slew_pair(input, seed, limits);
+        if !self.store_in_range(input, limits.threshold) {
+            self.slew_pair(input, seed, limits);
+        }
     }
 
     #[inline]
@@ -323,6 +347,61 @@ mod tests {
             let step = knee * 1e-6;
             let slope = (soft_limit(knee + step, knee) - knee) / step;
             assert!((slope - 1.).abs() < 2e-6);
+        }
+    }
+
+    #[test]
+    fn discarded_visits_preserve_both_edges_through_the_next_output() {
+        for spacing in 1..=4 {
+            let limits = SlewLimits::clip_only3(spacing);
+            let curve = ClipOnly2::CURVE;
+            let mut seed = 9_u32;
+            let mut fast = [Lookahead::default(); 2];
+            let mut full = fast;
+            for x in [
+                -2.,
+                2.,
+                -0.,
+                -2.,
+                -limits.threshold,
+                2.,
+                limits.threshold,
+                2.,
+                -curve.threshold,
+                -2.,
+                curve.threshold,
+                0.,
+                2.,
+                -2.,
+                0.25,
+                -0.3,
+            ] {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                fast[0].advance_slew(x, seed, limits);
+                full[0].slew_clip(x, seed, limits);
+                fast[1].advance_soft(x, curve);
+                full[1].soft_clip(x, curve, Precision::Double);
+                for (a, b) in fast.into_iter().zip(full) {
+                    assert_eq!(a.previous().to_bits(), b.previous().to_bits());
+                    assert_eq!(
+                        (a.clipped_low, a.clipped_high),
+                        (b.clipped_low, b.clipped_high)
+                    );
+                }
+                // Probe without interrupting a run of discarded visits.
+                for y in [-1.25, -0.0, 0.3, 1.25] {
+                    let mut a = fast;
+                    let mut b = full;
+                    assert_eq!(
+                        a[0].slew_clip(y, seed, limits).to_bits(),
+                        b[0].slew_clip(y, seed, limits).to_bits()
+                    );
+                    assert_eq!(
+                        a[1].soft_clip(y, curve, Precision::Double).to_bits(),
+                        b[1].soft_clip(y, curve, Precision::Double).to_bits()
+                    );
+                }
+            }
         }
     }
 

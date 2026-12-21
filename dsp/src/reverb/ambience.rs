@@ -31,17 +31,32 @@ impl Cluster {
         self.0.len()
     }
 
-    /// Read both ends of a transition from the same write cursor.
+    // Each tap stays in its original order within each sum. The
+    // table bound below lets the power-of-two ring fold both indices
+    // without a redundant bounds check on every reflection.
+    #[inline]
+    fn add<T: Copy + Default + Into<f64>>(sum: &mut [f64; 2], delay: &Delay<T>, [l, r]: [u16; 2]) {
+        sum[0] += delay.at(usize::from(l) % 32_768)[0].into();
+        sum[1] += delay.at(usize::from(r) % 32_768)[1].into();
+    }
+
     #[inline]
     fn read<T: Copy + Default + Into<f64>>(&self, delay: &Delay<T>, divisor: f64) -> [f64; 2] {
         let mut sum = [0.; 2];
-        for &[l, r] in self.0 {
-            sum[0] += delay.at(usize::from(l))[0].into();
-            sum[1] += delay.at(usize::from(r))[1].into();
+        for &tap in self.0 {
+            Self::add(&mut sum, delay, tap);
         }
         sum.map(|x| x / divisor)
     }
 }
+
+const _: () = {
+    let mut i = 0;
+    while i < TAPS.len() {
+        assert!(TAPS[i][0] < 32_768 && TAPS[i][1] < 32_768);
+        i += 1;
+    }
+};
 
 /// Return the same taps to the feedback loop and wet output. Both
 /// branches share the design clock through the last feedback stage.
@@ -52,12 +67,38 @@ pub fn reflect<T: Copy + Default + Into<f64>>(
     fraction: f64,
 ) -> [f64; 2] {
     delay.push(frame);
-    let first = a.read(delay, scale_a);
     if fraction == 0. {
-        first
-    } else {
-        math::mix(first, b.read(delay, scale_b), fraction)
+        return a.read(delay, scale_a);
     }
+    // Advance both serial sums in parallel during a fade. A length
+    // edit with unchanged start shares its entire common prefix.
+    let common = a.count().min(b.count());
+    let (left, tail_a) = a.0.split_at(common);
+    let (right, tail_b) = b.0.split_at(common);
+    let mut first = [0.; 2];
+    let mut second = [0.; 2];
+    if std::ptr::eq(left, right) {
+        for &tap in left {
+            Cluster::add(&mut first, delay, tap);
+        }
+        second = first;
+    } else {
+        for (&x, &y) in left.iter().zip(right) {
+            Cluster::add(&mut first, delay, x);
+            Cluster::add(&mut second, delay, y);
+        }
+    }
+    for &tap in tail_a {
+        Cluster::add(&mut first, delay, tap);
+    }
+    for &tap in tail_b {
+        Cluster::add(&mut second, delay, tap);
+    }
+    math::mix(
+        first.map(|x| x / scale_a),
+        second.map(|x| x / scale_b),
+        fraction,
+    )
 }
 
 #[cfg(test)]
@@ -71,6 +112,21 @@ mod tests {
         assert_eq!(cluster.0[0], [67, 71]);
         assert_eq!(cluster.0[480], [32537, 32533]);
         assert_eq!(Cluster::new(488, 488).0, &TAPS);
+    }
+
+    #[test]
+    fn moving_clusters_preserve_separate_summation_order() {
+        let mut line = Delay::<f64>::default();
+        for i in 0..32800 {
+            line.push([(f64::from(i) * 0.13).cos(), (f64::from(i) * 0.69).sin()]);
+        }
+        for (start, length) in [(5, 481), (5, 11), (67, 34), (10, 478)] {
+            let a = Cluster::new(5, 249);
+            let b = Cluster::new(start, length);
+            let mixed = reflect(&mut line, [0.; 2], [(a, 2.3), (b, 1.9)], 0.321);
+            let reference = math::mix(a.read(&line, 2.3), b.read(&line, 1.9), 0.321);
+            assert_eq!(mixed.map(f64::to_bits), reference.map(f64::to_bits));
+        }
     }
 
     #[test]

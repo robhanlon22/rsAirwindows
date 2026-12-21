@@ -3,9 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, linked::butter, math, noise};
+use airwindows_dsp::{Precision, linked::butter, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 3>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    ramp::Continuous<ramp::Batched<State>, 3>,
+    metadata::METADATA
+);
 
 #[derive(Debug)]
 struct State {
@@ -32,39 +36,40 @@ impl Default for State {
     }
 }
 
-impl Kernel<3> for State {
-    fn render(
+impl ramp::Segments<3> for State {
+    fn process<'a>(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
-        params: &[f32; 3],
-        left: &mut [f64],
-        right: &mut [f64],
+        rate: f64,
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 3>>,
     ) {
-        let &[compress, output, wet] = params;
-        let settings = butter::Settings::new(compress, math::scale(sample_rate));
-        let level = f64::from(output) * 2.;
-        let lag = airwindows_dsp::delay::FractionalTap::new(math::scale(sample_rate) - 1.);
-        self.silence
-            .visit_at(left, right, settings.hold, |l, r, past_hold| {
-                let dry = [
-                    noise::residue(*l, &mut self.residue[0]),
-                    noise::residue(*r, &mut self.residue[1]),
-                ];
-                let frame = std::array::from_fn(|i| {
-                    self.channels[i].adaptive(
-                        past_hold[i],
-                        dry[i],
-                        &settings,
-                        self.bank,
-                        self.previous[i],
-                    ) * level
+        let setup = butter::Settings::at_scale(math::scale(rate));
+        let lag = airwindows_dsp::delay::FractionalTap::new(math::scale(rate) - 1.);
+        for (params, left, right) in segments {
+            let &[compress, output, wet] = params;
+            let settings = setup(compress);
+            let level = f64::from(output) * 2.;
+            self.silence
+                .visit_at(left, right, settings.hold, |l, r, past_hold| {
+                    let dry = [
+                        noise::residue(*l, &mut self.residue[0]),
+                        noise::residue(*r, &mut self.residue[1]),
+                    ];
+                    let frame = std::array::from_fn(|i| {
+                        self.channels[i].adaptive(
+                            past_hold[i],
+                            dry[i],
+                            &settings,
+                            self.bank,
+                            self.previous[i],
+                        ) * level
+                    });
+                    self.bank ^= 1;
+                    // The detector listens after the mix, before dither.
+                    let mixed = math::mix(dry, frame, f64::from(wet));
+                    self.previous = std::array::from_fn(|i| self.output[i].delay(mixed[i], lag));
+                    [*l, *r] = self.noise.output(mixed, precision);
                 });
-                self.bank ^= 1;
-                // The detector listens after the mix, before dither.
-                let mixed = math::mix(dry, frame, f64::from(wet));
-                self.previous = std::array::from_fn(|i| self.output[i].delay(mixed[i], lag));
-                [*l, *r] = self.noise.output(mixed, precision);
-            });
+        }
     }
 }

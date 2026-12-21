@@ -14,6 +14,8 @@ struct State {
 }
 
 impl Kernel<2> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,
@@ -26,7 +28,19 @@ impl Kernel<2> for State {
         let frequency = (sweep + 0.15).powf(3.0);
         let amount = boost.powf(2.0);
         self.peak.peak(sample_rate, frequency, amount);
-        for (l, r) in left.iter_mut().zip(right) {
+        let (a, tail_l) = left.as_chunks_mut::<2>();
+        let (b, tail_r) = right.as_chunks_mut::<2>();
+        for (l, r) in a.iter_mut().zip(b) {
+            let mut next = self.noise.clone();
+            next.advance();
+            let pair = self
+                .peak
+                .process_pair([self.noise.input(l[0], r[0]), next.input(l[1], r[1])]);
+            for (i, frame) in pair.into_iter().enumerate() {
+                [l[i], r[i]] = self.noise.output(frame, precision);
+            }
+        }
+        for (l, r) in tail_l.iter_mut().zip(tail_r) {
             let input = self.noise.input(*l, *r);
             let frame = self.peak.process(input);
             [*l, *r] = self.noise.output(frame, precision);

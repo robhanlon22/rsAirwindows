@@ -1181,7 +1181,7 @@ fn nonlinear_x_filters_align_unmodified_dry_audio_with_the_feedback_path() {
             let delay = if rate == 44100 {
                 0
             } else {
-                2 * (24 * rate).div_ceil(44100)
+                2 * (24 * rate).div_ceil(44100) - 1
             };
             assert_eq!(d.latency_at(rate as f64) as usize, delay);
             for process in [Vst3::process, Vst3::process_f32] {
@@ -1272,7 +1272,7 @@ fn bass_and_texture_keep_full_bandwidth_on_the_direct_signal() {
                 let lag = if name == "DarkNoise" || rate == 44100 {
                     0
                 } else {
-                    2 * (24 * rate).div_ceil(44100usize)
+                    2 * (24 * rate).div_ceil(44100usize) - usize::from(name != "Overheads")
                 };
                 for (a, b) in l.chunks_mut(33).zip(r.chunks_mut(33)) {
                     render(&mut fx, rate as f64, controls, a, b);

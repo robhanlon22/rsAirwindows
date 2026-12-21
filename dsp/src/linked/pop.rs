@@ -27,13 +27,26 @@ pub struct Compression {
     release: f64,
 }
 
+fn mix_ratio(value: f64) -> f64 {
+    1. - (1. - value).powf(2.)
+}
+
+fn gate_threshold(value: f64) -> f64 {
+    // At zero, retain the original response to any nonzero input.
+    if value == 0. {
+        0.
+    } else {
+        value.powf(4.).max(GUARD_LIMIT)
+    }
+}
+
 impl Compression {
     pub fn new([threshold, ratio, attack, release]: [f64; 4], scale: f64) -> Self {
         let threshold = threshold.powf(4.0);
         Self {
             threshold,
             trigger: threshold.max(GUARD_LIMIT),
-            ratio: 1.0 - (1.0 - ratio).powf(2.0),
+            ratio: mix_ratio(ratio),
             attack: 1.0 / ((attack.powf(3.0) * 5000.0 + 500.0) * scale),
             release: 1.0 / ((release.powf(5.0) * 50000.0 + 500.0) * scale),
         }
@@ -139,13 +152,8 @@ impl Settings {
         let [threshold, ratio, sustain, release] = gate;
         Self {
             compressor: Compression::new(compressor, scale),
-            // At zero, retain the original response to any nonzero input.
-            gate_threshold: if threshold == 0.0 {
-                0.0
-            } else {
-                threshold.powf(4.0).max(GUARD_LIMIT)
-            },
-            gate_ratio: 1.0 - (1.0 - ratio).powf(2.0),
+            gate_threshold: gate_threshold(threshold),
+            gate_ratio: mix_ratio(ratio),
             sustain: FRAC_PI_2 * (sustain + 1.0).powf(4.0),
             gate_release: 1.0 / ((release.powf(5.0) * 500000.0 + 500.0) * scale),
         }
@@ -210,6 +218,26 @@ impl Dynamics<8> for Pop {
         settings
     }
 
+    fn edit<const N: usize>(
+        &mut self,
+        rate: f64,
+        old: &[f32; 8],
+        p: &[f32; 8],
+        s: &mut Self::Settings,
+    ) {
+        if old[2..4] != p[2..4] || old[6..] != p[6..] {
+            *s = self.prepare::<N>(rate, p);
+            return;
+        }
+        // Threshold and ratio edits leave the cached timing poles alone.
+        let threshold = f64::from(p[0]).powf(4.);
+        s.compressor.threshold = threshold;
+        s.compressor.trigger = threshold.max(GUARD_LIMIT);
+        s.compressor.ratio = mix_ratio(f64::from(p[1]));
+        s.gate_threshold = gate_threshold(f64::from(p[4]));
+        s.gate_ratio = mix_ratio(f64::from(p[5]));
+    }
+    #[inline(always)]
     fn process<const N: usize>(&mut self, mut dry: [f64; N], settings: &Settings) -> [f64; N] {
         let gate = self.band.process_band(&mut dry, 1., settings);
         dry.map(|sample| sample * gate)

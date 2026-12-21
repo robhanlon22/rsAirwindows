@@ -9,12 +9,13 @@ airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
 type Effect =
     airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 3, 0, 96000>, 3, 0b101>;
 
+const SPAN: usize = 16_384;
 const SCALE: f64 = 8388352.0;
 
 #[derive(Debug, Default)]
 struct State {
     // The last bank reaches 12,679 samples back.
-    history: History<[i32; 2], 16_384>,
+    history: History<[i32; 2], SPAN>,
     banks: airwindows_dsp::ramp::Crossfade<usize>,
     noise: noise::Stereo,
 }
@@ -24,34 +25,90 @@ impl State {
         self.history.push(input.map(|x| (x * SCALE) as i32));
     }
 
-    fn reflections<const PATHS: usize>(
+    // Frames are already recorded. Read adjacent ages together, keeping
+    // each tick's bank selection and decay rounding independent. Even the
+    // oldest tap has enough room for the preceding three frames.
+    fn reflections<const N: usize, const PATHS: usize>(
         &self,
-        sustain: [usize; PATHS],
+        sustain: [[usize; PATHS]; N],
         decay: f64,
-    ) -> [[f64; 2]; PATHS] {
-        // A Sustain fade has two decay paths but the same recorded
-        // samples. Sum each bank once, then round each path separately.
+    ) -> [[[f64; 2]; PATHS]; N] {
+        const {
+            assert!(N <= 4);
+        }
         // All 657 taps can add in phase. Only individual taps fit i32.
-        let mut sums = [[0_i64; 2]; PATHS];
-        let end = sustain.iter().copied().max().unwrap_or(0);
+        let mut sums = [[[0_i64; 2]; PATHS]; N];
+        let end = sustain.iter().flatten().copied().max().unwrap_or(0);
         for (i, bank) in BANKS[..=end].iter().enumerate().rev() {
-            let mut taps = [0_i64; 2];
+            let mut taps = [[0_i64; 2]; N];
             for &offset in *bank {
-                let [l, r] = self.history.at(offset);
-                taps[0] += i64::from(l);
-                taps[1] += i64::from(r);
+                for (age, frame) in taps.iter_mut().rev().enumerate() {
+                    let [l, r] = self.history.at((offset + age) % SPAN);
+                    frame[0] += i64::from(l);
+                    frame[1] += i64::from(r);
+                }
             }
-            for (sum, &length) in sums.iter_mut().zip(&sustain) {
-                if i <= length {
-                    *sum = std::array::from_fn(|j| (sum[j] as f64 / decay) as i64 + taps[j]);
+            for ((paths, lengths), tap) in sums.iter_mut().zip(&sustain).zip(taps) {
+                for (sum, &length) in paths.iter_mut().zip(lengths) {
+                    if i <= length {
+                        *sum = std::array::from_fn(|j| (sum[j] as f64 / decay) as i64 + tap[j]);
+                    }
                 }
             }
         }
-        sums.map(|sum| sum.map(|s| s as f64 / (SCALE * 4.0)))
+        sums.map(|paths| paths.map(|sum| sum.map(|s| s as f64 / (SCALE * 4.0))))
+    }
+
+    fn block<const N: usize>(
+        &mut self,
+        precision: Precision,
+        sample_rate: f64,
+        [left, right]: [&mut [f64]; 2],
+        wet: f64,
+        banks: usize,
+        decay: f64,
+    ) {
+        let mut noise = self.noise.clone();
+        let dry: [_; N] = std::array::from_fn(|i| {
+            let input = noise.input(left[i], right[i]);
+            noise.advance();
+            self.record(input);
+            input
+        });
+        let steps: [_; N] = std::array::from_fn(|_| self.banks.advance(banks, sample_rate));
+        let mixed = if wet == 0.0 {
+            // Recording continues at zero mix so opening the send keeps its tail.
+            dry
+        } else {
+            // Fade between complete, separately limited returns.
+            let limit = |frame: [f64; 2]| frame.map(|x| clip::soft_limit(x * wet, 2.));
+            let echoes = if steps.iter().all(|(a, b, _)| a == b) {
+                self.reflections(steps.map(|(a, _, _)| [a]), decay)
+                    .map(|[a]| limit(a))
+            } else {
+                let paths = self.reflections(steps.map(|(a, b, _)| [a, b]), decay);
+                std::array::from_fn(|i| {
+                    let [a, b] = paths[i].map(limit);
+                    if steps[i].0 == steps[i].1 {
+                        a
+                    } else {
+                        airwindows_dsp::math::mix(a, b, steps[i].2)
+                    }
+                })
+            };
+            std::array::from_fn(|i| {
+                std::array::from_fn(|ch| dry[i][ch] * (1. - wet) + echoes[i][ch])
+            })
+        };
+        for (i, frame) in mixed.into_iter().enumerate() {
+            [left[i], right[i]] = self.noise.output(frame, precision);
+        }
     }
 }
 
 impl Kernel<3> for State {
+    const GROUP_TICKS: bool = true;
+
     fn reset(&mut self) {
         self.history.reset();
         self.banks = Default::default();
@@ -70,29 +127,35 @@ impl Kernel<3> for State {
         let wet = f64::from(mix);
         let banks = (sustain * 32.0) as usize;
         let decay = 1.0 + f64::from(decay).powf(2.0) / 2.0;
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.input(*l, *r);
-            self.record(dry);
-            let (from, to, mix) = self.banks.advance(banks, sample_rate);
-            // Recording continues at zero mix so opening the send keeps its tail.
-            let mixed = if wet == 0.0 {
-                dry
+        let mut at = 0;
+        while at < left.len() {
+            let remaining = left.len() - at;
+            let buffers = [&mut left[at..], &mut right[at..]];
+            if remaining >= 4 {
+                self.block::<4>(precision, sample_rate, buffers, wet, banks, decay);
+                at += 4;
+            } else if remaining >= 2 {
+                self.block::<2>(precision, sample_rate, buffers, wet, banks, decay);
+                at += 2;
             } else {
-                // A Sustain step can add twenty coherent reflections.
-                // Fade between complete returns, each limited separately.
-                let limit = |frame: [f64; 2]| frame.map(|x| clip::soft_limit(x * wet, 2.));
-                let echoes = if from == to {
-                    limit(self.reflections([from], decay)[0])
-                } else {
-                    let [a, b] = self.reflections([from, to], decay).map(limit);
-                    airwindows_dsp::math::mix(a, b, mix)
-                };
-                std::array::from_fn(|i| dry[i] * (1. - wet) + echoes[i])
-            };
-            [*l, *r] = self.noise.output(mixed, precision);
+                self.block::<1>(precision, sample_rate, buffers, wet, banks, decay);
+                at += 1;
+            }
         }
     }
 }
+
+const _: () = {
+    let mut i = 0;
+    while i < BANKS.len() {
+        let mut j = 0;
+        while j < BANKS[i].len() {
+            assert!(BANKS[i][j] + 3 < SPAN);
+            j += 1;
+        }
+        i += 1;
+    }
+};
 
 const BANKS: [&[usize]; 33] = [
     &[
@@ -233,6 +296,31 @@ mod tests {
     use super::*;
 
     #[test]
+    fn adjacent_records_match_single_ticks_at_a_wrap_and_fade_boundary() {
+        for precision in [Precision::Single, Precision::Double] {
+            let mut grouped = State::default();
+            let mut single = State::default();
+            for i in 0..SPAN - 2 {
+                let frame = [(i as f64 * 0.25).sin(), -(i as f64)];
+                grouped.record(frame);
+                single.record(frame);
+            }
+            for (n, sustain, wet) in [(1, 0., 1.), (191, 1., 0.), (7, 1., 1.), (199, 0.1, 0.9)] {
+                let params = [wet, sustain, 0.6];
+                let mut left = vec![0.; n];
+                let mut right = vec![0.33; n];
+                grouped.render(precision, 96000., &params, &mut left, &mut right);
+                for (l, r) in left.into_iter().zip(right) {
+                    let mut a = [0.];
+                    let mut b = [0.33];
+                    single.render(precision, 96000., &params, &mut a, &mut b);
+                    assert_eq!([l, r].map(f64::to_bits), [a[0], b[0]].map(f64::to_bits));
+                }
+            }
+        }
+    }
+
+    #[test]
     fn a_sustain_fade_preserves_both_integer_returns() {
         let mut state = State::default();
         for i in 0..16400 {
@@ -256,7 +344,7 @@ mod tests {
                 }
                 sum.map(|s| s as f64 / (SCALE * 4.))
             });
-            assert_eq!(state.reflections([from, to], decay), reference);
+            assert_eq!(state.reflections([[from, to]], decay)[0], reference);
         }
     }
 
@@ -272,7 +360,10 @@ mod tests {
             state.record([x / SCALE, -x / SCALE]);
         }
         let unit = 1.0 / (SCALE * 4.0);
-        assert_eq!(state.reflections([0], 1.5)[0], [unit, -unit]);
-        assert_eq!(state.reflections([1], 1.5)[0], [4.0 * unit, -4.0 * unit]);
+        assert_eq!(state.reflections([[0]], 1.5)[0][0], [unit, -unit]);
+        assert_eq!(
+            state.reflections([[1]], 1.5)[0][0],
+            [4.0 * unit, -4.0 * unit]
+        );
     }
 }

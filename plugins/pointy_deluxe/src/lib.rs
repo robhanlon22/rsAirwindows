@@ -55,39 +55,31 @@ impl Kernel<10> for State {
         let shaped = pad.sqrt().sqrt();
         let motion_rate = 4. * rate;
         for (left, right) in left.chunks_mut(2).zip(right.chunks_mut(2)) {
-            let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
-            let mut stable = left.len() > 1 && self.selection.holds(depth);
             let mut automation = [([0.; 13], [0.; 2]); 2];
             for entry in &mut automation[..left.len()] {
                 *entry = (
                     self.bands.follow(gains, motion_rate),
                     self.levels.follow([drive, shaped], motion_rate),
                 );
-                stable &= *entry == (gains, [drive, shaped]);
             }
-            if stable {
-                self.eq.cascade::<false, false, _>(
-                    &self.noise,
-                    left,
-                    right,
-                    poles,
-                    (&gains, frequency, tuning),
-                    |_, frame| frame.map(|x| saturate(x * drive)),
-                );
-            }
-            for ((l, r), (gains, [drive, level])) in left.iter_mut().zip(right).zip(automation) {
+            let targets = automation
+                .each_ref()
+                .map(|(gains, [drive, _])| guitar::Drive {
+                    depth: airwindows_dsp::stages::floor_depth(*drive * 11.),
+                    drive: *drive,
+                    gains,
+                });
+            self.eq.selected::<false>(
+                &self.noise,
+                [left, right],
+                &mut self.selection,
+                (rate, frequency, tuning),
+                targets,
+                |_, drive, frame| frame.map(|x| saturate(x * drive)),
+            );
+            for ((l, r), (_, [_, level])) in left.iter_mut().zip(right).zip(automation) {
                 let pad = if level == shaped { pad } else { level.powi(4) };
-                let frame = if stable {
-                    [*l, *r]
-                } else {
-                    let depth = airwindows_dsp::stages::floor_depth(drive * 11.0);
-                    let frame = self.noise.high_gain_input(*l, *r);
-                    self.selection
-                        .process_fractional(depth, rate, frame, |stage, frame, _| {
-                            let frame = self.eq.equalize(stage, frame, &gains, frequency, tuning);
-                            frame.map(|x| saturate(x * drive))
-                        })
-                };
+                let frame = [*l, *r];
                 let output = std::array::from_fn(|ch| self.clip[ch].process(frame[ch] * pad));
                 [*l, *r] = self.noise.output(output, precision);
             }

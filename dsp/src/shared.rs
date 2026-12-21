@@ -1,5 +1,10 @@
 //! Immutable coefficients shared only while processors are alive.
 //! A static owning a heap buffer would strand it on module unload.
+#[cfg(all(target_os = "macos", feature = "process-tables"))]
+pub(crate) use airwindows_tables::Coefficients;
+#[cfg(not(all(target_os = "macos", feature = "process-tables")))]
+pub(crate) type Coefficients = Box<[f64]>;
+
 use std::sync::{Arc, RwLock, Weak};
 
 // Rust's native RwLock stores its state inline on our macOS target.

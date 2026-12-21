@@ -314,7 +314,7 @@ fn master_limiters_report_the_combined_delay_and_dither_last() {
                 params[0] = 0.;
             }
             let mode = params.len() - 1;
-            let expected = f64::from(airwindows_dsp::resample::parallel_latency(rate))
+            let expected = f64::from(airwindows_dsp::resample::full_window_latency(rate))
                 + (rate / 44_100.).ceil();
             for process in [Vst3::process, Vst3::process_f32] {
                 for dither in [1., 0.6] {
@@ -602,7 +602,7 @@ fn gain_cascades_do_not_amplify_conversion_images_into_new_notes() {
         let hz = rate as f64;
         let n = rate / 10;
         let delay = d.latency_at(hz) as usize;
-        assert_eq!(delay, 2 * (28_usize * rate).div_ceil(44_100));
+        assert_eq!(delay, 2 * (28_usize * rate).div_ceil(44_100) - 1);
         for single in [false, true] {
             let (mut left, mut right): (Vec<_>, Vec<_>) = (0..3 * n + delay)
                 .map(|i| {

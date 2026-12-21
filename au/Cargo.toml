@@ -9,7 +9,7 @@ publish = false
 crate-type = ["rlib"]
 
 [dependencies]
-airwindows-dsp.workspace = true
+airwindows-dsp = { workspace = true, features = ["process-tables"] }
 atomic_refcell.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]

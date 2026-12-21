@@ -27,7 +27,8 @@ impl Tuning {
         Self::from_warped((std::f64::consts::PI * cutoff).tan(), resonance, Pass::Low)
     }
 
-    fn from_warped(g: f64, resonance: f64, pass: Pass) -> Self {
+    #[inline(always)]
+    pub(super) fn from_warped(g: f64, resonance: f64, pass: Pass) -> Self {
         let scale = (1.0 + g * g).sqrt();
         let norm = 1.0 / (1.0 + g / resonance + g * g);
         let coupling = g * norm;
@@ -167,36 +168,35 @@ impl<const N: usize> Default for Bank<N> {
 }
 
 impl<const N: usize> Bank<N> {
+    /// A partial ramp can leave the stages at intermediate settings.
+    /// Only an unramped bank can reuse its target on the next edit.
+    pub(crate) fn holds_target(&self) -> bool {
+        self.initialized && self.delta.is_none()
+    }
+
+    #[cfg(test)]
     pub(crate) fn tune(&mut self, cutoff: f64, q: [f64; N], pass: Pass) {
         self.retune::<true>(cutoff, q, pass);
     }
 
+    #[inline]
     pub(crate) fn retune<const RAMP: bool>(&mut self, cutoff: f64, q: [f64; N], pass: Pass) {
         let g = (std::f64::consts::PI * cutoff).tan();
+        if !RAMP {
+            // Endpoint-only updates don't need a temporary target
+            // or the preceding ramp's coefficient deltas.
+            for (tuning, resonance) in self.end.iter_mut().zip(q) {
+                *tuning = Tuning::from_warped(g, resonance, pass);
+            }
+            self.delta = None;
+            self.initialized = true;
+            return;
+        }
         let target = q.map(|q| Tuning::from_warped(g, q, pass));
-        self.delta = (RAMP && self.initialized && target != self.end)
+        self.delta = (self.initialized && target != self.end)
             .then(|| std::array::from_fn(|i| self.end[i].combine(target[i], |a, b| a - b)));
         self.end = target;
         self.initialized = true;
-    }
-
-    /// Keep the steady path free of per-stage ramp checks.
-    #[inline]
-    pub(crate) fn cascade(&mut self, mut frame: [f64; 2], ramp: Ramp) -> [f64; 2] {
-        if let Some(delta) = &self.delta {
-            for ((stage, &change), to) in self.stages.iter_mut().zip(delta).zip(&mut self.end) {
-                let tuning = to.interpolate(change, ramp);
-                if ramp.partial_end {
-                    *to = tuning;
-                }
-                frame = stage.filter(frame, tuning);
-            }
-        } else {
-            for (stage, &tuning) in self.stages.iter_mut().zip(&self.end) {
-                frame = stage.filter(frame, tuning);
-            }
-        }
-        frame
     }
 
     #[inline]

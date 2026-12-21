@@ -39,7 +39,7 @@ pub struct Clock<const LIMIT: usize = PHASES> {
     phases: usize,
     steps: usize,
     history: [Frame; TAPS],
-    coefficients: [[f64; TAPS]; STEPS],
+    coefficients: [[f64; STEPS - 1]; TAPS],
     started: bool,
 }
 
@@ -88,7 +88,8 @@ impl<const LIMIT: usize> Clock<LIMIT> {
                 };
             }
         }
-        for (k, b) in self.coefficients[..self.steps - 1].iter_mut().enumerate() {
+        for k in 0..self.steps - 1 {
+            let mut b = [0.; TAPS];
             let age = 1. - (k + 1) as f64 / self.steps as f64;
             for i in 0..TAPS {
                 let mut x = sinc(i as f64 - age);
@@ -108,8 +109,8 @@ impl<const LIMIT: usize> Clock<LIMIT> {
             // fit. Putting the whole error on the newest tap biases
             // the intersample peaks used by the clipping detector.
             let correction = (1. - b.iter().sum::<f64>()) / TAPS as f64;
-            for tap in b {
-                *tap += correction;
+            for (row, tap) in self.coefficients.iter_mut().zip(b) {
+                row[k] = tap + correction;
             }
         }
     }
@@ -132,6 +133,26 @@ impl<const LIMIT: usize> Clock<LIMIT> {
         self.phases.div_ceil(self.steps) < super::lookahead_latency(self.rate) as usize
     }
 
+    // Every input age supplies all intersample phases. Keep each
+    // phase sum in the original newest-to-oldest order.
+    #[inline]
+    fn project<const N: usize>(&self, visits: &mut [Frame]) {
+        let mut sum = [[0.; 2]; N];
+        let mut bounds = [0_f64; 2];
+        for (x, row) in self.history.iter().zip(&self.coefficients) {
+            for ch in 0..2 {
+                bounds[ch] = bounds[ch].max(x[ch].abs());
+            }
+            for i in 0..N {
+                sum[i][0] += x[0] * row[i];
+                sum[i][1] += x[1] * row[i];
+            }
+        }
+        for (out, value) in visits.iter_mut().zip(sum) {
+            *out = std::array::from_fn(|i| value[i].clamp(-bounds[i], bounds[i]));
+        }
+    }
+
     #[inline]
     pub fn samples<'a>(&mut self, input: Frame, buffer: &'a mut [Frame; STEPS]) -> &'a [Frame] {
         let (last, visits) = buffer[..self.steps]
@@ -139,27 +160,20 @@ impl<const LIMIT: usize> Clock<LIMIT> {
             .expect("a configured clock always visits the host sample");
         *last = input;
         if self.steps > 1 {
-            self.history.rotate_right(1);
+            self.history.copy_within(..TAPS - 1, 1);
             self.history[0] = input;
-            let bounds = self.history.iter().fold([0_f64; 2], |mut peaks, x| {
-                for ch in 0..2 {
-                    peaks[ch] = peaks[ch].max(x[ch].abs());
+            if self.started {
+                match visits.len() {
+                    1 => self.project::<1>(visits),
+                    2 => self.project::<2>(visits),
+                    3..=5 => self.project::<5>(visits),
+                    6..=10 => self.project::<10>(visits),
+                    _ => self.project::<{ STEPS - 1 }>(visits),
                 }
-                peaks
-            });
-            for (visit, row) in visits.iter_mut().zip(&self.coefficients) {
-                *visit = [0.; 2];
-                if self.started {
-                    for (&gain, sample) in row.iter().zip(&self.history) {
-                        visit[0] += gain * sample[0];
-                        visit[1] += gain * sample[1];
-                    }
-                    for ch in 0..2 {
-                        visit[ch] = visit[ch].clamp(-bounds[ch], bounds[ch]);
-                    }
-                }
+            } else {
+                visits.fill([0.; 2]);
+                self.started = true;
             }
-            self.started = true;
         }
         &buffer[..self.steps]
     }
@@ -187,4 +201,44 @@ fn restarting_reuses_the_fit_without_replaying_the_old_input() {
     }
     check::<13>();
     check::<PHASES>();
+}
+
+#[test]
+fn intersample_sums_keep_the_exact_tap_order_and_signs() {
+    for steps in 2..=STEPS {
+        let mut clock = Clock::<PHASES> {
+            steps,
+            started: true,
+            ..Default::default()
+        };
+        for (i, row) in clock.coefficients.iter_mut().enumerate() {
+            for (phase, gain) in row.iter_mut().enumerate() {
+                *gain = ((i * STEPS + phase) as f64 * 0.73).cos();
+            }
+        }
+        for j in 0..TAPS * 2 {
+            let input = if j % 6 == 0 {
+                [-0., 0.]
+            } else {
+                [(j as f64 * 0.017).cos(), (j as f64 * 2.231).sin()]
+            };
+            let mut buffer = [[0.; 2]; STEPS];
+            let samples = clock.samples(input, &mut buffer);
+            assert_eq!(
+                samples[steps - 1].map(f64::to_bits),
+                input.map(f64::to_bits)
+            );
+            for (phase, value) in samples[..steps - 1].iter().enumerate() {
+                for ch in 0..2 {
+                    let mut sum = 0.;
+                    let mut bound = 0_f64;
+                    for (x, weights) in clock.history.iter().zip(&clock.coefficients) {
+                        sum += weights[phase] * x[ch];
+                        bound = bound.max(x[ch].abs());
+                    }
+                    assert_eq!(value[ch].to_bits(), sum.clamp(-bound, bound).to_bits());
+                }
+            }
+        }
+    }
 }

@@ -17,6 +17,8 @@ struct State {
     noise: noise::Stereo,
 }
 impl Kernel<10> for State {
+    const GROUP_TICKS: bool = true;
+
     fn render(
         &mut self,
         precision: Precision,

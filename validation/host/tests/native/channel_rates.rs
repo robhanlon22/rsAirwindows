@@ -574,7 +574,7 @@ fn gentle_impulses_survive_the_slew_interpolator_intact() {
         for rate in RATES {
             let lag = desc.latency_at(rate as f64) as usize;
             let expected = if name == "GoldenSlew" {
-                usize::from(rate < 192000) * 48
+                usize::from(rate < 192000) * 47
             } else {
                 usize::from(rate < 88200) * 24
             };

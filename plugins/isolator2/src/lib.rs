@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, filters::sections::IsolatorBank, math, noise, ramp};
+use airwindows_dsp::{Kernel, Precision, filters::sections::IsolatorBank, math, noise};
 
 airwindows_dsp::plugin!(
     stereo,
@@ -48,8 +48,7 @@ impl Kernel<4> for State {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             // The crossover keeps tracking the input even at full bypass.
-            let filtered = self.lowpass.filter(dry, ramp::Ramp::END);
-            self.lowpass.bound::<256>();
+            let filtered = self.lowpass.filter::<256>(dry);
             let output = if bypass {
                 dry
             } else {

@@ -3,10 +3,16 @@
 
 mod metadata;
 
-use airwindows_dsp::linked::{Mono, surge::Tide};
+use airwindows_dsp::linked::{
+    Mono, Stereo,
+    surge::{Tide, TidePair},
+};
+
+type Processor<T> = airwindows_dsp::ramp::Continuous<T, 3>;
 
 airwindows_dsp::plugin!(
-    mono,
-    airwindows_dsp::ramp::Continuous<Mono<Tide>, 3>,
-    metadata::METADATA
+    paired,
+    Processor<Mono<Tide>>,
+    metadata::METADATA,
+    Processor<Stereo<TidePair>>
 );

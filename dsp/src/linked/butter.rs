@@ -11,13 +11,21 @@ pub struct Settings {
 
 impl Settings {
     pub fn new(compress: f32, scale: f64) -> Self {
-        let drive = 10.0_f64.powf(f64::from(compress) * 14.0 / 20.0);
-        Self {
-            drive,
-            trim: (drive - 1.0) / 1.5 + 1.0,
-            rate: 0.012 * (f64::from(compress) / 135.0),
-            scale,
-            hold: crate::stages::Hold::new(scale, 1.),
+        Self::at_scale(scale)(compress)
+    }
+
+    /// A control edit changes the level and release, not the hold clock.
+    pub fn at_scale(scale: f64) -> impl Fn(f32) -> Self {
+        let hold = crate::stages::Hold::new(scale, 1.);
+        move |compress| {
+            let drive = 10.0_f64.powf(f64::from(compress) * 14.0 / 20.0);
+            Self {
+                drive,
+                trim: (drive - 1.0) / 1.5 + 1.0,
+                rate: 0.012 * (f64::from(compress) / 135.0),
+                scale,
+                hold,
+            }
         }
     }
 }

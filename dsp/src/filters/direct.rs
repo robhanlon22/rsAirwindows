@@ -86,10 +86,12 @@ impl Direct {
         if gain == 1.0 && previous.feedback == next.feedback {
             return;
         }
-        self.remap(previous, next, |z| {
-            super::Feedback::transfer(previous.feedback, next.feedback, std::slice::from_mut(z));
-            z.z1 *= gain;
-            z.z2 *= gain;
+        self.remap(previous, next, |channels| {
+            super::Feedback::transfer(previous.feedback, next.feedback, channels);
+            for z in channels {
+                z.z1 *= gain;
+                z.z2 *= gain;
+            }
         });
     }
 
@@ -97,11 +99,12 @@ impl Direct {
     /// next two calls the only contribution from an old input/output
     /// pair is a2*x - b2*y. Reconstruct the shortest pair giving that
     /// residual so we never divide by a single tap that can vanish.
+    #[inline]
     pub(super) fn remap(
         &mut self,
         previous: Coefficients,
         next: Coefficients,
-        change: impl Fn(&mut TransposedState),
+        change: impl FnOnce(&mut [TransposedState; 2]),
     ) {
         let [_, old_a1, old_a2] = previous.feedforward;
         let [old_b1, old_b2] = previous.feedback;
@@ -110,16 +113,18 @@ impl Direct {
         let length = a2 * a2 + b2 * b2;
         debug_assert!(length > 0.0);
         let inverse = length.recip();
-        for ch in 0..2 {
+        let mut residuals = std::array::from_fn(|ch| {
             let x = self.inputs[0][ch];
             let y = self.outputs[0][ch];
-            let mut residual = TransposedState {
+            TransposedState {
                 z1: old_a1 * x + old_a2 * self.inputs[1][ch]
                     - old_b1 * y
                     - old_b2 * self.outputs[1][ch],
                 z2: old_a2 * x - old_b2 * y,
-            };
-            change(&mut residual);
+            }
+        });
+        change(&mut residuals);
+        for (ch, residual) in residuals.into_iter().enumerate() {
             let recent = residual.z2 * inverse;
             self.inputs[0][ch] = recent * a2;
             self.outputs[0][ch] = -recent * b2;
@@ -287,7 +292,11 @@ mod tests {
                 feedforward: [0.5, -0.25, a2],
                 feedback: [0.25, b2],
             };
-            direct.remap(previous, next, |z| z.z2 *= 0.5);
+            direct.remap(previous, next, |channels| {
+                for z in channels {
+                    z.z2 *= 0.5;
+                }
+            });
             for z in &mut expected {
                 z.z2 *= 0.5;
             }

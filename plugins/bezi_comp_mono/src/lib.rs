@@ -4,65 +4,96 @@
 mod metadata;
 
 use airwindows_dsp::{
-    MonoKernel,
-    bezi::{Compression, TimedEnvelope},
+    Kernel, MonoKernel, Precision, Preparation,
+    bezi::{Compression, TimedEnvelopes},
     clip::TimedClipOnly2,
-    noise,
+    noise, ramp,
 };
 
-airwindows_dsp::plugin!(mono, airwindows_dsp::ramp::Continuous<State, 3, { u64::MAX }, airwindows_dsp::ramp::Reversible<0b010>>, metadata::METADATA);
+type Processor<T> = ramp::Continuous<T, 3, { u64::MAX }, ramp::Reversible<0b010>>;
+
+airwindows_dsp::plugin!(
+    paired,
+    Processor<State>,
+    metadata::METADATA,
+    Processor<State<2>>
+);
 
 #[derive(Debug)]
-struct State {
-    envelope: TimedEnvelope,
-    clip: TimedClipOnly2,
-    seed: u32,
+struct State<const N: usize = 1> {
+    envelope: TimedEnvelopes<N>,
+    clips: [TimedClipOnly2; N],
+    seeds: [u32; N],
 }
 
 const SEED: u32 = 123_456_789;
 
-impl Default for State {
+impl<const N: usize> Default for State<N> {
     fn default() -> Self {
+        Self::new(Preparation::default())
+    }
+}
+
+impl<const N: usize> State<N> {
+    fn new(c: Preparation) -> Self {
         Self {
-            envelope: TimedEnvelope::default(),
-            clip: TimedClipOnly2::default(),
-            seed: SEED,
+            envelope: TimedEnvelopes::prepared(c),
+            clips: [TimedClipOnly2::default(); N],
+            seeds: [SEED; N],
+        }
+    }
+    fn clear(&mut self) {
+        self.envelope.reset();
+        self.clips = [TimedClipOnly2::default(); N];
+        self.seeds = [SEED; N];
+    }
+    fn process(&mut self, rate: f64, params: &[f32; 3], mut samples: [&mut [f64]; N]) {
+        let settings = Compression::new(*params, rate);
+        for clip in &mut self.clips {
+            clip.prepare(rate);
+        }
+        for i in 0..samples[0].len() {
+            let dry: [f64; N] =
+                std::array::from_fn(|ch| noise::denormal(samples[ch][i], self.seeds[ch]));
+            let compressed = self.envelope.frame(dry, &settings);
+            // BeziCompMono applies float dither in both precision modes.
+            for (ch, lane) in samples.iter_mut().enumerate() {
+                let mut output = self.clips[ch].process(compressed[ch]);
+                noise::xorshift(&mut self.seeds[ch]);
+                noise::dither(&mut output, self.seeds[ch], 5.5e-36);
+                lane[i] = output;
+            }
         }
     }
 }
 
 impl MonoKernel<3> for State {
-    fn prepared(c: airwindows_dsp::Preparation) -> Self {
-        Self {
-            envelope: TimedEnvelope::prepared(c),
-            clip: TimedClipOnly2::default(),
-            seed: SEED,
-        }
+    fn prepared(c: Preparation) -> Self {
+        Self::new(c)
     }
     fn reset(&mut self) {
-        self.envelope.reset();
-        self.clip = Default::default();
-        self.seed = SEED;
+        self.clear();
     }
+    fn render_mono(&mut self, _: Precision, rate: f64, params: &[f32; 3], samples: &mut [f64]) {
+        self.process(rate, params, [samples]);
+    }
+}
 
-    fn render_mono(
+impl Kernel<3> for State<2> {
+    fn prepared(c: Preparation) -> Self {
+        Self::new(c)
+    }
+    fn reset(&mut self) {
+        self.clear();
+    }
+    fn render(
         &mut self,
-        _precision: airwindows_dsp::Precision,
-        sample_rate: f64,
+        _: Precision,
+        rate: f64,
         params: &[f32; 3],
-        samples: &mut [f64],
+        left: &mut [f64],
+        right: &mut [f64],
     ) {
-        let settings = Compression::new(*params, sample_rate);
-        self.clip.prepare(sample_rate);
-        for sample in samples {
-            let dry = noise::denormal(*sample, self.seed);
-            let [compressed] = self.envelope.frame([dry], &settings);
-            let mut output = self.clip.process(compressed);
-
-            // BeziCompMono applies float dither in both precision modes.
-            noise::xorshift(&mut self.seed);
-            noise::dither(&mut output, self.seed, 5.5e-36);
-            *sample = output;
-        }
+        self.process(rate, params, [left, right]);
     }
 }

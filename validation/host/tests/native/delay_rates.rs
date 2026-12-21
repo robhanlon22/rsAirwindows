@@ -341,7 +341,7 @@ fn generator_sequences_meet_at_common_instants() {
             let run = |rate: usize| {
                 let lag = if name == "VoiceOfTheStarship" {
                     // No input or monitor, just the synthesis filter.
-                    airwindows_dsp::resample::parallel_latency(rate as f64) as usize / 2
+                    airwindows_dsp::resample::full_window_latency(rate as f64) as usize / 2
                 } else {
                     d.latency_at(rate as f64) as usize
                 };
@@ -607,7 +607,7 @@ pub(super) fn check_tape_pulse(name: &str, rate: f64, offset: usize, single: boo
     let lag = if rate == 44100. {
         0
     } else {
-        2 * (24. * scale).ceil() as usize
+        2 * (24. * scale).ceil() as usize - 1
     };
     let latency = lag + if clip { scale.ceil() as usize } else { 0 };
     // The design rendering already contains one tick of lookahead.

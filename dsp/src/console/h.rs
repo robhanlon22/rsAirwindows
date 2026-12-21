@@ -168,7 +168,7 @@ impl Equalizer {
         if blend == 0.0 || self.tuning == Some((bands, rate)) {
             return;
         }
-        self.tuning = Some((bands, rate));
+        let previous = self.tuning.replace((bands, rate));
         // Frequency law, span, offset in Hz and minimum normalized cutoff.
         let ranges = [
             (2.0, 16000.0, 1000.0, 0.0001),
@@ -176,12 +176,26 @@ impl Equalizer {
             (3.0, 3000.0, 40.0, 0.00001),
             (4.0, 1000.0, 20.0, 0.00001),
         ];
-        self.bands.tune(std::array::from_fn(|i| {
+        let tuning = |i: usize| {
             let [frequency, drive, crush] = bands[i];
             let (exponent, span, offset, minimum) = ranges[i];
             let cutoff = (frequency.powf(exponent) * span + offset) / rate;
             [cutoff.max(minimum), drive, crush]
-        }));
+        };
+        // One automation lane can move a single band. Keep the usual
+        // four-band design for a preset, rate change or linked edits.
+        if let Some((old, hz)) = previous
+            && hz == rate
+            && old.iter().zip(bands).any(|(&a, b)| a == b)
+        {
+            for (i, band) in bands.iter().enumerate() {
+                if old[i] != *band {
+                    self.bands.tune_band(i, tuning(i));
+                }
+            }
+        } else {
+            self.bands.tune(std::array::from_fn(tuning));
+        }
     }
 
     #[inline]
@@ -202,6 +216,27 @@ impl Equalizer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn independent_band_edits_match_rebuilding_every_resonator() {
+        let mut cached = Equalizer::default();
+        let mut reference = Equalizer::default();
+        let dynamics = Dynamics::new(0.875, 0.35, 0.48, 0.1, 1.);
+        let mut controls = [0.68; 16];
+        for rate in [96_000., 44_100., 48_000.] {
+            for i in 0..192 {
+                controls[4 + i % 12] = ((i * 31) % 97) as f64 / 96.;
+                controls[3] = if i % 19 == 0 { 0. } else { 0.85 };
+                let input = [(i as f64 * 0.375).sin(), -0.25];
+                reference.tuning = None;
+                let run = |eq: &mut Equalizer| {
+                    eq.prepare(controls, rate, 1, [0; 2]);
+                    eq.process(input, input, &dynamics).map(f64::to_bits)
+                };
+                assert_eq!(run(&mut cached), run(&mut reference));
+            }
+        }
+    }
 
     #[test]
     fn rapid_crush_retunes_do_not_poison_the_resonators() {

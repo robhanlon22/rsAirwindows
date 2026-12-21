@@ -149,6 +149,25 @@ impl Dynamics2 {
     }
 }
 
+impl GateSettings {
+    fn rates(scale: f64, attack: f32, release: f32) -> (f64, f64, f64) {
+        let fast = (1.0 - f64::from(attack)).powf(8.0);
+        let slow = ((1.0 - f64::from(release)).powf(12.0) - fast * 0.5).clamp(1e-5, 1.0);
+        // Squaring the slow detector's minimum would take hours to close.
+        (
+            fast.clamp(0.0001, 1.) / scale,
+            slow / scale,
+            (slow * slow).max(1e-5) / scale,
+        )
+    }
+    fn levels(threshold: f32, gate: f32) -> (f64, f64) {
+        let threshold = (1.0 - f64::from(threshold)).powf(6.0) * 8.0;
+        (
+            threshold,
+            f64::from(gate).powf(4.0).powf((threshold + 1.0).sqrt()),
+        )
+    }
+}
 impl Dynamics<4> for Dynamics2 {
     type Settings = GateSettings;
     fn prepare<const N: usize>(
@@ -157,21 +176,33 @@ impl Dynamics<4> for Dynamics2 {
         &[threshold, attack, release, gate]: &[f32; 4],
     ) -> GateSettings {
         let scale = math::scale(rate);
-        let threshold = (1.0 - f64::from(threshold)).powf(6.0) * 8.0;
-        let fast = (1.0 - f64::from(attack)).powf(8.0);
-        let slow = ((1.0 - f64::from(release)).powf(12.0) - fast * 0.5).clamp(1e-5, 1.0);
-        let gate = f64::from(gate).powf(4.0).powf((threshold + 1.0).sqrt());
+        let (fast, slow, gate_release) = GateSettings::rates(scale, attack, release);
+        let (threshold, gate) = GateSettings::levels(threshold, gate);
         GateSettings {
             // Scale the opening speed while keeping the 44.1 kHz target.
-            // Squaring the slow detector's minimum would take hours to close.
             gate_attack: 1. - 0.75_f64.powf(1. / scale),
-            gate_release: (slow * slow).max(1e-5) / scale,
+            gate_release,
             threshold,
-            fast: fast.clamp(0.0001, 1.0) / scale,
-            slow: slow / scale,
+            fast,
+            slow,
             gate,
         }
     }
+    fn edit<const N: usize>(
+        &mut self,
+        rate: f64,
+        old: &[f32; 4],
+        p: &[f32; 4],
+        s: &mut Self::Settings,
+    ) {
+        if old[1..3] != p[1..3] {
+            (s.fast, s.slow, s.gate_release) = GateSettings::rates(math::scale(rate), p[1], p[2]);
+        }
+        if old[0] != p[0] || old[3] != p[3] {
+            (s.threshold, s.gate) = GateSettings::levels(p[0], p[3]);
+        }
+    }
+
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &GateSettings) -> [f64; N] {
         let gate = self.gate_gain(peak(dry), s);
         let driven = dry.map(|x| x * (s.threshold * 0.5 + 1.0));
@@ -234,6 +265,12 @@ pub struct Drive {
     drive: f64,
     output: f64,
 }
+impl super::PairSettings for Dynamics4 {
+    fn prepare_partner(&mut self, rate: f64) {
+        self.shapers[0].prepare(rate, 44100.);
+    }
+}
+
 impl Dynamics<4> for Dynamics4 {
     const HIGH_GAIN: bool = true;
 

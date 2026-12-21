@@ -3,9 +3,15 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::modulation, math, noise, ramp::Crossfade};
+use airwindows_dsp::{
+    Precision,
+    delay::modulation,
+    math, noise,
+    ramp::{self, Crossfade},
+};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 6, 0b110101>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
+type Effect = ramp::Continuous<ramp::Batched<State>, 6, 0b110101>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -47,7 +53,7 @@ fn approach(mut delay: f64, target: f64, step: f64) -> Option<f64> {
     Some(delay)
 }
 
-impl Kernel<6> for State {
+impl ramp::Segments<6> for State {
     fn prepared(c: airwindows_dsp::Preparation) -> Self {
         Self {
             grid: Default::default(),
@@ -63,52 +69,52 @@ impl Kernel<6> for State {
         self.noise = noise::Stereo::default();
     }
 
-    fn render(
+    fn process<'a>(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 6],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 6>>,
     ) {
-        let [headroom, a, level_a, b, level_b, output] = params.map(f64::from);
-        let gain = headroom * 1.272;
-        let output = output * 2.0;
-        let targets = [a, b].map(metadata::delay);
         let scale = math::scale(rate);
         let grid = self.grid.retune(rate);
         let step = 1. - 0.999_f64.powf(1. / scale);
-        for (l, r) in left.iter_mut().zip(right) {
-            // Headroom divides before recording and multiplies after playback.
-            // Raising it can bring the input noise guard back as a loud echo.
-            let input = [*l, *r].map(|x| drive(noise::flush_tiny(x), gain));
-            self.line.record(input);
-            let mut sum = [0.; 2];
-            for (((head, target), level), [old, new]) in self
-                .heads
-                .iter_mut()
-                .zip(targets)
-                .zip([level_a - 0.5, level_b - 0.5])
-                .zip(&mut self.banks)
-            {
-                let (from, to, mix) = head.glide(target, rate, |x, y| approach(x, y, step));
-                if level != 0. {
-                    let first = self.line.tap_on(from, grid, old);
-                    let tap = if from == to {
-                        first
-                    } else {
-                        math::mix(first, self.line.tap_on(to, grid, new), mix)
-                    };
-                    for ch in 0..2 {
-                        sum[ch] += tap[ch] * level;
+        for (params, left, right) in segments {
+            let [headroom, a, level_a, b, level_b, output] = params.map(f64::from);
+            let gain = headroom * 1.272;
+            let output = output * 2.0;
+            let targets = [a, b].map(metadata::delay);
+            for (l, r) in left.iter_mut().zip(right) {
+                // Headroom divides before recording and multiplies after playback.
+                // Raising it can bring the input noise guard back as a loud echo.
+                let input = [*l, *r].map(|x| drive(noise::flush_tiny(x), gain));
+                self.line.record(input);
+                let mut sum = [0.; 2];
+                for (((head, target), level), [old, new]) in self
+                    .heads
+                    .iter_mut()
+                    .zip(targets)
+                    .zip([level_a - 0.5, level_b - 0.5])
+                    .zip(&mut self.banks)
+                {
+                    let (from, to, mix) = head.glide(target, rate, |x, y| approach(x, y, step));
+                    if level != 0. {
+                        let first = self.line.tap_on(from, grid, old);
+                        let tap = if from == to {
+                            first
+                        } else {
+                            math::mix(first, self.line.tap_on(to, grid, new), mix)
+                        };
+                        for ch in 0..2 {
+                            sum[ch] += tap[ch] * level;
+                        }
                     }
                 }
+                let frame = std::array::from_fn(|ch| {
+                    let wet = (input[ch] + sum[ch]).clamp(-1.0, 1.0).asin() * gain;
+                    if output < 1.0 { wet * output } else { wet }
+                });
+                [*l, *r] = self.noise.output(frame, precision);
             }
-            let frame = std::array::from_fn(|ch| {
-                let wet = (input[ch] + sum[ch]).clamp(-1.0, 1.0).asin() * gain;
-                if output < 1.0 { wet * output } else { wet }
-            });
-            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }
@@ -116,6 +122,7 @@ impl Kernel<6> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use airwindows_dsp::Kernel;
 
     #[test]
     fn glides_reach_the_whole_sample_and_keep_the_next_jump_threshold() {
@@ -144,7 +151,7 @@ mod tests {
     #[test]
     fn jumping_a_voice_overlaps_the_two_recordings() {
         for rate in [44100., 96000., 192000.] {
-            let mut state = State::default();
+            let mut state = ramp::Batched::<State>::default();
             let mut run = |time: f32, frame: f64, n: usize| {
                 let mut l = vec![frame; n];
                 state.render(
@@ -171,7 +178,7 @@ mod tests {
     #[test]
     fn raising_headroom_can_recall_an_attack_but_cannot_create_one() {
         for impulse_amplitude in [0., 1e-8] {
-            let mut state = State::default();
+            let mut state = ramp::Batched::<State>::default();
             let mut left = [0.; 512];
             let mut right = left;
             left[0] = impulse_amplitude;

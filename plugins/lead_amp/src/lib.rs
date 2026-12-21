@@ -4,8 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, noise,
-    stages::SilentFrames,
+    convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, stages::SilentFrames,
 };
 
 airwindows_dsp::plugin!(
@@ -31,6 +30,8 @@ struct Settings {
     drives: [(f64, f64); 11],
     eq: f64,
     tone_eq: f64,
+    tone: f64,
+    rate: f64,
     speaker_eq: f64,
     bleed: f64,
     taps: [amp::Reflection; 3],
@@ -63,8 +64,36 @@ impl Channel {
     }
 }
 
-impl State {
-    fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &Settings) -> [f64; 2] {
+impl amp::Model for Drive {
+    type Settings = Settings;
+    const RESPONSE: &'static [airwindows_dsp::convolution::Tap] = cabinets::BOUTIQUE;
+    const VARIATION: [f64; 2] = [0.079; 2];
+
+    fn tune(&mut self, rate: f64, params: &[f32; 4]) -> Self::Settings {
+        let [gain, tone, output, _] = params.map(f64::from);
+
+        let trim = gain / 10.0;
+        let bleed = output / 16.0;
+        let settings = Settings {
+            drives: amp::drives(gain, 0.99, trim),
+            eq: trim / rate * 22050.0,
+            tone_eq: 0.0,
+            tone,
+            rate,
+            speaker_eq: bleed / rate * 22050.0,
+            bleed,
+            taps: amp::geometry(rate),
+            gain,
+            output,
+        };
+
+        self.ultrasonic.tune(amp::cutoff(tone, rate));
+
+        settings
+    }
+
+    fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &mut Settings) -> [f64; 2] {
+        settings.tone_eq = self.tone.lowpass(settings.tone, settings.rate);
         for (channel, input) in self.channels.iter_mut().zip(dry) {
             if let Some(decay) = amp::Decay::after_quiet(
                 &mut channel.silence,
@@ -83,88 +112,31 @@ impl State {
             });
         }
         // A single stage follows the second filter. The final filter feeds three.
-        for (filter, stages) in [1..2, 2..4, 4..6, 6..8, 8..11].into_iter().enumerate() {
-            frame = self.ultrasonic.stage(filter + 1, frame);
-            for stage in stages {
-                for (x, channel) in frame.iter_mut().zip(&mut self.channels) {
-                    *x = channel.valves[stage].process(
-                        *x,
-                        settings.drives[stage],
-                        settings.eq,
-                        |v| v.clamp(-amp::LIMIT, amp::LIMIT).sin(),
-                    );
-                }
-            }
+        let mut valve = |frame: [f64; 2], stage: usize| {
+            std::array::from_fn(|ch| {
+                self.channels[ch].valves[stage].process(
+                    frame[ch],
+                    settings.drives[stage],
+                    settings.eq,
+                    |v| v.clamp(-amp::LIMIT, amp::LIMIT).sin(),
+                )
+            })
+        };
+        frame = valve(self.ultrasonic.stage(1, frame), 1);
+        for section in 2..=5 {
+            frame = valve(self.ultrasonic.stage(section, frame), 2 * section - 2);
+            frame = valve(frame, 2 * section - 1);
         }
+        frame = valve(frame, 10);
 
         std::array::from_fn(|ch| self.channels[ch].power(frame[ch], random[ch], settings))
     }
 }
 
+type State = amp::Chain<Drive, { cabinets::BOUTIQUE.len() }>;
 #[derive(Debug, Default)]
-struct State {
+struct Drive {
     channels: [Channel; 2],
     ultrasonic: AmpUltrasonic,
     tone: amp::Tone,
-    cabinets: amp::Cabinets<{ cabinets::BOUTIQUE.len() }>,
-    noise: noise::Stereo,
-}
-
-impl Kernel<4> for State {
-    const GROUP_TICKS: bool = true;
-
-    fn reset(&mut self) {
-        for channel in &mut self.channels {
-            channel.silence = SilentFrames::default();
-            channel.valves = Default::default();
-            channel.tone = 0.;
-            channel.speaker = Default::default();
-            channel.previous = 0.;
-        }
-        self.ultrasonic = Default::default();
-        self.tone = Default::default();
-        self.cabinets = Default::default();
-        self.noise = Default::default();
-    }
-
-    fn render(
-        &mut self,
-        precision: Precision,
-        rate: f64,
-        params: &[f32; 4],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        let [gain, tone, output, wet] = params.map(f64::from);
-
-        let trim = gain / 10.0;
-        let bleed = output / 16.0;
-        let mut settings = Settings {
-            drives: amp::drives(gain, 0.99, trim),
-            eq: trim / rate * 22050.0,
-            tone_eq: 0.0,
-            speaker_eq: bleed / rate * 22050.0,
-            bleed,
-            taps: amp::geometry(rate),
-            gain,
-            output,
-        };
-
-        let mix = amp::Mix {
-            response: cabinets::BOUTIQUE,
-            variation: [0.079; 2],
-            output,
-            wet,
-        };
-        self.ultrasonic.tune(amp::cutoff(tone, rate));
-        self.cabinets.configure(rate);
-        for (l, r) in left.iter_mut().zip(right) {
-            settings.tone_eq = self.tone.lowpass(tone, rate);
-            let dry = self.noise.high_gain_input(*l, *r);
-            let random = amp::fractions(&self.noise);
-            let driven = self.amplify(dry, random, &settings);
-            let frame = self.cabinets.process(dry, driven, random, &mix);
-            [*l, *r] = self.noise.output(frame, precision);
-        }
-    }
 }

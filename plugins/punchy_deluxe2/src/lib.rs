@@ -3,11 +3,14 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, clip, console::purest, guitar, math, noise};
+use airwindows_dsp::{Precision, clip, console::purest, guitar, noise};
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Lookahead<State, 10, ()>, 10>,
+    airwindows_dsp::ramp::Continuous<
+        airwindows_dsp::resample::Lookahead<guitar::Fixed<State>, 10, ()>,
+        10,
+    >,
     metadata::METADATA
 );
 
@@ -34,33 +37,35 @@ struct State {
     noise: noise::Stereo,
 }
 
-impl Kernel<10> for State {
+impl guitar::FixedDepth for State {
     fn reset(&mut self) {
         self.eq.clear();
         self.channels = Default::default();
         self.noise = Default::default();
     }
 
-    fn render(
+    type Settings = guitar::Deluxe<15>;
+    fn tune(_scale: f64, params: &[f32; 10]) -> Self::Settings {
+        guitar::Deluxe::tilted(params, f64::from(params[0]) + 0.5)
+    }
+    fn run(
         &mut self,
         precision: Precision,
-        rate: f64,
-        params: &[f32; 10],
+        scale: f64,
+        targets: [&Self::Settings; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let scale = math::scale(rate);
         let frequency = 0.92 / scale + scale * 0.01;
         let tuning = 0.618 + scale * 0.0055;
-        let guitar::Deluxe { gains, drive, pad } =
-            guitar::Deluxe::tilted(params, f64::from(params[0]) + 0.5);
-        self.eq.cascade::<true, true, _>(
+        self.eq.paired::<true, true, _>(
             &self.noise,
             left,
             right,
             STAGES,
-            (&gains, frequency, tuning),
-            |stage, mut frame| {
+            ([&targets[0].gains, &targets[1].gains], frequency, tuning),
+            |stage, lane, mut frame| {
+                let drive = targets[lane].drive;
                 for (ch, x) in frame.iter_mut().enumerate() {
                     let driven = *x * drive;
                     *x = self.channels[ch].stages[stage].apply(driven, purest::channel(driven));
@@ -68,7 +73,8 @@ impl Kernel<10> for State {
                 frame
             },
         );
-        for (l, r) in left.iter_mut().zip(right) {
+        for (lane, (l, r)) in left.iter_mut().zip(right).enumerate() {
+            let pad = targets[lane & 1].pad;
             let frame = [*l, *r];
             let output = std::array::from_fn(|ch| self.channels[ch].finish(frame[ch], pad));
             [*l, *r] = self.noise.output_decorrelated(output, precision);

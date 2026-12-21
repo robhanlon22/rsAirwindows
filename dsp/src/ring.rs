@@ -20,6 +20,10 @@ impl Mix {
             wet: mix.powf(2.),
         }
     }
+    #[inline]
+    fn apply(self, dry: f64, sine: f64) -> f64 {
+        modulate(dry, sine, self.soar) * self.wet + dry * (1. - self.wet)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -30,7 +34,7 @@ pub struct Carrier {
 
 impl Carrier {
     #[inline]
-    pub fn process(&mut self, input: f64, increment: f64, scale: f64, mix: Mix) -> f64 {
+    fn advance(&mut self, increment: f64, scale: f64) {
         // The design advances before multiplying the input at time
         // zero. Retain that phase offset even at faster host clocks.
         self.phase += if self.started {
@@ -42,14 +46,37 @@ impl Carrier {
         if self.phase > TAU {
             self.phase -= TAU;
         }
-        // Keep time through silence and dry blocks. Feeding the usual
-        // denormal noise into the square root makes silence audible.
+    }
+
+    #[inline]
+    pub fn process(&mut self, input: f64, increment: f64, scale: f64, mix: Mix) -> f64 {
+        self.advance(increment, scale);
         let dry = noise::flush_tiny(input);
         if mix.wet == 0. || dry == 0. {
             return dry;
         }
-        let output = modulate(dry, self.phase.sin(), mix.soar);
-        output * mix.wet + dry * (1. - mix.wet)
+        mix.apply(dry, self.phase.sin())
+    }
+
+    /// All mono lanes driven by the same control stream advance through
+    /// one common phase, including silent and dry intervals.
+    #[inline]
+    pub fn frame<const N: usize>(
+        &mut self,
+        input: [f64; N],
+        increment: f64,
+        scale: f64,
+        mix: Mix,
+    ) -> [f64; N] {
+        self.advance(increment, scale);
+        // Keep time through silence and dry blocks. Feeding the usual
+        // denormal noise into the square root makes silence audible.
+        let dry = input.map(noise::flush_tiny);
+        if mix.wet == 0. || dry == [0.; N] {
+            return dry;
+        }
+        let sine = self.phase.sin();
+        dry.map(|x| if x == 0. { x } else { mix.apply(x, sine) })
     }
 }
 
@@ -75,7 +102,28 @@ fn modulate(input: f64, carrier: f64, soar: f64) -> f64 {
 
 #[cfg(test)]
 mod tests {
-    use super::modulate;
+    use super::{Carrier, Mix, modulate};
+    #[test]
+    fn a_shared_phase_keeps_advancing_when_only_one_lane_is_audible() {
+        let mut shared = Carrier::default();
+        let mut individual = [Carrier::default(), Carrier::default()];
+        for i in 0..4096 {
+            let x = (f64::from(i) * 0.37).sin();
+            let input = match (i / 31) % 4 {
+                0 => [x, -0.],
+                1 => [0., x],
+                2 => [-0., 0.],
+                _ => [-x, x],
+            };
+            let mix = Mix::new(0.4, if i % 7 == 0 { 0. } else { 0.69 });
+            let output = shared.frame(input, x.abs(), 2.17, mix);
+            for ch in 0..2 {
+                let expected = individual[ch].process(input[ch], x.abs(), 2.17, mix);
+                assert_eq!(output[ch].to_bits(), expected.to_bits());
+            }
+        }
+    }
+
     #[test]
     fn carrier_zero_crossings_and_all_four_quadrants() {
         for soar in [0.0, 0.3] {

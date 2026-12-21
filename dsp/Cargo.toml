@@ -5,5 +5,12 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+# The host adapters opt in when independently loaded modules share a process.
+process-tables = ["dep:airwindows-tables"]
+
+[target.'cfg(target_os = "macos")'.dependencies]
+airwindows-tables = { path = "tables", optional = true }
+
 [lints]
 workspace = true

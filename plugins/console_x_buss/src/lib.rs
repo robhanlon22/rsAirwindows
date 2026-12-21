@@ -25,6 +25,7 @@ impl State {
         &mut self,
         raw: [f64; 2],
         ramp: ramp::Ramp,
+        gains: x::Gains,
         block: &x::Block,
         precision: Precision,
     ) -> [f64; 2] {
@@ -34,7 +35,7 @@ impl State {
             ramp,
         );
         let decoded = input.map(|x| curve::power_decode(x) * 1.618033988749895);
-        let mixed = self.mixer.process_buss(decoded, ramp, block, |bands| {
+        let mixed = self.mixer.process_buss(decoded, gains, block, |bands| {
             self.cuts.process_x(buss::Stage::Middle, bands, ramp)
         });
         let filtered = self.cuts.process_x(buss::Stage::Output, mixed, ramp);
@@ -62,11 +63,12 @@ impl Kernel<37> for State {
         }
         self.cuts.tune_x::<false>(params[0], params[1], rate);
         let block = self.mixer.prepare(rate, params);
+        let gains = self.mixer.gains(ramp::Ramp::END);
         for (index, (l, r)) in left.iter_mut().zip(right).enumerate() {
             if index == 1 {
                 self.cuts.settle_x();
             }
-            [*l, *r] = self.process([*l, *r], ramp::Ramp::END, &block, Precision::Double);
+            [*l, *r] = self.process([*l, *r], ramp::Ramp::END, gains, &block, Precision::Double);
         }
     }
 
@@ -79,10 +81,15 @@ impl Kernel<37> for State {
         right: &mut [f64],
     ) {
         let span = ramp::Span::take(&mut self.block_tail, left.len());
-        self.cuts.tune_x::<true>(params[0], params[1], sample_rate);
+        if left.len() == 1 && span.partial_end().is_none() {
+            self.cuts.tune_x::<false>(params[0], params[1], sample_rate);
+        } else {
+            self.cuts.tune_x::<true>(params[0], params[1], sample_rate);
+        }
         let block = self.mixer.prepare(sample_rate, params);
         for (l, r, ramp) in span.frames(left, right) {
-            [*l, *r] = self.process([*l, *r], ramp, &block, precision);
+            let gains = self.mixer.gains(ramp);
+            [*l, *r] = self.process([*l, *r], ramp, gains, &block, precision);
         }
     }
 }

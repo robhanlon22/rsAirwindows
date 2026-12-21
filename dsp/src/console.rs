@@ -36,6 +36,8 @@ use crate::ramp::engagement;
 #[derive(Debug, Default)]
 pub struct Preamp;
 impl<const N: usize> crate::resample::Direct<N> for Preamp {
+    const ZERO_DRY: bool = true;
+
     fn direct(_: [f64; 2], _: &[f32; N]) -> [f64; 2] {
         [0.; 2]
     }
@@ -370,6 +372,7 @@ impl Drive {
     pub fn blend(&mut self, dry: f64, intensity: f64) -> f64 {
         self.blend_at(dry, intensity, crate::delay::FractionalTap::default())
     }
+    #[inline]
     pub fn blend_at(&mut self, dry: f64, intensity: f64, tap: crate::delay::FractionalTap) -> f64 {
         let shaped = dry.sin();
         let prior = self.previous.delay(shaped, tap);

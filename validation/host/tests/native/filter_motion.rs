@@ -1,5 +1,5 @@
 //! Endpoint edits measured against an otherwise untouched, driven signal.
-use super::edits::pulse;
+use super::edits::{pulse, pulse_at};
 
 #[test]
 fn a_one_frame_control_excursion_cannot_switch_the_response_at_once() {
@@ -124,12 +124,37 @@ fn brief_band_edits_cannot_unmute_an_overdriven_stack() {
         ("Zoom", 0, 1., true),
     ] {
         for rate in [44_100., 48_000., 96_000.] {
-            let [onset, delayed, peak] = pulse(name, index, rate, from, split);
+            // Keep the original edit on the same sample of the driven
+            // input. Only the observation of the response moves with PDC.
+            let mut warm = (rate * 0.019) as usize;
+            if name != "Zoom" {
+                warm += airwindows_dsp::resample::full_window_latency(rate) as usize;
+            }
+            if name == "PointyDeluxe" {
+                warm += (rate / 44100.).ceil() as usize;
+            }
+            let [onset, delayed, peak] = pulse_at(name, index, rate, from, split, Some(warm));
             assert!(
                 onset.max(delayed) < 0.007 && peak < 0.022,
                 "{name} {index} at {rate} Hz: {onset}, {delayed}, {peak}"
             );
         }
+    }
+}
+
+#[test]
+fn driven_band_edits_keep_their_phase_dependent_response() {
+    // Keep the two neighboring phases with the largest response in
+    // the nine-frame sweep around the original 966-frame fixture.
+    // These are the held-versus-edited differences from 0.3.0.
+    for (frame, aligned, maximum) in [
+        (965, 0.001849413, 0.028595377),
+        (969, 0.017529547, 0.050999733),
+    ] {
+        let [start, delayed, peak] = pulse_at("PointyDeluxe2", 6, 48000., 0., true, Some(frame));
+        assert_eq!(start, 0.);
+        assert!((delayed - aligned).abs() < 1e-6, "frame {frame}, {delayed}");
+        assert!((peak - maximum).abs() < 1e-6, "frame {frame}, {peak}");
     }
 }
 

@@ -4,8 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    Kernel, Precision, convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, noise,
-    stages::SilentFrames,
+    convolution::cabinets, filters::sections::AmpUltrasonic, guitar::amp, stages::SilentFrames,
 };
 
 airwindows_dsp::plugin!(
@@ -82,8 +81,33 @@ impl Channel {
     }
 }
 
-impl State {
-    fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &Settings) -> [f64; 2] {
+impl amp::Model for Drive {
+    type Settings = Settings;
+    const RESPONSE: &'static [airwindows_dsp::convolution::Tap] = cabinets::LARGE_COMBO;
+    const VARIATION: [f64; 2] = [0.05; 2];
+
+    fn tune(&mut self, rate: f64, params: &[f32; 4]) -> Self::Settings {
+        let [gain, tone, output, _] = params.map(f64::from);
+
+        let level = gain * 3.0;
+        let bleed = output / 6.0;
+        let side = ((0.0006092985 * rate) as usize).min(126);
+        let settings = Settings {
+            drive: (level + level * tone) / 2.0,
+            skew_level: airwindows_dsp::ramp::engagement(gain),
+            eq: tone / rate * 22050.0,
+            bleed,
+            speaker_eq: bleed / rate * 44100.0,
+            taps: [side + 1, side].map(amp::Reflection::new),
+            output,
+        };
+
+        self.ultrasonic.tune(amp::cutoff(tone, rate));
+
+        settings
+    }
+
+    fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], settings: &mut Settings) -> [f64; 2] {
         let mut bias = [amp::Bias::default(); 2];
         for (channel, input) in self.channels.iter_mut().zip(dry) {
             if let Some(decay) = amp::Decay::after_quiet(
@@ -128,54 +152,9 @@ impl State {
     }
 }
 
+type State = amp::Chain<Drive, { cabinets::LARGE_COMBO.len() }>;
 #[derive(Debug, Default)]
-struct State {
+struct Drive {
     channels: [Channel; 2],
     ultrasonic: AmpUltrasonic,
-    cabinets: amp::Cabinets<{ cabinets::LARGE_COMBO.len() }>,
-    noise: noise::Stereo,
-}
-
-impl Kernel<4> for State {
-    const GROUP_TICKS: bool = true;
-
-    fn render(
-        &mut self,
-        precision: Precision,
-        rate: f64,
-        params: &[f32; 4],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        let [gain, tone, output, wet] = params.map(f64::from);
-
-        let level = gain * 3.0;
-        let bleed = output / 6.0;
-        let side = ((0.0006092985 * rate) as usize).min(126);
-        let settings = Settings {
-            drive: (level + level * tone) / 2.0,
-            skew_level: airwindows_dsp::ramp::engagement(gain),
-            eq: tone / rate * 22050.0,
-            bleed,
-            speaker_eq: bleed / rate * 44100.0,
-            taps: [side + 1, side].map(amp::Reflection::new),
-            output,
-        };
-
-        let mix = amp::Mix {
-            response: cabinets::LARGE_COMBO,
-            variation: [0.05; 2],
-            output,
-            wet,
-        };
-        self.ultrasonic.tune(amp::cutoff(tone, rate));
-        self.cabinets.configure(rate);
-        for (l, r) in left.iter_mut().zip(right) {
-            let dry = self.noise.high_gain_input(*l, *r);
-            let random = amp::fractions(&self.noise);
-            let driven = self.amplify(dry, random, &settings);
-            let frame = self.cabinets.process(dry, driven, random, &mix);
-            [*l, *r] = self.noise.output(frame, precision);
-        }
-    }
 }

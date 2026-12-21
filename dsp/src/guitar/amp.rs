@@ -8,6 +8,7 @@
 use std::mem;
 
 use crate::{
+    Kernel, Precision, TickRun,
     convolution::{StereoHistory, Tap},
     math, noise,
     resample::Smoothed,
@@ -76,6 +77,64 @@ impl<const N: usize> Default for Cabinet<N> {
     }
 }
 
+/// CrickBass feeds the bass and combo cabinets independently. Their
+/// first 81 tap ages agree. Only the combo has one more delayed tap.
+#[derive(Debug)]
+pub struct BassCabinets {
+    history: [[f64; crate::convolution::cabinets::SMALL_COMBO.len()]; 2],
+    newest: usize,
+    before: [f64; 2],
+    after: [f64; 2],
+}
+impl Default for BassCabinets {
+    fn default() -> Self {
+        Self {
+            history: [[0.; crate::convolution::cabinets::SMALL_COMBO.len()]; 2],
+            newest: 0,
+            before: [0.; 2],
+            after: [0.; 2],
+        }
+    }
+}
+
+impl BassCabinets {
+    #[inline]
+    pub fn color(&mut self, input: [f64; 2]) -> [f64; 2] {
+        use crate::convolution::cabinets::{BASS_AMP, SMALL_COMBO};
+        const N: usize = SMALL_COMBO.len();
+        const {
+            assert!(N == BASS_AMP.len() + 1);
+        }
+
+        let driven: [f64; 2] = std::array::from_fn(|ch| {
+            (input[ch] + mem::replace(&mut self.before[ch], input[ch])) / 3.
+        });
+        let mut colored = driven;
+        let at = self.newest;
+        let [bass, combo] = &self.history;
+        let final_index = at.checked_sub(1).unwrap_or(N - 1);
+        let first = (N - at).min(N - 1);
+        for (begin, count, tap) in [(at, first, 0), (0, N - 1 - first, first)] {
+            let history = bass[begin..begin + count]
+                .iter()
+                .zip(&combo[begin..begin + count]);
+            for ((&low, &high), (&lt, &ht)) in
+                history.zip(BASS_AMP[tap..].iter().zip(&SMALL_COMBO[tap..]))
+            {
+                colored[0] += low * lt.gain(low.abs());
+                colored[1] += high * ht.gain(high.abs());
+            }
+        }
+        let last = combo[final_index];
+        colored[1] += last * SMALL_COMBO[N - 1].gain(last.abs());
+        self.newest = final_index;
+        std::array::from_fn(|ch| {
+            self.history[ch][final_index] = driven[ch];
+            (colored[ch] + mem::replace(&mut self.after[ch], colored[ch])) / 3. / 4.
+        })
+    }
+}
+
 impl<const N: usize> Cabinet<N> {
     #[inline]
     pub fn color(&mut self, input: f64, response: &[Tap]) -> f64 {
@@ -134,14 +193,158 @@ fn cabinet_send(sample: f64) -> f64 {
     }
 }
 
+/// The amplifier runs independently of its cabinet return. Changes to
+/// the controls retune the preamp before the first tick in each run.
+pub trait Model: Default + Send {
+    type Settings;
+    const RESPONSE: &'static [Tap];
+    const VARIATION: [f64; 2];
+
+    fn tune(&mut self, rate: f64, params: &[f32; 4]) -> Self::Settings;
+    fn amplify(
+        &mut self,
+        dry: [f64; 2],
+        random: [f64; 2],
+        settings: &mut Self::Settings,
+    ) -> [f64; 2];
+}
+
+/// The control clock, cabinet updates, random draws and interpolation
+/// schedule are common to the six stereo amp models.
+#[derive(Debug, Default)]
+pub struct Chain<M, const N: usize> {
+    amp: M,
+    cabinets: Cabinets<N>,
+    noise: noise::Stereo,
+}
+
+impl<M: Model, const N: usize> Kernel<4> for Chain<M, N> {
+    const GROUP_TICKS: bool = true;
+    const GROUP_RUNS: bool = true;
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 4],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let run = TickRun {
+            controls: *params,
+            len: left.len(),
+            changed: false,
+        };
+        self.process(precision, rate, &[run], left, right);
+    }
+
+    fn render_runs(&mut self, rate: f64, runs: &[TickRun<4>], left: &mut [f64], right: &mut [f64]) {
+        self.process(Precision::Double, rate, runs, left, right);
+    }
+}
+
+impl<M: Model, const N: usize> Chain<M, N> {
+    fn process(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        runs: &[TickRun<4>],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.cabinets.configure(rate);
+        // At the design rate eight ticks always supply four cabinet
+        // inputs. Which half of each pair depends on the preceding block.
+        let grouped = if rate == 96_000. {
+            left.len() / 8 * 8
+        } else {
+            0
+        };
+        let first = usize::from(!self.cabinets.interpolation.updates(1).has_tick());
+        let mut send = [[0.; 2]; 4];
+        let mut weights = [[0.; 2]; 4];
+        let mut levels = [0.; 4];
+        // Drive consumes the real generator exactly once per tick. Only the
+        // single-precision path needs another cursor to dither the returns.
+        let mut dither = self.noise.clone();
+        let mut finish = |frame| {
+            if precision.is_single() {
+                dither.output(frame, precision)
+            } else {
+                frame
+            }
+        };
+        let mut t = 0;
+        for run in runs {
+            let mut settings = self.amp.tune(rate, &run.controls);
+            let mix = Mix {
+                response: M::RESPONSE,
+                variation: M::VARIATION,
+                output: f64::from(run.controls[2]),
+                wet: f64::from(run.controls[3]),
+            };
+            for _ in 0..run.len {
+                let dry = self.noise.high_gain_input(left[t], right[t]);
+                let random = fractions(&self.noise);
+                self.noise.advance();
+                let driven = self.amp.amplify(dry, random, &mut settings);
+                if t < grouped {
+                    if t % 2 == first {
+                        let index = t % 8 / 2;
+                        send[index] = self.cabinets.drive(mix.input(dry, driven));
+                        weights[index] = std::array::from_fn(|ch| random[ch] * M::VARIATION[ch]);
+                        levels[index] = mix.output;
+                    }
+                    if t % 8 == 7 {
+                        let frames = self.cabinets.history.color_four(send, M::RESPONSE);
+                        for j in 0..8 {
+                            if self.cabinets.interpolation.advance() {
+                                let k = j / 2;
+                                self.cabinets.return_frame(frames[k], weights[k], levels[k]);
+                            }
+                            let at = t - 7 + j;
+                            [left[at], right[at]] = finish(self.cabinets.interpolation.frame());
+                        }
+                    }
+                } else {
+                    let frame = self.cabinets.process(dry, driven, random, &mix);
+                    [left[t], right[t]] = finish(frame);
+                }
+                t += 1;
+            }
+        }
+    }
+}
+
+impl Mix {
+    #[inline]
+    fn input(&self, dry: [f64; 2], driven: [f64; 2]) -> [f64; 2] {
+        if self.wet == 1. {
+            driven
+        } else {
+            math::mix(dry.map(cabinet_send), driven, self.wet)
+        }
+    }
+}
+
 impl<const N: usize> Cabinets<N> {
     #[inline]
-    fn color(&mut self, input: [f64; 2], response: &[Tap]) -> [f64; 2] {
+    fn drive(&mut self, input: [f64; 2]) -> [f64; 2] {
         let prior = mem::replace(&mut self.before, input);
-        let frame = std::array::from_fn(|ch| (input[ch] + prior[ch]) / 3.);
-        let result = self.history.color(frame, response);
+        std::array::from_fn(|ch| (input[ch] + prior[ch]) / 3.)
+    }
+
+    #[inline]
+    fn return_frame(&mut self, result: [f64; 2], weights: [f64; 2], output: f64) {
         let previous = mem::replace(&mut self.after, result);
-        std::array::from_fn(|ch| (result[ch] + previous[ch]) / 3. / 4.)
+        let frame = std::array::from_fn(|ch| {
+            let colored = (result[ch] + previous[ch]) / 3. / 4.;
+            let weight = weights[ch];
+            let blended = colored * (1.0 - weight) + self.previous[ch] * weight;
+            self.previous[ch] = colored;
+            blended * output
+        });
+        self.interpolation.push(frame);
     }
 
     pub fn configure(&mut self, rate: f64) {
@@ -156,30 +359,22 @@ impl<const N: usize> Cabinets<N> {
         mix: &Mix,
     ) -> [f64; 2] {
         if self.interpolation.advance() {
-            let input = if mix.wet == 1. {
-                driven
-            } else {
-                math::mix(dry.map(cabinet_send), driven, mix.wet)
-            };
-            let pair = self.color(input, mix.response);
-            let frame = std::array::from_fn(|ch| {
-                let colored = pair[ch];
-                let weight = random[ch] * mix.variation[ch];
-                let blended = colored * (1.0 - weight) + self.previous[ch] * weight;
-                self.previous[ch] = colored;
-                blended * mix.output
-            });
-            self.interpolation.push(frame);
+            let input = self.drive(mix.input(dry, driven));
+            let frame = self.history.color(input, mix.response);
+            let weights = std::array::from_fn(|ch| random[ch] * mix.variation[ch]);
+            self.return_frame(frame, weights, mix.output);
         }
         self.interpolation.frame()
     }
 }
 
+#[inline]
 pub fn randomize(previous: &mut f64, signal: f64, weight: f64, output: f64) -> f64 {
     *previous = (signal * (1.0 - weight) + *previous * weight) * output;
     *previous
 }
 
+#[inline]
 pub fn lowpass(history: &mut f64, signal: f64, amount: f64) -> f64 {
     *history = math::one_pole(*history, signal, amount);
     *history
@@ -234,7 +429,6 @@ impl Default for Reflections {
 }
 
 impl Reflections {
-    #[inline]
     fn reflect<const N: usize>(&mut self, input: f64, taps: &[Reflection; N]) -> f64 {
         // Read first. A delay of 256 still needs the sample at the cursor.
         let at = |age| self.history[(self.cursor + age) % self.history.len()];
@@ -278,11 +472,13 @@ impl Speaker {
         signal + lowpass(&mut self.returned, reflected, eq) * amount
     }
 
+    #[inline]
     pub fn bass(&mut self, signal: f64, eq: f64) -> f64 {
         lowpass(&mut self.bass, signal, eq)
     }
 }
 
+#[inline]
 pub fn saturate(signal: f64, gain: f64) -> f64 {
     let wet = (signal * gain).abs().min(LIMIT).sin();
     if signal > 0.0 { wet } else { -wet }
@@ -300,6 +496,7 @@ pub fn offset(signal: f64, eq: f64) -> f64 {
     (1.0 - eq + signal.abs() * eq).clamp(0.0, 1.0)
 }
 
+#[inline]
 fn bend(x: f64) -> f64 {
     // A saturated stage always uses the same rounded sine endpoint.
     if x < LIMIT {
@@ -309,6 +506,7 @@ fn bend(x: f64) -> f64 {
     }
 }
 
+#[inline]
 fn rectify(x: f64, skew: f64, bent: f64) -> f64 {
     let dry = x * (-0.57079633 + skew);
     let wet = bent * (LIMIT + skew);
@@ -338,6 +536,7 @@ pub struct Bias {
 }
 
 impl Bias {
+    #[inline]
     fn relax(&mut self) {
         self.skew /= 2.0;
         self.offset = (1.0 + self.offset) / 2.0;
@@ -382,12 +581,14 @@ impl Bass {
         self.speaker.release(decay, settings.speaker_eq);
     }
 
+    #[inline]
     pub fn input(&mut self, x: f64, bias: &mut Bias, trim: f64) -> f64 {
         let amount = skew(&mut self.previous, x);
         bias.skew = (amount + amount * trim) / 2.0;
         x * trim
     }
 
+    #[inline]
     pub fn preamp(&mut self, x: f64, bias: &mut Bias, settings: &BassSettings) -> f64 {
         let mut driven = x * settings.drive;
         bias.offset = offset(driven, settings.eq);
@@ -397,6 +598,7 @@ impl Bass {
         distorted - lowpass(&mut self.driven_low, distorted, eq) * settings.trim
     }
 
+    #[inline]
     pub fn middle(
         &mut self,
         index: usize,
@@ -456,11 +658,13 @@ impl Combo {
         self.power_low *= keep;
     }
 
+    #[inline]
     fn stage([bass, tone]: &mut [f64; 2], mut x: f64, bias: Bias, eq: f64) -> f64 {
         x -= lowpass(bass, x, eq);
         lowpass(tone, single(x, bias.skew), eq)
     }
 
+    #[inline]
     pub fn input(&mut self, x: f64, bias: &mut Bias, settings: &ComboSettings) -> f64 {
         bias.skew = skew(&mut self.previous, x) * settings.skew_level;
         let driven = x * settings.trim * settings.drive;
@@ -473,6 +677,7 @@ impl Combo {
         )
     }
 
+    #[inline]
     pub fn preamp(&mut self, x: f64, bias: &mut Bias, settings: &ComboSettings) -> f64 {
         bias.offset = (1.0 + bias.offset) / 2.0;
         let driven = Self::stage(
@@ -546,6 +751,7 @@ pub struct Valve {
 }
 
 impl Valve {
+    #[inline]
     pub fn process(
         &mut self,
         x: f64,
@@ -591,6 +797,89 @@ mod tests {
             let colored = reference.color(driven, 1., taps);
             let expected = (colored + mem::replace(&mut after, colored)) / 3. / 4.;
             assert_eq!(mono.color(input, taps), expected);
+        }
+    }
+
+    #[test]
+    fn bass_pair_keeps_the_extra_combo_tap_through_wrap() {
+        use crate::convolution::cabinets::{BASS_AMP, SMALL_COMBO};
+        let mut pair = BassCabinets::default();
+        let mut bass = Cabinet::<{ BASS_AMP.len() }>::default();
+        let mut combo = Cabinet::<{ SMALL_COMBO.len() }>::default();
+        for i in 0..4 * SMALL_COMBO.len() {
+            let t = i as f64;
+            let input = [(t * 0.27).sin(), (t * 0.11).cos()];
+            let expected = [
+                bass.color(input[0], BASS_AMP),
+                combo.color(input[1], SMALL_COMBO),
+            ];
+            assert_eq!(
+                pair.color(input).map(f64::to_bits),
+                expected.map(f64::to_bits)
+            );
+        }
+    }
+
+    #[test]
+    fn four_cabinet_returns_match_single_ticks_at_both_clock_phases() {
+        use crate::convolution::cabinets::VINTAGE;
+        #[derive(Default)]
+        struct Probe;
+        impl Model for Probe {
+            type Settings = f64;
+            const RESPONSE: &'static [Tap] = VINTAGE;
+            const VARIATION: [f64; 2] = [0.05, 0.04];
+            fn tune(&mut self, _rate: f64, p: &[f32; 4]) -> f64 {
+                f64::from(p[0])
+            }
+            fn amplify(&mut self, dry: [f64; 2], random: [f64; 2], gain: &mut f64) -> [f64; 2] {
+                std::array::from_fn(|ch| dry[ch] * *gain + random[ch] * 0.025)
+            }
+        }
+        let mut grouped = Chain::<Probe, { VINTAGE.len() }>::default();
+        let mut scalar = Chain::<Probe, { VINTAGE.len() }>::default();
+        for block in 0..48 {
+            let precision = if block % 3 == 0 {
+                Precision::Single
+            } else {
+                Precision::Double
+            };
+            // Each block has odd length. The second run starts midway
+            // through a pair and the third crosses a convolution group.
+            let spans = if block % 4 < 2 {
+                [1, 4, 7, 1, 1, 1, 1, 1]
+            } else {
+                [1, 1, 1, 1, 1, 1, 1, 10]
+            };
+            let runs = spans.map(|len| TickRun {
+                controls: [
+                    0.75,
+                    len as f32 / 9.,
+                    len as f32 / 10.,
+                    if len == 1 { 1. } else { 0.6 },
+                ],
+                len,
+                changed: true,
+            });
+            let mut l: [f64; 17] = std::array::from_fn(|i| ((block * 17 + i) as f64 * 0.03).sin());
+            let mut r = l.map(|x| -x);
+            let (mut a, mut b) = (l, r);
+            grouped.process(precision, 96_000., &runs, &mut l, &mut r);
+            let mut i = 0;
+            for run in &runs {
+                for _ in 0..run.len {
+                    scalar.render(
+                        precision,
+                        96_000.,
+                        &run.controls,
+                        &mut a[i..=i],
+                        &mut b[i..=i],
+                    );
+                    i += 1;
+                }
+            }
+            assert_eq!(l.map(f64::to_bits), a.map(f64::to_bits));
+            assert_eq!(r.map(f64::to_bits), b.map(f64::to_bits));
         }
     }
 

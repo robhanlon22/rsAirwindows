@@ -3,9 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, delay::FractionalTap, math, noise};
+use airwindows_dsp::{Precision, delay::FractionalTap, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2>, metadata::METADATA);
+airwindows_dsp::plugin!(
+    stereo,
+    ramp::Continuous<ramp::Batched<State>, 2>,
+    metadata::METADATA
+);
 
 #[derive(Default)]
 struct State {
@@ -43,26 +47,28 @@ impl Window {
     }
 }
 
-impl Kernel<2> for State {
-    fn render(
+impl ramp::Segments<2> for State {
+    fn process<'a>(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 2],
-        left: &mut [f64],
-        right: &mut [f64],
+        segments: impl ExactSizeIterator<Item = ramp::Segment<'a, 2>>,
     ) {
-        let [amount, level] = params.map(f64::from);
-        let gain = (amount * 2.0 - 1.0) * ((1.3 / 44100.0) * 44100.);
         let center = f64::from(metadata::latency(rate));
         let taps = std::array::from_fn(|i| {
             FractionalTap::new(center + (i as f64 - 4.) * math::scale(rate))
         });
-        for (l, r) in left.iter_mut().zip(right) {
-            let input = self.noise.input(*l, *r);
-            let frame =
-                std::array::from_fn(|i| self.channels[i].emphasize(input[i], gain, &taps) * level);
-            [*l, *r] = self.noise.output(frame, precision);
+
+        for (params, left, right) in segments {
+            let [amount, level] = params.map(f64::from);
+            let gain = (amount * 2.0 - 1.0) * ((1.3 / 44100.0) * 44100.);
+            for (l, r) in left.iter_mut().zip(right) {
+                let input = self.noise.input(*l, *r);
+                let frame = std::array::from_fn(|i| {
+                    self.channels[i].emphasize(input[i], gain, &taps) * level
+                });
+                [*l, *r] = self.noise.output(frame, precision);
+            }
         }
     }
 }

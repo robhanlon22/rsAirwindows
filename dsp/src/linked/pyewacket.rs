@@ -53,6 +53,17 @@ impl Pyewacket {
         }
     }
 }
+impl Settings {
+    fn gain<const N: usize>(value: f32) -> f64 {
+        10.0_f64.powf(control::<N>(f64::from(value) * 24.0 - 12.0) / 20.0)
+    }
+    fn timing(scale: f64, release: f32) -> (f64, f64) {
+        (
+            (f64::from(release) + 0.5) * 0.006 / scale,
+            (f64::from(release) + 0.01) * 0.0004 / scale,
+        )
+    }
+}
 impl Dynamics<3> for Pyewacket {
     const HIGH_GAIN: bool = true;
 
@@ -63,13 +74,31 @@ impl Dynamics<3> for Pyewacket {
         &[input, release, output]: &[f32; 3],
     ) -> Settings {
         let scale = crate::math::scale(rate);
-        let gain = |v: f32| 10.0_f64.powf(control::<N>(f64::from(v) * 24.0 - 12.0) / 20.0);
+        let (attack, decay) = Settings::timing(scale, release);
         Settings {
-            input: gain(input),
-            output: gain(output),
+            input: Settings::gain::<N>(input),
+            output: Settings::gain::<N>(output),
             spacing: crate::delay::FractionalTap::new(scale),
-            attack: (f64::from(release) + 0.5) * 0.006 / scale,
-            decay: (f64::from(release) + 0.01) * 0.0004 / scale,
+            attack,
+            decay,
+        }
+    }
+    fn edit<const N: usize>(
+        &mut self,
+        rate: f64,
+        old: &[f32; 3],
+        p: &[f32; 3],
+        s: &mut Self::Settings,
+    ) {
+        let scale = crate::math::scale(rate);
+        if old[0] != p[0] {
+            s.input = Settings::gain::<N>(p[0]);
+        }
+        if old[2] != p[2] {
+            s.output = Settings::gain::<N>(p[2]);
+        }
+        if old[1] != p[1] {
+            (s.attack, s.decay) = Settings::timing(scale, p[1]);
         }
     }
     fn process<const N: usize>(&mut self, dry: [f64; N], s: &Settings) -> [f64; N] {

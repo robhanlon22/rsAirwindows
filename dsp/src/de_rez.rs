@@ -31,6 +31,16 @@ pub struct Capture<P> {
 
 impl<const N: usize, P: Routing<N>> Routing<N> for Capture<P> {
     const SEPARATE: bool = P::SEPARATE;
+    fn prepared(len: usize) -> Self {
+        Self {
+            step: 0.,
+            mix: P::prepared(len),
+        }
+    }
+    fn clear(&mut self) {
+        self.step = 0.;
+        self.mix.clear();
+    }
 
     fn native(&mut self, controls: &[f32; N], frames: usize) {
         let target = target_step(controls[1]);

@@ -45,11 +45,14 @@ struct Motion {
     velocity: f64,
 }
 impl Motion {
-    fn advance(&mut self, sample: f64, settings: &Settings) -> f64 {
+    fn advance(&mut self, settings: &Settings) -> f64 {
         let f = settings.filter;
         self.position = self.position * (1. - f) + self.velocity * f;
-        self.velocity = self.velocity * (1. - f) + (sample * (sample * 0.25 - 0.5) * f).abs();
         self.position * settings.length
+    }
+
+    fn drive(&mut self, sample: f64, f: f64) {
+        self.velocity = self.velocity * (1. - f) + (sample * (sample * 0.25 - 0.5) * f).abs();
     }
 }
 
@@ -82,16 +85,26 @@ impl Layer {
 
     fn process(&mut self, input: Frame, settings: &Settings) -> Frame {
         let frame = input.map(|sample| (sample * settings.boost).clamp(-LIMIT, LIMIT));
-        self.taps.push(Tap::new(frame, settings.gain));
-        std::array::from_fn(|ch| {
-            let offset = self.motion[ch].advance(frame[ch], settings);
+        // This sample drives the next velocity. Read the old delay
+        // before pushing, so the current layer need not wait on a
+        // store to its ring. Only a zero-age head needs the new frame.
+        let output = std::array::from_fn(|ch| {
+            let offset = self.motion[ch].advance(settings);
             let age = offset as usize;
-            let fraction = offset.fract();
-            let next = age + 1;
-            let a = self.taps.at(age).read(ch, settings.gain);
-            let b = self.taps.at(next).read(ch, settings.gain);
+            let fraction = offset - age as f64;
+            let a = if age == 0 {
+                frame[ch]
+            } else {
+                self.taps.at(age - 1).read(ch, settings.gain)
+            };
+            let b = self.taps.at(age).read(ch, settings.gain);
             a * (1. - fraction) + b * fraction
-        })
+        });
+        self.taps.push(Tap::new(frame, settings.gain));
+        for (motion, sample) in self.motion.iter_mut().zip(frame) {
+            motion.drive(sample, settings.filter);
+        }
+        output
     }
 }
 

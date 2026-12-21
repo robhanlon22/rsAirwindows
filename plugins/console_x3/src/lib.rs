@@ -43,7 +43,20 @@ impl Kernel<22> for State {
         let [controls @ .., pan, fader] = *params;
         let output = console::purest::pan(f64::from(fader).powf(2.0), pan);
         let settings = self.strip.prepare(rate, &controls, output, [left, right]);
-        for (l, r) in left.iter_mut().zip(right) {
+        let mut start = 0;
+        while start + 2 <= left.len() {
+            let mut preview = self.noise.clone();
+            let input: [_; 2] = std::array::from_fn(|i| {
+                let frame = preview.high_gain_input(left[start + i], right[start + i]);
+                preview.advance_decorrelated();
+                frame
+            });
+            for frame in self.strip.group(input, &settings) {
+                [left[start], right[start]] = self.noise.output_decorrelated(frame, precision);
+                start += 1;
+            }
+        }
+        for (l, r) in left[start..].iter_mut().zip(&mut right[start..]) {
             let input = self.noise.high_gain_input(*l, *r);
             let frame = self.strip.process(input, &settings);
             [*l, *r] = self.noise.output_decorrelated(frame, precision);

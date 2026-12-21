@@ -48,15 +48,38 @@ impl<const N: usize> State<N> {
             [f64::from(fader).powf(2.0); 2],
             audio.each_ref().map(|x| &x[..]),
         );
-        for i in 0..audio[0].len() {
-            let input =
-                std::array::from_fn(|ch| noise::high_gain_denormal(audio[ch][i], self.seeds[ch]));
-            let frame = self.strip.process(input, &settings);
-            // The mono processor adds its tiny dither in both host formats.
-            for ((samples, seed), value) in audio.iter_mut().zip(&mut self.seeds).zip(frame) {
-                samples[i] = value;
-                noise::xorshift(seed);
-                noise::dither(&mut samples[i], *seed, 3.553e-44);
+        let mut start = 0;
+        while start + 2 <= audio[0].len() {
+            self.group::<2>(&settings, &mut audio, start);
+            start += 2;
+        }
+        if start < audio[0].len() {
+            self.group::<1>(&settings, &mut audio, start);
+        }
+    }
+
+    #[inline]
+    fn group<const B: usize>(
+        &mut self,
+        settings: &airwindows_dsp::console::x3::Settings,
+        audio: &mut [&mut [f64]; N],
+        start: usize,
+    ) {
+        // Guard each tick with its current seed, then retain that tick's
+        // next draw for the tiny dither applied in both host formats.
+        let mut draws = [[0; N]; B];
+        let input: [_; B] = std::array::from_fn(|i| {
+            std::array::from_fn(|ch| {
+                let x = noise::high_gain_denormal(audio[ch][start + i], self.seeds[ch]);
+                noise::xorshift(&mut self.seeds[ch]);
+                draws[i][ch] = self.seeds[ch];
+                x
+            })
+        });
+        for (i, frame) in self.strip.group(input, settings).into_iter().enumerate() {
+            for ((samples, seed), value) in audio.iter_mut().zip(draws[i]).zip(frame) {
+                samples[start + i] = value;
+                noise::dither(&mut samples[start + i], seed, 3.553e-44);
             }
         }
     }

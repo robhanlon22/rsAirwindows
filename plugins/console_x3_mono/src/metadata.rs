@@ -28,4 +28,4 @@ pub(super) const METADATA: Metadata = Metadata::mono(
         Parameter::percent("Fader", 1.0),
     ],
 )
-.with_rate_dependent_latency(airwindows_dsp::resample::latency::<96000>, 48);
+.with_rate_dependent_latency(airwindows_dsp::resample::latency::<96000>, 47);

@@ -1,9 +1,85 @@
 //! Opt-in interpolation before the original continuous control curves.
 //! Only a transition needs one-frame calls. Static presets keep the usual
 //! block loop and have no startup transition or signal delay.
-use super::Gains;
+use super::{Gains, Smoother};
 use crate::{Kernel, MonoKernel, Precision};
 use std::ops::Range;
+
+/// One constant control array and the audio for which it applies.
+pub type Segment<'a, const N: usize> = (&'a [f32; N], &'a mut [f64], &'a mut [f64]);
+
+/// A native effect whose timing setup is shared across an automation curve.
+/// Keep per-frame state and parameter-dependent calculations inside the loop.
+/// Independent block ramps must stay outside the adapter.
+pub trait Segments<const N: usize>: Default + Send {
+    /// Allocate the fixed storage required at activation.
+    fn prepared(_c: crate::Preparation) -> Self {
+        Self::default()
+    }
+    /// Preserve any buffers allocated during preparation.
+    fn reset(&mut self) {
+        *self = Self::default();
+    }
+
+    /// Opt out on clocks where sharing work costs more than it saves.
+    fn accepts_curve(_rate: f64) -> bool {
+        true
+    }
+
+    /// Process one held block or a sequence of single-frame edits.
+    fn process<'a>(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        segments: impl ExactSizeIterator<Item = Segment<'a, N>>,
+    );
+}
+
+/// Adapt [Segments] for [Continuous] without storing a second set of controls.
+#[derive(Debug, Default)]
+pub struct Batched<T>(T);
+
+impl<T: Segments<N>, const N: usize> Kernel<N> for Batched<T> {
+    fn prepared(c: crate::Preparation) -> Self {
+        Self(T::prepared(c))
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn accepts_curve(rate: f64) -> bool {
+        T::accepts_curve(rate)
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        self.0
+            .process(precision, rate, std::iter::once((params, left, right)));
+    }
+
+    #[inline(never)]
+    fn render_curve(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        curve: &[[f32; N]],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        let edits = curve
+            .iter()
+            .zip(left.iter_mut().map(std::slice::from_mut))
+            .zip(right.iter_mut().map(std::slice::from_mut))
+            .map(|((p, l), r)| (p, l, r));
+        self.0.process(precision, rate, edits);
+    }
+}
 
 /// A set bit selects a normalized control in parameter order. Omit the
 /// mask when every parameter is continuous. Leave setup controls, mode
@@ -86,9 +162,7 @@ impl<const N: usize> Levels<N> {
     pub fn follow(&mut self, targets: [f64; N], rate: f64) -> [f64; N] {
         const { assert!(N > 0 && N <= 64) }
         for (index, &target) in targets.iter().enumerate() {
-            if let Some(ref old) = self.gains.first.0[index].0
-                && old.target != target
-            {
+            if self.gains.initialized && self.gains.first[index].target != target {
                 self.motion.edit(&mut self.gains, index, target);
             }
         }
@@ -171,12 +245,66 @@ impl<
     }
 }
 
+impl Smoother {
+    // Normalized controls stay in [0,1]. A smaller step can round
+    // back to the prior target, which must not restart the next ramp.
+    fn retargets_each_tick(&self, next: &Self) -> bool {
+        self.step.abs() >= f64::EPSILON && self.current == next.target
+    }
+}
+
 impl<const N: usize> Gains<N> {
+    fn fill_control(
+        &mut self,
+        index: usize,
+        target: f64,
+        frames: usize,
+        curve: &mut [[f32; N]],
+    ) -> usize {
+        let (a, b) = self.stages(index);
+        a.set(target, frames);
+        let mut len = 0;
+        if frames > 1 && a.remaining > 1 && a.retargets_each_tick(b) {
+            // Every tick before the first ramp's endpoint starts a
+            // new second ramp. Keep the original division and order.
+            len = (a.remaining - 1).min(curve.len());
+            for point in &mut curve[..len] {
+                a.current += a.step;
+                b.step = (a.current - b.current) / frames as f64;
+                b.current += b.step;
+                point[index] = b.current as f32;
+            }
+            a.remaining -= len;
+            b.target = a.current;
+            b.remaining = frames - 1;
+        }
+        // Snap the first ramp at its exact endpoint. Very small edits
+        // also take this path for as long as the target might repeat.
+        while len < curve.len() {
+            b.set(a.advance(), frames);
+            curve[len][index] = b.advance() as f32;
+            len += 1;
+            if a.remaining == 0 {
+                // No more retargeting. Only the second ramp is live.
+                let end = len + b.remaining.min(curve.len() - len);
+                // Keep the exact endpoint snap out of the addition loop.
+                let stop = len + b.remaining.saturating_sub(1).min(end - len);
+                for point in &mut curve[len..stop] {
+                    b.current += b.step;
+                    point[index] = b.current as f32;
+                }
+                b.remaining -= stop - len;
+                if stop < end {
+                    curve[stop][index] = b.advance() as f32;
+                }
+                return end;
+            }
+        }
+        len
+    }
+
     fn retrace(&mut self, index: usize, target: f64) {
-        let (Some(first), Some(second)) = (&mut self.first.0[index].0, &mut self.second.0[index].0)
-        else {
-            return;
-        };
+        let (first, second) = self.stages(index);
         if first.remaining == 0
             || second.remaining == 0
             || (first.current - target) * first.step <= 0.
@@ -211,37 +339,67 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         });
     }
 
-    // If every moving first stage is still on the straight part of
-    // its ramp, every sample gives the second stage a new target. Put
-    // independent controls side by side so the compiler can evaluate
-    // those recurrences in parallel. The last tick still snaps to the
-    // target in the ordinary scalar path below.
-    fn glide(&mut self, params: &[f32; N], frames: usize, curve: &mut [[f32; N]]) -> bool {
+    // On small banks we need half the controls in flight to repay
+    // setup. Wider banks can amortize the loop across more controls,
+    // even when only one in six can glide.
+    #[inline]
+    fn enough_lanes(mask: u64) -> bool {
+        let active = mask.count_ones() as usize;
+        active * 2 >= N || (active >= 3 && active * 6 >= N)
+    }
+
+    const MIN_GLIDE: usize = 8;
+
+    // Evaluate independent ramps side by side up to the first endpoint.
+    // Return the controls and number of points written. A tiny edit or
+    // a settling ramp in one column need not serialize the other columns.
+    // Inline through fill_curve so the compiler sees the bounded length.
+    #[inline(always)]
+    fn glide(
+        &mut self,
+        params: &[f32; N],
+        held: &[f32; N],
+        frames: usize,
+        curve: &mut [[f32; N]],
+    ) -> (u64, usize) {
+        let mut span = curve.len();
+        let mut ready = self.moving;
         let mut first = [0.; N];
         let mut second = [0.; N];
         let mut step = [0.; N];
         let mut slope = [0.; N];
         for j in 0..N {
             if self.moving & (1 << j) == 0 {
-                if params[j].to_bits() == (-0.0_f32).to_bits() {
-                    return false;
+                if held[j].to_bits() == (-0.0_f32).to_bits() {
+                    return (0, 0);
                 }
-                first[j] = f64::from(params[j]);
+                first[j] = f64::from(held[j]);
                 second[j] = first[j];
                 continue;
             }
             let (a, b) = self.gains.stages(j);
             a.set(f64::from(params[j]), frames);
-            // Normalized controls stay in [0,1]. A smaller step can
-            // round back to the prior target, which must not retrigger.
-            if a.remaining <= curve.len() || a.step.abs() < f64::EPSILON || a.current != b.target {
-                return false;
+            let advancing = a.retargets_each_tick(b);
+            if N <= 4 {
+                // For a few controls, use the vector loop only when
+                // the entire curve fits without a scalar handoff.
+                if a.remaining <= span || !advancing {
+                    return (0, 0);
+                }
+            } else if a.remaining <= Self::MIN_GLIDE || !advancing {
+                ready &= !(1 << j);
+                continue;
+            } else {
+                span = span.min(a.remaining - 1);
             }
             first[j] = a.current;
             second[j] = b.current;
             step[j] = a.step;
         }
-        for point in &mut *curve {
+        if !Self::enough_lanes(ready) {
+            return (0, 0);
+        }
+        for point in &mut curve[..span] {
             for j in 0..N {
                 first[j] += step[j];
                 slope[j] = (first[j] - second[j]) / frames as f64;
@@ -250,18 +408,70 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
             }
         }
         for j in 0..N {
-            if self.moving & (1 << j) == 0 {
+            if ready & (1 << j) == 0 {
                 continue;
             }
             let (a, b) = self.gains.stages(j);
             a.current = first[j];
-            a.remaining -= curve.len();
+            a.remaining -= span;
             b.target = first[j];
             b.current = second[j];
             b.step = slope[j];
             b.remaining = frames - 1;
         }
-        true
+        (ready, span)
+    }
+
+    // The shared prefix covers only the ready controls. Fill other
+    // controls from the first sample and resume the rest at the seam.
+    #[inline(always)]
+    fn fill_curve(
+        &mut self,
+        params: &[f32; N],
+        held: &mut [f32; N],
+        frames: usize,
+        curve: &mut [[f32; N]],
+    ) -> usize {
+        let (ready, span) = if N >= 2
+            && frames > 1
+            && curve.len() >= Self::MIN_GLIDE
+            && Self::enough_lanes(self.moving)
+        {
+            self.glide(params, held, frames, curve)
+        } else {
+            (0, 0)
+        };
+        let mut used = span;
+        curve[span..].fill(*held);
+        let mut pending = if span == curve.len() {
+            self.moving & !ready
+        } else {
+            self.moving
+        };
+        while pending != 0 {
+            let j = pending.trailing_zeros() as usize;
+            pending &= pending - 1;
+            let skip = if (1 << j) & ready != 0 { span } else { 0 };
+            let len = skip
+                + self
+                    .gains
+                    .fill_control(j, f64::from(params[j]), frames, &mut curve[skip..]);
+            used = used.max(len);
+            if !self.gains.moving(j) {
+                self.moving &= !(1 << j);
+                // Carry the exact value, including the sign of zero.
+                // A column settling inside the prefix still has blank
+                // positions there even if it matches the held target.
+                let last = curve[len - 1][j];
+                if len < span || held[j].to_bits() != last.to_bits() {
+                    held[j] = last;
+                    for point in &mut curve[len..] {
+                        point[j] = last;
+                    }
+                }
+            }
+        }
+        used
     }
 
     #[inline]
@@ -283,7 +493,7 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         }
         let rate = rate * R::DURATION_SCALE;
         let tail = std::mem::take(&mut self.tail);
-        if let Some(old) = self.target {
+        if let Some(old) = &self.target {
             let mut changed = 0;
             for i in 0..N {
                 let bit = 1 << i;
@@ -292,7 +502,7 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
                 }
             }
             if changed != 0 {
-                self.rule.retarget(&mut self.gains, &old, params);
+                self.rule.retarget(&mut self.gains, old, params);
                 // Discrete selectors can project other controls. Otherwise
                 // keep advancing only the changed or already moving ones.
                 self.moving |= if changed & R::WATCH != 0 {
@@ -320,28 +530,25 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
                 }
             }
         };
-        if batch && len > 1 && self.moving != 0 {
-            // Keep the exact f32 control at each instant. The converter can
-            // now process an edit burst with one set of scratch buffers.
+        // Native kernels can prepare a curve as well. Preserve the
+        // single-frame callbacks and their tails unless a kernel opts in.
+        if (batch || len >= 8) && len > 1 && self.moving != 0 {
             let mut curve = [[0.; N]; 32];
             while self.moving != 0 && i < len {
                 let first = i;
                 let n = curve.len().min(len - first);
-                if N >= 8
-                    && frames > 1
-                    && n >= 8
-                    && self.moving.count_ones() as usize * 2 >= N
-                    && self.glide(params, frames, &mut curve[..n])
-                {
-                    i += n;
+                i += self.fill_curve(params, &mut p, frames, &mut curve[..n]);
+                if batch {
+                    process(&curve[..i - first], first..i, tail.saturating_add(len - i));
                 } else {
-                    while i - first < 32 && self.moving != 0 && i < len {
-                        advance(self, &mut p);
-                        curve[i - first] = p;
-                        i += 1;
+                    for (index, point) in (first..i).zip(&curve) {
+                        process(
+                            std::slice::from_ref(point),
+                            index..index + 1,
+                            tail.saturating_add(len - index - 1),
+                        );
                     }
                 }
-                process(&curve[..i - first], first..i, tail.saturating_add(len - i));
             }
         } else {
             while self.moving != 0 && i < len {
@@ -393,6 +600,7 @@ impl<T: Kernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> Kernel<N>
             |curve, range, tail| {
                 if curve.len() > 1 {
                     return self.kernel.render_curve(
+                        precision,
                         rate,
                         curve,
                         &mut left[range.clone()],
@@ -458,6 +666,143 @@ impl<T: MonoKernel<N>, const N: usize, const MASK: u64, R: Retarget<N>> MonoKern
 #[cfg(test)]
 mod tests {
     use super::{Continuous, Motion, Reversible};
+
+    #[test]
+    fn mixed_live_and_settling_controls_match_individual_ticks() {
+        fn compare<const N: usize>() {
+            for batch in [false, true] {
+                type Ramp<const N: usize> = Motion<N, Reversible<{ u64::MAX }>>;
+                let (mut simple, mut grouped) = (Ramp::<N>::default(), Ramp::<N>::default());
+                let mut controls = [0.5; N];
+                for edit in 0..150 {
+                    let index = (edit * 7 + 1) % N;
+                    controls[index] = match edit % 13 {
+                        0 => 0.,
+                        1 => 1.,
+                        2 => f32::from_bits(1),
+                        3 => f32::from_bits(1.0_f32.to_bits() - 1),
+                        x => x as f32 / 13.,
+                    };
+                    let rate = [44100., 47952.048, 48000., 96000., 192000.][edit % 5];
+                    let len = [1, 63, 32, 7, 9, 32, 16, 257, 44, 31, 48, 17, 129, 32][edit % 14];
+                    let mut expected = Vec::new();
+                    for _ in 0..len {
+                        simple.render::<{ u64::MAX }>(&controls, rate, 1, |p, _, _| {
+                            expected.push(p.map(f32::to_bits));
+                        });
+                    }
+                    let mut actual = Vec::new();
+                    grouped.tail = 67;
+                    grouped.walk::<{ u64::MAX }>(
+                        &controls,
+                        rate,
+                        len,
+                        batch,
+                        |curve, range, tail| {
+                            assert_eq!(tail, 67 + len - range.end);
+                            if curve.len() == 1 {
+                                actual.extend(range.map(|_| curve[0].map(f32::to_bits)));
+                            } else {
+                                assert!(batch);
+                                assert_eq!(curve.len(), range.len());
+                                actual.extend(curve.iter().map(|p| p.map(f32::to_bits)));
+                            }
+                        },
+                    );
+                    assert_eq!(actual, expected);
+                }
+            }
+        }
+        compare::<1>();
+        compare::<3>();
+        compare::<8>();
+        compare::<37>();
+    }
+
+    #[test]
+    fn a_control_that_settles_inside_a_curve_keeps_its_signed_zero() {
+        // Settle exactly at the curve boundary or partway through it.
+        for (batch, before) in [(false, 159), (true, 159), (false, 168), (true, 168)] {
+            let mut motion = Motion::<2>::default();
+            motion.render::<3>(&[1., 0.], 96000., 1, |_, _, _| {});
+            motion.render::<3>(&[-0., 0.], 96000., before, |_, _, _| {});
+            motion.walk::<3>(&[0., 1.], 96000., 64, batch, |curve, range, _| {
+                for (i, p) in curve.iter().enumerate() {
+                    if range.start + i >= 32 {
+                        assert_eq!(p[0].to_bits(), (-0.0_f32).to_bits());
+                    }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_masked_bank_can_glide_past_a_settling_column() {
+        // Nine smooth controls in a wider bank. One first-stage ramp
+        // ends inside the next curve, one is already on its second
+        // ramp and one has a step below the retargeting threshold.
+        const MASK: u64 = 0b10100011100011110000;
+        let mut single = Motion::<22>::default();
+        let mut grouped = Motion::<22>::default();
+        let mut controls = [0.; 22];
+        controls[4] = 1.;
+        for (edit, len) in [1, 50, 32, 32, 17, 127].into_iter().enumerate() {
+            match edit {
+                1 => controls[4] = -0.,
+                2 => controls[5] = 1.,
+                3 => {
+                    controls[6..].fill(0.75);
+                    controls[7] = f32::from_bits(1);
+                }
+                4 => controls[6..].fill(0.25),
+                _ => {}
+            }
+            let mut expected = Vec::new();
+            for _ in 0..len {
+                single.render::<MASK>(&controls, 48000., 1, |p, _, _| {
+                    expected.push(p.map(f32::to_bits));
+                });
+            }
+            grouped.tail = 31;
+            grouped.walk::<MASK>(&controls, 48000., len, true, |curve, range, tail| {
+                assert_eq!(tail, 31 + len - range.end);
+                for (i, frame) in range.enumerate() {
+                    let point = curve[i.min(curve.len() - 1)];
+                    assert_eq!(point.map(f32::to_bits), expected[frame]);
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn dense_native_glides_preserve_scalar_samples_and_tails() {
+        fn compare<const N: usize>() {
+            let mut scalar = Motion::<N>::default();
+            let mut native = Motion::<N>::default();
+            for (edit, len) in [2, 32, 1, 49, 96, 13, 512, 4, 64].into_iter().enumerate() {
+                let rate = [44100., 48000., 96000.][edit % 3];
+                let params = std::array::from_fn(|j| ((edit * 3 + j * 5) % 19) as f32 / 18.);
+                let mut expected = Vec::new();
+                for _ in 0..len {
+                    scalar.render::<{ u64::MAX }>(&params, rate, 1, |p, _, _| {
+                        expected.push(p.map(f32::to_bits));
+                    });
+                }
+                native.tail = 17;
+                let mut actual = Vec::new();
+                native.walk::<{ u64::MAX }>(&params, rate, len, false, |p, range, tail| {
+                    assert_eq!(p.len(), 1);
+                    assert_eq!(tail, 17 + len - range.end);
+                    actual.extend(range.map(|_| p[0].map(f32::to_bits)));
+                });
+                assert_eq!(actual, expected);
+            }
+        }
+        compare::<2>();
+        compare::<3>();
+        compare::<7>();
+        compare::<37>();
+    }
 
     #[test]
     fn curve_batches_preserve_edits_reversals_and_exact_resting_frames() {
