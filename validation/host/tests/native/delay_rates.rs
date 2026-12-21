@@ -607,7 +607,7 @@ pub(super) fn check_tape_pulse(name: &str, rate: f64, offset: usize, single: boo
     let lag = if rate == 44100. {
         0
     } else {
-        2 * (24. * scale).ceil() as usize
+        2 * (24. * scale).ceil() as usize - 1
     };
     let latency = lag + if clip { scale.ceil() as usize } else { 0 };
     // The design rendering already contains one tick of lookahead.

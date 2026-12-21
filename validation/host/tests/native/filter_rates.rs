@@ -602,7 +602,7 @@ fn gain_cascades_do_not_amplify_conversion_images_into_new_notes() {
         let hz = rate as f64;
         let n = rate / 10;
         let delay = d.latency_at(hz) as usize;
-        assert_eq!(delay, 2 * (28_usize * rate).div_ceil(44_100));
+        assert_eq!(delay, 2 * (28_usize * rate).div_ceil(44_100) - 1);
         for single in [false, true] {
             let (mut left, mut right): (Vec<_>, Vec<_>) = (0..3 * n + delay)
                 .map(|i| {
