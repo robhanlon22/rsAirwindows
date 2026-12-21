@@ -27,7 +27,7 @@ struct Compare {
 
 mod fixture;
 
-/// The 540 VST sources provide single and double references. AU-only
+/// The 538 VST sources provide single and double references. AU-only
 /// sources provide float audio. Retain the original double-to-float check
 /// for these 27 effects alongside their native AU comparison.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -423,7 +423,7 @@ mod tests {
             .map(|d| d.name)
             .collect();
         let effects = upstream_effects(profile, &vst.join("\n"), "", &[]).unwrap();
-        assert_eq!(effects.len(), 540);
+        assert_eq!(effects.len(), 538);
         assert!(effects.iter().all(|(_, mode)| *mode == RenderMode::Single));
         vst.push("SampleUndelay");
         assert!(upstream_effects(profile, &vst.join("\n"), "", &[]).is_err());

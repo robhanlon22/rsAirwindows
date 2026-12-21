@@ -277,8 +277,6 @@
       "ConsoleX3",
       "ConsoleX3Mono",
       "PurestConsole4",
-      "PurestConsole4Buss",
-      "PurestConsole4Channel",
       "PurestConsole4Mono",
       "Spiral3",
       "TapeHack3",
@@ -4425,8 +4423,6 @@
       "ConsoleX2Pre",
       "ConsoleX3",
       "PurestConsole4",
-      "PurestConsole4Buss",
-      "PurestConsole4Channel",
       "X2Buss"
     ],
     "note": "With Fader all the way down, 32-bit dither no longer adds noise to the muted signal."
@@ -8357,8 +8353,6 @@
     "effects": [
       "PurestConsole4",
       "PurestConsole4Mono",
-      "PurestConsole4Buss",
-      "PurestConsole4Channel",
       "Spiral3",
       "TapeHack3",
       "Weave"

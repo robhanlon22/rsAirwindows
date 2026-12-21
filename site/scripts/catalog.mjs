@@ -71,8 +71,6 @@ const additions = {
     'ConsoleX2Channel',
     'ConsoleX2Pre',
     'ConsoleX3',
-    'PurestConsole4Channel',
-    'PurestConsole4Buss',
   ],
   Biquads: ['BiquadStereo'],
   Reverb: ['Ultralight3'],
@@ -82,7 +80,6 @@ const additions = {
   'Amp Sims': ['PointyDeluxe2', 'PunchyGuitar'],
   Utility: ['SampleUndelay'],
   Saturation: ['Spiral3'],
-  'Lo-Fi': ['TapeDustFix'],
   Tape: ['TapeHack3'],
 };
 for (const [category, list] of Object.entries(additions)) {

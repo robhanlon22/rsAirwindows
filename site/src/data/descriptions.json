@@ -374,8 +374,6 @@
   "PurestConsole3Buss": "Emphasizes loud peaks in a summed mix, with a steep rise in level as several tracks peak together.",
   "PurestConsole3Channel": "Softens the tops of loud waves while preserving quieter waveforms.",
   "PurestConsole4": "Rounds loud peaks in channel mode and emphasizes peaks in the combined signal in bus mode.",
-  "PurestConsole4Buss": "Expands peaks in the sum of encoded tracks, so a kick and bass can stand out when they peak together.",
-  "PurestConsole4Channel": "Rounds loud peaks with a sine curve. At unity gain the quieter parts of the track change very little.",
   "PurestConsole4Mono": "Softens strong mono peaks on a track or emphasizes peaks in the sum of several mono tracks.",
   "PurestConsoleBuss": "Restores peak contrast after summing sine-shaped tracks and emphasizes overlapping peaks.",
   "PurestConsoleChannel": "Gently rounds the loudest parts of a track with a sine curve, with little change at low levels.",

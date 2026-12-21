@@ -894,10 +894,6 @@ mod purest_console3_buss;
 mod purest_console3_channel;
 #[path = "../../plugins/purest_console4/src/metadata.rs"]
 mod purest_console4;
-#[path = "../../plugins/purest_console4_buss/src/metadata.rs"]
-mod purest_console4_buss;
-#[path = "../../plugins/purest_console4_channel/src/metadata.rs"]
-mod purest_console4_channel;
 #[path = "../../plugins/purest_console4_mono/src/metadata.rs"]
 mod purest_console4_mono;
 #[path = "../../plugins/purest_console_buss/src/metadata.rs"]
@@ -1622,8 +1618,6 @@ catalog!(
     purest_console3_buss,
     purest_console3_channel,
     purest_console4,
-    purest_console4_buss,
-    purest_console4_channel,
     purest_console4_mono,
     purest_console_buss,
     purest_console_channel,

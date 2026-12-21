@@ -11,9 +11,7 @@ pub(super) fn controls(name: &str) -> Option<usize> {
         "ConsoleX3" => 14,
         "ConsoleX3Mono" => 13,
         "PurestConsole4Mono" => 1,
-        "PurestConsole4" | "PurestConsole4Buss" | "PurestConsole4Channel" | "Spiral3" | "Weave" => {
-            2
-        }
+        "PurestConsole4" | "Spiral3" | "Weave" => 2,
         "TapeHack3" => 3,
         _ => return None,
     })

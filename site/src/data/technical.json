@@ -374,8 +374,6 @@
   "PurestConsole3Buss": "The decoder adds odd powers of the summed signal up to the ninth. Those terms grow rapidly with level, so coincident peaks get a larger boost than isolated quiet notes.",
   "PurestConsole3Channel": "An odd polynomial through the ninth power bends the waveform. At low levels the linear term dominates and little changes.",
   "PurestConsole4": "With Pan centered, Fader at 100% gives unity gain. In channel mode gain comes before the encoding curve. In bus mode it follows expansion. Channel/Bus at 0% skips both curves.",
-  "PurestConsole4Buss": "Fader scales the decoded sum. With Pan centered, gain is twice the square of the Fader position expressed as a fraction. About 70.7% gives unity and 100% adds 6 dB.",
-  "PurestConsole4Channel": "With Pan centered, gain into the sine curve is twice the square of the Fader position expressed as a fraction. About 70.7% gives unity and 100% adds 6 dB. Smooth controls the rate of level and pan changes.",
   "PurestConsole4Mono": "Fader acts before the curve at Channel/Bus −100% and after it at 100%. At 0% only the smoothed gain remains. Fader at 100% gives unity gain.",
   "PurestConsoleBuss": "The decoder clamps its input to ±1 before applying an arcsine curve. Turning down the output after decoding cannot restore peaks that exceeded this range.",
   "PurestConsoleChannel": "The encoder applies a sine curve to each sample. Its slope is close to one for quiet signals and decreases as the magnitude rises.",

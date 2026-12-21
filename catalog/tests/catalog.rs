@@ -57,7 +57,7 @@ fn catalog_is_complete() {
         .filter(|d| d.parent.is_none())
         .map(|d| d.name)
         .collect();
-    assert_eq!(upstream.len(), 567);
+    assert_eq!(upstream.len(), 565);
     let variants: HashSet<_> = CATALOG
         .iter()
         .filter_map(|d| {

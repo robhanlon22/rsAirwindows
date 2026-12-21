@@ -213,14 +213,12 @@ fn restoring_console_x3_depth_does_not_replay_stale_audio() {
 
 // The first control value may be zero or nonzero. These processors share
 // a quadratic control clock, including the wet blend in TapeHack3.
-const SMOOTHED: [&str; 11] = [
+const SMOOTHED: [&str; 9] = [
     "ConsoleR",
     "ConsoleRMono",
     "ConsoleX3",
     "ConsoleX3Mono",
     "PurestConsole4",
-    "PurestConsole4Buss",
-    "PurestConsole4Channel",
     "PurestConsole4Mono",
     "Spiral3",
     "TapeHack3",

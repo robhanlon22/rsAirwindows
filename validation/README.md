@@ -1,9 +1,9 @@
 # Comparing the Rust processors to Airwindows
 
-Run from the workspace root on Linux or macOS with the [pinned Rust toolchain](../rust-toolchain.toml) and Clang. The reference generator compiles and runs code from the supplied checkout. Use the original Airwindows revision `6d87013e5091dbc907af7d62ab9451c0afb44b6e` in a separate directory. If you already have it at `../upstream`, skip the first command.
+Run from the workspace root on Linux or macOS with the [pinned Rust toolchain](../rust-toolchain.toml) and Clang. The reference generator compiles and runs code from the supplied checkout. Use the original Airwindows revision `2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89` in a separate directory. If you already have it at `../upstream`, skip the first command.
 
 ```sh
-git worktree add --detach ../upstream 6d87013e5091dbc907af7d62ab9451c0afb44b6e
+git worktree add --detach ../upstream 2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89
 cargo xtask package vst3
 cargo run -p airwindows-validation --bin make-reference -- ../upstream
 cargo run -p airwindows-validation --release
@@ -17,9 +17,9 @@ The comparator loads trusted local bundles from `dist/`. For a custom package di
 
 | C++ reference | Native Rust paths |
 |---|---|
-| 540 VST double-precision effects | VST3 double |
+| 538 VST double-precision effects | VST3 double |
 | 27 effects available only as Mac Audio Units | VST3 double rounded to float, plus AU float on macOS |
-| 540 VST single-precision effects (`--f32`) | VST3 float, plus AU float on macOS, including dither |
+| 538 VST single-precision effects (`--f32`) | VST3 float, plus AU float on macOS, including dither |
 
 Each file begins with a line such as `AWREF1 vst64 corrected LeftoMono`. It identifies the original processor, the rendering path (`vst32`, `vst64` or `au`) and the profile (`upstream` or `corrected`). The comparator checks all three before loading that plug-in. Regenerate files that predate this header.
 
@@ -48,7 +48,7 @@ For the Mac AU and VST3 comparison, run `cargo xtask verify both` on the same se
 
 For [CLAP](../clap/README.md), run `cargo xtask package clap` followed by `cargo xtask verify clap`. The verifier tests both precisions using the same six sample rates. It checks saved state, a control edit at frame 37, bypass from frames 79 through 220, and delayed dry audio at the start of a later block. The [format test](host/tests/formats.rs) compares CLAP and VST3 float automation across five block sizes before and after reset, adding AU on macOS. The [recovery tests](host/tests/recovery/main.rs) exercise both VST3 precisions on every platform and compare the float path with the AU on macOS. The original C++ reference comparison above continues to use VST3 and, on macOS, AU.
 
-Use `all` in both package and verify commands to include every native format. The verifier rejects missing, duplicate and unexpected results. A full run checks 1,710 plug-ins on macOS and 1,140 on Windows or Linux.
+Use `all` in both package and verify commands to include every native format. The verifier rejects missing, duplicate and unexpected results. A full run checks 1,704 plug-ins on macOS and 1,136 on Windows or Linux.
 
 A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The 88.2 kHz case starts with a 512-frame buffer and a fixed preset. The other cases start with one frame at the catalog defaults. An asymmetric impulse and silence precede automated controls, noise and silent blocks. Record a new baseline with both revisions using the same version of the tool when the schedule changes. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
 
@@ -67,7 +67,7 @@ If a bug fix changes samples, give it a failing regression and compare with upst
 
 ## Fork variants
 
-The full double/AU comparison requires one reference for each of the 567 catalog entries without a parent. The single-precision run requires all 540 VST sources. The comparator uses the [reviewed MacAU list](au-only.txt) to check both generated manifests. Missing or misclassified entries could otherwise skip the native AU check. Keep this list in sync with the upstream source directories. BiquadStereo, Gatelinked and SampleUndelay are stereo plug-ins with MacAU references. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.
+The full double/AU comparison requires one reference for each of the 565 catalog entries without a parent. The single-precision run requires all 538 VST sources. The comparator uses the [reviewed MacAU list](au-only.txt) to check both generated manifests. Missing or misclassified entries could otherwise skip the native AU check. Keep this list in sync with the upstream source directories. BiquadStereo, Gatelinked and SampleUndelay are stereo plug-ins with MacAU references. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.
 
 The three additional processors have independent sound and timing requirements. When a parent changes, run `cargo xtask test` and the [native host checks](../README.md#verify) for the parent and its variant. Compare variant renders to their own baselines at matching controls and sample rates. Record any deliberate differences separately from the C++ pass counts.
 
@@ -638,7 +638,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | GlitchShifter, TripleSpread | Preserve the original 65536-frame crossing grid at the chosen rate. Smooth pitch, feedback and gain. Align the native dry component. |
 | DeRez4, DeRez5 | Clock all coupled stages together. Preserve the native direct contribution of DeRez5 when interval and trim are open, Bright is neutral and Bass is zero. |
 | Dattorro, Donut, Suzan | Fix the entire integrator network at the chosen rate, including all three linked stages of Suzan, and smooth parameter moves. This intentionally gives up host-relative tuning. |
-| PurestConsole4, PurestConsole4Mono, PurestConsole4Buss, PurestConsole4Channel, Spiral3, TapeHack3, Weave | Quantize the period at its original unity ratio. Carry fractional ticks instead of restarting the phase at every host boundary. |
+| PurestConsole4, PurestConsole4Mono, Spiral3, TapeHack3, Weave | Quantize the period at its original unity ratio. Carry fractional ticks instead of restarting the phase at every host boundary. |
 | PurestConsole4, PurestConsole4Mono, Spiral3, TapeHack3, Weave, PurestWarm3 | Sample the removed signal once at each of four fixed physical ages and derive every order from those taps. Use separate mono histories, push zero loss at neutral bias and smooth the direct mode or asymmetry edits. |
 | Apicolypse, Calibre, Cider, Crystal, Luxor, Neverland, Precious | Keep the recorded impulse and one-step smear together at 44.1 kHz. Separate the native instantaneous gain and saturation from the delayed coloration. |
 | BussColors4 | Restore each model’s three-to-eight-tick supply window, detector and coloration at 44.1 kHz. Apply direct trim and saturation at native bandwidth. |
