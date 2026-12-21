@@ -1,5 +1,11 @@
 # Local verification
 
+## 0.5.0
+
+The [upstream comparison](https://github.com/airwindows/airwindows/compare/6d87013e5091dbc907af7d62ab9451c0afb44b6e...2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89) removed the separate PurestConsole4Channel and PurestConsole4Buss projects. The combined PurestConsole4 and PurestConsole4Mono sources are unchanged. TapeDustFix was already present in the previous source tree. The new revision updates its listing in both Airwindopedia.txt and what.txt.
+
+The catalog now has 538 VST references, 27 AU-only references and three Rust variants. The [current reference instructions](validation/README.md) use the new revision. Earlier results below retain the original catalog sizes.
+
 ## 0.4.0
 
 [PR #124](https://github.com/robhanlon22/rsAirwindows/pull/124) reduces processing cost and moves eligible returns one host frame earlier. The [0.3.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/f6529f95010f6c2f177a2a5e6fd19eba96912d43) and the [measured DSP revision](https://github.com/robhanlon22/rsAirwindows/tree/efdf2898e9b446fd5dbbeeef115a328c48576e16) use the same [per-effect calibrations](validation/design-rates.csv). See the [78 cost and verification records](validation/PROVENANCE.md#processing-costs-and-verification-in-040) for individual changes and regression tests.

@@ -127,7 +127,7 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 
 ### Choosing a reference rate
 
-The [design-rate register](design-rates.csv) covers all 570 effects. The reference is the **sound to keep** when a preset travels between projects. It may differ from a reverb update rate, the divisor used to normalize time, or the clock used by a converter. Independent paths have no assigned frequency. Quantizers still select one code per host word. Time constants, error-feedback ages and any oscillator phases have separate calibration.
+The [design-rate register](design-rates.csv) covers all 568 current effects. The reference is the **sound to keep** when a preset travels between projects. It may differ from a reverb update rate, the divisor used to normalize time, or the clock used by a converter. Independent paths have no assigned frequency. Quantizers still select one code per host word. Time constants, error-feedback ages and any oscillator phases have separate calibration.
 
 **Documented** means the author identifies the operating point. **Inferred** ties a reference to code, the author's context or a related design. **Fork choice** fixes a behavior the original left relative or ambiguous. **Independent** means there is no sample-relative musical parameter to calibrate. Measured marks a focused comparison. The three Rust-only variations have no matching original binary. Their rows identify the parent and leave the numerical comparison blank.
 

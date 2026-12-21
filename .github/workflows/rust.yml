@@ -188,7 +188,7 @@ jobs:
             flags: --f32
             dir: reference32
     env:
-      UPSTREAM: 6d87013e5091dbc907af7d62ab9451c0afb44b6e
+      UPSTREAM: 2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -218,6 +218,7 @@ jobs:
       - uses: actions/checkout@v7.0.1
         if: steps.fixtures.outputs.cache-hit != 'true'
         with:
+          repository: airwindows/airwindows
           ref: ${{ env.UPSTREAM }}
           path: reference-source
           persist-credentials: false

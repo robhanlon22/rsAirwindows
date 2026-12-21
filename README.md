@@ -16,8 +16,8 @@
 > - 💻 [GitHub](https://github.com/airwindows)
 > - 🎵 [Bandcamp](https://airwindows.bandcamp.com/)
 
-rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com/airwindows/airwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e)
-with **570 audio effects** for macOS, Windows and Linux. It includes the full 567-effect Mac
+rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89)
+with **568 audio effects** for macOS, Windows and Linux. It includes the full 565-effect Mac
 catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
 
 Build **CLAP** and **VST3** on all three platforms, plus **Audio Units
@@ -87,7 +87,7 @@ Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 | One Audio Unit (Mac) | `cargo xtask package au rsSlew4` |
 | One VST3 | `cargo xtask package vst3 rsPocketVerbs` |
 | All three variants | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
-| All 570 effects | `cargo xtask package` |
+| All 568 effects | `cargo xtask package` |
 
 The last two commands select all native formats. On macOS, `both`
 selects AU and VST3 only. Each build creates a ZIP per format in
@@ -99,7 +99,7 @@ directory. For ideas on what to try, browse Chris Johnson’s
 ### Build on GitHub Actions
 
 Open the [Rust workflow](https://github.com/robhanlon22/rsAirwindows/actions/workflows/rust.yml)
-and choose **Run workflow** to package all 570 effects for macOS arm64,
+and choose **Run workflow** to package all 568 effects for macOS arm64,
 Windows x64 and Linux x64. From the run summary, download the
 `rsAirwindows-` ZIP for your computer and format. Extract it and follow
 [the installation instructions](INSTALL.txt). These temporary artifacts

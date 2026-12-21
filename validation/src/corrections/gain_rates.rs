@@ -11,8 +11,6 @@ pub(super) fn applies(name: &str) -> bool {
             | "Console4Buss"
             | "PurestConsole4"
             | "PurestConsole4Mono"
-            | "PurestConsole4Buss"
-            | "PurestConsole4Channel"
             | "PurestWarm3"
             | "Spiral3"
             | "Weave"
@@ -29,7 +27,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             dynamics_rates::chase(name, source, 44100)?;
         }
         "PurestWarm3" => return compensation(name, source),
-        "PurestConsole4Buss" | "PurestConsole4Channel" => return smoothing(name, source),
         _ => {
             smoothing(name, source)?;
             return compensation(name, source);

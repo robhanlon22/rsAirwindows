@@ -1,5 +1,10 @@
 # rsAirwindows changelog
 
+## 0.5.0
+
+- Removed rsPurestConsole4Channel and rsPurestConsole4Buss to match [Airwindows](https://github.com/airwindows/airwindows/commit/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). rsPurestConsole4 and rsPurestConsole4Mono still offer both modes through Channel/Bus.
+- The manual now lists [TapeDustFix](https://www.airwindows.com/tapedustfix/) under Noise and marks it as recommended in place of TapeDust. Both effects were already available. Their sound and controls are unchanged.
+
 ## 0.4.0
 
 - On macOS, different AU, CLAP and VST3 plug-ins in the same process can now share identical sample-rate conversion filters. Each plug-in still works on its own. Closing the first instance leaves the filters available to the remaining instances.

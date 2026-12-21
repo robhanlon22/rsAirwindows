@@ -8,7 +8,7 @@ cargo xtask package clap rsPurestGain
 cargo xtask verify clap rsPurestGain
 ```
 
-Omit the effect name to build or check all 570. Use `--out DIR` after
+Omit the effect name to build or check all 568. Use `--out DIR` after
 `clap` on both commands to change the output directory. The plug-in is a
 `.clap` bundle on macOS and a single `.clap` file on Windows and Linux.
 See the [installation paths](../INSTALL.txt).

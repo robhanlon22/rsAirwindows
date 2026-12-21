@@ -129,7 +129,7 @@ unit and integration tests run separately. Local `cargo xtask test` still
 runs every suite.
 
 The native build matrix packages eight effects per format on pull requests
-and pushes to `main`. A manual run packages all 570. Linux checks the selected
+and pushes to `main`. A manual run packages all 568. Linux checks the selected
 packages against the Rust processors. macOS and Windows load and render three
 representative plug-ins per format. These checks also run on a package cache
 hit. The ZIP files are temporary Actions artifacts and expire after seven days.
