@@ -1,7 +1,7 @@
 //! Shared sample clocks, interpolation and quantization for the DeRez family.
 
 use crate::{
-    ramp::{Control, Crossfade, Switch},
+    ramp::{Control, Crossfade, Level, Switch},
     resample::Routing,
     stages::{DampedIdle, Resume},
 };
@@ -13,8 +13,8 @@ fn target_step(resolution: f32) -> f64 {
     (1.0 - f64::from(resolution)).powf(3.0) / 3.0
 }
 
-fn follow(step: &mut f64, target: f64, chase: f64) {
-    *step += (target - *step) * chase;
+fn follow(step: &mut f64, target: f64) {
+    *step = (*step * 999. + target) / 1000.;
     if *step < f64::MIN_POSITIVE {
         *step = 0.;
     }
@@ -45,7 +45,7 @@ impl<const N: usize, P: Routing<N>> Routing<N> for Capture<P> {
     fn native(&mut self, controls: &[f32; N], frames: usize) {
         let target = target_step(controls[1]);
         for _ in 0..frames {
-            follow(&mut self.step, target, 0.001);
+            follow(&mut self.step, target);
         }
     }
 
@@ -55,7 +55,7 @@ impl<const N: usize, P: Routing<N>> Routing<N> for Capture<P> {
         controls: &[f32; N],
         silent: impl FnOnce() -> [bool; 2],
     ) -> [f64; 2] {
-        follow(&mut self.step, target_step(controls[1]), 0.001);
+        follow(&mut self.step, target_step(controls[1]));
         if self.step <= MIN_STEP {
             return input;
         }
@@ -117,54 +117,18 @@ pub fn quadratic_sum([newest, middle, oldest]: [f64; 3], phase: f64) -> f64 {
 pub struct Settings {
     rate: f64,
     step: f64,
-    elapsed: f64,
-    chase: f64,
-}
-
-impl Settings {
-    pub fn new(rate: f32, resolution: f32, sample_rate: f64) -> Self {
-        let elapsed = 44100. / sample_rate;
-        Self {
-            rate: (f64::from(rate).powf(3.0) + 0.0005).min(1.0),
-            step: target_step(resolution),
-            elapsed,
-            chase: if elapsed == 1. {
-                0.001
-            } else {
-                -(0.999_f64.ln() * elapsed).exp_m1()
-            },
-        }
-    }
-}
-
-#[derive(Debug)]
-struct Edge {
-    before: [f64; 2],
-    age: f64,
     soften: f64,
 }
 
-impl Default for Edge {
-    fn default() -> Self {
+impl Settings {
+    /// The converter supplies design ticks at 44.1 kHz on every host.
+    pub fn new(rate: f32, resolution: f32) -> Self {
+        let rate = (f64::from(rate).powf(3.) + 0.0005).min(1.);
         Self {
-            before: [0.; 2],
-            age: 2.,
-            soften: 1.,
+            rate,
+            step: target_step(resolution),
+            soften: (1. + rate) * 0.5,
         }
-    }
-}
-
-impl Edge {
-    fn remaining(&self) -> f64 {
-        if self.age < 1. {
-            1. - self.age * self.soften
-        } else {
-            (2. - self.age) * (1. - self.soften)
-        }
-    }
-
-    fn dry(&self) -> f64 {
-        1. - (self.age - 1.).abs()
     }
 }
 
@@ -172,10 +136,10 @@ impl Edge {
 pub struct Reducer {
     previous_input: [f64; 2],
     held: [f64; 2],
-    edges: [Edge; 2],
     position: f64,
     rate: f64,
     step: f64,
+    soften: Control,
 }
 
 impl Reducer {
@@ -183,48 +147,25 @@ impl Reducer {
         self.previous_input
     }
 
-    /// DeRez2 inserts a dry sample at a transition. A crossing between
-    /// samples shares it across the neighbouring frames.
-    pub fn transition(&self) -> f64 {
-        (self.edges[0].dry() + self.edges[1].dry()).min(1.)
-    }
-
     pub fn sample_and_hold(&mut self, input: [f64; 2], target: &Settings) -> [f64; 2] {
-        // Sum the original 0.999 chase over a fractional 44.1 kHz tick.
-        // Over one whole tick this advances by the *new* capture rate.
-        let change = (target.rate - self.rate) * target.chase;
-        let increment = target.rate * target.elapsed - 999. * change;
-        self.rate += change;
-        follow(&mut self.step, target.step, target.chase);
-        self.position += increment;
+        // The original clocks chase their targets for about 23 ms.
+        // The shorter ramp changes only the gain on the capture tick.
+        self.rate = (self.rate * 999. + target.rate) / 1000.;
+        follow(&mut self.step, target.step);
+        let soften = self.soften.at_rate(target.soften, 44100.);
+        self.position += self.rate;
         let previous = std::mem::replace(&mut self.previous_input, input);
-        for edge in &mut self.edges {
-            edge.age = (edge.age + target.elapsed).min(2.);
-        }
-        if self.position >= 1.0 {
-            self.position -= 1.0;
-            // Residual phase is in cycles, not samples. Normalize by this
-            // frame's advance before interpolating the captured input.
-            let after = (self.position / increment).min(1.);
-            self.edges.swap(0, 1);
-            self.edges[0] = Edge {
-                before: self.held,
-                age: after * target.elapsed,
-                soften: (1. + self.rate) * 0.5,
-            };
-            self.held = array::from_fn(|ch| previous[ch] * after + input[ch] * (1. - after));
-        }
-        // Interpolate the two-sample softened step in reference time.
-        // At most two such steps overlap, even at maximum capture rate.
-        let [latest, prior] = &self.edges;
-        let a = latest.remaining();
-        if a == 0. {
+        if self.position <= 1. {
             return self.held;
         }
-        let b = prior.remaining().min(a);
-        array::from_fn(|ch| {
-            self.held[ch] * (1. - a) + latest.before[ch] * (a - b) + prior.before[ch] * b
-        })
+        // The residual is a fraction of a cycle, intentionally used
+        // directly as the previous input's weight. Normalizing it to a
+        // sample fraction would change the alias pattern at slow speeds.
+        self.position -= 1.;
+        let old = self.held;
+        self.held =
+            array::from_fn(|ch| previous[ch] * self.position + input[ch] * (1. - self.position));
+        array::from_fn(|ch| old[ch] * (1. - soften) + self.held[ch] * soften)
     }
 
     pub fn quantize(&self, frame: [f64; 2]) -> [f64; 2] {
@@ -280,20 +221,24 @@ pub fn round_away_with_limit<const MAX_BINS: u32>(sample: f64, step: f64) -> f64
 
 // DeRez4 and DeRez5 bracket their interpolators with two independent
 // quadratic filter stages. Bright halves the input only on the first pass.
-#[derive(Debug, Clone, Copy)]
-pub struct Clock {
-    pub step: f64,
-    pub trim: f64,
+/// Both the fixed capture and Bass Cut use whole design ticks.
+/// Zero disables the clock, and the longest running period is bounded.
+pub fn period(frequency: f64) -> usize {
+    if frequency == 0. {
+        0
+    } else {
+        (1. / frequency).clamp(1., 999999.) as usize
+    }
 }
+
+#[derive(Debug, Clone, Copy)]
+struct Clock {
+    step: f64,
+    trim: f64,
+}
+
 impl Clock {
-    pub fn new(frequency: f64) -> Self {
-        // Cycles per design sample. Moving a knob must not discard
-        // a fraction of a period or change gain by a whole division.
-        let step = if frequency == 0. {
-            0.
-        } else {
-            frequency.max(1. / 999999.)
-        };
+    fn new(step: f64) -> Self {
         Self {
             step,
             trim: 1. / (1. + step),
@@ -304,7 +249,7 @@ impl Clock {
 #[derive(Debug)]
 pub struct Tone {
     bright: usize,
-    bass: Clock,
+    bass: f64,
     bass_level: f64,
 }
 impl Tone {
@@ -323,7 +268,8 @@ impl Tone {
         // tracking it across the bypass so a return never plays old audio.
         let bright = if period > 1. { period as usize } else { 0 };
         let bass_level = crate::ramp::engagement(f64::from(bass));
-        let bass = Clock::new(f64::from(bass).powf(4.0) * 0.25);
+        let ticks = self::period(f64::from(bass).powf(4.0) * 0.25);
+        let bass = if ticks == 0 { 0. } else { 1. / ticks as f64 };
         Self {
             bright,
             bass,
@@ -377,6 +323,15 @@ pub struct Signal {
 }
 
 impl Signal {
+    /// A point enters the straight segment only after its weight becomes positive.
+    #[must_use]
+    pub fn segment(self, next: Self, weight: f64) -> Self {
+        Self {
+            sample: self.sample + (next.sample - self.sample) * weight,
+            live: self.live | (next.live & (weight > 0.)),
+        }
+    }
+
     #[must_use]
     pub fn mix(self, wet: Self, amount: f64) -> Self {
         Self {
@@ -532,7 +487,7 @@ struct ToneFrame {
 
 impl Filters {
     fn prepare(&mut self, tone: &Tone, frames: usize) -> bool {
-        let bass = self.bass_idle.advance(tone.bass.step > 0., frames, [0; 2]);
+        let bass = self.bass_idle.advance(tone.bass > 0., frames, [0; 2]);
         for ch in 0..2 {
             self.bass[ch].resume(&bass, ch);
         }
@@ -585,13 +540,14 @@ pub struct Stereo<T> {
     bright: [Bright; 2],
     bright_mix: Crossfade<usize>,
     bass_mix: Switch,
-    bass_speed: Control,
+    bass_speed: Level,
+    bass_step: f64,
     bass: Phase,
     bass_pause: Pause<Phase>,
     pre: Filters,
     post: Filters,
-    channels: [(Interpolator, T); 2],
-    paused: Pause<[(Interpolator, T); 2]>,
+    sampler: T,
+    paused: Pause<T>,
     capture: Switch,
     reducer_idle: DampedIdle,
     target: f64,
@@ -600,20 +556,12 @@ pub struct Stereo<T> {
 impl<T: Default + Copy> Stereo<T> {
     /// Only disabled stages release samples. A slow active clock can
     /// legitimately hold one capture for much longer than the bypass.
-    pub fn prepare(&mut self, tone: &Tone, reducing: bool, frames: usize) {
-        self.prepare_with(tone, f64::from(reducing), frames, |clock, _| {
-            *clock = T::default();
-        });
-    }
-
-    /// Adaptive intervals can expire independently of a detector
-    /// that keeps following the input during bypass.
-    pub fn prepare_with(
+    pub fn prepare(
         &mut self,
         tone: &Tone,
         target: f64,
         frames: usize,
-        restart: impl Fn(&mut T, &mut Interpolator),
+        restart: impl FnOnce(&mut T, &Resume),
     ) {
         self.target = target;
         let reset = self.pre.prepare(tone, frames);
@@ -622,10 +570,8 @@ impl<T: Default + Copy> Stereo<T> {
             self.bass = Phase::default();
         }
         let capture = self.reducer_idle.advance(target > 0., frames, [0; 2]);
-        for (ch, (points, clock)) in self.channels.iter_mut().enumerate() {
-            if points.resume(&capture, ch) {
-                restart(clock, points);
-            }
+        if capture != Resume::Hold {
+            restart(&mut self.sampler, &capture);
         }
     }
 
@@ -645,12 +591,12 @@ impl<T: Default + Copy> Stereo<T> {
         quiet: [bool; 2],
         input: [f64; 2],
         tone: &Tone,
-        mut reduce: impl FnMut(usize, &mut Interpolator, &mut T, Signal, f64) -> Signal,
+        reduce: impl FnOnce(&mut T, [Signal; 2], f64) -> [Signal; 2],
     ) -> [f64; 2] {
         let (a, b, mix) = self
             .bright_mix
             .prepare(tone.bright, 44100., &mut self.bright);
-        let bass_active = tone.bass.step > 0.;
+        let bass_active = tone.bass > 0.;
         let retune = bass_active && !self.bass_mix.fading_out(tone.bass_level);
         let bass_mix = self.bass_mix.toward(tone.bass_level, 44100.);
         self.bass_pause
@@ -659,12 +605,10 @@ impl<T: Default + Copy> Stereo<T> {
             bright: self.bright[0].tick(a),
             other: (a != b).then(|| (self.bright[1].tick(b), mix)),
             bass: (bass_mix > 0.).then(|| {
-                let step = if retune {
-                    self.bass_speed.at_rate(tone.bass.step, 44100.)
-                } else {
-                    self.bass_speed.current().unwrap_or_default()
-                };
-                self.bass.advance(&Clock::new(step))
+                if retune {
+                    self.bass_step = self.bass_speed.follow(tone.bass, 44100.);
+                }
+                self.bass.advance(&Clock::new(self.bass_step))
             }),
             bass_mix,
             bass_active,
@@ -674,18 +618,11 @@ impl<T: Default + Copy> Stereo<T> {
             .pre
             .process::<true>(input, &mut self.bright, &frame, quiet);
         let mix = self.capture.toward(self.target, 44100.);
-        self.paused
-            .update(self.target > 0., mix, &mut self.channels);
+        self.paused.update(self.target > 0., mix, &mut self.sampler);
         if self.target == 0. {
             skipped(&mut self.reducer_idle, quiet, filtered);
         }
-        let reduced = array::from_fn(|ch| {
-            let (points, clock) = &mut self.channels[ch];
-            if mix == 0. {
-                points.last = filtered[ch];
-            }
-            reduce(ch, points, clock, filtered[ch], mix)
-        });
+        let reduced = reduce(&mut self.sampler, filtered, mix);
         self.post
             .process::<false>(reduced, &mut self.bright, &frame, quiet)
             .map(|x| x.sample)
@@ -704,7 +641,11 @@ pub struct Interpolator {
 }
 
 impl Interpolator {
-    fn resume(&mut self, change: &Resume, ch: usize) -> bool {
+    pub fn bypass(&mut self, input: Signal) {
+        self.last = input;
+    }
+
+    pub fn resume(&mut self, change: &Resume, ch: usize) -> bool {
         match change {
             Resume::Reset => *self = Self::default(),
             Resume::Release(quiet) if quiet[ch] != 0 => {
@@ -776,10 +717,7 @@ impl Interpolator {
         // Square keeps the previous point up to the last design frame.
         let edge = (1. - (1. - self.phase) / rate).max(0.);
         let weight = self.phase * width + edge * (1. - width);
-        Signal {
-            sample: self.previous.sample + (self.current.sample - self.previous.sample) * weight,
-            live: self.previous.live | (self.current.live & (weight > 0.)),
-        }
+        self.previous.segment(self.current, weight)
     }
 }
 #[cfg(test)]
@@ -812,10 +750,10 @@ mod tests {
         let off = Tone::new(1., 0.);
         let held = Signal::live_input(0.5, 0.5);
         let render = |filters: &mut Stereo<()>, tone: &Tone, n, quiet| {
-            filters.prepare(tone, true, n);
+            filters.prepare(tone, 1., n, |(), _| {});
             for _ in 0..n {
                 let raw = if quiet { [0.; 2] } else { [0.5; 2] };
-                filters.process(raw, [quiet; 2], raw, tone, |_, _, (), _, _| held);
+                filters.process(raw, [quiet; 2], raw, tone, |(), _, _| [held; 2]);
             }
         };
         render(&mut filters, &on, 9, false);
@@ -824,7 +762,7 @@ mod tests {
         assert!(previous > 0. && phase > 0.);
         for gap in [128, 2047, 2048] {
             render(&mut filters, &off, gap, true);
-            filters.prepare(&on, true, 1);
+            filters.prepare(&on, 1., 1, |(), _| {});
             assert_eq!(filters.bright[0].pre[0].a, 0.);
             assert_eq!(filters.bright[0].pre[0].live, 0);
             assert!(filters.bright[0].post[0].a > 0.2);
@@ -847,51 +785,56 @@ mod tests {
     }
 
     #[test]
+    fn a_capture_uses_the_residual_cycles_and_softens_only_the_crossing() {
+        // Original 44.1 kHz DeRez VST, Capture Rate 0.5, full resolution.
+        // This first wrap has advanced only 0.015 cycle in the last tick.
+        let mut reducer = Reducer::default();
+        let target = Settings::new(0.5, 1.0);
+        let mut next =
+            (1..=140).map(|i| reducer.sample_and_hold([f64::from(i) / 256., 0.25], &target));
+        assert!(next.by_ref().take(128).all(|x| x == [0.; 2]));
+        let first = next.next().expect("the first capture");
+        assert!((first[0] - 0.2835538779353843).abs() < 1e-14);
+        assert!((first[1] - 0.1406875).abs() < 1e-14);
+        assert!(next.all(|x| (x[0] - 0.5038718399562582).abs() < 1e-14 && x[1] == 0.25));
+    }
+
+    #[test]
     fn full_resolution_clears_the_decaying_step_before_it_stays_subnormal() {
         let mut reducer = Reducer {
             step: f64::MIN_POSITIVE,
             ..Reducer::default()
         };
-        let full = Settings::new(1.0, 1.0, 48_000.0);
+        let full = Settings::new(1.0, 1.0);
         reducer.sample_and_hold([0.0; 2], &full);
         assert_eq!(reducer.step, 0.0);
 
-        let nearest = Settings::new(1.0, 1.0_f32.next_down(), 48_000.0);
+        let nearest = Settings::new(1.0, 1.0_f32.next_down());
         reducer.sample_and_hold([0.0; 2], &nearest);
-        assert_eq!(reducer.step, nearest.step * nearest.chase);
+        assert_eq!(reducer.step, nearest.step / 1000.);
     }
 
     #[test]
-    fn the_physical_capture_count_and_fraction_survive_rate_and_target_changes() {
+    fn a_rate_edit_preserves_the_capture_phase_and_both_chases() {
         let mut reducer = Reducer::default();
         let mut captures = 0;
         let mut phase = 0.;
         let mut speed = 0.;
         let mut resolution = 0.;
-        for (hz, knob) in [
-            (44100, 0.25),
-            (192000, 1.),
-            (48000, 0.625),
-            (176400, 0.),
-            (88200, 0.5),
-            (96000, 0.9),
-        ] {
-            let target = Settings::new(knob, 1. - knob, f64::from(hz));
-            for _ in 0..hz / 100 {
+        for knob in [0.25, 1., 0.625, 0., 0.5, 0.9] {
+            let target = Settings::new(knob, 1. - knob);
+            for _ in 0..441 {
                 let before = reducer.position;
                 reducer.sample_and_hold([0.; 2], &target);
                 captures += i32::from(reducer.position < before);
-            }
-            // Integrate the unscaled recurrence for the same ten ms.
-            for _ in 0..441 {
                 speed = (speed * 999. + target.rate) / 1000.;
                 resolution = (resolution * 999. + target.step) / 1000.;
                 phase += speed;
             }
             assert_eq!(captures, phase.floor() as i32);
             assert!((phase.fract() - reducer.position).abs() < 1e-9);
-            assert!((speed - reducer.rate).abs() < 1e-12);
-            assert!((resolution - reducer.step).abs() < 1e-12);
+            assert_eq!(speed, reducer.rate);
+            assert_eq!(resolution, reducer.step);
         }
     }
 
@@ -947,7 +890,7 @@ mod tests {
     #[test]
     fn overload_cannot_stall_a_smoothed_quantizer() {
         let mut reducer = Reducer::default();
-        let target = Settings::new(1.0, 0.0, 44_100.0);
+        let target = Settings::new(1.0, 0.0);
         let peak = f64::from(f32::MAX);
         let mut output = [0.0; 2];
         for _ in 0..256 {

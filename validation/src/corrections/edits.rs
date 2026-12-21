@@ -633,27 +633,42 @@ fn delays(name: &str) -> &'static [Edit] {
             ("bPointer += 2000;", "bPointer += 2001;"),
             ("bL[bPointer+2000]", "bL[bPointer+2001]"),
             ("bR[bPointer+2000]", "bR[bPointer+2001]"),
-            ("double divisorA = 1.0/limitA;","const double lengthA=hullSetting*2000.0+1.0; double divisorA=1./lengthA;"),
-            ("longAverageL *= divisorA;",
-            "if (lengthA > limitA) {
+            (
+                "double divisorA = 1.0/limitA;",
+                "const double lengthA=hullSetting*2000.0+1.0; double divisorA=1./lengthA;",
+            ),
+            (
+                "longAverageL *= divisorA;",
+                "if (lengthA > limitA) {
                 longAverageL += bL[bPointer+limitA] * (lengthA-limitA);
                 longAverageR += bR[bPointer+limitA] * (lengthA-limitA);
             }
-            longAverageL *= divisorA;"),
-            ("double divisorB = 1.0/limitB;","const double lengthB=hullSetting*1000.0+1.0; double divisorB=1./lengthB;"),
-            ("shortAverageL *= divisorB;",
-            "if (lengthB > limitB) {
+            longAverageL *= divisorA;",
+            ),
+            (
+                "double divisorB = 1.0/limitB;",
+                "const double lengthB=hullSetting*1000.0+1.0; double divisorB=1./lengthB;",
+            ),
+            (
+                "shortAverageL *= divisorB;",
+                "if (lengthB > limitB) {
                 shortAverageL += bL[bPointer+limitB] * (lengthB-limitB);
                 shortAverageR += bR[bPointer+limitB] * (lengthB-limitB);
             }
-            shortAverageL *= divisorB;"),
-            ("double divisorC = 1.0/limitC;","const double lengthC=std::min(45.,sqrt(hullSetting*2000.0)+1.0); double divisorC=1./lengthC;"),
-            ("shortestAverageL *= divisorC;",
-            "if (lengthC > limitC) {
+            shortAverageL *= divisorB;",
+            ),
+            (
+                "double divisorC = 1.0/limitC;",
+                "const double lengthC=std::min(45.,sqrt(hullSetting*2000.0)+1.0); double divisorC=1./lengthC;",
+            ),
+            (
+                "shortestAverageL *= divisorC;",
+                "if (lengthC > limitC) {
                 shortestAverageL += cL[cPointer+limitC] * (lengthC-limitC);
                 shortestAverageR += cR[cPointer+limitC] * (lengthC-limitC);
             }
-            shortestAverageL *= divisorC;"),
+            shortestAverageL *= divisorC;",
+            ),
         ],
         _ => &[],
     }

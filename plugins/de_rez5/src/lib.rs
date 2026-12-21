@@ -15,7 +15,7 @@ type Effect = airwindows_dsp::resample::Ramped<State, 6, State>;
 
 #[derive(Default)]
 struct State {
-    filters: Stereo<AdaptiveClock>,
+    filters: Stereo<[(Interpolator, AdaptiveClock); 2]>,
     silence: StereoSilence,
     running: Timing,
     timing: Option<airwindows_dsp::ramp::Levels<2>>,
@@ -156,7 +156,13 @@ impl Kernel<6> for State {
             self.timing = None;
         }
         self.filters
-            .prepare_with(&tone, amount, left.len(), AdaptiveClock::restart);
+            .prepare(&tone, amount, left.len(), |channels, change| {
+                for (ch, (points, clock)) in channels.iter_mut().enumerate() {
+                    if points.resume(change, ch) {
+                        clock.restart(points);
+                    }
+                }
+            });
         self.silence.visit(left, right, |l, r, quiet| {
             let [output, width] = self.controls.follow(targets, sample_rate);
             if self.filters.retune() {
@@ -173,18 +179,46 @@ impl Kernel<6> for State {
             let dry_gain = self.direct.at_rate(direct, sample_rate);
             let processed =
                 self.filters
-                    .process(raw, quiet, dry, &tone, |ch, points, clock, sample, mix| {
+                    .process(raw, quiet, dry, &tone, |channels, samples, mix| {
                         let current = if mix > 0. {
                             &self.running
                         } else {
                             &Timing::new(0., 0., width)
                         };
-                        sample.mix(clock.reduce(points, raw[ch], sample, current), mix)
+                        std::array::from_fn(|ch| {
+                            let (points, clock) = &mut channels[ch];
+                            let sample = samples[ch];
+                            if mix == 0. {
+                                points.bypass(sample);
+                            }
+                            sample.mix(clock.reduce(points, raw[ch], sample, current), mix)
+                        })
                     });
             let delta = std::array::from_fn(|ch| processed[ch] * output - dry[ch] * dry_gain);
             [*l, *r] = self.noise.output_decorrelated(delta, precision);
         });
     }
+}
+
+#[test]
+fn bass_cut_uses_whole_design_ticks_for_both_passes() {
+    // At 0.93 the original Bassis period is floor(4 / 0.93^4) = 5.
+    // Each pass applies gain 6/5 until the first captured point enters.
+    let mut state = State::default();
+    let mut left = [0.25; 6];
+    let mut right = [-0.25; 6];
+    state.render(
+        Precision::Double,
+        44100.,
+        &[1., 1., 0., 1., 0.93, 1.],
+        &mut left,
+        &mut right,
+    );
+    for sample in &left[..5] {
+        assert!((*sample - 0.36).abs() < 1e-14);
+    }
+    assert!(left[5] < left[4]);
+    assert_eq!(right, left.map(|x| -x));
 }
 
 #[test]

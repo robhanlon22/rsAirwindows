@@ -599,109 +599,25 @@ fn mastering_modes(name: &str, source: &mut String, channels: &str) -> io::Resul
     replace(name, source, "case 5:", 1, &format!("case 5: {njad}"))
 }
 
-// Keep the original capture, companding and rounding statements. Locate
-// each crossing within the host frame and convolve both outstanding
-// changes with the original two-point softener at its design rate.
+// Both reducers already run on the original clock. Keep the residual
+// phase as the weight and soften only the crossing, exactly as in C++.
 fn reducer(name: &str, source: &mut String) -> io::Result<()> {
+    let step = "incrementB = ((incrementB*999.0)+targetB)/1000.0;";
     replace(
         name,
         source,
-        "targetA /= overallscale;",
+        step,
         1,
-        r"const double dt=44100./getSampleRate();
-       const double chase=dt==1. ? 0.001 : -expm1(log(0.999)*dt);",
+        &format!("{step} if (incrementB<std::numeric_limits<double>::min()) incrementB=0.;"),
     )?;
-    replace(
+    super::automation::smooth(
         name,
         source,
-        "incrementA = ((incrementA*999.0)+targetA)/1000.0;",
-        1,
-        r"const double rise=(targetA-incrementA)*chase;
-       const double cycles=targetA*dt-999.*rise;
-       incrementA+=rise;",
-    )?;
-    replace(
-        name,
-        source,
-        "incrementB = ((incrementB*999.0)+targetB)/1000.0;",
-        1,
-        r"incrementB+=(targetB-incrementB)*chase;
-       if (incrementB<std::numeric_limits<double>::min()) incrementB=0.;",
-    )?;
-    replace(
-        name,
-        source,
-        "position += incrementA;",
-        1,
-        r"struct Capture {
-           double l=0.,r=0.,age=2.,s=1.;
-           double residual() const {return age<1. ? 1.-age*s : (2.-age)*(1.-s);}
-       };
-       static Capture now,old;
-       old.age=fmin(2.,old.age+dt); now.age=fmin(2.,now.age+dt);
-       position+=cycles;",
-    )?;
-    replace(
-        name,
-        source,
-        "if (position > 1.0)",
-        1,
-        "if (position >= 1.0)",
-    )?;
-    replace(
-        name,
-        source,
-        "position -= 1.0;",
-        1,
-        r"position -= 1.0;
-        const double remaining=fmin(position/cycles,1.);
-        old=now;
-        now.l=heldSampleL; now.r=heldSampleR;
-        now.age=dt*remaining;
-        now.s=(1.+incrementA)*0.5;",
-    )?;
-    for side in ["L", "R"] {
-        let last = format!("lastSample{side}");
-        let input = format!("inputSample{side}");
-        let output = format!("outputSample{side}");
-        replace(
-            name,
-            source,
-            &format!("({last} * position) + ({input} * (1.0-position))"),
-            1,
-            &format!("({last} * remaining) + ({input} * (1.0-remaining))"),
-        )?;
-        let ch = side.to_ascii_lowercase();
-        replace(
-            name,
-            source,
-            &format!("{input} = {output};"),
-            1,
-            &format!(
-                r"{{
-            double p=now.residual(),q=fmin(p,old.residual());
-            {input}=heldSample{side}*(1.-p)+now.{ch}*(p-q)+old.{ch}*q;
-        }}"
-            ),
-        )?;
-    }
-    if name == "DeRez2" {
-        let start = unique_offset(name, source, "if (inputSampleL != lastOutputSampleL)")?;
-        let end = unique_offset(name, source, "lastDrySampleL = drySampleL;")?;
-        source.replace_range(
-            start..end,
-            r"
-        double edge=fmin(1.,(1.-fabs(now.age-1.))+(1.-fabs(old.age-1.)))*(1.-hard);
-        inputSampleL=inputSampleL*(1.-edge)+lastDrySampleL*edge;
-        inputSampleR=inputSampleR*(1.-edge)+lastDrySampleR*edge;
-        ",
-        );
-        super::automation::smooth(
-            name,
-            source,
-            "double drySampleL = inputSampleL;",
-            &["hard", "wet"],
-        )?;
-    }
-    Ok(())
+        "double drySampleL = inputSampleL;",
+        if name == "DeRez2" {
+            &["soften", "hard", "wet"]
+        } else {
+            &["soften"]
+        },
+    )
 }

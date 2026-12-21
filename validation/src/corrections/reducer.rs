@@ -14,7 +14,7 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
     let end = unique_offset(name, source, "double output =")?;
     source.replace_range(
         start..end,
-        "bassRef==0. ? 0. : fmax(1./999999.,bassRef*0.25);\n",
+        "bassRef==0. ? 0. : 1./fmin(999999.,floor(4./bassRef));\n",
     );
     let frame = "double inputSampleL = *in1;";
     replace(
@@ -24,13 +24,13 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
         1,
         &format!(
             r"{frame}
-        static ControlRamp tone;
+        static GainRamp tone;
         const double speed={bass};
         static BypassFade selectBass;
         const double targetBass=consoleEngagement({bass_knob});
         const bool retuneBass=targetBass>0. && targetBass>=selectBass.value;
         const double mixBass=selectBass.follow(targetBass,44100.);
-        const double {bass}=retuneBass ? tone.follow(speed,88) : mixBass>0. ? tone.current : 0.;
+        const double {bass}=retuneBass ? tone.level(speed,88) : mixBass>0. ? tone.second.current : 0.;
         const double bassisTrim=1./(1.+{bass});
         static double pausedBass[bez_total][2];
         static bool savedBass=false;
@@ -53,24 +53,7 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
                 std::tie(fields...)=saved;
                 pending=false;
             }}
-        }};
-        struct CaptureChange {{
-            double previous=0., oldIncrement=0., oldTrim=0.;
-            int total=0, left=0;
-            void change(double held,double before,double after) {{
-                if(before<=0. || after<=before) return;
-                const int length=int(fmin(88.,1./before-1./after));
-                if(length>left) {{
-                    previous=held; total=left=length;
-                }}
-            }}
-            double read(double live) {{
-                if(left==0) return live;
-                const double mix=double(--left)/total;
-                return previous*mix+live*(1.-mix);
-            }}
-        }};
-        static CaptureChange shiftL,shiftR;"
+        }};"
         ),
     )?;
     for (band, clock, trim) in [("H", &bright, "brightTrim"), ("L", &bass, "bassisTrim")] {
@@ -141,70 +124,83 @@ fn capture(source: &mut String) -> io::Result<()> {
     const NAME: &str = "DeRez4";
     let start = unique_offset(NAME, source, "int stepped = 999999; if (Sderez")?;
     let end = unique_offset(NAME, source, "double brightDerez = (1.0-pow(B")?;
+    super::check_occurrences(
+        NAME,
+        &source[start..end],
+        "Sderez = 0.99999999 / stepped;",
+        1,
+    )?;
     source.replace_range(
         start..end,
         r"int stepped;
-       if (Sderez>0.) Sderez=fmax(1./999999.,Sderez);
-       double Strim=1./(1.+Sderez);
+       const int requestedTicks=Sderez>0. ? int(fmin(999999.,floor(1./Sderez))) : 0;
        ",
     );
-    automation::smooth(
-        NAME,
-        source,
-        "double inputSampleL = *in1;",
-        &["output", "Strim"],
-    )?;
-    replace(
-        NAME,
-        source,
-        "const double targetStrim = Strim;",
-        1,
-        r"static BypassFade gate;
-        static double previousSpeed=0.;
-        const double requested=Sderez;
-        const double target=consoleEngagement(A);
-        const double Sderez=target>0. && target>=gate.value ? requested : previousSpeed;
-        const double open=gate.follow(target,44100.);
-        const double targetStrim=1./(1.+Sderez);",
-    )?;
-    replace(
-        NAME,
-        source,
-        "heldL = inputSampleL; heldR = inputSampleR;",
-        1,
-        "heldL = inputSampleL = shiftL.read(inputSampleL);
-         heldR = inputSampleR = shiftR.read(inputSampleR);",
-    )?;
-    replace(NAME, source, "if (Sderez > 0.0) {", 1, "if (open > 0.0) {")?;
-    let start = unique_offset(NAME, source, "if (Sderez < 1.0)")?;
-    let end = unique_offset(NAME, source, "if (open > 0.0) {")?;
-    super::check_occurrences(NAME, &source[start..end], "pointCycle += Sderez;", 1)?;
-    source.replace_range(
-        start..end,
-        r"
-        static double beforeL=0.,beforeR=0.;
-        pause(requested>0.,open,pointAL,pointAR,pointBL,pointBR,pointCycle,
-              shiftL,shiftR,heldL,heldR);
-        shiftL.change(heldL,previousSpeed,Sderez);
-        shiftR.change(heldR,previousSpeed,Sderez);
-        previousSpeed=open>0. ? Sderez : 0.;
-        {
-            const double step=previousSpeed*(44100./getSampleRate());
-            pointCycle+=step;
-            if (pointCycle>=1.-1e-12) {
-                pointCycle=pointCycle<=1.+1e-12 ? 0. : pointCycle-1.;
-                const double late=fmin(1.,pointCycle/step);
-                pointAL=pointBL;
-                pointBL=inputSampleL*(1.-late)+beforeL*late;
-                pointAR=pointBR;
-                pointBR=inputSampleR*(1.-late)+beforeR*late;
+    automation::smooth(NAME, source, "double inputSampleL = *in1;", &["output"])?;
+    // Keep the original capture assignments, line segments and trim.
+    // Give each live interval its own integral counter and both points.
+    super::blocks(NAME, source, "if (Sderez < 1.0) {", 1, |_, original| {
+        let mut body = original.to_owned();
+        replace(NAME, &mut body, "pointCycle += Sderez;", 1, "++pointCycle;")?;
+        replace(
+            NAME,
+            &mut body,
+            "if (pointCycle > 0.9999999)",
+            1,
+            "if (pointCycle == ticks)",
+        )?;
+        replace(
+            NAME,
+            &mut body,
+            "double X = pointCycle*Strim;",
+            1,
+            "double X = double(pointCycle)/ticks*Strim;",
+        )?;
+        for side in ["L", "R"] {
+            for line in [
+                format!("pointB{side} = inputSample{side};"),
+                format!("inputSample{side} /= Strim;"),
+            ] {
+                super::check_occurrences(NAME, &body, &line, 1)?;
             }
-            beforeL=inputSampleL; beforeR=inputSampleR;
-            double edge=Sderez==0. ? 0. : fmax(0.,1.-(1.-pointCycle)/Sderez);
-            double X=pointCycle*Strim+edge*(1.-Strim);
-        ",
-    );
-    Ok(())
+        }
+        Ok(format!(
+            r"
+          struct Hold {{
+              std::array<double,4> samples{{}};
+              int64_t age=0, period=1;
+          }};
+          static CapturePair<int,Hold,true> heads;
+          static BypassFade gate;
+          static int running=0;
+          const double target=consoleEngagement(A);
+          if(target>0. && target>=gate.value) running=requestedTicks;
+          const double open=gate.follow(target,44100.);
+          pause(requestedTicks>0,open,heads);
+          if(open==0.) {{
+              if(heads.choice.a==1) heads.voices[0]=heads.voices[1];
+              heads.choice=SettingFade{{}};
+              inputSampleL=inputSampleR=0.;
+          }} else {{
+              const double sourceL=inputSampleL, sourceR=inputSampleR;
+              const auto y=heads.render(running,44100.,[&](int ticks,Hold& h){{
+                  if(h.period!=ticks) {{
+                      h.age=h.age*ticks/h.period;
+                      h.period=ticks;
+                  }}
+                  auto& pointCycle=h.age;
+                  auto& [pointAL,pointBL,pointAR,pointBR]=h.samples;
+                  double inputSampleL=sourceL,inputSampleR=sourceR;
+                  const double Sderez=1./ticks, Strim=1./(1.+Sderez);
+                  {body}
+                  return std::array<double,2>{{inputSampleL,inputSampleR}};
+              }});
+              inputSampleL=y[0]*open;
+              inputSampleR=y[1]*open;
+          }}
+        "
+        ))
+    })
 }
 
 fn adaptive(source: &mut String) -> io::Result<()> {
@@ -219,6 +215,23 @@ fn adaptive(source: &mut String) -> io::Result<()> {
         start..end,
         &format!(
             r"
+        struct CaptureChange {{
+            double previous=0., oldIncrement=0., oldTrim=0.;
+            int total=0, left=0;
+            void change(double held,double before,double after) {{
+                if(before<=0. || after<=before) return;
+                const int length=int(fmin(88.,1./before-1./after));
+                if(length>left) {{
+                    previous=held; total=left=length;
+                }}
+            }}
+            double read(double live) {{
+                if(left==0) return live;
+                const double mix=double(--left)/total;
+                return previous*mix+live*(1.-mix);
+            }}
+        }};
+        static CaptureChange shiftL,shiftR;
         static BypassFade gate;
         static double lastL=0.,lastR=0.,heldL=0.,heldR=0.,rateBefore=0.,trimBefore=0.;
         const double targetMix=consoleEngagement(1.-fmin(A,B));
