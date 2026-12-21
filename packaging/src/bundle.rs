@@ -208,7 +208,7 @@ fn manifest(executable: &str, identifier: &str, component: &str) -> String {
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>{version}</string>
-    <key>CFBundleVersion</key><string>6</string>
+    <key>CFBundleVersion</key><string>7</string>
 {component}</dict>
 </plist>
 "#
@@ -227,7 +227,7 @@ mod tests {
         let [hi, lo, minor, patch] = Metadata::AU_VERSION.to_be_bytes();
         let major = u16::from_be_bytes([hi, lo]);
         // Advance the Mac build number on every release, including patches.
-        let (release, build) = ("0.6.0", "6");
+        let (release, build) = ("0.7.0", "7");
         assert_eq!(release, env!("CARGO_PKG_VERSION"));
         assert_eq!(release, format!("{major}.{minor}.{patch}"));
         assert!(au.contains(&format!(
