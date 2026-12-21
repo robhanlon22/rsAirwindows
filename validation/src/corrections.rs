@@ -50,6 +50,12 @@ mod x2;
 use airwindows_validation::Profile;
 use std::io;
 
+// Preserve the full dry signal. Soften only the input to the amp or room.
+const LIMIT_SEND: &str = r"
+        if (fabs(inputSampleL) > 8.) inputSampleL = copysign(16. - 64./fabs(inputSampleL), inputSampleL);
+        if (fabs(inputSampleR) > 8.) inputSampleR = copysign(16. - 64./fabs(inputSampleR), inputSampleR);
+";
+
 const MATRIX_REVERBS: &[&str] = &[
     "kAlienSpaceship",
     "kBeyond",
@@ -645,10 +651,6 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
         "Chorus" | "ChorusEnsemble" => Some((
             "const static int totalsamples = 16386;",
             "const static int totalsamples = 72004;",
-        )),
-        "kRockstar" | "kRockstar2" | "kCyberCity" => Some((
-            "double roomNoiseL;",
-            "double roomNoiseL; double roomLevel = 0.;",
         )),
         "CrunchCoat" => Some((
             "double cycle;",

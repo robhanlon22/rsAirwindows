@@ -357,15 +357,6 @@
   },
   {
     "records": [
-      "U027"
-    ],
-    "effects": [
-      "ToTape9Mono"
-    ],
-    "note": "Input gain applies once. With Input at −12 dB, a quiet signal can be 12 dB louder than in the original mono AU."
-  },
-  {
-    "records": [
       "U028"
     ],
     "effects": [
@@ -521,10 +512,9 @@
       "U043"
     ],
     "effects": [
-      "TapeDelay",
-      "TapeFat"
+      "TapeDelay"
     ],
-    "note": "The average includes the current sample in its divisor. Check the level at short depths."
+    "note": "The feedback average divides by all its inputs, including the current sample. Short depths give less bass buildup in the repeats."
   },
   {
     "records": [
@@ -761,29 +751,6 @@
       "Slew2"
     ],
     "note": "The filter that smooths the half-sample corrections could keep alternating between tiny values. It now settles to zero when the corrections stop."
-  },
-  {
-    "records": [
-      "U021",
-      "I017"
-    ],
-    "effects": [
-      "BigAmp",
-      "FireAmp",
-      "LeadAmp",
-      "MidAmp"
-    ],
-    "note": "A steady tone could acquire a faint extra pitch as the speaker delay repeated and skipped samples. Each reflection now uses a fixed blend of two delays."
-  },
-  {
-    "records": [
-      "U021",
-      "I017"
-    ],
-    "effects": [
-      "CrickBass"
-    ],
-    "note": "A held tone on the left input could pick up an extra pitch as the speaker delay repeated and skipped samples. The bass amp now uses fixed reflections. The right input still runs through the small combo."
   },
   {
     "records": [
@@ -1689,7 +1656,7 @@
     "effects": [
       "Point"
     ],
-    "note": "Expansion eases off above a ratio of two, reducing extreme boosts."
+    "note": "Strong expansion rounds off when it would push a hit above half scale and more than double its level after Input Trim. The output can still exceed full scale."
   },
   {
     "records": [
@@ -1765,7 +1732,7 @@
       "Ultralight2",
       "Ultralight3"
     ],
-    "note": "The room softens strong feedback. Check the level of long, loud tails."
+    "note": "A dense, loud tail can build up less than in the original. The feedback limit leaves quieter echoes alone."
   },
   {
     "records": [
@@ -5316,7 +5283,7 @@
       "kRockstar",
       "kRockstar2"
     ],
-    "note": "Room tone follows the source and fades into silence after the passage ends."
+    "note": "Room tone continues through silence. The port limits extreme changes in its level and the amount of feedback."
   },
   {
     "records": [
@@ -9938,7 +9905,21 @@
       "Infinity",
       "Infinity2"
     ],
-    "note": "The feedback path stays quieter on an empty input without shortening a played tail."
+    "note": "Less noise enters the feedback path from the input guard. A played tail keeps its decay time."
+  },
+  {
+    "records": [
+      "I044"
+    ],
+    "effects": [
+      "kCyberCity",
+      "kRockstar",
+      "kRockstar2",
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "Peaks above +18 dBFS soften on the way into the room. The direct signal keeps its level."
   },
   {
     "records": [

@@ -25,6 +25,7 @@ impl RoomClock {
     }
 
     pub fn accumulate(&mut self, input: [f64; 2], step: f64) -> Option<Frame> {
+        let input = super::room_send(input);
         self.phase += step;
         let carry = (self.phase - 1.).max(0.);
         for (sum, x) in self.sum.iter_mut().zip(input) {
@@ -240,12 +241,29 @@ fn diffuse(lanes: Lanes) -> Lanes {
     lanes.map(|frame| array::from_fn(|ch| frame[ch] * 2.0 + (-total[ch])))
 }
 
-/// Limit the signal returning to a delay, after the four diffusion
-/// matrices have been scaled back to unit gain. Sustained input can
-/// otherwise add up even in a lossless room. Leave small tails alone.
+/// Limit the energy returning through the four lanes in each channel.
+/// A single strong echo may pass at full level. When all four build up
+/// together the knee is still 0.5 per lane, approaching 1.0 at overload.
 #[inline]
-pub fn feedback(sample: f32) -> f32 {
-    crate::clip::soft_limit(f64::from(sample), 0.5) as f32
+pub fn feedback<const N: usize>(mut lanes: [[f32; N]; 4], decay: f32) -> [[f32; N]; 4] {
+    for ch in 0..N {
+        let mut energy = 0.;
+        for lane in &mut lanes {
+            lane[ch] *= decay;
+            let x = f64::from(lane[ch]);
+            energy += x * x;
+        }
+        if energy > 1. {
+            // Apply the soft knee to the vector length, preserving direction
+            // through the orthogonal matrix. Squaring in f64 avoids overflow.
+            let inv = energy.sqrt().recip();
+            let gain = ((2. - inv) * inv) as f32;
+            for lane in &mut lanes {
+                lane[ch] *= gain;
+            }
+        }
+    }
+    lanes
 }
 
 /// A disabled wall keeps observing the return behind a closed gain.
@@ -340,10 +358,10 @@ impl Room {
     /// Return the unscaled sum so each output path can keep its precision.
     pub fn process(&mut self, input: Frame, decay: f32, furnished: usize) -> Frame {
         let decay = self.damping.decay(decay);
+        let returns = feedback(self.feedback, decay);
         let mut taps = array::from_fn(|lane| {
-            let feedback = self.feedback[lane].map(|x| feedback(x * decay));
             let coefficient = self.furnishing[lane].advance(lane < furnished, RATE) as f32 * 0.5;
-            self.delays[0][lane].excite(input, feedback, coefficient)
+            self.delays[0][lane].excite(input, returns[lane], coefficient)
         });
         for row in &mut self.delays[1..] {
             taps = diffuse(taps);
@@ -369,6 +387,17 @@ impl Room {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn isolated_echoes_pass_while_a_full_room_keeps_its_energy_bound() {
+        let lanes = [[0.875, -1.], [0., 1.], [0., -1.], [0., 1.]];
+        let limited = feedback(lanes, 1.);
+        assert_eq!(limited.map(|x| x[0]), [0.875, 0., 0., 0.]);
+        assert_eq!(limited.map(|x| x[1]), [-0.75, 0.75, -0.75, 0.75]);
+        // Even a single overrange tap is bounded to twice the unit norm.
+        let hot = feedback([[f32::MAX], [0.], [0.], [0.]], 0.0625);
+        assert!((hot[0][0] - 2.).abs() < 1e-6);
+    }
 
     #[test]
     fn the_room_integrates_every_host_frame_and_keeps_fractional_time() {

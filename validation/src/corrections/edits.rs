@@ -605,7 +605,6 @@ fn delays(name: &str) -> &'static [Edit] {
                 "if (gcount < 0 || gcount > 128) {gcount = 128;}",
                 "if (gcount < 0 || gcount >= 128) {gcount = 127;}",
             ),
-            ("(sumtotalL/fatness+1)", "(sumtotalL/(fatness+1))"),
             (
                 "switch (fatness)",
                 r"static SettingFade depth;
@@ -618,7 +617,7 @@ fn delays(name: &str) -> &'static [Edit] {
             ),
             (
                 "floattotalR = (double)(sumtotalR/fatness+1);",
-                r"floattotalR = (double)(sumtotalR/(fatness+1));
+                r"floattotalR = (double)(sumtotalR/divisor);
                 };
                 average(depth.a < 0 ? fatness : depth.a);
                 if (depth.a != depth.b) {
@@ -1705,12 +1704,20 @@ fn overload(name: &str) -> &'static [Edit] {
         "Point" => &[
             (
                 "inputSampleL *= nibnobFactor;",
-                r"if (B == 0.5f) {
+                r"auto expand = [](double x, double gain) {
+                    const double y = x*gain;
+                    if (gain <= 2. || fabs(y) <= 0.5) return y;
+                    const double relative = 2.*fabs(x);
+                    const double overlap = fmax(0.,1.-gain*fabs(relative-0.5));
+                    const double knee = fmax(0.5,relative) + overlap*overlap/(4.*gain);
+                    return fabs(y) <= knee ? y : copysign(2.*knee-knee*knee/fabs(y), y);
+                };
+                if (B == 0.5f) {
                     nobAL = nibAL;
                     nobBL = nibBL;
                     nibnobFactor = 1.0;
-                } else if (nibnobFactor > 2.0) nibnobFactor = 4.0 - 4.0 / nibnobFactor;
-                inputSampleL *= nibnobFactor;",
+                }
+                inputSampleL = expand(inputSampleL, nibnobFactor);",
             ),
             (
                 "inputSampleR *= nibnobFactor;",
@@ -1718,8 +1725,8 @@ fn overload(name: &str) -> &'static [Edit] {
                     nobAR = nibAR;
                     nobBR = nibBR;
                     nibnobFactor = 1.0;
-                } else if (nibnobFactor > 2.0) nibnobFactor = 4.0 - 4.0 / nibnobFactor;
-                inputSampleR *= nibnobFactor;",
+                }
+                inputSampleR = expand(inputSampleR, nibnobFactor);",
             ),
             (
                 "*out1 = inputSampleL;",
@@ -1789,11 +1796,15 @@ fn levels(name: &str) -> &'static [Edit] {
                 "(inputSampleR-overshootR)/delayedGain",
             ),
         ],
-        // Keep the original gain before emphasis. The mono AU alone
-        // repeats it after hysteresis, before the transient smoothing.
-        "ToTape9Mono" => &[(
-            "//begin Left\n\t\tinputSampleL *= inputGain;",
-            "//begin Left",
+        // Remove the +1 DC offset in both processors. Only the feedback
+        // path needs unity DC gain. The shared tap fade uses this divisor.
+        "TapeFat" => &[(
+            "floattotalL = (double)(sumtotalL/fatness+1);",
+            "const int divisor = fatness; floattotalL = (double)(sumtotalL/divisor);",
+        )],
+        "TapeDelay" => &[(
+            "floattotalL = (double)(sumtotalL/fatness+1);",
+            "const int divisor = fatness+1; floattotalL = (double)(sumtotalL/divisor);",
         )],
         // The offline reference can convert the whole buffer on a scale
         // change. Each render case runs in a separate process.

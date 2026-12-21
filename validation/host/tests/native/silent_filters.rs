@@ -597,9 +597,12 @@ fn tape_delay_feedback_needs_an_input_signal() {
 
 #[test]
 fn tape_fat_and_delay_give_the_first_impulse_all_three_taps() {
-    for (name, settings) in [
-        ("TapeFat", &[1., 0.][..]),
-        ("TapeDelay", &[0., 1., 0., 0., 1., 0.]),
+    // TapeFat divides by the number of delays. TapeDelay includes
+    // the current input in its divisor to keep the feedback stable.
+    let fat = f64::from((1 << 22) / 3) / 8_388_608.;
+    for (name, settings, tap) in [
+        ("TapeFat", &[1., 0.][..], fat),
+        ("TapeDelay", &[0., 1., 0., 0., 1., 0.], 0.125),
     ] {
         let mut p = load_small(find(name));
         let mut l = [0.; 260];
@@ -610,7 +613,7 @@ fn tape_fat_and_delay_give_the_first_impulse_all_three_taps() {
         }
         p.process(44_100., settings, &mut l, &mut r);
         for (i, (x, y)) in l.into_iter().zip(r).enumerate() {
-            let value = if i % 128 < 4 { 0.125 } else { 0. };
+            let value = if i % 128 < 4 { tap } else { 0. };
             assert_eq!([x, y], [value, -value], "{name} at {i}");
         }
     }

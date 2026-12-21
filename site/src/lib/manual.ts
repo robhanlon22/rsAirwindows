@@ -27,6 +27,7 @@ export type Entry = {
   post?: { url: string; title: string };
   guide: string;
   signalPath: string;
+  auStart?: string;
   changes: string[];
 };
 

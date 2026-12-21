@@ -946,6 +946,16 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn emphasis(name: &str, source: &mut String) -> io::Result<()> {
+    if name == "ToTape9Mono" {
+        // The mono AU drives both the encoder and the transient filter.
+        check_occurrences(name, source, "inputSampleL *= inputGain;", 2)?;
+        check_occurrences(
+            name,
+            source,
+            "//begin Left\n\t\tinputSampleL *= inputGain;",
+            1,
+        )?;
+    }
     // The decks run on their original clock. Release only the signal
     // memory as Shape closes. The gain must retain its last reading.
     let channels = if name.ends_with("Mono") { "L" } else { "LR" };

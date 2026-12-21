@@ -78,7 +78,7 @@ struct Drift {
 }
 
 impl Drift {
-    fn advance(&mut self, seed: u32, period: u8, amount: f64, target: f64) -> f64 {
+    fn advance(&mut self, seed: u32, period: u8, amount: f64, target: f64, limit: f64) -> f64 {
         let change = (f64::from(seed) / noise::UINT_MAX - 0.5) * amount;
         self.timer += 1;
         if self.timer > period {
@@ -91,6 +91,7 @@ impl Drift {
         } else {
             self.value += change;
         }
+        self.value = self.value.clamp(-limit, limit);
         self.value
     }
 }
@@ -102,7 +103,6 @@ pub struct Stage<V> {
     late: LateMatrix,
     rate: Accumulator,
     color: Drift,
-    excitation: f64,
     feedback: Drift,
     venue: std::marker::PhantomData<V>,
 }
@@ -130,7 +130,6 @@ impl<V: Venue> Default for Stage<V> {
             late: LateMatrix::new(V::LENGTHS),
             rate: Default::default(),
             color: Default::default(),
-            excitation: 0.,
             feedback: Drift::feedback(),
             venue: std::marker::PhantomData,
         }
@@ -144,7 +143,6 @@ impl<V: Venue> Stage<V> {
         self.late.reset();
         self.rate = Default::default();
         self.color = Default::default();
-        self.excitation = 0.;
         self.feedback = Drift::feedback();
     }
 
@@ -161,19 +159,22 @@ impl<V: Venue> Stage<V> {
         let quiet = 1.0 - input[0].abs().max(input[1].abs()).min(1.0);
 
         let target = (tuning.regen + V::boost(quiet)).min(V::MAX_FEEDBACK);
+        // The left walk is an independent room source. Send it to the
+        // first feedback tap even in silence. Bound exceptional excursions
+        // of both walks without gating them on the input or its noise guard.
         let color = self
             .color
-            .advance(seeds.left, V::COLOR_PERIOD, V::COLOR_STEP, 0.0);
-        let feedback =
-            self.feedback
-                .advance(seeds.right, V::FEEDBACK_PERIOD, V::FEEDBACK_STEP, target);
+            .advance(seeds.left, V::COLOR_PERIOD, V::COLOR_STEP, 0., 8.);
+        let feedback = self.feedback.advance(
+            seeds.right,
+            V::FEEDBACK_PERIOD,
+            V::FEEDBACK_STEP,
+            target,
+            2. * V::MAX_FEEDBACK,
+        );
         let residual = array::from_fn(|ch| input[ch] - early[ch]);
-        self.late.process(
-            residual,
-            feedback,
-            V::VOLUME,
-            V::topology(color * self.excitation),
-        )
+        self.late
+            .process(residual, feedback, V::VOLUME, V::topology(color))
     }
 
     /// The two filters run on the late reflections and the return.
@@ -181,7 +182,6 @@ impl<V: Venue> Stage<V> {
     pub fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
         mix: f32,
         tuning: &Tuning,
         [left, right]: [&mut [f64]; 2],
@@ -189,7 +189,7 @@ impl<V: Venue> Stage<V> {
     ) {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);
-            let frame = self.process(dry, tuning, &mut inner, sample_rate);
+            let frame = self.process(super::room_send(dry), tuning, &mut inner);
             let frame = math::mix(dry, outer(frame), f64::from(mix));
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }
@@ -200,15 +200,8 @@ impl<V: Venue> Stage<V> {
         dry: Frame,
         tuning: &Tuning,
         filter: impl FnOnce(Frame) -> Frame,
-        sample_rate: f64,
     ) -> Frame {
         let rate = &tuning.rate;
-        // Guard noise is never a source of room tone. Preserve the original
-        // color at normal levels, with a 125 ms release into quiet passages.
-        // Only the injection changes. The random walk and tank run freely.
-        let peak = dry[0].abs().max(dry[1].abs());
-        let level = if peak < 1e-6 { 0. } else { (peak * 8.).min(1.) };
-        self.excitation = noise::flush_tiny((self.excitation * (1. - 8. / sample_rate)).max(level));
         if let Some(input) = self
             .rate
             .accumulate(dry, rate.step, rate.limit, PhaseReset::Restart)

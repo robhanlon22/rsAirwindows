@@ -198,6 +198,18 @@ fn stage(name: &str, source: &mut String) -> io::Result<()> {
     if name == "VerbSevens" {
         return Ok(());
     }
+    let dry = "double drySampleR = inputSampleR;";
+    let send = unique_offset(name, source, dry)? + dry.len();
+    source.insert_str(send, super::LIMIT_SEND);
+    replace(
+        name,
+        source,
+        "//roomNoiseR governs",
+        1,
+        "roomNoiseL = std::clamp(roomNoiseL, -8., 8.);
+         roomNoiseR = std::clamp(roomNoiseR, -2.*regenMax, 2.*regenMax);
+         //roomNoiseR governs",
+    )?;
     // The quiet-only rotation can leave all nine pairs at their old
     // positions indefinitely. Retain the original tap order in both paths.
     let start = unique_offset(name, source, "double earlyFloor =")?;

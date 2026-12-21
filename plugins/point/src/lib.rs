@@ -61,9 +61,21 @@ impl Envelope {
         if self.slow == 0.0 {
             return 0.0;
         }
-        // A cold slow detector at full Point can ask for 1,000x gain.
-        // Round only the expansion above 2x, leaving the trim independent.
-        trimmed * clip::soft_limit(self.fast / self.slow, 2.0)
+        // A cold detector can ask for 1,000x gain. Keep quiet attacks
+        // and moderate expansion intact even when the trim is high.
+        let gain = self.fast / self.slow;
+        let expanded = trimmed * gain;
+        if gain <= 2. || expanded.abs() <= 0.5 {
+            return expanded;
+        }
+        // Round the corner where the two knees meet. Narrow the join
+        // as gain rises so the output stays below max(1, 4 * level).
+        // For m = max(0.5, 2 * level), m² >= level, so the limiter's
+        // knee² / |expanded| term covers the extra 2 * (knee - m).
+        let relative = 2. * level;
+        let overlap = (1. - gain * (relative - 0.5).abs()).max(0.);
+        let knee = relative.max(0.5) + overlap * overlap / (4. * gain);
+        clip::soft_limit(expanded, knee)
     }
 }
 
@@ -129,6 +141,58 @@ impl Kernel<3> for State {
                 self.noise.advance();
             } else {
                 [*l, *r] = self.noise.output(frame, precision);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Envelope, Settings, clip};
+
+    #[test]
+    fn quiet_attacks_keep_the_full_detector_ratio() {
+        for point in [0.9, 0.95, 1.] {
+            for speed in [0., 0.3, 0.5, 1.] {
+                let settings = Settings::new(&[0.5, point, speed]);
+                let gain = (1. + settings.slow) / (1. + settings.fast);
+                for input in [0.0001, 0.05, -0.05] {
+                    let output = Envelope::default().shape(input, &settings);
+                    let expected = input * gain;
+                    if expected.abs() <= 0.5 {
+                        assert!((output - expected).abs() < 1e-14);
+                    } else {
+                        assert!((0.5..1.).contains(&output.abs()));
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn expansion_joins_the_overload_guard_without_a_slope_jump() {
+        for point in [0.75, 0.8, 0.9, 0.95, 1.] {
+            let settings = Settings::new(&[0.5, point, 0.5]);
+            let gain = (1. + settings.slow) / (1. + settings.fast);
+            let shape = |level| Envelope::default().shape(level, &settings);
+            let step = 1e-9;
+            let half_width = 0.5 / gain;
+            for x in [half_width, 0.25 - half_width, 0.25, 0.25 + half_width] {
+                let before = (shape(x) - shape(x - step)) / step;
+                let after = (shape(x + step) - shape(x)) / step;
+                assert!((before - after).abs() < 1e-5 * gain, "{x} {before} {after}");
+            }
+            // Preserve the previous gain through 2x and never take more
+            // off an attack than the old ratio-only limiter did.
+            let guarded = clip::soft_limit(gain, 2.);
+            let mut previous = 0.;
+            for i in 1..=1024 {
+                let x = f64::from(i) / 1024.;
+                let y = shape(x);
+                assert!(y >= previous && y <= (4. * x).max(1.));
+                assert!(y >= x * guarded - 1e-14 && y <= x * gain + 1e-14);
+                assert_eq!(shape(-x), -y);
+                previous = y;
             }
         }
     }

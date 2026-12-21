@@ -152,13 +152,14 @@ fn check_tone(host: &mut Offline<'_>) {
     );
 }
 
-fn check_speaker(host: &mut Offline<'_>, controls: &[f32], windows: usize) {
-    // 5,160 frames hold 24 periods of the sine and 40 cycles of the
-    // original 129-frame cursor. Its first sidebands fall at 40 ± 24.
-    let span = windows * 5160;
+fn check_speaker(host: &mut Offline<'_>, controls: &[f32], sidebands_db: [f64; 2]) {
+    // In 430 ms the 96,000 / 215 Hz tone completes 192 periods and the
+    // original speaker cursor completes 320 laps at every host rate.
+    // Compare both sidebands to the unmodified 96 kHz C++ output in dBc.
+    let span = host.rate as usize * 43 / 100;
     let name = host.desc.name;
     let mut left: Vec<_> = (0..2 * span)
-        .map(|i| 0.125 * (std::f64::consts::TAU * i as f64 / 215.).sin())
+        .map(|i| 0.125 * (std::f64::consts::TAU * i as f64 * 192. / span as f64).sin())
         .collect();
     // Only the bass cabinet on the left uses this delay in CrickBass.
     let mut right = if name == "CrickBass" {
@@ -172,24 +173,30 @@ fn check_speaker(host: &mut Offline<'_>, controls: &[f32], windows: usize) {
     }
     for (ch, samples) in [("left", left), ("right", right)] {
         let steady = &samples[span..];
-        let main = amplitude(steady, 24 * windows);
-        let side = amplitude(steady, 16 * windows).max(amplitude(steady, 64 * windows));
-        assert!(
-            main > 0.001 && side < 0.001 * main,
-            "{name} at {} Hz, {ch}, {span} frames, fundamental {main}, sideband {side}",
-            host.rate
-        );
+        let main = amplitude(steady, 192);
+        for (bin, expected) in [320 - 192, 320 + 192].into_iter().zip(sidebands_db) {
+            let side = 20. * (amplitude(steady, bin) / main).log10();
+            assert!(
+                main > 0.001 && (side - expected).abs() < 1.,
+                "{name} at {} Hz, {ch}, fundamental {main}, bin {bin}: {side} dBc, expected {expected}",
+                host.rate
+            );
+        }
     }
 }
 
 #[test]
 fn skew_amps_release_the_cabinet_tone_and_speaker_filters() {
-    for name in ["BigAmp", "MidAmp", "LilAmp"] {
+    for (name, sidebands) in [
+        ("BigAmp", Some([-54.4, -48.2])),
+        ("MidAmp", Some([-52.3, -47.7])),
+        ("LilAmp", None),
+    ] {
         check_rates(name, &[44100., 96000., 192000.], |host| {
             check_cabinet(host);
             check_tone(host);
-            if name != "LilAmp" {
-                check_speaker(host, &[0.5, 0.5, 1., 1.], 1);
+            if let Some(expected) = sidebands {
+                check_speaker(host, &[0.5, 0.5, 1., 1.], expected);
             }
             check_release(host, 1, 0.00035);
             match name {
@@ -203,14 +210,15 @@ fn skew_amps_release_the_cabinet_tone_and_speaker_filters() {
 
 #[test]
 fn valve_amps_release_the_cabinet_gain_and_speaker_filters() {
-    for (name, gain) in [("FireAmp", 0.003), ("LeadAmp", 0.002)] {
+    for (name, gain, sidebands, low_drive) in [
+        ("FireAmp", 0.003, [-39.2, -57.1], [-52.9, -58.2]),
+        ("LeadAmp", 0.002, [-48.1, -54.3], [-57.7, -66.9]),
+    ] {
         check_rates(name, &[44100., 96000., 192000.], |host| {
             check_cabinet(host);
-            check_speaker(host, &[0.5, 0.5, 1., 1.], 1);
+            check_speaker(host, &[0.5, 0.5, 1., 1.], sidebands);
             if host.rate == 192_000. {
-                // A low drive needs longer to settle. Average over ten
-                // windows to separate the peak from the noise floor.
-                check_speaker(host, &[0.1, 0.65, 0.5, 1.], 10);
+                check_speaker(host, &[0.1, 0.65, 0.5, 1.], low_drive);
             }
             check_release(host, 0, gain);
             check_release(host, 2, 0.003);
@@ -233,6 +241,6 @@ fn grind_amp_releases_the_preamp_and_cabinet_after_overload() {
 fn crick_bass_releases_the_preamp_after_overload() {
     check_rates("CrickBass", &[44100., 96000., 192000.], |host| {
         check_preamp(host, &[1.; 2]);
-        check_speaker(host, &[0.5; 2], 1);
+        check_speaker(host, &[0.5; 2], [-41.4, -50.2]);
     });
 }

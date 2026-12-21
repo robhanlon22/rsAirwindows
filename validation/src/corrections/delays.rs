@@ -489,7 +489,8 @@ fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
             );
         }
         update = format!(
-            "static RoomInput resample;
+            "{limit}
+            static RoomInput resample;
             if (resample.tick(inputSampleL,inputSampleR,getSampleRate())) {{
                 {tank}
                 pointAL=pointBL; pointBL=inputSampleL;
@@ -497,7 +498,8 @@ fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
             }}
             double mixedL = resample.mix(*in1,pointAL,pointBL,wet);
             double mixedR = resample.mix(*in2,pointAR,pointBR,wet);
-        "
+        ",
+            limit = super::LIMIT_SEND
         );
     } else {
         update.push_str("double mixedL = *in1, mixedR = *in2;\n");
@@ -540,19 +542,24 @@ fn distance(source: &mut String, name: &str, lanes: [char; 2]) -> io::Result<()>
     discharge(name, source, &marker, "distance", states)
 }
 
-fn room_return(source: &mut String, name: &str) -> io::Result<()> {
-    let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
-    source.insert_str(
-        start,
+fn room_return(channels: &[&str]) -> String {
+    let mut code = String::from(
         r"
-        auto roomReturn = [](float tap) {
-            const double x = fabs(tap);
-            if (x <= 0.5) return tap;
-            return float(copysign(0.5 + 0.5 * (x - 0.5) / x, tap));
+        auto roomReturn = [decay](float &a, float &b, float &c, float &d) {
+            a *= decay; b *= decay; c *= decay; d *= decay;
+            const double power = double(a)*a + double(b)*b + double(c)*c + double(d)*d;
+            if (power > 1.) {
+                const double inverse = 1./sqrt(power);
+                const float gain = float((2.-inverse)*inverse);
+                a *= gain; b *= gain; c *= gain; d *= gain;
+            }
         };
     ",
     );
-    Ok(())
+    for ch in channels {
+        writeln!(code, "roomReturn(fA{ch},fB{ch},fC{ch},fD{ch});").expect("write to string");
+    }
+    code
 }
 
 fn ultralight(source: &mut String) -> io::Result<()> {
@@ -568,7 +575,6 @@ fn ultralight(source: &mut String) -> io::Result<()> {
         ",
     );
     distance_steps(source, name)?;
-    room_return(source, name)?;
     let marker = "static RoomPredelay zL,zR;";
     replace(
         name,
@@ -579,7 +585,9 @@ fn ultralight(source: &mut String) -> io::Result<()> {
             "{marker}
         static ControlRamp tail,correction;
         const float gain=correction.follow(rtSixty==0.0625f ? 47.f/48.f : 1.f,96);
-        const float decay=tail.follow(rtSixty,96);"
+        const float decay=tail.follow(rtSixty,96);
+        {}",
+            room_return(&["L", "R"])
         ),
     )?;
     for (i, lane) in ('A'..='D').enumerate() {
@@ -612,13 +620,7 @@ fn ultralight(source: &mut String) -> io::Result<()> {
             )?;
             let tap = format!("f{lane}{ch}");
             let product = format!("({tap} * rtSixty)");
-            replace(
-                name,
-                source,
-                &product,
-                2,
-                &format!("roomReturn({tap}*decay)"),
-            )?;
+            replace(name, source, &product, 2, &tap)?;
         }
     }
     damping(name, source, &["L", "R"])
@@ -677,7 +679,6 @@ fn damping(name: &str, source: &mut String, channels: &[&str]) -> io::Result<()>
 }
 
 fn predelay_monitor(source: &mut String, name: &str, channels: &[&str]) -> io::Result<()> {
-    room_return(source, name)?;
     let first = channels[0];
     let start = super::unique_offset(name, source, &format!("oQ{first} = oR{first} -"))?;
     let end = super::unique_offset(name, source, "if (bypassPre)")?;
@@ -702,6 +703,7 @@ fn predelay_monitor(source: &mut String, name: &str, channels: &[&str]) -> io::R
         const {precision} direct=resample.listen(bypassVerb,getSampleRate());"
     )
     .expect("write to string");
+    block.push_str(&room_return(channels));
     for ch in channels {
         write!(
             block,
@@ -720,7 +722,7 @@ fn predelay_monitor(source: &mut String, name: &str, channels: &[&str]) -> io::R
     for lane in 'A'..='D' {
         for ch in channels {
             let feed = format!("f{lane}{ch}*damping + oQ{ch}");
-            let return_only = format!("roomReturn(f{lane}{ch}*decay) + (1.f-float(direct))*oQ{ch}");
+            let return_only = format!("f{lane}{ch} + (1.f-float(direct))*oQ{ch}");
             replace(name, source, &feed, 1, &return_only)?;
         }
     }

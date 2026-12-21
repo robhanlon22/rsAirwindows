@@ -1,5 +1,141 @@
 # Local verification
 
+## 0.7.0
+
+[PR #128](https://github.com/robhanlon22/rsAirwindows/pull/128) restores six aspects of the sound across 14 processors. Compare the [0.6.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/eea0386daeb02450ec26e6d3f9edda9677149341) and [0.7.0 DSP](https://github.com/robhanlon22/rsAirwindows/tree/e95658c5f72d30b3376dd26d1254e1c424d8653e) against [unmodified Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). The [ledger](validation/PROVENANCE.md#sound-restoration-in-070) links the original decisions, test inputs and changes. Values below are normalized unless a unit is shown. Level differences are Rust minus original in dB. Peak errors are absolute sample differences.
+
+### Remaining catalog
+
+After the 63 effects in [0.6.0](#060), 505 of the 568 current effects remained. ClipOnly3Mod, Slew4Mod and Madoggy have no corresponding standalone original. Use the [same five tones and three held settings](#held-controls) with 256-frame calls. Run each at its [registered rate](validation/design-rates.csv), using 44.1 kHz for independent designs. This gave 427 effects at 44.1, nine at 48 and 66 at 96 kHz. Compare the last 100 ms of 200 ms without time alignment. The original host uses VST double where available and AU for the remaining 26. Compare VST float separately. Check all three settings per processor against a peak error of 1e−7.
+
+| Original path | Cases | 0.6.0 within tolerance | 0.7.0 within tolerance |
+| --- | ---: | ---: | ---: |
+| VST double or AU | 1,506 | 370 / 502 | 372 / 502 |
+| VST float | 1,428 | 351 / 476 | 352 / 476 |
+
+The 0.6.0 pass used fresh packaged VST3 renders. Replay the 31 distinct priority, secondary and initialization cases on 0.7.0 and carry forward the remaining 471 unchanged implementations. CrickBass passed both comparisons and ToTape9Mono passed the AU comparison after restoration. The other effects retained their previous pass or fail status. The 130 double/AU differences include deliberate changes, startup, sample format and reported delay. For example, OrbitKickMono's 5.86e−7 difference vanishes with Float32 input and output as in the AU. GoldenSlew's 0.466 default discrepancy vanishes after aligning its 47-frame latency.
+
+The number of processors exceeding 0.1 / 0.5 / 1 dB in any double/AU setting went from 58 / 28 / 20 to 56 / 26 / 18. These counts include silent outputs measured with a −300 dB floor. DubSub's original VST double squares its output controls while float and AU use signed gains. Lowpass2's original double leaks a −124 dB signal at the default zero cutoff. A ratio to silence can dominate this ranking.
+
+### Room tone, early reflections and decay
+
+At maximum regeneration and wet level, keep the other constructor settings and measure the final second of 12 seconds of silence. Use stereo RMS. For a random, recirculating sound the level and timing are more useful than a same-sample null.
+
+| Room | Design rate | Original, dBFS | 0.6.0, dBFS | 0.7.0, dBFS |
+| --- | ---: | ---: | ---: | ---: |
+| kCyberCity | 44.1 kHz | −74.53 | below −300 | −74.68 |
+| kRockstar | 48 kHz | −74.64 | below −300 | −74.57 |
+| kRockstar2 | 48 kHz | −60.73 | below −300 | −60.77 |
+
+At all controls maximum, the last 30 seconds of a minute of silence differed from the originals by −0.36, +0.20 and +0.01 dB respectively. The [rate test](validation/host/tests/native/delay_rates.rs) measures seconds one to two in both precisions and requires less than 0.05 dB spread across four rates. The [quiet-source test](validation/src/checks/recovery.rs) uses opposite input polarities to separate room excitation from the played signal.
+
+For the transient comparison use a 550 ms stereo loop with a decaying kick every 125 ms, a short noise burst every 62.5 ms and 997/311 Hz tones. Append 550 ms of silence to the room tests. The 0.7.0 wet levels were −0.88, −3.81 and −1.08 dB from the three originals. To isolate the cause, change only the [right-channel ZA cursor](validation/src/corrections.rs) in a second copy of the C++ source. This reduced peak error to 5.56e−8 and 6.21e−8 for the first two. In kRockstar2 it left a 0.0054 dB difference. Selecting the requested early delay positions immediately as well reduced that peak error to 5.11e−8. Keep U081 and U219. Restoring the original cursor would skip a delay line and change the stereo tail.
+
+At 48 kHz, play the mean of six sines at 110, 164.81, 220, 277, 330 and 523.25 Hz with gain 0.35 and a 20 ms attack for one second. Append seven seconds of silence. Measure stereo RMS over the full tail using 960-frame calls.
+
+| Effect and controls in parameter order | Original, dBFS | 0.6.0, dBFS | 0.7.0, dBFS |
+| --- | ---: | ---: | ---: |
+| [Ultralight](https://www.airwindows.com/ultralight/) · 0, 0, 1, 1, 0, 1, 0 | −1.32 | −9.59 | −6.62 |
+| [Ultralight2](https://www.airwindows.com/ultralight2/) · 0.11, 0, 0, 0, 1, 0 | −20.90 | −20.93 | −20.90 |
+| [Ultralight3](https://www.airwindows.com/ultralight3/) · 0.11, 0, 0, 0, 1, 0, 0, 0.125 | −19.09 | −20.71 | −19.10 |
+
+Ultralight at maximum decay remains deliberately quieter. A constant 0.125 for three seconds followed by one second of silence peaked at 22.60 upstream and 1.65 in both Rust builds. A 0.125 impulse on tick two reached 112,906 upstream over 21 seconds. Both Rust builds stayed below 0.058. The [feedback test](dsp/src/reverb/ultralight.rs) exercises isolated and simultaneous returns separately. The [monitor test](validation/host/tests/native/delay_history.rs) checks the hidden tail on reopening.
+
+### Speaker movement
+
+At 96 kHz, set the first two controls to 0.5 and the remaining controls to 1. Feed the left input a 96,000 / 215 Hz sine at 0.125 peak with the right silent. Over the last 430 ms of 860 ms, measure the stronger of the 297.67 and 1,190.70 Hz sidebands relative to the carrier. Each window contains 192 tone periods and 320 speaker cycles. The [native check](validation/host/tests/recovery/amps.rs) measures both sidebands at several host rates.
+
+| Effect | Original, dBc | 0.6.0, dBc | 0.7.0, dBc |
+| --- | ---: | ---: | ---: |
+| BigAmp | −48.14 | −99.37 | −48.14 |
+| MidAmp | −47.67 | −102.98 | −47.67 |
+| FireAmp | −39.19 | −87.57 | −39.19 |
+| LeadAmp | −48.04 | −96.70 | −48.04 |
+| CrickBass | −41.43 | below −300 | −41.43 |
+
+A sustained 110, 164.814, 220, 277.183 and 329.628 Hz chord and the transient loop each matched the original sample for sample in double precision at these settings. After matching RMS, the old chord residuals were between −45.4 and −37.0 dB relative to the originals. At partial wet settings the four guitar amps still use a host-rate direct signal and the calibrated cabinet alignment.
+
+### Attacks and tape
+
+- **Point** at 44.1 kHz, trim 0 dB and Reaction Speed 50%. After reset a 0.05 input at Point 0.90 and 0.95 produced 0.2336 and 0.4612, as in C++. In 0.6.0 it produced 0.1572 and 0.1783. At maximum Point and minimum speed a 0.25 input produced 249.997 upstream and 0.9995 in 0.7.0. On the transient loop at 0.95 the RMS difference went from −0.70 to −0.05 dB and the level-matched residual from −13.3 to −32.8 dB. The initial five-tone comparison showed only 0.00055 dB difference. See the [attack tests](validation/host/tests/native/overload.rs).
+- **TapeFat** at 44.1 kHz, Depth 3. Measure the second half of a one-second, 0.2 peak, 60 Hz sine with opposite polarity on the right. The Fat endpoint moved from −2.499 to +0.00001 dB relative to C++. Lean moved from −28.305 to −0.00013 dB. The level-matched Lean residual on the transient loop improved from −0.44 to −27.70 dB. Over the three held settings the largest level difference is 0.0197 dB. The largest sample difference is still 0.0845 where the old wrap loses a tap. Keep [all delayed taps](dsp/src/tape/fatness.rs) and omit the original one-code DC offset.
+- **ToTape9Mono** at 44.1 kHz. At all controls 0.32 and 0.68 the differences were +7.57 and −3.73 dB. The largest error over all three settings is now 8.90e−8. With Input at 0.75 and Flutter and Head Bump off, the transient residual improved from −20.5 to −149.8 dB after level matching. The [997 Hz gain test](validation/host/tests/native/precision.rs) compares mono and stereo separately at four drive levels. The original mono AU has no second VST precision to compare.
+
+### Differences retained
+
+To check the eleven other large differences, repeat the five tones six times, then measure the last 200 ms of 1.2 seconds. Repeat with a one-frame first call, a copy of the left signal on both channels, swapped channels and 20 dB less input. Exercise moving controls with a 4 Hz sine centered at 0.5 with amplitude 0.34, updated every 256 frames. The early column uses the original 100–200 ms window and double precision.
+
+| Effect | Controls | Early, dB | What changes the comparison and what stays |
+| --- | --- | ---: | --- |
+| ZHighpass | 0.32 | −16.10 | Double applies the input trim twice. Float matches. Keep one application (U106). |
+| BassAmp | 0.32 | −10.91 | After warmup the difference was +2.53 dB in double and −0.041 dB in float. Keep the repaired left phase, unity resonator weights and stable cubic feedback (U030, U031, U118). |
+| [Galactic2](https://www.airwindows.com/galactic2/) | defaults | −9.69 | The original input trim starts at 1 and reaches 0.0625 over one callback. At full sustain this difference can continue into the tail. Start at the requested value and keep the feedback and Darken guards (U131, U220). |
+| Pop3, StoneFireComp, ConsoleXPre, ConsoleXChannel | 0.68 | +9.53, +3.82, +5.95, +5.79 | The last stereo window still differed by +9.82, +4.04, +8.18 and +8.00 dB. With the left signal on both channels the samples agreed within 2.2e−14. Stepping past the smaller gain can trigger a second attack in the opposite channel. Keep the stereo link bounded (U166). |
+| VerbTiny | defaults | +6.02 | Double halves wet gain. At 0.68 the final difference was +1.38 dB in double and +0.47 dB in float. Retain the common gain and carry unused fractional time into the next interval (U104, U212). |
+| X2Buss | defaults | +3.89 | The original decoder differs only in double. Keep the float curve at both precisions (U105). |
+| ResEQ | 0.68 | −3.17 | The difference disappeared after warmup. The original refreshes two of 59 taps per callback, taking about 170 ms at 256 frames and 44.1 kHz. Keep the refresh on the design clock (U097, U326). |
+| [AverMatrix](https://www.airwindows.com/avermatrix/) | 0.32 | −2.97 | Inverting the wet signal also boosted dry gain. Keep subtraction from unity as described by the author, including the tenth tap at maximum width (U024, U025). |
+
+For Galactic2, halve the input level, set the four controls to 0.5, 1, 0.5 and 1, then follow one second of input with three seconds of silence. The last second differed by −0.762 dB. With a one-frame first call it matched in double precision. Changing the length of the first callback should leave a frozen tail alone.
+
+For 14 more outliers, extend the held comparison to 2.8 seconds on the unchanged implementations. Compare the first measured window with the final 200 ms, with and without a one-frame first call and again in dual mono.
+
+- **Cabs** at 0.68 still differed by −1.56 dB. A 22.04 kHz component dominated the difference in cabinet 5. On the original 200 ms signal, the fraction of energy above 20 kHz was −6.84 dB upstream and −28.86 dB in Rust. Applying the ten-step sag cursor, bounded DC discharge and 21.3 kHz low-pass to a separate C++ build reduced peak error to 1.86e−15 (U021, U056, U231).
+- **ConsoleX3** at 0.68 went from +1.224 to 0.000 dB. **ConsoleX3Mono** went from +1.172 to −0.177 dB. **Dynamics3Mono** at 0.32 retained +0.749 dB. Keep the startup gain and detection of peaks of either sign (U034, U036).
+- At defaults **Isolator3** went from −0.592 to 0.000 dB, **PocketVerbs** from −0.671 to +0.007 dB and **AutoPan** from +1.089 to +0.129 dB. **Galactic** at 0.68 went from −0.976 to −0.046 dB. **GalacticVibe** at 0.32 went from −1.110 to −1.324 dB. Keep the repaired initial modulation speeds in the latter three. The original first revolution could run a million times too fast (U144, U268).
+- **LRConvolve3** at 0.68 retained −0.982 dB with the persistent trigger release (U053). **SampleUndelay** retained +0.598 dB at 0.68 with its 50 ms dry reference (U062, I021).
+- **Lowpass2** at 0.68 differed by −0.884 dB in double and **Tape** at 0.32 by −1.144 dB in float. Both follow the other original precision (U054, U101). **Compresaturator** at 0.68 in float went from +1.270 to +0.883 dB. Keep the separate channel envelopes and common expansion curve (U046, U047).
+
+### Original AU settings
+
+Compare the [MacAU initial values](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/MacAU) with the [VST constructors](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/LinuxVST/src). The [eight presets](site/public/presets) offer the AU starting sounds without changing plug-in IDs, normalized defaults or session recall. Each file was exported through the rsAirwindows AU's native ClassInfo property, loaded into a second instance and checked against the displayed controls. The [manual settings](site/src/data/au-starts.json) also work in CLAP and VST3.
+
+| Effect | Existing start | Optional AU start |
+| --- | --- | --- |
+| DubSub, DubCenter | Signed Grind, Bass and Sub outputs at zero | +0.33, +0.49 and 0, corresponding to 0.665, 0.745 and 0.5 normalized |
+| Biquad | Notch at 2,752.663 Hz, Q 3.75875 | Lowpass at 11,002.95 Hz, Q 0.7071. Use the AU frequency at 44.1 kHz across host rates. Invert the cubic controls to get approximately 0.793674 and 0.285391. |
+| TapeFat, TapeDelay | Depth 3 | Depth 8. Set Depth to 5.5/29 inside the eighth tap's interval. TapeDelay still starts dry. |
+| ResEQ, SingleEndedTriode | Dry/Wet 0% | Dry/Wet 100%. Raise a resonance to hear ResEQ. |
+| HighImpact | Output off, Dry/Wet 0% | Output 0 dB, Dry/Wet 100% |
+
+### Room overload and host verification
+
+With wet at maximum and all other controls at 0.68, send +2²⁰ at frame 512 on the left and −2²⁰ at frame 623 on the right. Leave the rest of two seconds silent. Measure the largest absolute sample from 250 ms up to 500 ms in double precision at the design rate.
+
+| Effect | Original | 0.6.0 | 0.7.0 |
+| --- | ---: | ---: | ---: |
+| kCyberCity | 2,649.7 | 2,625.3 | 0.25535 |
+| kRockstar | 1,698.2 | 1,729.8 | 0.16471 |
+| kRockstar2 | 1,035.2 | 1,028.1 | 0.01556 |
+| Ultralight | 3,416.1 | 24.24 | 0.05170 |
+| Ultralight2 | 10,101 | 10,037 | 0.15413 |
+| Ultralight3 | 3,392.9 | 2,297.9 | 0.05177 |
+
+The [room send](dsp/src/reverb/mod.rs) passes magnitudes through 8 unchanged. Above 8, send magnitude becomes `16 − 64 / abs(x)` with the original sign. This protects the delay history. Dry gain is independent and the output can still exceed full scale. Against the preceding draft, impulse magnitudes 4 and 8 produced identical audio across six rates and both precisions. From 250 ms to one second, the maximum fully wet peak stayed below 0.53 at 2²⁰ and 0.541 at 10¹². See the [native overload check](validation/host/tests/native/overload.rs).
+
+The local build verified 42 staged bundles across AU, CLAP and VST3 for the 14 changed effects. The validation binaries passed 71 tests. For the following comparisons use 44.1, 48, 88.2, 96, 176.4 and 192 kHz.
+
+- The **corrected C++** check covered 31 effects. All 31 passed 186 double or AU cases (1,262,779 stereo frames, maximum error 4.38e−8) and the 30 with VST float passed 180 (1,236,001 stereo frames, 5.45e−8). These runs check the implementation of the documented differences. The comparisons with unmodified source above assess the sound.
+- To check **automation**, hold every control at 0.68 or set parameter `j` to `abs(((i + 13*j) % 64) / 32 − 1)` for each 32-frame block `i`, starting at zero. Play 240 ms of the transient signal below at gain 0.36, adding 0.28 at frame 100 on both channels. Split the calls into eight frames with the same event times. All 336 comparisons produced identical samples. Reported latency matched 0.6.0 for every processor, rate and precision.
+- To check **invalid samples**, use the same signal for 600 ms, silence from 125 to 250 ms and controls at 0.68. Inject NaN, both infinities and +10¹² starting at frame 511 on the left, then −10¹², NaN and both infinities at frame 620 on the right. Play 0.4 and −0.2 at the end of the gap. In all 168 renders, the output stayed finite and matched a second run with only the nonfinite inputs replaced by zeros.
+- To measure **processing cost**, run one instance of each changed VST3 in double precision at 48 kHz, 32 frames. Use a 997 Hz sine at 0.24 peak on the left and −0.7 times that on the right. Warm up for 256 callbacks, then time 4,096 per mode. Alternate versions in ABBA and BAAB order. The median sum of the 14 mean processing times went from 2,215.6 to 2,198.0 ns/frame held (−0.8%) and 2,957.4 to 2,939.6 moving (−0.6%). The two builds were effectively even at this run-to-run spread. LeadAmp had the highest median moving callback p99, 23.15 to 23.98 µs. At 48 kHz the five amps report 47 frames, kCyberCity and TapeFat 53, ToTape9Mono 55 and the remaining six zero.
+
+Use this transient signal for the short renders and host checks. The 550 ms renders use gain 0.29, except Point at 0.08. Level-matched residuals use one gain across both channels to match the original stereo RMS before subtraction.
+
+```python
+import numpy as np
+
+def transient(rate, seconds=0.55, gain=0.29):
+    t = np.arange(round(rate * seconds)) / rate
+    beat = t % 0.125
+    kick = np.cos(2 * np.pi * (65 * beat - 1.9 * np.exp(-beat * 100)))
+    noise = np.random.default_rng(42).uniform(-0.4, 0.4, t.size)
+    drum = 0.7 * kick * np.exp(-beat * 34) + noise * np.exp(-(t % 0.0625) * 142)
+    left = 0.45 * np.sin(2 * np.pi * 997 * t) + drum
+    right = 0.28 * np.sin(2 * np.pi * 311 * t) - 0.35 * drum
+    return gain * np.stack([left, right + 0.18 * np.sin(2 * np.pi * 997 * t + 0.5)])
+```
+
 ## 0.6.0
 
 [PR #127](https://github.com/robhanlon22/rsAirwindows/pull/127) restores seven processors. Compare the [0.5.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/6515ed320c84cd327d85592ca63127c120340104) and [0.6.0 DSP](https://github.com/robhanlon22/rsAirwindows/tree/9d84e85344ef4fdaf7c5daf1241c1268d1b46c12) with [original Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). The [provenance ledger](validation/PROVENANCE.md#sound-restoration-in-060) explains which audible artifacts belong to the sound and which protections remain.

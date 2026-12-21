@@ -1110,6 +1110,54 @@ fn clipping_and_preemphasis_do_not_promote_the_silence_guard() {
 }
 
 #[test]
+fn intentional_room_tone_keeps_its_level_across_host_rates() {
+    // Wet RMS from 1 to 2 s of silence at maximum regeneration. Allow
+    // the repaired right delay to redistribute the original reflections.
+    for (name, target) in [
+        ("kCyberCity", -82.2),
+        ("kRockstar", -76.2),
+        ("kRockstar2", -60.2),
+    ] {
+        let desc = find(name);
+        let mut controls: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+        controls[0] = 1.;
+        *controls.last_mut().expect("room mix") = 1.;
+        for single in [false, true] {
+            let mut reference = None;
+            for rate in [44100, 48000, 96000, 192000] {
+                let mut left = vec![0.; 2 * rate];
+                let mut right = left.clone();
+                render_in_blocks(
+                    desc,
+                    &controls,
+                    single,
+                    rate as f64,
+                    1024,
+                    &mut left,
+                    &mut right,
+                );
+                assert!(
+                    left.iter().chain(&right).all(|x| x.abs() < 0.01),
+                    "{name} at {rate} Hz"
+                );
+                let energy: f64 = left[rate..]
+                    .iter()
+                    .chain(&right[rate..])
+                    .map(|x| x * x)
+                    .sum();
+                let db = 10. * (energy / (2 * rate) as f64).log10();
+                assert!((db - target).abs() < 1., "{name} at {rate} Hz: {db} dB");
+                let first = *reference.get_or_insert(db);
+                assert!(
+                    (db - first).abs() < 0.05,
+                    "{name} at {rate} Hz: {db} vs {first}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn long_feedback_does_not_build_room_tone_from_silence() {
     for name in [
         "VerbSixes",
@@ -1125,9 +1173,6 @@ fn long_feedback_does_not_build_room_tone_from_silence() {
         "kGuitarHall2",
         "kStation",
         "kCosmos",
-        "kCyberCity",
-        "kRockstar",
-        "kRockstar2",
         "kWoodRoom",
         "Ultralight",
         "Ultralight2",

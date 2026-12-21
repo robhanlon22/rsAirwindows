@@ -97,6 +97,12 @@ impl Tilt {
         }
     }
 
+    /// ToTape9Mono repeats this gain after hysteresis.
+    #[inline]
+    pub fn input_gain(&self) -> f64 {
+        self.drive
+    }
+
     #[inline]
     pub fn encode(&self, input: f64, state: &mut Emphasis) -> f64 {
         state.process(

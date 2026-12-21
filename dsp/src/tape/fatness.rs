@@ -1,4 +1,4 @@
-//! A sparse moving average shared by TapeFat and TapeDelay.
+//! A sparse tapped filter shared by TapeFat and TapeDelay.
 //! Depth counts delayed taps. The current input contributes once more.
 
 const TAPS: [usize; 32] = [
@@ -18,14 +18,27 @@ pub fn tap_count(depth: f64) -> f64 {
 pub struct Settings {
     taps: usize,
     balance: f64,
+    normalize: bool,
 }
 
 impl Settings {
+    /// Include the current sample in TapeDelay's feedback divisor.
     #[inline]
     pub fn new(tone: f32, depth: f32) -> Self {
         Self {
-            taps: (tap_count(f64::from(depth)) as usize).min(TAPS.len()),
+            taps: (tap_count(f64::from(depth)) as usize).clamp(3, TAPS.len()),
             balance: f64::from(tone) * 2.0 - 1.0,
+            normalize: true,
+        }
+    }
+
+    /// TapeFat weights the current sample like each of the N delayed
+    /// taps, giving a total low-frequency gain of (N + 1) / N.
+    #[inline]
+    pub fn standalone(tone: f32, depth: f32) -> Self {
+        Self {
+            normalize: false,
+            ..Self::new(tone, depth)
         }
     }
 }
@@ -62,18 +75,19 @@ impl Filter {
         // The two heads share one recording. A depth change blends
         // complete fixed-point averages, never positions in a sparse grid.
         let (from, to, amount) = self.depth.advance(settings.taps, 44100.);
-        let first = self.average(cursor, current, from);
+        let response = |taps| self.average(cursor, current, taps, settings.normalize);
+        let first = response(from);
         let average = if from == to {
             first
         } else {
-            crate::math::mix(first, self.average(cursor, current, to), amount)
+            crate::math::mix(first, response(to), amount)
         };
         // Lean subtracts the average at unity dry gain. Fat crossfades.
         let dry = 1. - settings.balance.max(0.);
         std::array::from_fn(|i| input[i] * dry + average[i] * settings.balance)
     }
 
-    fn average(&self, cursor: usize, current: [i32; 2], taps: usize) -> [f64; 2] {
+    fn average(&self, cursor: usize, current: [i32; 2], taps: usize, normalize: bool) -> [f64; 2] {
         // At full depth 33 scaled samples can exceed an i32 under drive.
         let mut sum = current.map(i64::from);
         for &offset in &TAPS[..taps] {
@@ -85,7 +99,7 @@ impl Filter {
 
         // Truncate the signed average in fixed point. Adding a unit to
         // the quotient would feed a DC offset back into TapeDelay.
-        let count = (taps + 1) as i64;
+        let count = taps as i64 + i64::from(normalize);
         sum.map(|x| (x / count) as f64 / SCALE)
     }
 }

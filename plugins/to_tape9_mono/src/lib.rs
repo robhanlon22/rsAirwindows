@@ -56,6 +56,8 @@ impl tape::MonoTrack<9> for Channel {
                 let mut input = recorded[ch];
 
                 input = channel.saturation.hysteresis(input);
+                // The mono AU drives the transient filter a second time.
+                input *= eq.input_gain();
                 input = channel.saturation.saturate(input);
                 input += deck.bump(ch, input);
 
@@ -64,6 +66,39 @@ impl tape::MonoTrack<9> for Channel {
             });
             for (samples, value) in audio.iter_mut().zip(deck.output(frame)) {
                 samples[i] = value;
+            }
+        }
+    }
+}
+
+#[test]
+fn mono_drive_matches_the_au_on_both_sides_of_unity() {
+    // Pinned MacAU output at 44.1 kHz. Flutter and Head Bump are off.
+    // The abrupt polarity change distinguishes the gain after hysteresis
+    // from applying the entire gain at the entrance to the encoder.
+    for (drive, expected) in [
+        (
+            0.25,
+            [0.0044327052, -0.0159019642, 0.0328242481, 0.0080464976],
+        ),
+        (0.5, [0.0506229252, -0.208025068, 0.328182012, 0.0791490525]),
+        (
+            0.75,
+            [0.0486056283, -0.438460201, -0.0549886934, 0.536531091],
+        ),
+    ] {
+        let params = [drive, 0.5, 0.5, 0., 0.5, 0.5, 0., 0.14285715, 0.5];
+        for single in [false, true] {
+            let mut fx = (DESCRIPTOR.activate)(44100.);
+            let mut left = [0.125, -0.0625, 0.03125, -0.25, 0.5, 0.125, -0.25];
+            let mut right = [0.; 7];
+            if single {
+                fx.process_f32(44100., &params, &mut left, &mut right);
+            } else {
+                fx.process(44100., &params, &mut left, &mut right);
+            }
+            for (i, value) in [1, 4, 5, 6].into_iter().zip(expected) {
+                assert!((left[i] - value).abs() < 1e-7, "{drive} {i} {}", left[i]);
             }
         }
     }

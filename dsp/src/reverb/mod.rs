@@ -24,6 +24,13 @@ pub mod wide;
 
 use std::array;
 
+/// Bound exceptional peaks before a predelay can replay them into the room.
+/// Leave 18 dB of linear headroom and keep the direct signal independent.
+#[inline]
+fn room_send(input: [f64; 2]) -> [f64; 2] {
+    input.map(|x| crate::clip::soft_limit(x, 8.))
+}
+
 /// In the six-control rooms, D scales the audible early reflections.
 /// Move it on the design timeline, before the room's own subdivisions.
 /// The host wet/dry ramps apply to the complete return separately.
@@ -792,6 +799,15 @@ impl<R: Room> crate::Kernel<6> for Reverb<R> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_send_keeps_headroom_before_softening_overloads() {
+        for x in [0., 0.1, 1., 4., 8.] {
+            assert_eq!(room_send([x, -x]), [x, -x]);
+        }
+        assert_eq!(room_send([16., -16.]), [12., -12.]);
+        assert_eq!(room_send([f64::MAX, -f64::MAX]), [16., -16.]);
+    }
 
     #[test]
     fn fixed_clock_treats_both_signs_of_zero_as_the_slowest_subdivision() {
