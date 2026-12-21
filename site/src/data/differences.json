@@ -9905,7 +9905,21 @@
       "Infinity",
       "Infinity2"
     ],
-    "note": "The feedback path stays quieter on an empty input without shortening a played tail."
+    "note": "Less noise enters the feedback path from the input guard. A played tail keeps its decay time."
+  },
+  {
+    "records": [
+      "I044"
+    ],
+    "effects": [
+      "kCyberCity",
+      "kRockstar",
+      "kRockstar2",
+      "Ultralight",
+      "Ultralight2",
+      "Ultralight3"
+    ],
+    "note": "Peaks above +18 dBFS soften on the way into the room. The direct signal keeps its level."
   },
   {
     "records": [
