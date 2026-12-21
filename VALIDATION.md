@@ -1,5 +1,92 @@
 # Local verification
 
+## 0.6.0
+
+[PR #127](https://github.com/robhanlon22/rsAirwindows/pull/127) restores seven processors. Compare the [0.5.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/6515ed320c84cd327d85592ca63127c120340104) and [0.6.0 DSP](https://github.com/robhanlon22/rsAirwindows/tree/9d84e85344ef4fdaf7c5daf1241c1268d1b46c12) with [original Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). The [provenance ledger](validation/PROVENANCE.md#sound-restoration-in-060) explains which audible artifacts belong to the sound and which protections remain.
+
+### Held controls
+
+Run the original C++ processing paths with the [reference host](validation/README.md#auditing-behavior-changes) and send the same input and normalized controls to the packaged VST3s. Start a fresh instance at constructor settings, all controls at 0.68 and all at 0.32. Use 256-frame calls and the [design rate](validation/design-rates.csv), 96 kHz for Distortion, HipCrush and Nikola and 44.1 kHz for the other 60 candidates. Sum five sines at 50, 230, 1290, 5070 and 11030 Hz. For zero-based tone index j use 0.07 peak and 0.917j radians on the left and 0.062 peak and −0.817j radians on the right. Measure the final 100 ms of 200 ms with no time shift.
+
+**44 of 63** now agree within 1e−7 peak sample error over all three renders in double precision, up from **39**. Single precision went from **40 to 45 of 62**. RingModulatorMono has only an AU source. The tables below separate the original comparison from tests against the corrected C++ implementation.
+
+| Processor | Largest absolute stereo RMS difference, dB (0.5.0 → 0.6.0) | Peak sample error, double (0.5.0 → 0.6.0) | Peak sample error, single (0.6.0) |
+| --- | ---: | ---: | ---: |
+| PitchNasty | 0.983 → 0 | 0.353 → 0 | 2.98e−8 |
+| DeRez | 0.647 → 0 | 0.281 → 0 | 0 |
+| DeRez2 | 0.292 → 0 | 0.209 → 1.39e−17 | 2.98e−8 |
+| DeRez4 | 0.081 → 3e−7 | 0.0597 → 1.09e−8 | 2.98e−8 |
+| DeRez5 | 0.290 → 2e−7 | 0.0103 → 3.45e−9 | 7.45e−9 |
+| GlitchShifter | 1.782 → 1.782 | 0.343 → 0.349 | 0.349 |
+| TripleSpread | 1.782 → 1.782 | 0.165 → 0.164 | 0.164 |
+
+The other 56 processors gave identical before and after samples. The 39 that already passed were BitGlitter, Chamber2, Creature, CrunchyGrooveWear, Deckwrecka, Discontinuity, Disintegrate, Distortion, Ditherbox, Echojam, ElectroHat, Fracture, Gringer, HipCrush, MultiBandDistortion, Nikola, Noise, PitchDelay, Pockey2, RawGlitters, RawTimbers, Silhouette, SoftClock2, TPDFWide, TapeDust, TapeDustFix, Texturize, TexturizeMS, VoiceOfTheStarship, XBandpass, XHighpass, XLowpass, XNotch, XRegion, YBandpass, YHighpass, YLowpass, YNotch and ZRegion.
+
+### Pitch and splice character
+
+At 44.1 kHz send fully wet 997 Hz left and 641 Hz right sines. Use zero feedback unless shown. Apply a Hann window to the second half of each left-channel render and measure power above 5 kHz relative to total power in dB. Use two seconds at 0.5 peak for PitchNasty and one second at 0.25 peak for the other two.
+
+| Setting | Original | 0.5.0 | 0.6.0 |
+| --- | ---: | ---: | ---: |
+| PitchNasty, shift −24, Grind −18 | −31.26 | −62.47 | −31.26 |
+| PitchNasty, shift −12, Grind 0 | −25.85 | −63.05 | −25.85 |
+| PitchNasty, shift +12, Grind +12 | −18.52 | −64.75 | −18.52 |
+| PitchNasty, unison, Grind 0, Feedback 0.7 | −21.48 | −204.90 | −21.48 |
+| GlitchShifter, centered Note, Trim 0.875, Tightness 0.99 | −11.09 | −27.59 | −13.65 |
+| GlitchShifter, centered Note, Trim 0.875, Tightness 0.94, Feedback 0.3 | −14.28 | −29.76 | −21.87 |
+| TripleSpread, Spread 1, Tightness 0.99 | −20.92 | −51.85 | −24.04 |
+
+Repeat PitchNasty at 0.05 peak. Divide each result by its input amplitude before subtracting. At +12/+12 the RMS difference was −12.58 dB for both the original and 0.6.0. The 0.5.0 difference was below the −300 dB measurement floor. The [native wrap test](validation/host/tests/native/rates.rs#L488) checks both level dependence and pitch over five settings, six rates and both sample formats.
+
+GlitchShifter and TripleSpread still differ at unison. The original reads toward the writer and can reach a previous lap. The port reads a causal group of taps and retains the corrected crossing history. The short switch is audible again at high Tightness. The [splice test](validation/host/tests/native/pitch.rs#L6) measures second differences to catch accidental long fades. It allows crossings to occur at different samples.
+
+To separate read order from splice shape, compare a second C++ build changing only the interpolation neighbors from +1/+2 to −1/−2. Use centered Note, Trim or Spread at 0.25, 0.6, 0.6875, 0.875 and 1, and Tightness at 0, 0.5, 0.7, 0.81, 0.85, 0.87, 0.9, 0.925, 0.94, 0.95, 0.96, 0.97, 0.98, 0.99 and 1. Repeat GlitchShifter at Feedback 0.3. Across 225 settings, the median absolute difference in high-band energy over non-silent channels fell from 18.25 to 2.44 dB for GlitchShifter and 39.73 to 1.35 dB for TripleSpread. Against **unmodified** C++ the respective medians fell from 28.44 to 4.55 and 56.75 to 6.33 dB. These figures describe one signal and frequency band. The switches, tuning and feedback can still differ.
+
+### Other differences retained
+
+| Effects | What isolated the difference |
+| --- | --- |
+| DeRez3, Pockey, DeBez, RingModulator, RingModulatorMono, Fracture2, ZRegion2 | Give the original one initial frame at the requested controls before the regular blocks. The startup ramp accounts for the discrepancy, including the carrier phase. Focused comparisons then agreed within 5.96e−8. Keep the block-independent startup. |
+| DustBunny | The VST float path matched exactly. AU and float VST inspect float bits and divide the correction by 2.5. The double path inspects a word of a widened float and uses 0.734. Keep safe float masks in both precisions. The [dropout test](plugins/dust_bunny/src/lib.rs) counts input and midpoint losses separately over 4096 bit patterns. |
+| StarChild and StarChild2 | One continuous C++ call agreed with 256-frame Rust processing through 22,051 frames. Repeated C++ calls reset offsets and diverged at frame 435. Keep the [integer grain behavior](dsp/src/grain.rs) and continuous offsets. |
+| TremoSquare, SoftClock and SoftClock3 | Retaining the oscillator or bar remainder in the reference removes accumulated timing error. TremoSquare still waits for each side's zero crossing and can miss several fast switches. |
+| Melt and Meltdown | The mirrored tap in Melt and the ramp precision and 256-frame alignment in Meltdown account for the differences. Isolating these and the clock corrections above gave agreement within 5.97e−8 on 32,768-frame tone and impulse renders. |
+| Doublelay and StereoDoubler | With damping, first-pass writer protection and continuous tap curvature (U065, U066, U389), the reference agreed within 1.67e−16. The original and port retained the same dominant shifted frequencies. |
+
+### Constructor differences
+
+Keep the existing normalized Linux VST defaults for all 62 effects with a VST source. RingModulatorMono follows its AU source. The [Mac AU constructors](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/MacAU) and [Linux VST constructors](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/LinuxVST/src) differ in these cases. Set the controls explicitly for comparisons between formats.
+
+| Effect | Original AU | Original VST and rsAirwindows |
+| --- | --- | --- |
+| PitchNasty | Note 0, Bend 0, Grind −12 | Note −12, Bend −12, Grind −18 |
+| Doublelay | Detune +0.2 | Detune −0.6 |
+| Echojam | Pattern index 5 | Pattern index 8 |
+| SoftClock, SoftClock2, SoftClock3 | 120 BPM, pattern 4, one pulse per beat | 80 BPM, pattern 6, 0.75 pulses per beat |
+| Silhouette | Wet control 50% (3.125% after taper) | 0% |
+| Discontinuity | 100 dB | 105 dB |
+| Pockey2 | 12 bits, 4096 levels | 11.92 bits, 3875 levels |
+
+### Automation, safety and cost
+
+The seven effects passed 42 corrected-reference cases per precision (212,022 stereo frames each, maximum errors 5.07e−8 and 5.45e−8). All 21 macOS AU, CLAP and VST3 bundles matched their Rust kernels. The corrected comparisons include the port's chosen departures. The original measurements above use a separate profile.
+
+At 44.1, 48, 88.2, 96, 176.4 and 192 kHz, render 375 ms of tones, decaying drum hits and stereo impulses at 811-frame intervals. Hold all controls at 0.68, then run a separate render with staggered triangular sweeps updated every 32 frames. Split each call into four 8-frame calls without moving the events. Both precisions gave finite, identical output and unchanged latency across 6,769,364 stereo frames. A separate DeRez4 test ran 2,000,117 frames at seven subdivisions up to 999,999 ticks without losing a capture.
+
+Measure packaged double VST3s in 32-frame calls on Apple Silicon. Warm up for 256 calls, then time 4096 calls with a 0.24-peak 997 Hz sine and right gain −0.7. Hold controls at 0.68 or move each through a 64-call triangle, offset by 13 calls per control. Run 0.5, 0.6, 0.6, 0.5 twice and take medians of four runs per build. Summing these seven processors within each run, time fell 11.9% held and 16.8% moving at 48 kHz. At 44.1 kHz it rose 1.2% and 4.9%. At 96 kHz it fell 1.0% and 4.6%. These are short host calls on a specific workload.
+
+| Effect at 48 kHz | Held ns/frame | Moving ns/frame | Moving p99 µs/call | Reported delay, frames |
+| --- | ---: | ---: | ---: | ---: |
+| PitchNasty | 100 → 44 | 169 → 55 | 11.81 → 2.15 | 0 → 53 |
+| GlitchShifter | 54 → 57 | 71 → 79 | 3.12 → 3.52 | 53 → 53 |
+| TripleSpread | 52 → 56 | 73 → 79 | 3.31 → 3.21 | 53 → 53 |
+| DeRez | 70 → 65 | 58 → 54 | 2.42 → 2.27 | 53 → 53 |
+| DeRez2 | 111 → 105 | 110 → 107 | 4.65 → 4.15 | 53 → 53 |
+| DeRez4 | 56 → 56 | 67 → 69 | 2.79 → 2.69 | 53 → 53 |
+| DeRez5 | 66 → 65 | 77 → 77 | 3.10 → 2.94 | 53 → 53 |
+
+PitchNasty reports zero frames at 44.1 kHz and 105 at 96 kHz. Each memory run opened two instances of a given VST3, then added 32 more, rendering eight 128-frame calls each. Divide the change in macOS heap bytes in use by 32. For one additional set of the seven instances, including host storage, the difference was −2,336 bytes at 44.1 kHz, +2,944 at 48 kHz, −17,280 at 96 kHz and −57,728 at 192 kHz. Three runs agreed. This excludes first-load costs and shared tables already resident.
+
 ## 0.5.0
 
 The [upstream comparison](https://github.com/airwindows/airwindows/compare/6d87013e5091dbc907af7d62ab9451c0afb44b6e...2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89) removed the separate PurestConsole4Channel and PurestConsole4Buss projects. The combined PurestConsole4 and PurestConsole4Mono sources are unchanged. TapeDustFix was already present in the previous source tree. The new revision updates its listing in both Airwindopedia.txt and what.txt.
