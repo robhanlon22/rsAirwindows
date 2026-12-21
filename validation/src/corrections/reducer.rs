@@ -1,6 +1,5 @@
-//! Run the two DeRez tone sections in their original order. Divide
-//! the input at the exact clock crossing instead of rounding a period
-//! to a whole number of host frames.
+//! Keep the original tone order and whole design-clock subdivisions.
+//! Split a sample between intervals when a tone clock changes speed.
 use super::{automation, replace, unique_offset};
 use std::io;
 
@@ -12,6 +11,16 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
     replace(name, source, "= 0.99999999/span;", 2, "= 1./span;")?;
     let start = unique_offset(name, source, "(bassRef*0.25) / overallscale;")?;
     let end = unique_offset(name, source, "double output =")?;
+    let tuning = source
+        .get(start..end)
+        .ok_or_else(|| super::source_changed(name, "Bass Cut tuning out of order"))?;
+    for marker in [
+        format!("stepped = (int)(1.0/{bass});"),
+        format!("{bass} = 0.99999999 / stepped;"),
+        format!("double bassisTrim = 1.0-({bass}*((double)stepped/(stepped+1.0)));"),
+    ] {
+        super::check_occurrences(name, tuning, &marker, 1)?;
+    }
     source.replace_range(
         start..end,
         "bassRef==0. ? 0. : 1./fmin(999999.,floor(4./bassRef));\n",
@@ -32,6 +41,16 @@ pub(super) fn apply(name: &str, source: &mut String, suffix: &str) -> io::Result
         const double mixBass=selectBass.follow(targetBass,44100.);
         const double {bass}=retuneBass ? tone.level(speed,88) : mixBass>0. ? tone.second.current : 0.;
         const double bassisTrim=1./(1.+{bass});
+        // A slow running clock can hold a sample indefinitely. Only a
+        // continuous bypass retires both lanes after 2048 design ticks.
+        static int bassIdle=0, captureIdle=0;
+        auto expired=[](bool active,int& idle) {{
+            if(!active) {{ if(idle<2048) ++idle; return false; }}
+            const bool reset=idle==2048;
+            idle=0;
+            return reset;
+        }};
+        if(expired(speed>0.,bassIdle)) memset(bezEQ,0,sizeof bezEQ);
         static double pausedBass[bez_total][2];
         static bool savedBass=false;
         if(speed>0.) savedBass=false;
@@ -124,12 +143,16 @@ fn capture(source: &mut String) -> io::Result<()> {
     const NAME: &str = "DeRez4";
     let start = unique_offset(NAME, source, "int stepped = 999999; if (Sderez")?;
     let end = unique_offset(NAME, source, "double brightDerez = (1.0-pow(B")?;
-    super::check_occurrences(
-        NAME,
-        &source[start..end],
+    let tuning = source
+        .get(start..end)
+        .ok_or_else(|| super::source_changed(NAME, "DownRez tuning out of order"))?;
+    for marker in [
+        "stepped = (int)(1.0/Sderez);",
         "Sderez = 0.99999999 / stepped;",
-        1,
-    )?;
+        "double Strim = 1.0-(Sderez*((double)stepped/(stepped+1.0)));",
+    ] {
+        super::check_occurrences(NAME, tuning, marker, 1)?;
+    }
     source.replace_range(
         start..end,
         r"int stepped;
@@ -177,6 +200,7 @@ fn capture(source: &mut String) -> io::Result<()> {
           if(target>0. && target>=gate.value) running=requestedTicks;
           const double open=gate.follow(target,44100.);
           pause(requestedTicks>0,open,heads);
+          if(expired(requestedTicks>0,captureIdle)) heads={{}};
           if(open==0.) {{
               if(heads.choice.a==1) heads.voices[0]=heads.voices[1];
               heads.choice=SettingFade{{}};
@@ -246,6 +270,12 @@ fn adaptive(source: &mut String) -> io::Result<()> {
         pause(active,mix,pointAL,pointBL,pointAR,pointBR,pointCycleL,pointCycleR,
               heldL,heldR,shiftL,shiftR,sDerezL,sDerezR,goingUpL,goingUpR,
               lastSampleL,lastSampleR,directionCountL,directionCountR);
+        if(expired(active,captureIdle)) {{
+            pointAL=pointBL=pointAR=pointBR=pointCycleL=pointCycleR=0.;
+            lastL=lastR=heldL=heldR=0.;
+            sDerezL=sDerezR=1.;
+            shiftL=shiftR=CaptureChange{{}};
+        }}
         const double applyDerez=mix>0. ? rateBefore : 0.;
         const double trimDerez=mix>0. ? trimBefore : 0.;
         static double phase=0., prevL=0.,prevR=0.;

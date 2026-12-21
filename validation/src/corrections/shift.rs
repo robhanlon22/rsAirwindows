@@ -66,6 +66,8 @@ const READER: &str = r"
         window.prepare(width,44100.,heads);
         constexpr int length=65536+13;
         static int history[2][length]={};
+        static uint64_t tick=0;
+        ++tick;
         gcount = (gcount+1)%length;
         auto crossed = [](int a, int b){ return a<0 ? b>=0 : a>0 && b<=0; };
         for (int side=0; side<2; ++side) {
@@ -96,6 +98,7 @@ const READER: &str = r"
                 if(fabs(delay)<=epsilon) delay=0.;
                 if(fabs(delay-width)<=epsilon) delay=width;
                 bool splice = delay < 0 || delay >= width;
+                const double tightness=(65536.-width)/65530.;
                 if (splice) {
                     delay = fmod(delay,width);
                     if (delay < 0) delay += width;
@@ -108,7 +111,11 @@ const READER: &str = r"
                         double cost = rank++ * bias;
                         double tap = age-(since+1)*stride;
                         if (tap < (delta>0 ? margin : 0) || tap >= width-(delta>0 ? 0 : margin)) continue;
-                        for (int i=0; i<3; ++i) cost += fabs(double(ago(int(tap+(i+1)*stride+1)))-prior[i]);
+                        for (int i=0; i<3; ++i) {
+                            double aligned=ago(int(tap+(i+1)*stride+1));
+                            double original=ago(age+i);
+                            cost+=fabs(aligned-prior[i])*(1.-tightness)+fabs(original-prior[i])*tightness;
+                        }
                         if (cost < best) {
                             delay = tap;
                             best = cost;
@@ -127,7 +134,8 @@ const READER: &str = r"
                     if (fabs(x)>scale) x = copysign(2*scale-scale*scale/fabs(x),x);
                     return int(x);
                 };
-                int out=read(delay);
+                const double writer=tick%(width+1);
+                int out=read(delay+std::clamp(delay-writer,0.,1.)*tightness);
                 if(splice && !editing) {
                     const int prediction=std::clamp(2*prior[0]-prior[1],-16776704,16776704);
                     out=(out+prediction)/2;

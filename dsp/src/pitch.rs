@@ -44,6 +44,8 @@ impl FeedbackDelay {
 }
 
 const MAX_WIDTH: usize = 65_536;
+const MIN_WIDTH: usize = 6;
+const WIDTH_SPAN: f64 = (MAX_WIDTH - MIN_WIDTH) as f64;
 const CROSSINGS: usize = 256;
 // Note and Trim together span two octaves each way. At the oldest
 // crossing we may also score the two preceding output frames.
@@ -54,7 +56,7 @@ const SAMPLES: usize = MAX_WIDTH + 1 + 2 * MAX_STRIDE + 4;
 /// 44.1 kHz clock. Keeping their original relative timing also bounds
 /// the line at the design width on high-rate hosts.
 fn window_width(tightness: f32) -> usize {
-    (65536. - (1. - f64::from(1. - tightness).powi(2)) * 65530.) as usize
+    (MAX_WIDTH as f64 - (1. - f64::from(1. - tightness).powi(2)) * WIDTH_SPAN) as usize
 }
 
 fn crossed(a: i32, b: i32) -> bool {
@@ -75,6 +77,10 @@ struct Cursor {
 }
 
 impl Cursor {
+    fn tightness(&self) -> f64 {
+        (MAX_WIDTH - self.width) as f64 / WIDTH_SPAN
+    }
+
     fn tune(&mut self, width: usize) {
         if self.width != width {
             // Protect the incoming reader through its fade in, and
@@ -124,6 +130,11 @@ impl Channel {
         let stride = 1. + speed;
         let elapsed = (head.since_crossing? + 1) as f64 * stride;
         let offsets = [1., 2., 3.].map(|i| i * stride);
+        // Chris scores the three samples recorded at the crossing. At
+        // short windows this gives the rough splice its character. Weight
+        // the phase-aligned comparison by the remaining window span so
+        // wide, sustained intervals still join at the playback phase.
+        let tightness = head.tightness();
         // Allow 32 design-rate ticks before the next switch, or a quarter of a
         // very tight window. This bounds repeated searches on loud highs.
         let margin = (speed.abs() * 32.).min(width as f64 * 0.25);
@@ -149,9 +160,11 @@ impl Channel {
             let mut score = rank as f64 * bias;
             // The tap center is half a frame past its first sample.
             // Round that center to the nearest recorded frame.
-            for (offset, previous) in offsets.into_iter().zip(head.output) {
-                let source = self.line.at((delay + offset + 1.) as usize);
-                score += f64::from(previous.abs_diff(source));
+            for (i, (offset, previous)) in offsets.into_iter().zip(head.output).enumerate() {
+                let aligned = self.line.at((delay + offset + 1.) as usize);
+                let crossing = self.line.at(age + i);
+                score += f64::from(previous.abs_diff(aligned)) * (1. - tightness)
+                    + f64::from(previous.abs_diff(crossing)) * tightness;
             }
             if score < lowest {
                 lowest = score;
@@ -203,7 +216,13 @@ impl Channel {
         }
         let old = head.position;
         let splicing = self.advance(head, speed, bias);
-        let mut sample = self.read(head.position);
+        // The writer visits width + 1 slots but the original tap wraps by
+        // width. A read on the previous lap is one tick older. Move the
+        // whole interpolation window together across that boundary, with
+        // the same Tightness weight as the crossing score.
+        let slot = (self.clock % (width as u64 + 1)) as f64;
+        let wrap = (head.position - slot).clamp(0., 1.);
+        let mut sample = self.read(head.position + wrap * head.tightness());
         let [last, previous, _] = head.output;
         if splicing {
             if head.editing == 0 {
