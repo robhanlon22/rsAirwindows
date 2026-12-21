@@ -1,5 +1,13 @@
 # rsAirwindows changelog
 
+## 0.6.0
+
+- PitchNasty's record and playback heads drift past one another again, even at unison. The level on each side controls how strongly you hear the repeating glitch. Moving Grind still blends between slice lengths.
+- GlitchShifter and TripleSpread switch grains in one internal sample at steady settings. High Tightness brings back the rougher edges. Window edits still fade between live readers.
+- DeRez and DeRez2 recover the original shape of the softened steps. DeRez4 captures at whole intervals again, and DeRez4 and DeRez5 use the original Bass Cut subdivisions. The timing stays the same across project rates.
+- PitchNasty now reports 53 frames of delay at 48 kHz and 105 at 96 kHz to align dry audio with the processed signal. At 44.1 kHz it still reports zero. Reopen the project if your host caches delay compensation.
+- Existing sessions keep their controls, defaults and plug-in IDs. The seven effects above can sound different at the same settings. See the [comparisons with Airwindows and 0.5.0](VALIDATION.md#060).
+
 ## 0.5.0
 
 - Removed rsPurestConsole4Channel and rsPurestConsole4Buss to match [Airwindows](https://github.com/airwindows/airwindows/commit/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). rsPurestConsole4 and rsPurestConsole4Mono still offer both modes through Channel/Bus.

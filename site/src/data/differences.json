@@ -5601,7 +5601,7 @@
       "DeRez",
       "DeRez2"
     ],
-    "note": "The reduced-rate steps follow the actual capture times during a sweep."
+    "note": "The capture clock keeps running through a sweep. Each new step has a brief softened edge."
   },
   {
     "records": [
@@ -5620,7 +5620,7 @@
     "effects": [
       "PitchNasty"
     ],
-    "note": "Pitches stay in tune across rates and Grind changes overlap adjacent grain lengths."
+    "note": "The repeating glitch keeps its pitch across project rates. Changing Grind blends the two slice lengths briefly."
   },
   {
     "records": [

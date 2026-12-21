@@ -1942,6 +1942,7 @@ struct DesignClock : ParallelCorrection<37> {
     static int roomSlot(std::string_view name){
         if(name=="TapeDustFix")return 1;
         if(name=="IronOxide5")return 6;
+        if(name=="PitchNasty") return 5;
         if(name=="GlitchShifter") return 4;
         if(name=="TripleSpread") return 2;
         if(name=="kCosmos") return 5;
@@ -2741,7 +2742,7 @@ struct DesignClock : ParallelCorrection<37> {
                 fx.setParameter(7,0.f);
             }
             if (half && (effect=="DeRez" || effect=="DeRez2")) {
-                reducerStep+=(pow(1.-controls[1],3.)/3.-reducerStep)*.001;
+                reducerStep=(reducerStep*999.+pow(1.-controls[1],3.)/3.)/1000.;
                 if (reducerStep>.0005) {
                     const int head=int(input.size())-1-half;
                     const double radius=std::max(hz,rate/2.);

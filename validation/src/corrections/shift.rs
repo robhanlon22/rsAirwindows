@@ -58,7 +58,7 @@ const READER: &str = r"
         static GainRamp bend[2];
         const double fb=echo.follow(returnGain,88);
         struct Cursor {
-            int width=0, available=0, since=-1, prior[3]={};
+            int width=0, available=0, since=-1, prior[3]={}, editing=0;
             double delay=0., old=0., mix=1.;
         };
         static std::array<Cursor,2> heads[2];
@@ -66,6 +66,8 @@ const READER: &str = r"
         window.prepare(width,44100.,heads);
         constexpr int length=65536+13;
         static int history[2][length]={};
+        static uint64_t tick=0;
+        ++tick;
         gcount = (gcount+1)%length;
         auto crossed = [](int a, int b){ return a<0 ? b>=0 : a>0 && b<=0; };
         for (int side=0; side<2; ++side) {
@@ -80,9 +82,10 @@ const READER: &str = r"
             const int previous=side ? lasttempR : lasttempL;
             line[gcount] = int(std::clamp(input*scale+previous*fb,-2147483648.,2147483647.));
             auto process=[&](int width,Cursor& head) {
-                auto& [current,available,since,prior,delay,old,mix]=head;
+                auto& [current,available,since,prior,editing,delay,old,mix]=head;
                 const bool entering=current!=width;
                 if(entering) {
+                    if(current) editing=2*int(ceil(44100./500.));
                     current=width;
                     available=0;
                     since=-1;
@@ -95,6 +98,7 @@ const READER: &str = r"
                 if(fabs(delay)<=epsilon) delay=0.;
                 if(fabs(delay-width)<=epsilon) delay=width;
                 bool splice = delay < 0 || delay >= width;
+                const double tightness=(65536.-width)/65530.;
                 if (splice) {
                     delay = fmod(delay,width);
                     if (delay < 0) delay += width;
@@ -107,7 +111,11 @@ const READER: &str = r"
                         double cost = rank++ * bias;
                         double tap = age-(since+1)*stride;
                         if (tap < (delta>0 ? margin : 0) || tap >= width-(delta>0 ? 0 : margin)) continue;
-                        for (int i=0; i<3; ++i) cost += fabs(double(ago(int(tap+(i+1)*stride+1)))-prior[i]);
+                        for (int i=0; i<3; ++i) {
+                            double aligned=ago(int(tap+(i+1)*stride+1));
+                            double original=ago(age+i);
+                            cost+=fabs(aligned-prior[i])*(1.-tightness)+fabs(original-prior[i])*tightness;
+                        }
                         if (cost < best) {
                             delay = tap;
                             best = cost;
@@ -126,9 +134,15 @@ const READER: &str = r"
                     if (fabs(x)>scale) x = copysign(2*scale-scale*scale/fabs(x),x);
                     return int(x);
                 };
-                int out=read(delay);
-                if(splice && entering) out=(out+prior[0])/2;
+                const double writer=tick%(width+1);
+                int out=read(delay+std::clamp(delay-writer,0.,1.)*tightness);
+                if(splice && !editing) {
+                    const int prediction=std::clamp(2*prior[0]-prior[1],-16776704,16776704);
+                    out=(out+prediction)/2;
+                }
+                else if(splice && entering) out=(out+prior[0])/2;
                 else if(splice && mix>=1.) { old=before;mix=0.; }
+                if(editing) --editing;
                 if(mix<1.) {
                     old=std::clamp(old-delta,0.,65536.);
                     mix+=std::max(1./32.,2.*fabs(delta)/width);
@@ -149,15 +163,16 @@ const READER: &str = r"
         }
         ";
 
-// Keep the upstream feedback limiter and writes. Use the timestamps
-// on the original array to look up the age of each moving read head.
+// Keep the original C++ reader, writer and level-sensitive masking.
+// Seed the second ring from recent writes when Grind changes. The Rust
+// processor uses ages in a single recording instead of copying a ring.
 pub(super) fn grain(source: &mut String) -> io::Result<()> {
     const NAME: &str = "PitchNasty";
     super::automation::smooth(
         NAME,
         source,
         "double drySampleL = inputSampleL;",
-        &["speed", "feedback", "trim", "wet"],
+        &["speed", "feedback", "trim"],
     )?;
     replace(
         NAME,
@@ -169,78 +184,82 @@ pub(super) fn grain(source: &mut String) -> io::Result<()> {
     replace(
         NAME,
         source,
-        "double speed = rampspeed.follow(",
+        "double speed = rampspeed.follow(targetspeed,int(getSampleRate()*0.002));",
         1,
-        "rampspeed.retrace(targetspeed); double speed = rampspeed.follow(",
+        r"static double settled=0., held=0., excursion=0.;
+         const bool reverse=targetspeed==held;
+         if(reverse) rampspeed={};
+         double speed=rampspeed.level(targetspeed,88);
+         if(reverse) {
+             speed-=excursion;
+             held=settled=0.;
+         } else {
+             held=targetspeed==settled ? 0. : settled;
+             excursion=speed-held;
+             settled=speed==targetspeed ? targetspeed : 0.;
+         }",
     )?;
-    replace(
-        NAME,
-        source,
-        "inputSampleL += (feedbackSampleL * feedback);",
-        1,
-        "static PitchFeedback loopL,loopR;
-         feedbackSampleL=loopL.delayed(feedbackSampleL,getSampleRate());
-         feedbackSampleR=loopR.delayed(feedbackSampleR,getSampleRate());
-         inputSampleL += (feedbackSampleL * feedback);",
-    )?;
-    let start = unique_offset(NAME, source, "inCount++;")?;
+    let start = unique_offset(NAME, source, "dL[inCount] = inputSampleL;")?;
     let end = unique_offset(
         NAME,
         source,
         "if (fabs(inputSampleL) < 1.18e-23) inputSampleL = 0.0;",
     )?;
+    let splice = source
+        .get(start..end)
+        .ok_or_else(|| source_changed(NAME, "missing pitch splice"))?;
     for step in [
         "outCount += speed;",
         "if (inCount > width) inCount -= width;",
         "int arrayWidth = floor(width);",
         "inputSampleR = (dR[inCount] * switchAmountR)",
     ] {
-        check_occurrences(NAME, &source[start..end], step, 1)?;
+        check_occurrences(NAME, splice, step, 1)?;
     }
-    source.replace_range(
-        start..end,
-        r"
-        static TapFade grains;
-        static double cycle[2]={};
-        const double rate=getSampleRate();
-        grains.select((1./261.6)/grindNote,0.,rate);
-        if (grains.start) cycle[grains.b]=cycle[grains.a];
-        auto splice=[&](int head) {
-            double span=grains.x[head]*44100.;
-            double &position=cycle[head];
-            position+=(1.-speed)/(clock==1?span:grains.x[head]*rate);
-            position-=floor(position);
-            const double distance=position*span-1.;
-            const double length=fmin(0.0015*44100.,0.4*span);
-            const double x=fmax(0.,fmin(distance/length,1.));
-            const double w=x*x*(3.-2.*x);
-            auto read=[&](double *tape,double lag) {
-                lag=fmax(0.,fmin(lag,floor(44100.*8./261.6)));
-                double scale=(1./44100.)*rate;
-                auto tap=[&](int k){
-                    return TimedHistory::precise(k*scale,scale,[&](int age){
-                        int i=(inCount+10000-age)%10000;
-                        return clock-written[i]<valid ? tape[i] : 0.;
-                    });
-                };
-                int age=int(lag);
-                return tap(age)*(1.-(lag-age))+tap(age+1)*(lag-age);
-            };
-            auto output=[&](double *tape) {
-                return read(tape,distance)*w+read(tape,distance+span)*(1.-w);
-            };
-            return std::make_pair(output(dL),output(dR));
+    let wrapper = r"
+        struct Ring {
+            double dL[1350]={},dR[1350]={};
+            int inCount=1;
+            double outCount=1.;
+            bool switchTransition=false;
+            double switchAmountL=0., switchAmountR=0.;
         };
-        auto frame=splice(grains.a);
-        if (grains.a!=grains.b) {
-            auto other=splice(grains.b);
+        static Ring heads[2];
+        static TapFade grains;
+        grains.select(width,0.,44100.);
+        if (grains.start) {
+            auto& next=heads[grains.b];
+            next=heads[grains.a];
+            const int length=int(grains.x[grains.b])+1;
+            next.inCount%=length;
+            if(next.outCount>grains.x[grains.b])
+                next.outCount=fmod(next.outCount,grains.x[grains.b]);
+            for(int ago=1;ago<length;++ago) {
+                int i=(next.inCount+length-ago)%length;
+                next.dL[i]=dL[(inCount+10000-ago)%10000];
+                next.dR[i]=dR[(inCount+10000-ago)%10000];
+            }
+        }
+        dL[inCount]=inputSampleL; dR[inCount]=inputSampleR;
+        inCount=(inCount+1)%10000;
+        auto read=[&](int slot, double inputSampleL, double inputSampleR) {
+            auto& [dL,dR,inCount,outCount,switchTransition,switchAmountL,switchAmountR]=heads[slot];
+            const double width=grains.x[slot];
+            ORIGINAL_SPLICE
+            if(switchAmountL<1.18e-23) switchAmountL=0.;
+            if(switchAmountR<1.18e-23) switchAmountR=0.;
+            return std::pair{inputSampleL,inputSampleR};
+        };
+        auto frame=read(grains.a,inputSampleL,inputSampleR);
+        if(grains.a!=grains.b) {
+            auto other=read(grains.b,inputSampleL,inputSampleR);
             frame.first=frame.first*(1.-grains.mix)+other.first*grains.mix;
             frame.second=frame.second*(1.-grains.mix)+other.second*grains.mix;
         }
         inputSampleL=frame.first;
         inputSampleR=frame.second;
-        inCount=(inCount+1)%10000;
-        ",
-    );
+        ";
+    let code = wrapper.replace("ORIGINAL_SPLICE", splice);
+    source.replace_range(start..end, &code);
     Ok(())
 }

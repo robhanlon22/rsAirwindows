@@ -3,6 +3,43 @@ use super::{Vst3, find, load_small, render_in_blocks};
 use std::f64::consts::TAU;
 
 #[test]
+fn tight_windows_keep_the_short_audible_splice() {
+    // At 99% Tightness a held tone breaks into short grains. The RMS
+    // second difference measures their edges without requiring two
+    // crossing searches to pick the same sample. At the design rate,
+    // original C++ gives 0.102 / 0.032, or 0.042 / 0.021 with just the
+    // tap order corrected. The old long fades gave 0.017 / 0.0038.
+    for (name, params, expected) in [
+        ("GlitchShifter", &[0.5, 0.875, 0.99, 0., 1.][..], 0.03..0.12),
+        ("TripleSpread", &[1., 0.99, 1.][..], 0.01..0.04),
+    ] {
+        let tone = |hz: f64| {
+            (0..22_050)
+                .map(|i| 0.25 * (TAU * hz * f64::from(i) / 44100.).sin())
+                .collect::<Vec<_>>()
+        };
+        for single in [false, true] {
+            let mut left = tone(997.);
+            let mut right = tone(641.);
+            render_in_blocks(
+                find(name),
+                params,
+                single,
+                44100.,
+                256,
+                &mut left,
+                &mut right,
+            );
+            let edges = left[11_025..].windows(3);
+            let n = edges.len() as f64;
+            let energy: f64 = edges.map(|s| (s[0] - 2. * s[1] + s[2]).powi(2)).sum();
+            let rms = (energy / n).sqrt();
+            assert!(expected.contains(&rms), "{name} splice RMS {rms}");
+        }
+    }
+}
+
+#[test]
 fn centered_pitch_returns_one_attack_across_a_full_window() {
     for (name, params) in [
         ("GlitchShifter", &[0.5, 0.5, 0., 0., 1.][..]),

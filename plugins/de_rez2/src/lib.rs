@@ -19,6 +19,7 @@ type Effect = airwindows_dsp::ramp::Continuous<
 #[derive(Debug, Default)]
 struct State {
     reducer: Reducer,
+    last_held: [f64; 2],
     hardness: airwindows_dsp::ramp::Control,
     noise: noise::Stereo,
 }
@@ -47,19 +48,48 @@ impl Kernel<4> for State {
         right: &mut [f64],
     ) {
         let [rate, resolution, hard, _] = *params;
-        let settings = Settings::new(rate, resolution, sample_rate);
+        let settings = Settings::new(rate, resolution);
         let hard = f64::from(hard);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r];
             let previous = self.reducer.previous_input();
             let held = self.reducer.sample_and_hold(dry, &settings);
             let hard = self.hardness.at_rate(hard, sample_rate);
-            let softened =
-                airwindows_dsp::math::mix(held, previous, self.reducer.transition() * (1. - hard));
+            // Soft inserts the previous dry sample whenever the held
+            // waveform changes on that side, including the settling tick.
+            let last = std::mem::replace(&mut self.last_held, held);
+            let softened: [f64; 2] = std::array::from_fn(|ch| {
+                if held[ch] == last[ch] {
+                    held[ch]
+                } else {
+                    held[ch] * hard + previous[ch] * (1. - hard)
+                }
+            });
             let compressed = softened.map(|x| compress(x, hard));
             let quantized = self.reducer.quantize(compressed);
             let expanded = quantized.map(|x| expand(x, hard));
             [*l, *r] = self.noise.output(expanded, precision);
         }
     }
+}
+
+#[test]
+fn soft_uses_the_previous_dry_sample_on_each_change_of_the_hold() {
+    let mut state = State::default();
+    let mut left = std::array::from_fn::<_, 132, _>(|i| (i + 1) as f64 / 256.);
+    let mut right = [0.; 132];
+    right[129] = 0.5;
+    state.render(
+        Precision::Double,
+        44100.,
+        &[0.5, 1., 0., 1.],
+        &mut left,
+        &mut right,
+    );
+    // The crossing and its settling tick both change the held signal.
+    // Subsequent dry inputs, and changes on the other side, must not leak.
+    assert!((left[128] - 0.5).abs() < 1e-14);
+    assert!((left[129] - 129. / 256.).abs() < 1e-14);
+    assert!((left[130] - 0.5038718399562582).abs() < 1e-14);
+    assert_eq!(right, [0.; 132]);
 }

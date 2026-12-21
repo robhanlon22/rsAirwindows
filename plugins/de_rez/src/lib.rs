@@ -22,13 +22,13 @@ impl Kernel<2> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 2],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let [rate, resolution] = *params;
-        let settings = Settings::new(rate, resolution, sample_rate);
+        let settings = Settings::new(rate, resolution);
         for (l, r) in left.iter_mut().zip(right) {
             // The smoothed step can still quantize after Rez returns to full.
             let input = [*l, *r];

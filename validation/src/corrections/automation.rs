@@ -580,35 +580,6 @@ fn derez(name: &str, source: &mut String, suffix: &str) -> io::Result<()> {
              inputSampleR = previousR + bassR*mixBass;
          }",
     )?;
-    if name == "DeRez4" {
-        let marker = "if (Sderez < 1.0) {";
-        replace(
-            name,
-            source,
-            marker,
-            1,
-            "static double heldL = 0., heldR = 0.;
-             if (Sderez < 1.0) {",
-        )?;
-        replace(
-            name,
-            source,
-            "inputSampleR /= Strim;",
-            1,
-            "inputSampleR /= Strim;
-             heldL = inputSampleL; heldR = inputSampleR;
-             inputSampleL *= open; inputSampleR *= open;",
-        )?;
-        for ch in ['L', 'R'] {
-            replace(
-                name,
-                source,
-                &format!("inputSample{ch} = 0.0;"),
-                1,
-                &format!("inputSample{ch} = held{ch}*open;"),
-            )?;
-        }
-    }
     super::reducer::apply(name, source, suffix)
 }
 
