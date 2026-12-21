@@ -117,22 +117,48 @@ fn expander_tracks_the_displayed_window() {
 }
 
 #[test]
-fn to_tape9_mono_and_stereo_apply_the_same_input_gain() {
-    // Stop flutter and the head bump. Their controls intentionally
-    // differ between stereo and the independent mono channels.
-    for drive in [0.1, 0.25, 0.5, 0.75, 1.0] {
+fn to_tape9_preserves_the_mono_and_stereo_drive_curves() {
+    // Original AU mono and VST stereo, with flutter and head bump
+    // disabled. At unity the two paths agree. Away from unity the
+    // mono AU applies drive again between hysteresis and saturation.
+    for (drive, mono_db, stereo_db) in [
+        (0.25, -67.0908, -55.0511),
+        (0.5, -43.0096, -43.0096),
+        (0.75, -28.9382, -35.9657),
+        (1., -19.0007, -30.9683),
+    ] {
         let params = [drive, 0.5, 0.5, 0., 0., 0.5, 0., 0.5, 0.5];
-        for single in [false, true] {
-            let stereo = render(find("ToTape9"), &params, single);
-            let mono = render(find("ToTape9Mono"), &params, single);
-            // The left channels start with the same dither seed.
-            assert!(stereo[0].iter().any(|x| x.abs() > 1e-3));
-            for (i, (x, y)) in stereo[0].iter().zip(&mono[0]).enumerate() {
-                assert!(
-                    (x - y).abs() < 1e-6,
-                    "drive={drive}, single={single}, frame {i}, stereo {x}, mono {y}"
-                );
+        for (name, expected) in [("ToTape9Mono", mono_db), ("ToTape9", stereo_db)] {
+            let mut fx = load(find(name));
+            for process in [super::Vst3::process, super::Vst3::process_f32] {
+                fx.reset();
+                let mut left: Vec<_> = (0..8192)
+                    .map(|i| 0.01 * (TAU * 997. * f64::from(i) / 44100.).cos())
+                    .collect();
+                let mut right: Vec<_> = left.iter().map(|x| -x).collect();
+                for (l, r) in left.chunks_mut(257).zip(right.chunks_mut(257)) {
+                    process(&mut fx, 44100., &params, l, r);
+                }
+                for side in [left, right] {
+                    let power = side[4096..].iter().map(|x| x * x).sum::<f64>() / 4096.;
+                    let db = 10. * power.log10();
+                    assert!(
+                        (db - expected).abs() < 0.01,
+                        "{name} drive {drive} measured {db} dB"
+                    );
+                }
             }
         }
+    }
+    let neutral = [0.5, 0.5, 0.5, 0., 0., 0.5, 0., 0.5, 0.5];
+    for single in [false, true] {
+        let stereo = render(find("ToTape9"), &neutral, single);
+        let mono = render(find("ToTape9Mono"), &neutral, single);
+        assert!(
+            stereo[0]
+                .iter()
+                .zip(&mono[0])
+                .all(|(x, y)| (x - y).abs() < 1e-6)
+        );
     }
 }

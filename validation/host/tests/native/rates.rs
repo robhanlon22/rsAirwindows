@@ -943,7 +943,7 @@ fn amplifier_and_modulation_clocks_keep_the_design_response() {
     // original two-frame cabinet cadence. Other entries use 44.1 kHz.
     for (name, gain, limit) in [
         ("Apicolypse", 8.7024, 0.01),
-        ("BigAmp", 7.688518, 0.005),
+        ("BigAmp", 7.688647, 0.005),
         ("BussColors4", 16.7114, 0.01),
         ("Cabs", -10.115, 0.02),
         // Calibre and Luxor saturate the direct signal at the
@@ -952,15 +952,15 @@ fn amplifier_and_modulation_clocks_keep_the_design_response() {
         // tone levels, including the top octave, independently.
         ("Calibre", 8.0072, 0.02),
         ("Cider", 8.6795, 0.02),
-        ("CrickBass", 10.637096, 0.005),
+        ("CrickBass", 10.639301, 0.005),
         ("Crystal", 9.2865, 0.01),
         ("Elation", 5.9991, 0.01),
-        ("FireAmp", 2.500684, 0.005),
+        ("FireAmp", 2.500635, 0.005),
         ("GrindAmp", 6.880409, 0.005),
-        ("LeadAmp", 0.420072, 0.005),
+        ("LeadAmp", 0.420171, 0.005),
         ("LilAmp", 2.915562, 0.005),
         ("Luxor", 8.3787, 0.02),
-        ("MidAmp", -0.06473, 0.005),
+        ("MidAmp", -0.064873, 0.005),
         ("Neverland", 8.9842, 0.01),
         ("Precious", 8.8361, 0.02),
         ("StereoChorus", -0.3689, 0.05),

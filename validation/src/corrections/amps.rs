@@ -58,62 +58,7 @@ fn lowpass(line: &str) -> Option<String> {
     ))
 }
 
-// Both original branches write the same speaker feed. Reuse one
-// 257-slot line across phases. CrickBass still uses flip in the combo.
-fn speaker(name: &str, source: &mut String) -> io::Result<()> {
-    let feed = match name {
-        "BigAmp" | "CrickBass" => "iirSampleH",
-        "MidAmp" => "iirSampleF",
-        "FireAmp" | "LeadAmp" => "iirSpkA",
-        _ => return Ok(()),
-    };
-    replace(name, source, "count = 128;", 1, "count = 256;")?;
-    replace(
-        name,
-        source,
-        "if (count < 0 || count > 128)",
-        1,
-        r"
-        const auto reflect = [this](const double *line, int tap) {
-            const int early = (tap + 1) / 2 * 2;
-            const int late = tap / 2 * 2 + 130;
-            const int nearCount = (tap % 2) ? tap + 1 : 129 - tap;
-            return (line[(count + early) % 257] * nearCount
-                  + line[(count + late) % 257] * (129 - nearCount)) / 129.;
-        };
-        if (count < 0 || count > 256)",
-    )?;
-    let channels = if name == "CrickBass" { "L" } else { "LR" };
-    for ch in channels.chars() {
-        for phase in ["Odd", "Even"] {
-            let line = format!("{phase}{ch}");
-            let write = format!("{line}[count+128] = {line}[count] = {feed}{ch};");
-            replace(
-                name,
-                source,
-                &write,
-                1,
-                &format!("Even{ch}[count] = {feed}{ch};"),
-            )?;
-            for tap in ["down", "side", "diagonal"] {
-                if tap == "diagonal" && name == "MidAmp" {
-                    continue;
-                }
-                replace(
-                    name,
-                    source,
-                    &format!("{line}[count+{tap}]"),
-                    1,
-                    &format!("reflect(Even{ch}, {tap})"),
-                )?;
-            }
-        }
-    }
-    Ok(())
-}
-
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
-    speaker(name, source)?;
     if matches!(name, "BigAmp" | "MidAmp" | "LilAmp") {
         for ch in ['L', 'R'] {
             let skew = format!("skew{ch} *= inputSample{ch};");

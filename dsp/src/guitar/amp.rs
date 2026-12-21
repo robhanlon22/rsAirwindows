@@ -386,59 +386,48 @@ pub fn geometry(rate: f64) -> [Reflection; 3] {
     [usize::midpoint(side, diagonal), side, diagonal].map(Reflection::new)
 }
 
-/// A fixed pair of delays with the original tap's average response.
+/// Offset in the currently active speaker line.
 #[derive(Debug, Clone, Copy)]
-pub struct Reflection {
-    early: usize,
-    late: usize,
-    weight: f64,
-}
+pub struct Reflection(usize);
 
 impl Reflection {
     pub fn new(offset: usize) -> Self {
-        // The original speaker alternated two 128-frame lines while
-        // counting down through 129 positions. Each tap switched between
-        // two ages. Keep their proportions without moving the delay.
-        let offset = offset.min(127);
-        let (early, late, late_frames) = if offset.is_multiple_of(2) {
-            (offset, offset + 130, offset)
-        } else {
-            (offset + 1, offset + 129, 128 - offset)
-        };
-        Self {
-            early,
-            late,
-            weight: late_frames as f64 / 129.,
-        }
+        Self(offset.min(127))
     }
 }
 
 #[derive(Debug)]
 struct Reflections {
-    history: [f64; 256],
-    cursor: usize,
+    lines: [[f64; 128]; 2],
+    cursor: u8,
+    odd: bool,
 }
 
 impl Default for Reflections {
     fn default() -> Self {
         Self {
-            history: [0.; 256],
+            lines: [[0.; 128]; 2],
             cursor: 0,
+            odd: false,
         }
     }
 }
 
 impl Reflections {
     fn reflect<const N: usize>(&mut self, input: f64, taps: &[Reflection; N]) -> f64 {
-        // Read first. A delay of 256 still needs the sample at the cursor.
-        let at = |age| self.history[(self.cursor + age) % self.history.len()];
+        // Alternate lines but count down through *129* positions. In the
+        // original mirrored arrays, writes at both 0 and 128 reached slot
+        // 128. Folding each line preserves that collision and the resulting
+        // 96,000 / 129 Hz modulation. A zero offset reads the new sample.
+        let line = &mut self.lines[usize::from(self.odd)];
+        let cursor = usize::from(self.cursor);
+        line[cursor % line.len()] = input;
         let mut sum = 0.;
         for tap in taps {
-            let early = if tap.early == 0 { input } else { at(tap.early) };
-            sum += early * (1. - tap.weight) + at(tap.late) * tap.weight;
+            sum += line[(cursor + tap.0) % line.len()];
         }
-        self.history[self.cursor] = input;
-        self.cursor = self.cursor.checked_sub(1).unwrap_or(self.history.len() - 1);
+        self.cursor = self.cursor.checked_sub(1).unwrap_or(128);
+        self.odd = !self.odd;
         sum
     }
 }
@@ -984,48 +973,43 @@ mod tests {
     }
 
     #[test]
-    fn every_speaker_tap_preserves_the_original_mean_impulse_response() {
+    fn every_speaker_tap_follows_the_original_alternating_lines() {
         for offset in 0..128 {
-            // Record the age read by the original C++ code, including
-            // the second write to the mirror of zero. Both phases are
-            // warm before the measurement starts.
-            let mut original = [[0usize; 257]; 2];
-            let mut counts = [0usize; 257];
-            for frame in 0..516 {
+            // The C++ writes both copies before reading. Index 128 can
+            // receive either the mirror of zero or the start of a lap.
+            let mut original = [[0.; 257]; 2];
+            let mut delay = Reflections::default();
+            let tap = [Reflection::new(offset)];
+            for frame in 0..(4 * 129) {
+                let input = (frame + 1) as f64;
                 let line = &mut original[frame % 2];
                 let cursor = (129 - frame % 129) % 129;
-                line[cursor] = frame;
-                line[cursor + 128] = frame;
-                if frame >= 258 {
-                    counts[frame - line[cursor + offset]] += 1;
-                }
-            }
-            let mut delay = Reflections::default();
-            for (age, frames) in counts.into_iter().enumerate() {
-                let response = delay.reflect(f64::from(age == 0), &[Reflection::new(offset)]);
-                let expected = frames as f64 / 258.;
-                assert!(
-                    (response - expected).abs() < 1e-15,
-                    "offset {offset}, age {age}"
+                line[cursor] = input;
+                line[cursor + 128] = input;
+                assert_eq!(
+                    delay.reflect(input, &tap),
+                    line[cursor + offset],
+                    "offset {offset}, frame {frame}"
                 );
             }
         }
     }
 
     #[test]
-    fn speaker_impulses_repeat_at_every_cursor_position() {
+    fn diagonal_switches_between_two_ages_on_the_96khz_speaker_clock() {
         let mut delay = Reflections::default();
-        let taps = [26, 31, 127].map(Reflection::new);
-        let mut previous = [0.; 257];
-        for frame in 0..256 {
-            let mut current = [0.; 257];
-            for (age, sample) in current.iter_mut().enumerate() {
-                *sample = delay.reflect(f64::from(age == 0), &taps);
+        let diagonal = [geometry(96_000.)[2]];
+        for frame in 0..(4 * 129) {
+            let input = f64::from(frame);
+            let reflected = delay.reflect(input, &diagonal);
+            if frame >= 258 {
+                let age = if (1..=82).contains(&(frame % 129)) {
+                    212.
+                } else {
+                    82.
+                };
+                assert_eq!(input - reflected, age, "frame {frame}");
             }
-            if frame != 0 {
-                assert_eq!(current, previous);
-            }
-            previous = current;
         }
     }
 

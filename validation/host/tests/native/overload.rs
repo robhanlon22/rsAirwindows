@@ -111,6 +111,34 @@ fn point_center_still_applies_input_trim() {
 }
 
 #[test]
+fn point_keeps_quiet_attacks_in_the_original_expansion_range() {
+    // First sample from the original Point VST at unity trim and
+    // half speed. A gain ceiling flattens even these quiet transients.
+    for single in [false, true] {
+        let mut plugin = load(find("Point"));
+        for (amount, expected) in [(0.9, 0.23363318), (0.95, 0.46118642)] {
+            plugin.reset();
+            let mut l = [0.05];
+            let mut r = [-0.025];
+            run(
+                &mut plugin,
+                single,
+                44100.,
+                &[0.5, amount, 0.5],
+                &mut l,
+                &mut r,
+            );
+            assert!((l[0] - expected).abs() < 1e-6, "{amount} left {}", l[0]);
+            assert!(
+                (r[0] + expected * 0.5).abs() < 1e-6,
+                "{amount} right {}",
+                r[0]
+            );
+        }
+    }
+}
+
+#[test]
 fn point_controls_expansion_before_the_first_transient_and_after_reset() {
     for single in [false, true] {
         for rate in [44_100., 96_000., 192_000.] {
@@ -123,7 +151,7 @@ fn point_controls_expansion_before_the_first_transient_and_after_reset() {
                     assert!(l[0] > 0.4 && r[0] < -0.2, "expansion must stay active");
                     assert!(l.iter().all(|&v| v > 0. && v <= 1.000_001), "left {}", l[0]);
                     assert!(
-                        r.iter().all(|&v| (-0.500_001..0.).contains(&v)),
+                        r.iter().all(|&v| (-1.000_001..0.).contains(&v)),
                         "right {}",
                         r[0]
                     );
