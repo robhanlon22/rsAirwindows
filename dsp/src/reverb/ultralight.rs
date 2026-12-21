@@ -25,6 +25,7 @@ impl RoomClock {
     }
 
     pub fn accumulate(&mut self, input: [f64; 2], step: f64) -> Option<Frame> {
+        let input = super::room_send(input);
         self.phase += step;
         let carry = (self.phase - 1.).max(0.);
         for (sum, x) in self.sum.iter_mut().zip(input) {

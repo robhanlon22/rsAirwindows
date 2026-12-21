@@ -198,6 +198,9 @@ fn stage(name: &str, source: &mut String) -> io::Result<()> {
     if name == "VerbSevens" {
         return Ok(());
     }
+    let dry = "double drySampleR = inputSampleR;";
+    let send = unique_offset(name, source, dry)? + dry.len();
+    source.insert_str(send, super::LIMIT_SEND);
     replace(
         name,
         source,

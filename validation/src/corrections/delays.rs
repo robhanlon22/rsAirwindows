@@ -489,7 +489,8 @@ fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
             );
         }
         update = format!(
-            "static RoomInput resample;
+            "{limit}
+            static RoomInput resample;
             if (resample.tick(inputSampleL,inputSampleR,getSampleRate())) {{
                 {tank}
                 pointAL=pointBL; pointBL=inputSampleL;
@@ -497,7 +498,8 @@ fn distance_steps(source: &mut String, name: &str) -> io::Result<()> {
             }}
             double mixedL = resample.mix(*in1,pointAL,pointBL,wet);
             double mixedR = resample.mix(*in2,pointAR,pointBR,wet);
-        "
+        ",
+            limit = super::LIMIT_SEND
         );
     } else {
         update.push_str("double mixedL = *in1, mixedR = *in2;\n");

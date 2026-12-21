@@ -4,11 +4,6 @@ use std::io;
 
 const FIRST_FILTER: &str = "double outSample = (inputSampleL * fixA[fix_a0]) + fixA[fix_sL1];";
 
-const PREAMP: &str = r"
-        if (fabs(inputSampleL) > 8.) inputSampleL = copysign(16. - 64./fabs(inputSampleL), inputSampleL);
-        if (fabs(inputSampleR) > 8.) inputSampleR = copysign(16. - 64./fabs(inputSampleR), inputSampleR);
-";
-
 const FILTER: &str = r"const auto ampLoss = [](double input, unsigned &quiet) {
         const double level = fabs(input) * 1024.;
         if (level >= 1.) quiet = 0;
@@ -77,7 +72,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "BigAmp" | "MidAmp" | "LilAmp" | "CrickBass" | "GrindAmp" | "LeadAmp"
     ) {
         let offset = unique_offset(name, source, FIRST_FILTER)?;
-        source.insert_str(offset, PREAMP);
+        source.insert_str(offset, super::LIMIT_SEND);
     }
     let per_channel = match name {
         "BigAmp" => 10,

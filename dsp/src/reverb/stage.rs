@@ -189,7 +189,7 @@ impl<V: Venue> Stage<V> {
     ) {
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);
-            let frame = self.process(dry, tuning, &mut inner);
+            let frame = self.process(super::room_send(dry), tuning, &mut inner);
             let frame = math::mix(dry, outer(frame), f64::from(mix));
             [*l, *r] = self.noise.output_decorrelated(frame, precision);
         }

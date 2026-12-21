@@ -18,6 +18,58 @@ fn run(
 }
 
 #[test]
+fn room_sends_reject_extreme_peaks_without_limiting_the_dry_signal() {
+    // The delay lines can replay an input spike long after the host
+    // has returned to silence. Exercise the early and late returns.
+    const PEAK: f64 = 1_048_576.;
+    for (name, mix) in [
+        ("kCyberCity", 2),
+        ("kRockstar", 3),
+        ("kRockstar2", 4),
+        ("Ultralight", 5),
+        ("Ultralight2", 4),
+        ("Ultralight3", 4),
+    ] {
+        let desc = find(name);
+        for rate in [44100, 48000, 96000] {
+            let delay = desc.latency_at(rate as f64) as usize;
+            for single in [false, true] {
+                let render = |wet: bool| {
+                    // Zero Distance leaves the direct path unfiltered.
+                    let mut p = vec![if wet { 0.68 } else { 0. }; desc.params.len()];
+                    p[mix] = if wet { 1. } else { 0. };
+                    let mut left = vec![0.; if wet { rate } else { 1024 }];
+                    let mut right = left.clone();
+                    left[512] = PEAK;
+                    right[623] = -PEAK;
+                    super::render_in_blocks(
+                        desc,
+                        &p,
+                        single,
+                        rate as f64,
+                        256,
+                        &mut left,
+                        &mut right,
+                    );
+                    [left, right]
+                };
+                let [left, right] = render(false);
+                assert_eq!(left[512 + delay], PEAK, "{name} at {rate}");
+                assert_eq!(right[623 + delay], -PEAK, "{name} at {rate}");
+                let wet = render(true);
+                assert!(
+                    wet.iter().flatten().all(|x| x.abs() < 2.),
+                    "{name} at {rate}"
+                );
+                let tail = wet.iter().flat_map(|lane| &lane[rate / 4..]);
+                let peak = tail.map(|x| x.abs()).fold(0., f64::max);
+                assert!((0.001..1.).contains(&peak), "{name} at {rate}: {peak}");
+            }
+        }
+    }
+}
+
+#[test]
 fn point_center_recovers_dry_audio_immediately() {
     for single in [false, true] {
         for rate in [44_100., 192_000.] {

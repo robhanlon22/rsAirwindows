@@ -3,6 +3,7 @@
 ## 0.7.0
 
 - kCyberCity, kRockstar and kRockstar2 keep a low background sound in the room even when the input is silent. Ultralight, Ultralight2 and Ultralight3 let individual echoes ring out more strongly while limiting the combined feedback.
+- These six rooms also soften extreme peaks above +18 dBFS before they can enter the delays and play back seconds later. The dry signal keeps its level.
 - BigAmp, MidAmp, FireAmp, LeadAmp and the left input of CrickBass regain the moving speaker reflections heard on sustained notes. The movement keeps the same speed at different project rates.
 - Point gives quiet drum hits more punch at high expansion settings. Strong peaks still ease into a limit. Leave headroom after the plug-in.
 - TapeFat brings back the bass boost on the Fat side and the stronger subtraction on the Lean side. The difference is largest at Depth 3. TapeDelay keeps its existing feedback level.
