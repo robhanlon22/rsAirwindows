@@ -287,8 +287,15 @@ impl<const N: usize> Gains<N> {
             if a.remaining == 0 {
                 // No more retargeting. Only the second ramp is live.
                 let end = len + b.remaining.min(curve.len() - len);
-                for point in &mut curve[len..end] {
-                    point[index] = b.advance() as f32;
+                // Keep the exact endpoint snap out of the addition loop.
+                let stop = len + b.remaining.saturating_sub(1).min(end - len);
+                for point in &mut curve[len..stop] {
+                    b.current += b.step;
+                    point[index] = b.current as f32;
+                }
+                b.remaining -= stop - len;
+                if stop < end {
+                    curve[stop][index] = b.advance() as f32;
                 }
                 return end;
             }
@@ -332,12 +339,21 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         });
     }
 
-    // If every moving first stage is still on the straight part of
-    // its ramp, every sample gives the second stage a new target. Put
-    // independent controls side by side so the compiler can evaluate
-    // those recurrences in parallel. The last tick still snaps to the
-    // target in the ordinary scalar path below. Inline so the optimizer
-    // can see the bounded curve length and keep wide ramps in registers.
+    // On small banks we need half the controls in flight to repay
+    // setup. Wider banks can amortize the loop across more controls,
+    // even when only one in six can glide.
+    #[inline]
+    fn enough_lanes(mask: u64) -> bool {
+        let active = mask.count_ones() as usize;
+        active * 2 >= N || (active >= 3 && active * 6 >= N)
+    }
+
+    const MIN_GLIDE: usize = 8;
+
+    // Evaluate independent ramps side by side up to the first endpoint.
+    // Return the controls and number of points written. A tiny edit or
+    // a settling ramp in one column need not serialize the other columns.
+    // Inline through fill_curve so the compiler sees the bounded length.
     #[inline(always)]
     fn glide(
         &mut self,
@@ -345,7 +361,9 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         held: &[f32; N],
         frames: usize,
         curve: &mut [[f32; N]],
-    ) -> bool {
+    ) -> (u64, usize) {
+        let mut span = curve.len();
+        let mut ready = self.moving;
         let mut first = [0.; N];
         let mut second = [0.; N];
         let mut step = [0.; N];
@@ -353,7 +371,7 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         for j in 0..N {
             if self.moving & (1 << j) == 0 {
                 if held[j].to_bits() == (-0.0_f32).to_bits() {
-                    return false;
+                    return (0, 0);
                 }
                 first[j] = f64::from(held[j]);
                 second[j] = first[j];
@@ -361,14 +379,27 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
             }
             let (a, b) = self.gains.stages(j);
             a.set(f64::from(params[j]), frames);
-            if a.remaining <= curve.len() || !a.retargets_each_tick(b) {
-                return false;
+            let advancing = a.retargets_each_tick(b);
+            if N <= 4 {
+                // For a few controls, use the vector loop only when
+                // the entire curve fits without a scalar handoff.
+                if a.remaining <= span || !advancing {
+                    return (0, 0);
+                }
+            } else if a.remaining <= Self::MIN_GLIDE || !advancing {
+                ready &= !(1 << j);
+                continue;
+            } else {
+                span = span.min(a.remaining - 1);
             }
             first[j] = a.current;
             second[j] = b.current;
             step[j] = a.step;
         }
-        for point in &mut *curve {
+        if !Self::enough_lanes(ready) {
+            return (0, 0);
+        }
+        for point in &mut curve[..span] {
             for j in 0..N {
                 first[j] += step[j];
                 slope[j] = (first[j] - second[j]) / frames as f64;
@@ -377,22 +408,23 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
             }
         }
         for j in 0..N {
-            if self.moving & (1 << j) == 0 {
+            if ready & (1 << j) == 0 {
                 continue;
             }
             let (a, b) = self.gains.stages(j);
             a.current = first[j];
-            a.remaining -= curve.len();
+            a.remaining -= span;
             b.target = first[j];
             b.current = second[j];
             b.step = slope[j];
             b.remaining = frames - 1;
         }
-        true
+        (ready, span)
     }
 
-    // Sparse edits and ramps nearing their endpoints can have very
-    // different lengths. Visit each moving control once per curve.
+    // The shared prefix covers only the ready controls. Fill other
+    // controls from the first sample and resume the rest at the seam.
+    #[inline(always)]
     fn fill_curve(
         &mut self,
         params: &[f32; N],
@@ -400,22 +432,38 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
         frames: usize,
         curve: &mut [[f32; N]],
     ) -> usize {
-        curve.fill(*held);
-        let mut pending = self.moving;
-        let mut used = 0;
+        let (ready, span) = if N >= 2
+            && frames > 1
+            && curve.len() >= Self::MIN_GLIDE
+            && Self::enough_lanes(self.moving)
+        {
+            self.glide(params, held, frames, curve)
+        } else {
+            (0, 0)
+        };
+        let mut used = span;
+        curve[span..].fill(*held);
+        let mut pending = if span == curve.len() {
+            self.moving & !ready
+        } else {
+            self.moving
+        };
         while pending != 0 {
             let j = pending.trailing_zeros() as usize;
             pending &= pending - 1;
-            let len = self
-                .gains
-                .fill_control(j, f64::from(params[j]), frames, curve);
+            let skip = if (1 << j) & ready != 0 { span } else { 0 };
+            let len = skip
+                + self
+                    .gains
+                    .fill_control(j, f64::from(params[j]), frames, &mut curve[skip..]);
             used = used.max(len);
             if !self.gains.moving(j) {
                 self.moving &= !(1 << j);
-                // The intermediate target can have a different sign
-                // of zero. Carry it until the last moving control rests.
+                // Carry the exact value, including the sign of zero.
+                // A column settling inside the prefix still has blank
+                // positions there even if it matches the held target.
                 let last = curve[len - 1][j];
-                if held[j].to_bits() != last.to_bits() {
+                if len < span || held[j].to_bits() != last.to_bits() {
                     held[j] = last;
                     for point in &mut curve[len..] {
                         point[j] = last;
@@ -489,16 +537,7 @@ impl<const N: usize, R: Retarget<N>> Motion<N, R> {
             while self.moving != 0 && i < len {
                 let first = i;
                 let n = curve.len().min(len - first);
-                if N >= 2
-                    && frames > 1
-                    && n >= 8
-                    && self.moving.count_ones() as usize * 2 >= N
-                    && self.glide(params, &p, frames, &mut curve[..n])
-                {
-                    i += n;
-                } else {
-                    i += self.fill_curve(params, &mut p, frames, &mut curve[..n]);
-                }
+                i += self.fill_curve(params, &mut p, frames, &mut curve[..n]);
                 if batch {
                     process(&curve[..i - first], first..i, tail.saturating_add(len - i));
                 } else {
@@ -692,6 +731,44 @@ mod tests {
                     if range.start + i >= 32 {
                         assert_eq!(p[0].to_bits(), (-0.0_f32).to_bits());
                     }
+                }
+            });
+        }
+    }
+
+    #[test]
+    fn a_masked_bank_can_glide_past_a_settling_column() {
+        // Nine smooth controls in a wider bank. One first-stage ramp
+        // ends inside the next curve, one is already on its second
+        // ramp and one has a step below the retargeting threshold.
+        const MASK: u64 = 0b10100011100011110000;
+        let mut single = Motion::<22>::default();
+        let mut grouped = Motion::<22>::default();
+        let mut controls = [0.; 22];
+        controls[4] = 1.;
+        for (edit, len) in [1, 50, 32, 32, 17, 127].into_iter().enumerate() {
+            match edit {
+                1 => controls[4] = -0.,
+                2 => controls[5] = 1.,
+                3 => {
+                    controls[6..].fill(0.75);
+                    controls[7] = f32::from_bits(1);
+                }
+                4 => controls[6..].fill(0.25),
+                _ => {}
+            }
+            let mut expected = Vec::new();
+            for _ in 0..len {
+                single.render::<MASK>(&controls, 48000., 1, |p, _, _| {
+                    expected.push(p.map(f32::to_bits));
+                });
+            }
+            grouped.tail = 31;
+            grouped.walk::<MASK>(&controls, 48000., len, true, |curve, range, tail| {
+                assert_eq!(tail, 31 + len - range.end);
+                for (i, frame) in range.enumerate() {
+                    let point = curve[i.min(curve.len() - 1)];
+                    assert_eq!(point.map(f32::to_bits), expected[frame]);
                 }
             });
         }

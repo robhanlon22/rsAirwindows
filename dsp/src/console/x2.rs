@@ -48,7 +48,7 @@ fn trim_index(trim: f64) -> usize {
 pub struct TapeSettings {
     trim: f64,
     wet: f64,
-    drive: Drive,
+    gain: f64,
     scale: f64,
 }
 
@@ -65,7 +65,7 @@ impl TapeSettings {
         Self {
             trim: (more * 2.0 + 1.0) * gain,
             wet: super::engagement(more),
-            drive: Drive::new(((more * 0.42).powf(3.) * scale).max(1e-05), 1.),
+            gain: ((more * 0.42).powf(3.) * scale).max(1e-05),
             scale,
         }
     }
@@ -93,14 +93,16 @@ impl Tape {
     pub fn process(&mut self, input: [f64; 2], settings: &TapeSettings) -> [f64; 2] {
         let rate = settings.scale * 44100.;
         let trim = self.trim.follow(settings.trim, rate);
-        let [wet, gain] = self
-            .controls
-            .follow([settings.wet, settings.drive.gain], rate);
-        let mut drive = settings.drive;
-        drive.gain = gain;
+        let [wet, gain] = self.controls.follow([settings.wet, settings.gain], rate);
+        // The design clock is fixed. Keep the unit scale visible at the
+        // moving head so it can read its two integer taps directly.
+        let drive = Drive::new(gain, 1.);
         let frame = input.map(|x| x * trim);
-        let tape =
-            std::array::from_fn(|i| self.channels[i].process(frame[i], settings.scale, drive));
+        let [left, right] = &mut self.channels;
+        let tape = [
+            left.process(frame[0], settings.scale, drive),
+            right.process(frame[1], settings.scale, drive),
+        ];
         crate::math::mix(frame, tape, wet)
     }
 }

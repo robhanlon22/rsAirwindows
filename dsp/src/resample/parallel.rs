@@ -569,7 +569,7 @@ impl Rows {
         // On the steady 2:1 grid every other tap is an exact zero
         // except the center. Keep the sparse four-frame path there.
         if LANES == 4 && self.half_band && lag.as_slice() == [6, 4, 2, 0] {
-            let out = self.half_band(history, head);
+            let out = self.fixed_grid::<N, 4, 2>(history, head);
             return std::array::from_fn(|i| out[i]);
         }
         // When the host runs at twice the design rate, the return
@@ -637,33 +637,57 @@ impl Rows {
         self.group::<N, LANES, false>(history, head, rows, lag, advance)
     }
 
+    // A uniform grid reuses all but one sample between adjacent
+    // coefficients. Midpoints read consecutive samples. The matched
+    // return skips exact zero taps, keeping the center in tap order.
     #[inline]
-    fn half_band<const N: usize>(&self, history: &[Frame; N], head: usize) -> [Frame; 4] {
-        debug_assert!(self.half_band);
-        let row = &self.rows[0];
+    fn fixed_grid<const N: usize, const LANES: usize, const STEP: usize>(
+        &self,
+        history: &[Frame; N],
+        head: usize,
+    ) -> [Frame; LANES] {
+        const {
+            assert!(STEP == 1 || STEP == 2);
+            assert!(LANES == 1 || LANES == 4 || LANES == 8);
+        }
+        debug_assert!(STEP == 1 || self.half_band);
+        // The input midpoint uses phase one, the integral return phase zero.
+        let row = &self.rows[usize::from(STEP == 1)];
+        debug_assert_eq!(row.offset & Row::REVERSED, 0);
+        let head = head.wrapping_sub(row.offset as usize);
         let start = row.base as usize;
         let taps = &self.gains[start..start + row.count as usize];
-        let sum = row.sum;
-        let head = head.wrapping_sub(row.offset as usize);
-        let mut acc = [[0.; 2]; 4];
-        let at = |j: usize| history[head.wrapping_sub(j) & (N - 1)];
-        let mut feed = |v: [Frame; 4], gain: f64| {
-            for (frame, sample) in acc.iter_mut().zip(v) {
-                frame[0] += sample[0] * gain;
-                frame[1] += sample[1] * gain;
+        let at = |i: usize| history[head.wrapping_sub(i) & (N - 1)];
+        let mut sum = [[0.; 2]; LANES];
+        let mut line: [Frame; LANES] = std::array::from_fn(|i| at(i * STEP));
+        let mut feed = |j: usize, current: &[Frame; LANES]| {
+            for (i, acc) in sum.iter_mut().enumerate() {
+                let [x, y] = current[LANES - 1 - i];
+                acc[0] += x * taps[j];
+                acc[1] += y * taps[j];
             }
         };
         let middle = taps.len() / 2;
-        let (mut x, mut y, mut z) = (at(0), at(2), at(4));
-        for j in (0..taps.len()).step_by(2) {
-            let w = at(j + 6);
-            feed([w, z, y, x], taps[j]);
-            (x, y, z) = (y, z, w);
-            if j + 1 == middle {
-                feed([at(j + 7), at(j + 5), at(j + 3), at(j + 1)], taps[j + 1]);
+        let parts = if STEP == 2 {
+            [0..middle, middle + 1..taps.len()]
+        } else {
+            [0..taps.len(), 0..0]
+        };
+        for part in parts {
+            if part.start > 0 {
+                let center = std::array::from_fn(|i| at(middle + i * STEP));
+                feed(middle, &center);
+            }
+            for j in part.step_by(STEP) {
+                line[LANES - 1] = at(j + (LANES - 1) * STEP);
+                feed(j, &line);
+                // A fixed shift keeps the live samples in registers.
+                for k in 1..LANES {
+                    line[k - 1] = line[k];
+                }
             }
         }
-        acc.map(|frame| frame.map(|x| x / sum))
+        sum.map(|frame| frame.map(|x| x / row.sum))
     }
 
     // Each half of an eight-frame read uses its usual four-lane
@@ -713,6 +737,9 @@ impl Rows {
 
     #[inline]
     fn read<const N: usize>(&self, history: &[Frame; N], head: usize, index: usize) -> Frame {
+        if self.half_band {
+            return self.fixed_grid::<N, 1, 2>(history, head)[0];
+        }
         let row = &self.rows[index];
         let base = row.base as usize;
         let coefficients = &self.gains[base..base + row.count as usize];
@@ -1214,9 +1241,8 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     }
 
     #[inline]
-    pub(super) fn paired(&self, frames: usize) -> bool {
-        frames >= 4
-            && self.doubled()
+    pub(super) fn paired(&self) -> bool {
+        self.doubled()
             && self.source.wait == 0
             && self.source.phase == 0.
             && self.wet.frames.len() == 128
@@ -1257,21 +1283,45 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         b: &mut [f64],
     ) {
         debug_assert_eq!(a.len(), b.len());
-        debug_assert!(a.len().is_multiple_of(8));
-        for (i, (a, b)) in a
-            .as_chunks_mut::<8>()
-            .0
-            .iter_mut()
-            .zip(b.as_chunks_mut::<8>().0)
-            .enumerate()
-        {
-            let midpoints = self.midpoints(i * 4, |j| next(i * 4 + j));
-            for (j, middle) in midpoints.into_iter().enumerate() {
-                let t = self.source.host + i * 4 + j + 1;
-                let sample = self.source.input[t.wrapping_sub(self.source.delay)];
-                [a[j * 2], b[j * 2]] = middle;
-                [a[j * 2 + 1], b[j * 2 + 1]] = sample.map(|v| 0. + v);
+        debug_assert!(a.len().is_multiple_of(2));
+        let n = a.len() / 2;
+        if n == 1 {
+            let samples = self.midpoints::<1>(0, 1, next);
+            self.interleave(0, samples, a, b);
+            return;
+        }
+        let mut start = 0;
+        while start + 8 <= n {
+            let samples = self.midpoints::<8>(start, 8, |j| next(start + j));
+            self.interleave(start, samples, a, b);
+            start += 8;
+        }
+        if start < n {
+            let rem = n - start;
+            if rem <= 4 {
+                let samples = self.midpoints::<4>(start, rem, |j| next(start + j));
+                self.interleave(start, samples, a, b);
+            } else {
+                let samples = self.midpoints::<8>(start, rem, |j| next(start + j));
+                self.interleave(start, samples, a, b);
             }
+        }
+    }
+
+    #[inline]
+    fn interleave<const LANES: usize>(
+        &self,
+        start: usize,
+        midpoints: [Frame; LANES],
+        a: &mut [f64],
+        b: &mut [f64],
+    ) {
+        for (i, middle) in midpoints.into_iter().take(a.len() / 2 - start).enumerate() {
+            let j = start + i;
+            let t = self.source.host + j + 1;
+            let sample = self.source.input[t.wrapping_sub(self.source.delay)];
+            [a[2 * j], b[2 * j]] = middle;
+            [a[2 * j + 1], b[2 * j + 1]] = sample.map(|v| 0. + v);
         }
     }
 
@@ -1327,7 +1377,12 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     }
 
     #[inline(never)]
-    pub(super) fn midpoints(&mut self, offset: usize, next: impl Fn(usize) -> Frame) -> [Frame; 4] {
+    pub(super) fn midpoints<const LANES: usize>(
+        &mut self,
+        offset: usize,
+        count: usize,
+        next: impl Fn(usize) -> Frame,
+    ) -> [Frame; LANES] {
         let s = &mut self.source;
         let rows = &s
             .tables
@@ -1338,32 +1393,18 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
         let host = s.host + offset;
         // The 2:1 analysis spans at most 56 host periods, even on
         // the longer high-gain window. Reuse its fixed mask per tap.
-        debug_assert!(2 * s.center() + 5 <= s.input.0.len());
+        debug_assert!((1..=LANES).contains(&count));
+        debug_assert!(2 * s.center() + LANES <= s.input.0.len());
         let history: &mut [Frame; 64] = s.input.0.as_mut().try_into().expect("2:1 analysis ring");
         // Each new host frame supplies an interpolated midpoint
         // followed by the original sample. Only forecast midpoints.
-        for i in 0..4 {
+        for i in 0..count {
             history[(host + 1 + i) & 63] = next(i);
         }
-        let row = &rows.rows[1];
-        debug_assert_eq!(row.offset & Row::REVERSED, 0);
-        let start = row.base as usize;
-        let taps = &rows.gains[start..start + row.count as usize];
-        // The half-grid taps are identical for all four frames.
-        // Shift the shared history by one per tap, in original order.
-        let h = (host + 4 + usize::from(s.lead)).wrapping_sub(row.offset as usize);
-        let at = |i| history[h.wrapping_sub(i) & 63];
-        let (mut a, mut b, mut c) = (at(0), at(1), at(2));
-        let mut sum = [[0.; 2]; 4];
-        for (i, &gain) in taps.iter().enumerate() {
-            let d = at(i + 3);
-            for (out, x) in sum.iter_mut().zip([d, c, b, a]) {
-                out[0] += x[0] * gain;
-                out[1] += x[1] * gain;
-            }
-            (a, b, c) = (b, c, d);
-        }
-        sum.map(|v| v.map(|x| x / row.sum))
+        // A partial group uses the same tap offsets. Advancing the
+        // read head by LANES cancels the lag of the active prefix.
+        // Discard spare outputs, never write or advance for them.
+        rows.fixed_grid::<64, LANES, 1>(history, host + LANES + usize::from(s.lead))
     }
 
     #[inline]
@@ -1593,16 +1634,18 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
     }
 
     // At 2:1 every host frame ends on an integral design tick.
-    // The four outputs share one phase, and a one-tick lookahead
+    // The outputs share one phase, and a one-tick lookahead
     // moves the read head back one tick without changing that phase.
     #[inline]
-    pub(super) fn reconstruct_pairs(
+    pub(super) fn reconstruct_pairs<const LANES: usize>(
         &mut self,
+        count: usize,
         lookahead: bool,
         next: impl Fn(usize) -> Frame,
-    ) -> [Frame; 4] {
-        debug_assert!(self.paired(4));
-        // A grouped 2:1 return needs 104 ticks plus lookahead. Even
+    ) -> [Frame; LANES] {
+        debug_assert!(self.paired());
+        debug_assert!((1..=LANES).contains(&count));
+        // A grouped 2:1 return needs 112 ticks plus lookahead. Even
         // for a 192 kHz design with WET=256, activation at 96 kHz
         // retains 128 ticks. Keep the logical cursor modulo WET.
         let frames: &mut [Frame; 128] = self
@@ -1612,18 +1655,19 @@ impl<T: Copy, const HZ: usize, const WET: usize, const DRY: usize> Bridge<T, HZ,
             .try_into()
             .expect("2:1 return ring");
         let tick = self.wet.tick;
-        for j in 0..8 {
+        for j in 0..2 * count {
             frames[(tick + j + 1) & 127] = next(j);
         }
-        self.wet.tick = (tick + 8) & (WET - 1);
-        let head = self.wet.tick.wrapping_sub(usize::from(lookahead));
+        self.wet.tick = (tick + 2 * count) & (WET - 1);
+        // As for midpoints, the active prefix is independent of lane width.
+        let head = (tick + 2 * LANES).wrapping_sub(usize::from(lookahead));
         let bank = self
             .source
             .tables
             .bank
             .as_ref()
             .expect("paired return requires a prepared bank");
-        bank.up.half_band(frames, head)
+        bank.up.fixed_grid::<128, LANES, 2>(frames, head)
     }
 
     #[inline]
@@ -2443,9 +2487,8 @@ mod tests {
                     assert_eq!(grouped.capture(x, x, i), scalar.capture(x, x, i));
                 }
                 for i in (first..first + 512).step_by(4) {
-                    assert!(!grouped.paired(3));
-                    assert!(grouped.paired(4));
-                    let frames = grouped.midpoints(0, |j| sample(i + j));
+                    assert!(grouped.paired());
+                    let frames = grouped.midpoints::<4>(0, 4, |j| sample(i + j));
                     for (j, frame) in frames.into_iter().enumerate() {
                         let x = sample(i + j);
                         let bits = |(v, k): (Frame, usize)| (v.map(f64::to_bits), k);
@@ -2463,7 +2506,7 @@ mod tests {
 
     #[test]
     fn paired_returns_match_individual_pushes_through_wrap_and_lookahead() {
-        fn check<const HZ: usize, const WET: usize>() {
+        fn check<const HZ: usize, const WET: usize, const LANES: usize>() {
             let rate = HZ as f64 / 2.;
             let make = || {
                 let mut clock = Bridge::<(), HZ, WET, 0>::prepared(crate::Preparation::new(rate));
@@ -2475,37 +2518,40 @@ mod tests {
                         tick = clock.next();
                     }
                 }
-                assert!(clock.paired(4));
+                assert!(clock.paired());
                 clock
             };
             let mut paired = make();
             let mut reference = make();
             let (_, offset) = super::super::alignment::<HZ, 1>(rate);
             for i in 0..157 {
+                let count = i % LANES + 1;
                 let shifted = i % 3 == 0;
                 let at = |j: usize| {
-                    let t = (8 * i + j) as f64;
+                    assert!(j < 2 * count);
+                    let t = (2 * LANES * i + j) as f64;
                     if j == 2 {
                         [-0., 0.]
                     } else {
                         [(t * 0.37).sin(), (t * 0.13).cos()]
                     }
                 };
-                let actual = paired.reconstruct_pairs(shifted, at);
-                let expected: [Frame; 4] = std::array::from_fn(|j| {
+                let actual = paired.reconstruct_pairs::<LANES>(count, shifted, at);
+                for (j, frame) in actual.into_iter().take(count).enumerate() {
                     reference.push(at(2 * j));
                     reference.push(at(2 * j + 1));
-                    reference.reconstruct(0., if shifted { offset } else { 0. })
-                });
+                    let expected = reference.reconstruct(0., if shifted { offset } else { 0. });
+                    assert_eq!(frame.map(f64::to_bits), expected.map(f64::to_bits));
+                }
                 assert_eq!(paired.wet.tick, reference.wet.tick);
-                assert_eq!(
-                    actual.map(|x| x.map(f64::to_bits)),
-                    expected.map(|x| x.map(f64::to_bits))
-                );
             }
         }
-        check::<96000, 128>();
-        check::<192000, 256>();
+        check::<96000, 128, 1>();
+        check::<96000, 128, 4>();
+        check::<96000, 128, 8>();
+        check::<192000, 256, 1>();
+        check::<192000, 256, 4>();
+        check::<192000, 256, 8>();
     }
 
     #[test]
@@ -2592,7 +2638,17 @@ mod tests {
                 history[head.wrapping_sub(age) & (HOST - 1)] = [1., -0.75];
                 let actual = rows.read_group::<HOST, 4, RETURN>(&history, head, [0; 4], lag);
                 for (i, &offset) in lag.iter().enumerate() {
-                    let expected = rows.read(&history, head.wrapping_sub(offset), 0);
+                    let end = head.wrapping_sub(offset);
+                    // Both the single and grouped reads skip the zero taps.
+                    // Compare them against the full, unsparsified dot product.
+                    let expected = Rows::dot::<HOST, false>(
+                        &history,
+                        end.wrapping_sub(row.offset as usize),
+                        taps,
+                    )
+                    .map(|v| v / row.sum);
+                    let scalar = rows.read(&history, end, 0);
+                    assert_eq!(scalar.map(f64::to_bits), expected.map(f64::to_bits));
                     assert_eq!(actual[i].map(f64::to_bits), expected.map(f64::to_bits));
                 }
             }

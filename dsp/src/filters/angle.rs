@@ -319,17 +319,28 @@ impl StereoCuts {
     }
 }
 
-#[derive(Debug, Default)]
-struct BankHistory {
-    poles: [Pole; 28],
-    depth: DampedDepth<28, 1>,
+#[derive(Debug, Clone, Copy)]
+struct Stage<const C: usize>([Pole; C]);
+
+impl<const C: usize> Default for Stage<C> {
+    fn default() -> Self {
+        Self([Pole::default(); C])
+    }
+}
+
+impl<const C: usize> Stage<C> {
+    #[inline]
+    fn filter(&mut self, input: [f64; C], frequency: f64) -> [f64; C] {
+        std::array::from_fn(|ch| self.0[ch].filter(input[ch], frequency))
+    }
 }
 
 /// ConsoleX3 has one selected depth per cut. Both sides see the same
 /// cutoff, transition and tick rate. Quiet history is channel-specific.
 #[derive(Debug)]
 pub(crate) struct VariableCut<const C: usize> {
-    channels: [BankHistory; C],
+    poles: [Stage<C>; 28],
+    depth: DampedDepth<28, C>,
     requested: f64,
     selection: crate::stages::Selection<28>,
     active: bool,
@@ -338,7 +349,8 @@ pub(crate) struct VariableCut<const C: usize> {
 impl<const C: usize> Default for VariableCut<C> {
     fn default() -> Self {
         Self {
-            channels: std::array::from_fn(|_| BankHistory::default()),
+            poles: [Stage::default(); 28],
+            depth: Default::default(),
             requested: 0.,
             selection: Default::default(),
             active: false,
@@ -347,19 +359,17 @@ impl<const C: usize> Default for VariableCut<C> {
 }
 
 impl<const C: usize> VariableCut<C> {
-    pub(crate) fn prepare(&mut self, depth: f64, spans: [(usize, usize); C]) {
+    pub(crate) fn prepare(&mut self, depth: f64, frames: usize, quiet: [usize; C]) {
         // ConsoleX3 casts its depth to an integer before looping,
         // so the transition is immediately *below* each integer.
         self.requested = crate::stages::floor_depth(depth);
-        for (bank, (frames, quiet)) in self.channels.iter_mut().zip(spans) {
-            bank.depth.prepare(
-                &mut bank.poles,
-                self.requested.ceil() as usize,
-                frames,
-                [quiet],
-                |pole, _, gain| pole.attenuate(gain),
-            );
-        }
+        self.depth.prepare(
+            &mut self.poles,
+            self.requested.ceil() as usize,
+            frames,
+            quiet,
+            |stage, ch, gain| stage.0[ch].attenuate(gain),
+        );
     }
     pub(crate) fn reset(&mut self) {
         *self = Self::default();
@@ -368,9 +378,7 @@ impl<const C: usize> VariableCut<C> {
         if self.active {
             // The cutoff can move back into range in this block.
             // Keep the depth selected at the block boundary.
-            for bank in &mut self.channels {
-                bank.poles.fill(Pole::default());
-            }
+            self.poles.fill(Stage::default());
             self.selection = Default::default();
             self.active = false;
         }
@@ -380,12 +388,103 @@ impl<const C: usize> VariableCut<C> {
     fn advance(&mut self, frequency: f64, rate: f64) -> usize {
         self.active = true;
         let count = self.selection.fractional(self.requested, rate);
-        for channel in &mut self.channels {
-            release_console(&mut channel.poles[..count], frequency);
+        let coefficient = frequency * 0.02;
+        if coefficient < math::NEAR_DC {
+            for stage in &mut self.poles[..count] {
+                for pole in &mut stage.0 {
+                    pole.release_near_dc(coefficient);
+                }
+            }
         }
         count
     }
 
+    // Work across adjacent ticks so a long cascade has independent samples
+    // in flight. Never move an update across a bypass or near-DC release.
+    pub(crate) fn group<const HIGH: bool, const B: usize>(
+        &mut self,
+        input: [[f64; C]; B],
+        frequency: [f64; B],
+        rate: f64,
+    ) -> [[f64; C]; B] {
+        if B == 1
+            || frequency
+                .iter()
+                .any(|&f| f * 0.02 < math::NEAR_DC || (!HIGH && f >= 1.))
+        {
+            return std::array::from_fn(|i| {
+                if HIGH {
+                    self.highpass(input[i], frequency[i], rate)
+                } else {
+                    self.lowpass(input[i], frequency[i], rate)
+                }
+            });
+        }
+        let mut low = input;
+        let mut output = if HIGH { input } else { [[0.; C]; B] };
+        if self.selection.holds(self.requested) {
+            let count = self.requested as usize;
+            let scale = 1. / self.requested;
+            for stage in &mut self.poles[..count] {
+                for i in 0..B {
+                    low[i] = stage.filter(low[i], frequency[i]);
+                    if HIGH {
+                        for ch in 0..C {
+                            output[i][ch] -= low[i][ch] * scale;
+                        }
+                    }
+                }
+            }
+            return if HIGH { output } else { low };
+        }
+        self.active = true;
+        // A rising or falling depth can move between ticks. Advance
+        // each crossfade exactly once, then process any unshared tail.
+        let mut weights = [[0.; 28]; B];
+        let mut scale = [0.; B];
+        let mut settled = [false; B];
+        let counts: [usize; B] = std::array::from_fn(|i| {
+            let count = self.selection.fractional(self.requested, rate);
+            scale[i] = 1. / self.selection.total();
+            settled[i] = self.selection.settled();
+            for (j, w) in weights[i][..count].iter_mut().enumerate() {
+                *w = if HIGH {
+                    self.selection.through(j)
+                } else {
+                    self.selection.weight(j + 1)
+                };
+            }
+            count
+        });
+        let prefix = counts.into_iter().min().unwrap_or(0);
+        let mut apply = |stage: &mut Stage<C>, i: usize, j: usize| {
+            low[i] = stage.filter(low[i], frequency[i]);
+            for ch in 0..C {
+                if HIGH {
+                    output[i][ch] -= low[i][ch] * scale[i] * weights[i][j];
+                } else {
+                    output[i][ch] += low[i][ch] * weights[i][j];
+                }
+            }
+        };
+        for (j, stage) in self.poles[..prefix].iter_mut().enumerate() {
+            for i in 0..B {
+                apply(stage, i, j);
+            }
+        }
+        for (i, count) in counts.into_iter().enumerate() {
+            for j in prefix..count {
+                apply(&mut self.poles[j], i, j);
+            }
+        }
+        std::array::from_fn(|i| {
+            if !HIGH && settled[i] {
+                low[i]
+            } else {
+                output[i]
+            }
+        })
+    }
     #[inline]
     pub(crate) fn highpass(&mut self, mut input: [f64; C], frequency: f64, rate: f64) -> [f64; C] {
         if frequency <= 0. {
@@ -395,10 +494,10 @@ impl<const C: usize> VariableCut<C> {
         let count = self.advance(frequency, rate);
         let weight = 1. / self.selection.total();
         let mut low = input;
-        for i in 0..count {
+        for (i, stage) in self.poles[..count].iter_mut().enumerate() {
             let through = self.selection.through(i);
+            low = stage.filter(low, frequency);
             for ch in 0..C {
-                low[ch] = self.channels[ch].poles[i].filter(low[ch], frequency);
                 input[ch] -= low[ch] * weight * through;
             }
         }
@@ -413,18 +512,16 @@ impl<const C: usize> VariableCut<C> {
         }
         let count = self.advance(frequency, rate);
         if self.selection.settled() {
-            for i in 0..count {
-                for (ch, value) in input.iter_mut().enumerate() {
-                    *value = self.channels[ch].poles[i].filter(*value, frequency);
-                }
+            for stage in &mut self.poles[..count] {
+                input = stage.filter(input, frequency);
             }
             return input;
         }
         let mut output = [0.; C];
-        for i in 0..count {
+        for (i, stage) in self.poles[..count].iter_mut().enumerate() {
             let weight = self.selection.weight(i + 1);
+            input = stage.filter(input, frequency);
             for ch in 0..C {
-                input[ch] = self.channels[ch].poles[i].filter(input[ch], frequency);
                 output[ch] += input[ch] * weight;
             }
         }
@@ -775,9 +872,9 @@ mod tests {
                 } else {
                     [0, count]
                 };
-                stereo.prepare(depth, quiet.map(|q| (count, q)));
+                stereo.prepare(depth, count, quiet);
                 for (channel, q) in separate.iter_mut().zip(quiet) {
-                    channel.prepare(depth, [(count, q)]);
+                    channel.prepare(depth, count, [q]);
                 }
                 for tick in 0..count {
                     let f = [1., 0., 0.9, 0.0008, 0.15, 1e-9][(block + tick / 41) % 6];
@@ -802,17 +899,81 @@ mod tests {
     }
 
     #[test]
+    fn adjacent_cut_ticks_preserve_independent_lane_histories() {
+        fn run<const HIGH: bool>() {
+            let mut pair = VariableCut::<2>::default();
+            let mut separate = [VariableCut::<1>::default(), VariableCut::default()];
+            for block in 0..108 {
+                let rate = [44_100., 96_000., 192_000.][block % 3];
+                let depth = [27.99, 1., 2.999, 28., 3.2, 1.5][block % 6];
+                let frames = [31, 2049, 2, 157, 2047, 1][block % 6];
+                let quiet = if block % 4 < 2 {
+                    [frames, 0]
+                } else {
+                    [0, frames]
+                };
+                pair.prepare(depth, frames, quiet);
+                for (channel, q) in separate.iter_mut().zip(quiet) {
+                    channel.prepare(depth, frames, [q]);
+                }
+                let cutoff = |i: usize| [0.02, 1., 0., 1e-9, 0.3, 0.75][(i / 67 + block) % 6];
+                let signal = |i: usize| {
+                    quiet.map(|q| {
+                        if q > 0 {
+                            -0.
+                        } else if i.is_multiple_of(79) {
+                            2.
+                        } else {
+                            -0.43
+                        }
+                    })
+                };
+                let mut tick = 0;
+                while tick < frames {
+                    let actual = if tick + 1 < frames {
+                        pair.group::<HIGH, 2>(
+                            [signal(tick), signal(tick + 1)],
+                            [cutoff(tick), cutoff(tick + 1)],
+                            rate,
+                        )
+                    } else {
+                        [
+                            pair.group::<HIGH, 1>([signal(tick)], [cutoff(tick)], rate)[0],
+                            [0.; 2],
+                        ]
+                    };
+                    for frame in actual.into_iter().take(frames - tick) {
+                        for ((channel, input), out) in
+                            separate.iter_mut().zip(signal(tick)).zip(frame)
+                        {
+                            let [reference] = if HIGH {
+                                channel.highpass([input], cutoff(tick), rate)
+                            } else {
+                                channel.lowpass([input], cutoff(tick), rate)
+                            };
+                            assert_eq!(out.to_bits(), reference.to_bits());
+                        }
+                        tick += 1;
+                    }
+                }
+            }
+        }
+        run::<false>();
+        run::<true>();
+    }
+
+    #[test]
     fn variable_cut_keeps_a_briefly_idle_stage_until_the_timeout() {
         for idle in [1, 2047, 2048] {
             let mut filter = VariableCut::default();
-            filter.prepare(2., [(1, 0)]);
+            filter.prepare(2., 1, [0]);
             filter.lowpass([0.25], 0.5, 96_000.);
-            filter.prepare(1., [(idle, 0)]);
+            filter.prepare(1., idle, [0]);
             for _ in 0..idle {
                 filter.lowpass([0.], 0.5, 96_000.);
             }
-            filter.prepare(2., [(1, 0)]);
-            let stage = &filter.channels[0].poles[1];
+            filter.prepare(2., 1, [0]);
+            let stage = &filter.poles[1].0[0];
             assert_eq!(stage.position == 0., idle == 2048);
             assert_eq!(stage.angle == 0., idle == 2048);
         }

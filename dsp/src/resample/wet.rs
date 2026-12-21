@@ -818,13 +818,8 @@ fn convert_slice<
             }
             continue;
         }
-        if HZ >= 96000
-            && (P::PLAIN || P::HOST_MIX || P::LOOKAHEAD)
-            && BLOCK >= 4
-            && left.len().is_multiple_of(4)
-            && converter.paired(left.len())
-        {
-            convert_pairs::<N, R, HZ, P, WET, DRY, DENSE>(
+        if HZ >= 96000 && (P::PLAIN || P::HOST_MIX || P::LOOKAHEAD) && converter.paired() {
+            convert_pairs::<N, R, HZ, P, WET, DRY, DENSE, BLOCK>(
                 post,
                 converter,
                 curve,
@@ -909,12 +904,14 @@ fn convert_slice<
             }
             converter.finish_block::<DENSE>(n, phase[n - 1], curve, held);
         } else {
-            let paired = BLOCK >= 4 && converter.paired(left.len());
+            let paired = BLOCK >= 4 && left.len() >= 4 && converter.paired();
             let mut ready = None;
             for i in 0..left.len() {
                 if paired && i.is_multiple_of(4) {
                     ready = (i + 4 <= left.len()).then(|| {
-                        converter.midpoints(0, |j| R::send(R::admit([left[i + j], right[i + j]])))
+                        converter.midpoints::<4>(0, 4, |j| {
+                            R::send(R::admit([left[i + j], right[i + j]]))
+                        })
                     });
                 }
                 let (l, r) = (&mut left[i], &mut right[i]);
@@ -1065,6 +1062,7 @@ fn convert_pairs<
     const WET: usize,
     const DRY: usize,
     const DENSE: bool,
+    const MAX: usize,
 >(
     post: &mut P,
     converter: &mut Bridge<[f32; N], HZ, WET, DRY>,
@@ -1076,13 +1074,14 @@ fn convert_pairs<
     // One design tick at 2:1 lasts half a host frame. Delay
     // the dry branch by one frame and the wet by the remaining tick.
     let delay = usize::from(P::LOOKAHEAD);
-    let mut a = [0.; 2 * BLOCK];
-    let mut b = [0.; 2 * BLOCK];
-    let mut subtract = [[0.; 2]; 2 * BLOCK];
-    let mut gain = [1.; BLOCK];
     let n = left.len();
-    let a = &mut a[..2 * n];
-    let b = &mut b[..2 * n];
+    let mut a = [[0.; 2]; MAX];
+    let mut b = [[0.; 2]; MAX];
+    let mut subtract = [[[0.; 2]; 2]; MAX];
+    let mut gain = [1.; MAX];
+    let a = a[..n].as_flattened_mut();
+    let b = b[..n].as_flattened_mut();
+    let subtract = subtract[..n].as_flattened_mut();
     converter.analyze_pairs(|i| R::send(R::admit([left[i], right[i]])), a, b);
     if !P::zero_dry::<R>() {
         for i in 0..n {
@@ -1136,28 +1135,47 @@ fn convert_pairs<
         }
     }
     converter.finish_block::<DENSE>(n, 0., curve, held);
-    // Four host outputs always read from the same phase at
-    // lags of 6, 4, 2 and 0 ticks. Keep the final add to +0
-    // to match the ordinary dry mix on signed silence.
-    for (i, (a, b)) in a
-        .as_chunks::<8>()
-        .0
-        .iter()
-        .zip(b.as_chunks::<8>().0)
-        .enumerate()
-    {
-        let wet = converter.reconstruct_pairs(P::LOOKAHEAD, |j| {
-            let [x, y] = subtract[8 * i + j];
-            [a[j] - x, b[j] - y]
-        });
-        for (j, [x, y]) in wet.into_iter().enumerate() {
-            let t = 4 * i + j;
-            let [dl, dr] = if P::zero_dry::<R>() {
-                [0.; 2]
-            } else {
-                [left[t], right[t]]
-            };
-            [left[t], right[t]] = R::finish([dl + x * gain[t], dr + y * gain[t]]);
+    // All returns land on the same phase at even tick lags.
+    let sample = |i: usize| {
+        let [x, y] = subtract[i];
+        [a[i] - x, b[i] - y]
+    };
+    // Keep the add to +0 even on the wet-only path for signed silence.
+    let mut mix = |i: usize, [x, y]: [f64; 2]| {
+        let [dl, dr] = if P::zero_dry::<R>() {
+            [0.; 2]
+        } else {
+            [left[i], right[i]]
+        };
+        [left[i], right[i]] = R::finish([dl + x * gain[i], dr + y * gain[i]]);
+    };
+    let mut first = 0;
+    if n == 1 {
+        let wet = converter.reconstruct_pairs::<1>(1, P::LOOKAHEAD, sample);
+        mix(0, wet[0]);
+        return;
+    }
+    while first + 8 <= n {
+        let wet = converter.reconstruct_pairs::<8>(8, P::LOOKAHEAD, |j| sample(first * 2 + j));
+        for (i, frame) in wet.into_iter().enumerate() {
+            mix(i + first, frame);
+        }
+        first += 8;
+    }
+    if first < n {
+        let rem = n - first;
+        if rem <= 4 {
+            let wet =
+                converter.reconstruct_pairs::<4>(rem, P::LOOKAHEAD, |j| sample(first * 2 + j));
+            for (i, frame) in wet.into_iter().take(rem).enumerate() {
+                mix(i + first, frame);
+            }
+        } else {
+            let wet =
+                converter.reconstruct_pairs::<8>(rem, P::LOOKAHEAD, |j| sample(first * 2 + j));
+            for (i, frame) in wet.into_iter().take(rem).enumerate() {
+                mix(i + first, frame);
+            }
         }
     }
 }
@@ -1228,7 +1246,7 @@ mod tests {
                 (a.map(f64::to_bits), b.map(f64::to_bits))
             };
             let reference = render(1);
-            for step in [7, 8, 9, 16, 32] {
+            for step in [2, 3, 4, 5, 6, 7, 8, 9, 15, 16, 31, 32] {
                 assert!(
                     reference == render(step),
                     "{HZ} Hz design at {host} Hz, block {step}"
@@ -1350,7 +1368,8 @@ mod tests {
                 fast.reset();
                 ordinary.reset();
                 for (i, n) in [
-                    0, 24, 1, 4, 32, 32, 19, 32, 12, 3, 28, 24, 32, 32, 32, 32, 32, 4, 1, 19,
+                    0, 24, 1, 4, 32, 32, 19, 32, 12, 3, 28, 24, 32, 32, 32, 32, 32, 4, 1, 19, 2, 3,
+                    4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 25, 26, 27, 28, 29, 30, 31, 32,
                 ]
                 .into_iter()
                 .enumerate()

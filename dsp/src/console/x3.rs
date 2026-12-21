@@ -19,6 +19,7 @@ struct Compression {
 }
 
 impl Compression {
+    #[inline]
     fn new(rate: f64, scale: f64, [threshold, attack, release, mix]: [f64; 4]) -> Self {
         Self {
             response: Response::new(rate, scale, attack, release),
@@ -357,6 +358,7 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
 
     /// Pole count is constant for this block, while the cutoffs follow
     /// the smoothing clock. Count quiet input before adding the noise guard.
+    #[inline]
     pub fn prepare(
         &mut self,
         rate: f64,
@@ -365,17 +367,14 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         audio: [&[f64]; N],
     ) -> Settings {
         let (settings, [low_poles, high_poles]) = Self::map_controls(rate, controls, output);
-        let spans = std::array::from_fn(|i| {
-            (
-                audio[i].len(),
-                self.channels[i].silence.count_block(audio[i]),
-            )
-        });
-        self.lowpass.prepare(low_poles, spans);
-        self.highpass.prepare(high_poles, spans);
+        let frames = audio.first().map_or(0, |samples| samples.len());
+        let quiet = std::array::from_fn(|i| self.channels[i].silence.count_block(audio[i]));
+        self.lowpass.prepare(low_poles, frames, quiet);
+        self.highpass.prepare(high_poles, frames, quiet);
         settings
     }
 
+    #[inline]
     fn map_controls(rate: f64, controls: &[f32; 20], output: [f64; 2]) -> (Settings, [f64; 2]) {
         let [_, _, _, _, treble, high_mid, low_mid, bass, rest @ ..] = controls.map(f64::from);
         let [
@@ -397,7 +396,11 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         let middle = (top + bottom + b + c) * 0.25;
         let poles = |q: f64| (q * 3.0).powf(3.0) + 1.0;
         let low_poles = poles(low_q);
-        let high_poles = poles(high_q);
+        let high_poles = if high_q == low_q {
+            low_poles
+        } else {
+            poles(high_q)
+        };
         let settings = Settings {
             controls: *controls,
             output,
@@ -412,7 +415,8 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         (settings, [low_poles, high_poles])
     }
 
-    pub fn process(&mut self, frame: [f64; N], settings: &Settings) -> [f64; N] {
+    #[inline]
+    fn front(&mut self, frame: [f64; N], settings: &Settings) -> ([f64; N], f64, f64, [f64; 2]) {
         let smoother = self
             .smoother
             .get_or_insert_with(|| Smoother::new(&settings.targets()));
@@ -452,13 +456,35 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         let feed = self.eq[1].process(processed, &ticks, &levels);
         let driven = std::array::from_fn(|i| self.channels[i].drive(feed[i], &levels, tape));
         let driven = self.eq[2].process(driven, &ticks, &levels);
+        (driven, levels.highpass, levels.lowpass, levels.output)
+    }
+
+    #[inline]
+    pub fn process(&mut self, frame: [f64; N], settings: &Settings) -> [f64; N] {
+        self.group([frame], settings)[0]
+    }
+
+    /// The mode is fixed within a run. Only one of the input decoder
+    /// and output encoder can touch the console history in that run.
+    pub fn group<const B: usize>(
+        &mut self,
+        frames: [[f64; N]; B],
+        settings: &Settings,
+    ) -> [[f64; N]; B] {
+        const { assert!(B == 1 || B == 2) }
+        let points = frames.map(|frame| self.front(frame, settings));
+        let rate = settings.compression.response.rate;
         let high = self
             .highpass
-            .highpass(driven, levels.highpass, comp.response.rate);
+            .group::<true, B>(points.map(|p| p.0), points.map(|p| p.1), rate);
         let low = self
             .lowpass
-            .lowpass(high, levels.lowpass, comp.response.rate);
-        std::array::from_fn(|i| self.channels[i].output(low[i] * levels.output[i], settings))
+            .group::<false, B>(high, points.map(|p| p.2), rate);
+        std::array::from_fn(|i| {
+            std::array::from_fn(|ch| {
+                self.channels[ch].output(low[i][ch] * points[i].3[ch], settings)
+            })
+        })
     }
 }
 
