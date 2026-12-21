@@ -646,10 +646,6 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "const static int totalsamples = 16386;",
             "const static int totalsamples = 72004;",
         )),
-        "kRockstar" | "kRockstar2" | "kCyberCity" => Some((
-            "double roomNoiseL;",
-            "double roomNoiseL; double roomLevel = 0.;",
-        )),
         "CrunchCoat" => Some((
             "double cycle;",
             "double cycle; double roomFade = -1.; int idleFrames = 0;",

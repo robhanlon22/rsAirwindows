@@ -116,39 +116,52 @@ fn a_filled_predelay_keeps_playing_at_both_ends_of_the_control() {
         let id = if name == "Ultralight" { 4 } else { 3 };
         for render in [Vst3::process, Vst3::process_f32] {
             for tone in [false, true] {
-                fx.reset();
-                let mut p = vec![0.; find(name).params.len()];
-                p[id + 1] = 1.;
-                if id == 4 {
-                    p[2] = 1.;
-                    p[3] = 1.;
-                }
-                // At zero damping, versions 2 and 3 expose the
-                // predelay and its three allpasses directly.
-                let mut last = None;
-                for block in 0..60 {
-                    let mut l: [f64; 1000] = std::array::from_fn(|i| {
-                        if tone {
-                            0.125 * (TAU * 71. * (1000 * block + i) as f64 / 48000.).sin()
-                        } else {
-                            0.125
-                        }
-                    });
-                    p[id] = if (36..48).contains(&block) { 1. } else { 0. };
-                    let mut r = l;
-                    render(&mut fx, 48000., &p, &mut l, &mut r);
-                    if block >= 36 {
-                        let bound = if tone { 0.009 } else { 0.0001 };
-                        assert!(
-                            step(&l).max(step(&[last.unwrap(), l[0]])) < bound,
-                            "{name} block {block}, tone {tone}, step {}",
-                            step(&l)
-                        );
-                        if !tone && id == 3 {
-                            assert!(l.iter().all(|x| (x - 0.125).abs() < 1e-5));
+                // At zero damping the first room keeps accumulating energy,
+                // while 2 and 3 expose their predelay directly. Compare the
+                // edit with a held tap to exclude the room's own motion.
+                let mut run = |edit: bool| {
+                    fx.reset();
+                    let mut p = vec![0.; find(name).params.len()];
+                    p[id + 1] = 1.;
+                    if id == 4 {
+                        p[2] = 1.;
+                        p[3] = 1.;
+                    }
+                    let mut output = vec![0.125; 60_000];
+                    if tone {
+                        for (i, x) in output.iter_mut().enumerate() {
+                            *x *= (TAU * 71. * i as f64 / 48000.).sin();
                         }
                     }
-                    last = Some(l[999]);
+                    for (block, l) in output.chunks_mut(1000).enumerate() {
+                        let mut r = [0.; 1000];
+                        r.copy_from_slice(l);
+                        p[id] = if edit && (36..48).contains(&block) {
+                            1.
+                        } else {
+                            0.
+                        };
+                        render(&mut fx, 48000., &p, l, &mut r);
+                    }
+                    output
+                };
+                let held = run(false);
+                let edited = run(true);
+                if !tone && id == 3 {
+                    assert!(edited[36_000..].iter().all(|x| (x - 0.125).abs() < 1e-5));
+                }
+                let change: Vec<_> = edited.iter().zip(held).map(|(x, y)| x - y).collect();
+                if tone {
+                    assert!(
+                        change.iter().any(|x| x.abs() > 0.05),
+                        "{name} ignored predelay"
+                    );
+                    assert!(step(&change) < 0.004, "{name} edit step {}", step(&change));
+                } else {
+                    assert!(
+                        change.iter().all(|&x| x == 0.),
+                        "{name} changed a filled DC tap"
+                    );
                 }
             }
         }

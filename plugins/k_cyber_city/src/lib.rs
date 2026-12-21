@@ -59,7 +59,7 @@ impl Kernel<3> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         params: &[f32; 3],
         left: &mut [f64],
         right: &mut [f64],
@@ -68,7 +68,6 @@ impl Kernel<3> for State {
         let tuning = self.room.tune(position, regen, Rate::city());
         self.room.render(
             precision,
-            sample_rate,
             mix,
             &tuning,
             [left, right],
@@ -80,6 +79,6 @@ impl Kernel<3> for State {
 }
 
 #[test]
-fn digital_silence_does_not_feed_the_late_network() {
-    airwindows_validation::checks::recovery::assert_quiet_room(&DESCRIPTOR);
+fn room_tone_survives_silence_and_quiet_passages() {
+    airwindows_validation::checks::recovery::assert_room_tone(&DESCRIPTOR, 44100);
 }

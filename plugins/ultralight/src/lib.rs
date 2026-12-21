@@ -90,3 +90,24 @@ impl Kernel<7> for State {
 fn zero_distance_keeps_the_dry_signal_at_host_rate() {
     airwindows_validation::checks::assert_direct_path(&DESCRIPTOR);
 }
+
+#[test]
+fn an_ordinary_tone_keeps_its_level_through_the_infinite_tail() {
+    let params = [0., 0., 1., 1., 0., 1., 0.];
+    let tail = |amplitude: f64| {
+        let mut fx = (DESCRIPTOR.create)();
+        let mut left = vec![0.; 3 * 48000];
+        for (i, x) in left[..48000].iter_mut().enumerate() {
+            *x = amplitude * (std::f64::consts::TAU * 997. * i as f64 / 48000.).sin();
+        }
+        for l in left.chunks_mut(960) {
+            fx.process(48000., &params, l, &mut [0.; 960]);
+        }
+        left.split_off(2 * 48000)
+    };
+    let loud = tail(0.25);
+    assert!(loud.iter().any(|x| x.abs() > 0.5));
+    for (a, b) in loud.into_iter().zip(tail(0.125)) {
+        assert!((a - 2. * b).abs() < 1e-6);
+    }
+}

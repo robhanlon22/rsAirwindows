@@ -15,9 +15,6 @@ pub(super) fn applies(name: &str) -> bool {
             | "Console8SubHype"
             | "Console8SubIn"
             | "CrunchCoat"
-            | "kRockstar"
-            | "kRockstar2"
-            | "kCyberCity"
     )
 }
 
@@ -64,24 +61,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                     1,
                     &format!("{{ {marker} if(swell{ch} < 1.18e-23) swell{ch} = 0.; }}"),
                 )?;
-            }
-        }
-        "kRockstar" | "kRockstar2" | "kCyberCity" => {
-            replace(name,source,"double drySampleR = inputSampleR;",1,
-                "double drySampleR = inputSampleR;
-                 double peak = fmax(fabs(inputSampleL),fabs(inputSampleR));
-                 roomLevel = fmax(roomLevel * (1. - 8. / getSampleRate()), peak < 1.e-6 ? 0. : fmin(1., peak*8.));
-                 if (roomLevel < 1.18e-23) roomLevel = 0.;")?;
-            if name == "kRockstar2" {
-                replace(
-                    name,
-                    source,
-                    " += roomNoiseL;",
-                    2,
-                    " += roomNoiseL*roomLevel;",
-                )?;
-            } else {
-                replace(name, source, "+roomNoiseL)", 2, "+roomNoiseL*roomLevel)")?;
             }
         }
         "CrunchCoat" => coat(source)?,

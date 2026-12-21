@@ -78,10 +78,7 @@ impl Default for State {
 
 impl State {
     fn reflect(&mut self, input: f32, damping: f32) -> [Row; 2] {
-        let mut frame = self
-            .feedback
-            .taps
-            .map(|tap| feedback(tap * damping) + input);
+        let mut frame = feedback(self.feedback.taps.map(|x| [x]), damping).map(|[x]| x + input);
         let mut floor = [0.0; 4];
         for (stage, lines) in self.network.iter_mut().enumerate() {
             if stage != 0 {

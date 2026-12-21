@@ -50,21 +50,48 @@ pub fn assert_return(desc: &Descriptor, peak: f64, drive: Option<(usize, f32)>) 
     }
 }
 
-/// The late network may color existing signal but should not excite itself.
+/// At maximum regeneration the feedback target is independent of input
+/// level. Cancel opposite quiet tones to isolate the room's own excitation.
 ///
 /// # Panics
-/// Panics if a fresh tank emits a signal above the idle noise floor.
-pub fn assert_quiet_room(desc: &Descriptor) {
+/// Panics if the background disappears, follows the signal or grows too loud.
+pub fn assert_room_tone(desc: &Descriptor, rate: usize) {
     let mut effect = (desc.create)();
-    let controls = vec![1.; desc.params.len()];
-    for _ in 0..128 {
-        let mut l = [0.; 1024];
-        let mut r = l;
-        effect.process(48000., &controls, &mut l, &mut r);
-        assert!(
-            l.into_iter().chain(r).all(|x| x.abs() < 1e-5),
-            "{}",
-            desc.name
-        );
+    let mut controls: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+    controls[0] = 1.;
+    *controls.last_mut().expect("room mix") = 1.;
+    let mut render = |level: f64| {
+        effect.reset();
+        let mut left = vec![0.; 3 * rate];
+        for (i, x) in left[rate..2 * rate].iter_mut().enumerate() {
+            *x = level * (std::f64::consts::TAU * 997. * i as f64 / rate as f64).sin();
+        }
+        let mut right: Vec<_> = left.iter().map(|x| -x).collect();
+        for (l, r) in left.chunks_mut(1024).zip(right.chunks_mut(1024)) {
+            effect.process(rate as f64, &controls, l, r);
+        }
+        [left, right]
+    };
+    let idle = render(0.);
+    let positive = render(0.01);
+    let negative = render(-0.01);
+    for ch in 0..2 {
+        for second in 0..3 {
+            let mut energy = 0.;
+            let mut error = 0.;
+            for i in second * rate..(second + 1) * rate {
+                let tone = idle[ch][i];
+                let isolated = (positive[ch][i] + negative[ch][i]) * 0.5;
+                energy += tone * tone;
+                error += (isolated - tone).powi(2);
+            }
+            let rms = (energy / rate as f64).sqrt();
+            assert!((1e-5..0.003).contains(&rms), "second {second}: {rms}");
+            // Allow the slight asymmetry of the final slew-dependent darkening.
+            assert!(
+                error < energy * 0.0001,
+                "second {second}: {error} / {energy}"
+            );
+        }
     }
 }
