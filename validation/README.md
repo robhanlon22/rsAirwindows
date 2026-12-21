@@ -192,7 +192,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | ADClip7 | Preserve the first clipped transient across startup and each write wrap. Allow headroom for the second difference in the Float32 enhancement history. Release both bass filters near zero Enhance. |
 | AngleFilter, ChimeyGuitar, Dattorro, DeBez, DeRez3, Donut, Fracture2, Galactic2, Pear2, Pockey, PurestDualPan, RingModulator, RingModulatorMono, Stonefire, Suzan, TakeCare and ZAcidLowpass | Apply the original control calculations immediately on the first nonempty buffer. Preserve interpolation on subsequent edits. See the dedicated entries for changes in ramp duration. |
 | AverMatrix | All ten taps contribute at maximum width. A short average still records the nine preceding samples. Dry gain stays at unity when the wet signal is inverted. |
-| ToTape9Mono | Apply Input once before emphasis. The upstream mono AU also applies it after hysteresis. Compare the two [input gain curves](../validation/host/tests/native/precision.rs) with Flutter and Head Bump off. |
+| ToTape9Mono | Retain the original mono AU gain before emphasis and after hysteresis. Compare the [mono and stereo input curves](host/tests/native/precision.rs) with Flutter and Head Bump off. Stereo uses the first gain only. |
 | Deckwrecka and ToTape5 | Keep digital silence at zero before the resonators so the original positive denormal guard cannot drive the low end. Long releases and reopening controls are covered by the [subsonic tests](../validation/host/tests/native/subsonic.rs). |
 | BassAmp | The left filter adds its own correction term in both phases. Double precision uses the single-precision resonator weights, which sum to unity. |
 | BrightAmbience | Wrap after 12,680 samples. Accumulate all 657 taps in 64 bits. Keep truncation between banks and soften the wet return above magnitude two. |
@@ -237,7 +237,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | AngleFilter | Release the position and angle when both the base and modulated cutoff approach zero. Apply the same idle timeout and quiet-channel decay as ConsoleX3. |
 | Capacitor, Capacitor2, Tremolo and VoiceTrick | Start from the loaded values and keep the smoothing speed until a control changes. |
 | CStrip | Give the gate a hold time on a positive starting sample and write the timing ring at zero delay. Feed the treble history from the gate output before the high-pass and compressor. |
-| TapeDelay and TapeFat | Use zero on silent input. Sum scaled samples in 64 bits, wrap after 128 slots and divide by the number of delayed taps plus one for the current sample. Clear a newly exposed TapeDelay slot before the loop grows into it. |
+| TapeDelay and TapeFat | Sum the current sample and N delayed taps in 64 bits. Divide by N in TapeFat and N + 1 in the TapeDelay feedback path. Omit the constant offset, wrap after 128 slots and clear a newly exposed TapeDelay slot before the loop grows into it. |
 | DeBez, DeRez3, Pockey, TakeCare and ZAcidLowpass | Use an unchanged clock increment directly, even when another control is moving. Apply the same rule to the resolution controls in DeBez, DeRez3 and Pockey, the mix in DeBez and DeRez3, and the output and mix in TakeCare. |
 | ChimeyGuitar | Hold the compressor step exactly when the two Speed endpoints match. Check the timing of intermittently bypassed EQ stages in the native host. |
 | ChimeyGuitar, ChimeyGuitar2, PointyGuitar and PunchyGuitar | Discharge the position and angle in each channel's bass and treble loops as the cutoff coefficient approaches zero. |
@@ -283,7 +283,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | kPlate140 and kPlate240 | Use the same two room input windows and active lap for predelay and bass as in the halls. Bound the bias rebound at 63.96875 and clear tiny bias values. This allows at least 1/2,048 of the retained bias to decay per step. |
 | GalacticVibe, Galactic, Galactic3, MatrixVerb and Reverb | Round the modulation offset down before adding the write cursor. The interpolation weights still use the original fraction. |
 | ChorusEnsemble | Limit the four read heads to the most recent write when Range is short. |
-| BigAmp, MidAmp, FireAmp, LeadAmp and CrickBass | Use two fixed delays for each speaker tap, weighted by how often the original read each age. The 129-step cursor and 128-frame mirror used to repeat one sample and skip another. Keep the combo path in CrickBass unchanged. |
+| BigAmp, MidAmp, FireAmp, LeadAmp and CrickBass | Retain the alternating speaker lines with a 129-step cursor and a 128-frame mirror. At 96 kHz the moving reflection adds sidebands spaced about 744 Hz from a steady tone. Keep the combo path in CrickBass unchanged. |
 | BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp, MidAmp, Doublelay and StereoDoubler | Keep the final dry mix at host rate. For the amplifiers blend the input before the cabinet and apply Output to both branches. Add the dry contribution before final dither. |
 | BigAmp, FireAmp, GrindAmp, LeadAmp, LilAmp and MidAmp | On the dry branch entering the cabinet, ease magnitudes above 2 toward 2.5 before applying the Dry/Wet weights. Preserve the final dry contribution. |
 | BigAmp, MidAmp, LilAmp, CrickBass, GrindAmp and LeadAmp | Before the first ultrasonic filter, ease magnitudes above 8 toward 16. Where present, the dry branch bypasses this curve. |
@@ -346,7 +346,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BrightAmbience3, MV, MV2 and PitchDelay | Save the original dry mix, then record exact zeros on a silent input. Keep real input, internal regeneration and output dither intact. |
 | PitchDelay | Calculate each channel's feedback gain at its record head using the last crossfade. |
 | PocketVerbs | Set all delays before the first sample. Subsequent Size changes retune one stage per frame without restarting the sweep. Clear the part of each delay already read only if its length changes. Room's internal taps use the ungated wet level. Each channel applies its own gate only at the final mix. Advance the oldest feedback tap of stage Z in all six modes so Zarathustra receives the last three samples in order. |
-| Point | At center match both detector pairs, return the trimmed sample and pass exact dry audio at 0 dB. For expansion ratios above 2 use 4 minus 4 divided by the ratio. |
+| Point | At center match both detector pairs and return the trimmed sample. Keep the original gain up to 2× or an expanded magnitude of 0.5. Round the join between those thresholds and soften larger peaks toward the greater of 1 and four times the trimmed magnitude. |
 | Desk, Desk4, TransDesk and TubeDesk | Keep the signed sum of sine-shaped changes within the drive range. Preserve the direct contribution on a polarity reversal. When the input falls, reduce the retained level by the shaped step or a release with a 2.9 ms time constant. Keep at most one extra sine knee above the current level. |
 | Desk4 | Above a change of two in either direction, ease the slope saved for the delayed subtraction toward a magnitude of four. Apply the input weighting afterward. |
 | Desk4, TransDesk and TubeDesk | Advance the supply detector by one slot per sample, including the wrap. |
@@ -370,7 +370,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | Tape | Attenuate before the filter split in the single path. Positive Slam still drives only the filtered signal. |
 | FastDistance, Ultralight and Ultralight2 | Keep recently deselected stages tracking the input. After 2,048 inactive host frames, seed them from the input on return. Include skipped frames in the age. |
 | FastDistance2 and Ultralight3 | Release the four positions and velocities as the distance filter closes. |
-| Ultralight, Ultralight2 and Ultralight3 | Soften each feedback lane above 0.5. At zero Damping, normalize the first version’s high-pass gain at Nyquist. At Damping zero in versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
+| Ultralight, Ultralight2 and Ultralight3 | Per channel, pass the four decayed feedback lanes unchanged up to a combined Euclidean norm of 1. Above it, scale them together toward a norm of 2. At zero Damping, normalize the first version’s high-pass gain at Nyquist. In versions 2 and 3, feed silence to the room at the longest finite decay while keeping the predelay live. |
 | Ultralight3 | Fade between the reverb matrix and the zero-damping monitor before mixing wet and dry. |
 | VerbTiny | Use the same half-scale reconstruction gain as the original AU and single path. |
 | X2Buss | Omit the decoder found only in the original double-precision path. Both precisions now follow the standalone Mac AU and single-precision VST. ConsoleX2Buss still decodes the channel sum. |
@@ -379,7 +379,7 @@ cargo run -p airwindows-validation --release -- --upstream --f32
 | BezEQ2 | Anchor the flat path to 4094 frames at 44.1 kHz. Align both low passes, blend moving heads and apply adjacent gain differences so equal settings cancel. Reconstruct both residuals on the same whole host frame as the direct treble. |
 | Silken | Keep the center aligned to the longest available window for the rate. Preserve the relative timing of the wet taps and dry reference. |
 | CrunchCoat | Fade below one update per second and invalidate the tank and interpolation history after 2,048 inactive frames. A brief restart counts only the frames it actually advances. |
-| kCyberCity, kRockstar, kRockstar2 | Let the peak of either input open the room-noise send and decay it in seconds. Leave the reflection network running. |
+| kCyberCity, kRockstar, kRockstar2 | Keep the independent room signal running through silence. Bound the color drift at ±8 and the feedback drift at twice the venue limit in either direction. The separate input noise guard stays low. |
 | Elation | Give both channels of all four gain stages a release floor proportional to their remaining attenuation and inversely proportional to the sample rate. |
 | Podcast | Keep the existing positive gain guard. Below an input magnitude of 0.000001 release each attenuated stage toward unity at 5 divided by the sample rate. |
 | Console8BussHype, Console8BussIn, Console8ChannelHype, Console8ChannelIn, Console8SubHype, Console8SubIn | Limit each input to ±32 before it reaches the slow offset estimator. Exercise the opposite channel and the first quiet return separately. |

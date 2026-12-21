@@ -20,6 +20,8 @@ For layout work, run `npm run dev` in this directory. Restart it after changing 
 
 ## Update a plug-in page
 
+For an optional Airwindows AU starting sound, save the preset from a fresh rsAirwindows AU as `public/presets/rsName.aupreset`. Reload it in a second instance and check the displayed controls. Record the changes from the rsAirwindows defaults in [au-starts.json](src/data/au-starts.json) so CLAP and VST3 users can dial them in too. See the [original settings and mappings](../VALIDATION.md#original-au-settings).
+
 1. Check the effect’s `src/lib.rs` under [plugins/](../plugins/) and the [shared DSP helpers](../dsp/src/). Use the [Airwindopedia](../Airwindopedia.txt) and [Chris Johnson’s articles](https://www.airwindows.com/) for context. Resolve conflicting descriptions against the port. Distinguish measurable behavior from listening suggestions.
 2. Key the page text by its exact catalog name without the `rs` prefix. Each page should stand on its own.
    - In [descriptions.json](src/data/descriptions.json), describe the sound or purpose in one or two sentences.

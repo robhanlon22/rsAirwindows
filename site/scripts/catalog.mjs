@@ -26,6 +26,7 @@ const posts = editorial('posts');
 const descriptions = editorial('descriptions');
 const guides = editorial('guides');
 const technical = editorial('technical');
+const auStarts = editorial('au-starts');
 // A ledger row can cover a whole family, or several unrelated fixes can
 // affect one processor. Keep the listening notes explicit for each member.
 const differences = new Map(effects.map(({ name }) => [name, []]));
@@ -127,6 +128,7 @@ const catalog = effects.map((effect) => {
     post,
     guide,
     signalPath,
+    auStart: auStarts[name],
     changes,
     summary,
     base,

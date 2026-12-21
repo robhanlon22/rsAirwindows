@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 const escapeText = (text) =>
   text.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;');
 const catalog = JSON.parse(readFileSync('.cache/catalog.json', 'utf8'));
-for (const { slug, plugin, module, signalPath, changes, parent } of catalog) {
+for (const { slug, plugin, module, signalPath, changes, parent, auStart } of catalog) {
   const html = readFileSync('dist/plugins/' + slug + '/index.html', 'utf8');
   assert(html.includes(plugin), 'Missing ' + plugin);
   assert(
@@ -17,6 +17,12 @@ for (const { slug, plugin, module, signalPath, changes, parent } of catalog) {
     'Comparison section does not match the notes for ' + plugin
   );
   assert(html.includes(escapeText(signalPath)), 'Missing signal path for ' + plugin);
+  const preset = 'presets/' + plugin + '.aupreset';
+  assert.equal(html.includes(preset), Boolean(auStart), 'Check the AU preset link for ' + plugin);
+  if (auStart) {
+    assert(html.includes(escapeText(auStart)), 'Missing AU settings for ' + plugin);
+    assert(existsSync('dist/' + preset), 'Missing ' + preset);
+  }
   for (const note of changes) {
     assert(html.includes(escapeText(note)), 'Missing comparison text for ' + plugin);
   }

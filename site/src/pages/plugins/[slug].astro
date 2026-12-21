@@ -130,6 +130,15 @@ function value(text: string, p: Entry['params'][number]) {
             <p>No adjustable controls.</p>
           )}
         </section>
+        {e.auStart && (
+          <section>
+            <h2>Original Airwindows AU settings</h2>
+            <p>{e.auStart}</p>
+            <a href={url('presets/' + e.plugin + '.aupreset')} download>
+              Download the {e.plugin} AU preset
+            </a>
+          </section>
+        )}
       </div>
       <aside class="specs" aria-label="Plug-in details" data-pagefind-ignore>
         <section>
