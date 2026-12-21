@@ -693,13 +693,14 @@ fn check_first_distance_change(host: &mut Offline<'_>) {
     host.render(&near, &mut [0.; 1024], &mut [0.; 1024]);
     host.render(&near, &mut [0.; 1023], &mut [0.; 1023]);
     // Both banks now run continuously. Pin each block of the corrected
-    // C++ replay, including the early response to the second move.
+    // C++ replay, including the independent room tone and the early
+    // response to the second move.
     // At 44.1 and 192 kHz, advancing the converter by one frame moves
     // a boundary sample into the preceding 1,024-frame measurement.
     let peaks = match host.rate as u32 {
-        44100 => [0.066959118, 0.161508857, 0.193511456, 0.224375294],
-        48000 => [0.066492017, 0.142111718, 0.193505482, 0.215743379],
-        192000 => [0.120988870, 0.113893491, 0.037786636, 0.058600257],
+        44100 => [0.066959124, 0.161508771, 0.193511432, 0.224375281],
+        48000 => [0.066492094, 0.142112657, 0.193507106, 0.215744230],
+        192000 => [0.120988870, 0.113893491, 0.037786634, 0.058600293],
         _ => unreachable!(),
     };
     for expected in peaks {

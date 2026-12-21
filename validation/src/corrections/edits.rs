@@ -1705,10 +1705,11 @@ fn overload(name: &str) -> &'static [Edit] {
             (
                 "inputSampleL *= nibnobFactor;",
                 r"auto expand = [](double x, double gain) {
-                    const double level = fabs(x);
-                    const double t = std::clamp(4.*level-1., 0., 1.);
-                    const double knee = 0.5+(2.*level-0.5)*t*(2.-t);
                     const double y = x*gain;
+                    if (gain <= 2. || fabs(y) <= 0.5) return y;
+                    const double relative = 2.*fabs(x);
+                    const double overlap = fmax(0.,1.-gain*fabs(relative-0.5));
+                    const double knee = fmax(0.5,relative) + overlap*overlap/(4.*gain);
                     return fabs(y) <= knee ? y : copysign(2.*knee-knee*knee/fabs(y), y);
                 };
                 if (B == 0.5f) {
