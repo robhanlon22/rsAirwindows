@@ -1,18 +1,18 @@
 # Fix provenance
 
-[Browse the 824 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 832 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122), [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123) and [PR #124](https://github.com/robhanlon22/rsAirwindows/pull/124). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream (U) | 455 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 170 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port (P) | 178 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 156 | Intermediate revisions introduced 128 processor errors, 10 API errors, 3 host errors and 15 tooling errors. |
 | Intentional (I) | 43 | Selected changes to sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **781 defect families**. The 326 port findings span 210 processor changes, 33 shared API issues, 47 host integration issues and 36 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **789 defect families**. The 334 port findings span 213 processor changes, 36 shared API issues, 47 host integration issues and 38 build or validation issues. The upstream and fork counts cover different kinds of work.
 
 ## Processing costs and verification in 0.4.0
 
@@ -90,6 +90,14 @@ The audit attributes **781 defect families**. The 326 port findings span 210 pro
 | [P168](https://github.com/robhanlon22/rsAirwindows/blob/c639adcafbf3520c844f89497bd81aaa66bed64f/dsp/src/resample/parallel.rs#L2123) | Converter scheduling | Send an impulse, a moving control and a signed-zero tail through an active converter. The input waited for a zero edge tap. Advance the design tick by one host frame while preserving the center, sum order, control age and return window. Advance the matching direct path and latency report. The reference clock still adds no delay. |
 | [P169](https://github.com/robhanlon22/rsAirwindows/blob/c639adcafbf3520c844f89497bd81aaa66bed64f/plugins/golden_slew/src/lib.rs#L214) | GoldenSlew input | Below 192 kHz, sweep the limit on every host frame and compare the dry endpoint and converted cascade. Shorten the matching input and bound history from 48 to 47 frames with the new converter schedule. Keep all ten internal slope limits and the final native output limit. |
 | [P170](https://github.com/robhanlon22/rsAirwindows/blob/c639adcafbf3520c844f89497bd81aaa66bed64f/dsp/src/resample/parallel.rs#L2032) | Independent clock checks | Run the same impulse with a detector, continuous return or a final host process such as dither. Advancing one clock alone would change the signal or state. Preserve both full windows in these paths. Check the latency word separately from the audio and reset at the active host rate. |
+| [P171](https://github.com/robhanlon22/rsAirwindows/blob/98ae7a746622596557c44bfe67a3fd4b331c474b/validation/host/tests/native/filter_motion.rs#L146) | Driven filter edits | Apply a one-frame edit to control 6 at 48 kHz on a driven signal. Deriving the warmup from the shortened latency moves the input edit by one frame. Pin the input phase separately and move only the observation. Keep the original frame 966 bound and check the two largest neighboring responses at 965 and 969 against 0.3.0. |
+| [P172](https://github.com/robhanlon22/rsAirwindows/blob/98ae7a746622596557c44bfe67a3fd4b331c474b/validation/host/tests/recovery/reverb.rs#L679) | Distance replay | After the second distance change, measure successive 1,024-frame peaks at 44.1, 48 and 192 kHz. An earlier return moves a boundary sample into the preceding block at two of those rates. Recompute those windows with the corrected C++ replay and retain the previous tolerance. |
+| [P173](https://github.com/robhanlon22/rsAirwindows/blob/efdf2898e9b446fd5dbbeeef115a328c48576e16/dsp/src/ramp/continuous.rs#L740) | Mixed automation | Start several ramps on different frames, then retarget most controls while one nears a stop. A single settling control previously sent the whole bank down the scalar path. Advance eligible controls together until just before the first endpoint. Retain both ramp stages, signed zero, the exact target and scalar handling for tiny edits. |
+| [P174](https://github.com/robhanlon22/rsAirwindows/blob/efdf2898e9b446fd5dbbeeef115a328c48576e16/dsp/src/filters/angle.rs#L902) | Moving cut depth | Sweep depth and frequency through a long cascade with one channel quiet. Independent channel and tick walks repeated work at every stage. Process adjacent ticks in stage order with per-tick crossfade weights and separate channel histories. Return to single ticks for bypass and near-DC release. |
+| [P175](https://github.com/robhanlon22/rsAirwindows/blob/efdf2898e9b446fd5dbbeeef115a328c48576e16/plugins/console_x3_mono/src/lib.rs#L118) | Independent mono histories | Drive two inputs differently under rapid edits, quiet one side and reverse the roles. Share clock and scheduling in the stereo wrapper while keeping the same per-channel state and sample sequence as two independent mono instances. |
+| [P176](https://github.com/robhanlon22/rsAirwindows/blob/efdf2898e9b446fd5dbbeeef115a328c48576e16/dsp/src/console/x2.rs#L794) | Moving tape head | Sweep drive at 48 kHz with short callbacks. Carrying a run-time scale through the tape reader hid the fixed distance per design tick. Construct the drive with unit scale at the read site and keep the full 256-slot history, gain edits and reset behavior. |
+| [P177](https://github.com/robhanlon22/rsAirwindows/blob/efdf2898e9b446fd5dbbeeef115a328c48576e16/dsp/src/resample/parallel.rs#L2459) | Input midpoints | Feed a processor with a design clock twice the host rate using one-frame and uneven block sizes. Recomputing adjacent input windows and falling back on the tail wasted work. Share history reads over up to eight midpoint outputs and commit only requested ticks, including across ring wrap. |
+| [P178](https://github.com/robhanlon22/rsAirwindows/blob/efdf2898e9b446fd5dbbeeef115a328c48576e16/dsp/src/resample/parallel.rs#L2508) | Half-band returns | Exercise the paired return over a wrap or short final group. Walk the nonzero half-band taps once for consecutive output lanes. Keep the center tap in order, preserve division by the full row sum and consume no future control or audio frames. |
 
 ## Processing costs and verification in 0.3.0
 
