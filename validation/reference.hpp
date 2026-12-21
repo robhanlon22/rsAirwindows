@@ -1902,6 +1902,24 @@ struct DesignClock : ParallelCorrection<37> {
         origin=half;
     }
 
+    // The last input has zero weight at every phase. Evaluate the
+    // original, full-length convolution one host frame earlier by
+    // padding that slot with zero, then replacing it on the next call.
+    // Dry audio and controls use the same time axis. Leave independent
+    // host clocks and the unmodified upstream profile alone.
+    bool capture(double &l,double &r,Frame direct,Settings current) {
+        if(!half) return ParallelCorrection::capture(l,r,direct,current);
+        auto append=[](auto &history,const auto &value) {
+            if(history.empty()) history.push_back(value);
+            else history.back()=value;
+            history.emplace_back();
+        };
+        append(input,Frame{l,r});
+        append(settings,current);
+        append(dry,direct);
+        return tick(l,r);
+    }
+
     static bool strip(std::string_view name) {
         return name=="ConsoleHChannel" || name=="ConsoleHPre" || name=="ConsoleHBuss" ||
             name=="ConsoleX2Channel" || name=="ConsoleX2Pre" || name=="ConsoleX2Buss" || name=="X2Buss" ||
