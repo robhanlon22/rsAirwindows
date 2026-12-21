@@ -528,13 +528,6 @@ fn delays(name: &str) -> &'static [Edit] {
              if (fabs(inputSampleR) < 1.18e-23) inputSampleR = 0.0;
              feedbackSampleL = inputSampleL;",
             ),
-            (
-                "dL[inCount] = inputSampleL;",
-                "written[inCount] = ++clock;
-             valid = std::min(valid + 1, uint64_t((floor(44100.*8./261.6)+1.)*((1./44100.)*getSampleRate())) +
-                                             (fmod(getSampleRate(),44100.)==0.?1:getSampleRate()<70000.?13:4));
-             dL[inCount] = inputSampleL;",
-            ),
         ],
         "PhaseNudge" => &[
             (

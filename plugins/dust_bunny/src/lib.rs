@@ -32,8 +32,13 @@ impl Channel {
     }
 }
 
-/// Measure the change caused by dropping a sample. Both phases inspect
-/// the float mantissa. The low bits of a widened float are always zero.
+fn mask(amount: f32) -> u32 {
+    let bits = ((1.255 - f64::from(amount)).powf(5.0) * 1000.0) as u32;
+    bits.wrapping_mul(bits)
+}
+
+/// AU and the VST float path inspect both float mantissas. Testing the low
+/// word of a widened float would always drop the second sample.
 fn dropout(sample: f32, (old, new, mix): (u32, u32, f64)) -> f32 {
     let kept = |mask| sample.to_bits() & mask != 0;
     match (kept(old), kept(new)) {
@@ -83,8 +88,7 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let bits = ((1.255 - f64::from(params[0])).powf(5.0) * 1000.0) as u32;
-        let mask = bits.wrapping_mul(bits);
+        let mask = mask(params[0]);
         self.clock.start_at_zero(rate);
         for (l, r) in left.iter_mut().zip(right) {
             // The midpoint predictor, mantissa decisions and alternating
@@ -103,5 +107,25 @@ impl Kernel<1> for State {
             *l = original[0] + changes[0];
             *r = original[1] + changes[1];
         }
+    }
+}
+
+#[test]
+fn dropouts_follow_the_input_and_midpoint_mantissas() {
+    // Permute every 12-bit suffix once while varying the upper mantissa.
+    // The midpoint predictor creates its own distribution of low bits.
+    for (amount, counts) in [(0.68, [128, 126]), (0.9, [512, 1021]), (1., [2048, 4094])] {
+        let bits = mask(amount);
+        let mut channel = Channel::default();
+        let mut lost = [0; 2];
+        for k in 1..=4096_u32 {
+            let x = f32::from_bits(0x3e80_0000 | (k.wrapping_mul(0x3dc1a5) & 0x7f_ffff));
+            for (i, sample) in [x, channel.halfway(x)].into_iter().enumerate() {
+                if dropout(sample, (bits, bits, 0.)) != 0. {
+                    lost[i] += 1;
+                }
+            }
+        }
+        assert_eq!(lost, counts);
     }
 }

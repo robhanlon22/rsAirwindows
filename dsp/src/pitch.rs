@@ -71,11 +71,17 @@ struct Cursor {
     output: [i32; 3],
     since_crossing: Option<usize>,
     outgoing: Option<(f64, f64)>,
+    editing: usize,
 }
 
 impl Cursor {
     fn tune(&mut self, width: usize) {
         if self.width != width {
+            // Protect the incoming reader through its fade in, and
+            // through a queued transition away from the new setting.
+            if self.width != 0 {
+                self.editing = 2 * 44100_usize.div_ceil(500);
+            }
             self.width = width;
             self.count = 0;
             self.since_crossing = None;
@@ -199,16 +205,21 @@ impl Channel {
         let splicing = self.advance(head, speed, bias);
         let mut sample = self.read(head.position);
         let [last, previous, _] = head.output;
-        // A new width already fades in with its own cursor. Inside
-        // either window the head can still reach an edge without a
-        // suitable crossing, especially on a low-frequency waveform.
         if splicing {
-            if entering {
+            if head.editing == 0 {
+                // Chris's one-tick splice halves the new tap with the
+                // outgoing slope. Predict only here, never on overload.
+                // Both stored samples are bounded by twice full scale.
+                let bound = 2 * TAP_SCALE as i32;
+                let prediction = (2 * last - previous).clamp(-bound, bound);
+                sample = (sample + prediction) / 2;
+            } else if entering {
                 sample = (sample + last) / 2;
             } else {
                 head.outgoing.get_or_insert((old, 0.));
             }
         }
+        head.editing = head.editing.saturating_sub(1);
         // Continue the outgoing trajectory for at most 32 ticks or
         // half a lap. Never wrap it across the writer to fill the fade.
         if let Some((position, mix)) = &mut head.outgoing {
@@ -329,6 +340,41 @@ impl Shifter {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn held_splices_predict_for_one_tick_only() {
+        let mut channel = Channel::default();
+        for _ in 0..32 {
+            channel.line.push(800);
+        }
+        let mut head = Cursor {
+            width: 16,
+            output: [300, 200, 100],
+            ..Cursor::default()
+        };
+        // The extrapolated sample is 400, halfway to the new tap.
+        assert_eq!(channel.shift(&mut head, 16, 1., 0., 1.), 600.);
+        assert_eq!(channel.shift(&mut head, 16, 1., 0., 1.), 800.);
+        assert!(head.outgoing.is_none());
+    }
+
+    #[test]
+    fn a_splice_cannot_extrapolate_beyond_the_output_ceiling() {
+        let channel = Channel::default();
+        let limit = 2 * TAP_SCALE as i32;
+        for last in [limit, -limit] {
+            let mut head = Cursor {
+                width: 16,
+                output: [last, -last, 0],
+                ..Cursor::default()
+            };
+            assert_eq!(
+                channel.shift(&mut head, 16, 1., 0., 1.),
+                f64::from(last) / 2.
+            );
+            assert_eq!(channel.shift(&mut head, 16, 1., 0., 1.), 0.);
+        }
+    }
 
     #[test]
     fn fractional_delays_keep_moving_towards_older_samples() {

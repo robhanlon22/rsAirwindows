@@ -244,6 +244,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn quieter_impulses_lose_whole_taps_before_the_wear_filter() {
+        // A single upstream call at 44.1 kHz. Start at frame one to
+        // avoid the original mirrored write overwriting frame zero.
+        // Halving the input drops the earliest taps below one integer
+        // step. The next surviving echoes still have the same height.
+        fn check<const SECOND: bool>(level: f64, first: [usize; 2]) {
+            let mut fx = Reflections::<SECOND>::default();
+            let mut left = [1e-12; 800];
+            let mut right = left;
+            left[1] = level;
+            for (l, r) in left.chunks_mut(173).zip(right.chunks_mut(173)) {
+                fx.render(Precision::Double, 44100., &[0.5, 0.35, 1.], l, r);
+            }
+            for (lane, frame) in [&left, &right].into_iter().zip(first) {
+                assert!(lane[..frame].iter().all(|x| x.abs() < 1e-9));
+                assert!((lane[frame] - 0.00404675338).abs() < 1e-9);
+                assert!((lane[frame + 1] + 0.00188573205).abs() < 1e-9);
+            }
+        }
+
+        for (level, first) in [(0.125, [571, 368]), (0.0625, [638, 772])] {
+            check::<false>(level, first);
+            check::<true>(level, first);
+        }
+    }
+
+    #[test]
     fn history_covers_every_tap_at_maximum_spacing_and_pitch_excursion() {
         // Sustain can only shorten this spacing for a fixed count.
         for count in 7..=MAX_TAPS {

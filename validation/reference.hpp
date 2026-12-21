@@ -1942,6 +1942,7 @@ struct DesignClock : ParallelCorrection<37> {
     static int roomSlot(std::string_view name){
         if(name=="TapeDustFix")return 1;
         if(name=="IronOxide5")return 6;
+        if(name=="PitchNasty") return 5;
         if(name=="GlitchShifter") return 4;
         if(name=="TripleSpread") return 2;
         if(name=="kCosmos") return 5;

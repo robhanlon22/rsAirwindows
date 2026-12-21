@@ -485,41 +485,52 @@ fn a_reducer_captures_the_ramp_at_the_clock_crossing() {
 }
 
 #[test]
-fn pitch_nasty_keeps_the_selected_pitch_through_grain_wraps() {
-    // A grain exactly one cycle long has no seam. The pitched result
-    // should follow the requested speed without beating against a
-    // write head rounded to a whole number of frames.
-    let mut fx = load(find("PitchNasty"));
+fn pitch_nasty_preserves_level_dependent_wraps_at_the_design_clock() {
+    // Measured from the original 2b01569fd LinuxVST double path, 44.1 kHz.
+    // During 100..200 ms of a 997 Hz cosine, measure the component at
+    // the selected pitch and the RMS difference between the loud and
+    // gain-matched quiet channels. A linear grain fade loses the latter.
+    let d = find("PitchNasty");
+    let mut fx = load(d);
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in RATES {
-            let tone = |t: f64| 0.25 * (TAU * 261.6 * t / rate as f64).sin();
-            for (note, bend, speed) in [
-                (0., 0., 0.25),
-                (0., 0.5, 0.5),
-                (0.5, 0.5, 1.),
-                (1., 0.5, 2.),
-                (1., 1., 4.),
+            let hz = rate as f64;
+            let lag = d.latency_at(hz) as usize;
+            let n = rate / 10;
+            for (note, bend, grind, speed, carrier, difference) in [
+                (0., 0., 0.25, 0.25, 0.1099867, 0.0145231),
+                (0., 0.5, 0.5, 0.5, 0.0440033, 0.0341346),
+                (0.5, 0.5, 0.5, 1., 0.3197970, 0.1349967),
+                (1., 0.5, 2. / 3., 2., 0.0126092, 0.1139220),
+                (1., 1., 1., 4., 0.0006248, 0.1708411),
             ] {
                 fx.reset();
-                let mut l: Vec<_> = (0..rate / 10).map(|i| tone(i as f64)).collect();
-                let mut r: Vec<_> = l.iter().map(|x| -x).collect();
+                let mut l: Vec<_> = (0..2 * n + lag)
+                    .map(|i| 0.5 * (TAU * 997. * i as f64 / hz).cos())
+                    .collect();
+                let mut r: Vec<_> = l.iter().map(|x| 0.1 * x).collect();
                 process(
                     &mut fx,
-                    rate as f64,
-                    &[note, bend, 0.5, 0., 1., 1.],
+                    hz,
+                    &[note, bend, grind, 0., 1., 1.],
                     &mut l,
                     &mut r,
                 );
-                for i in rate / 100..l.len() {
-                    // The first grain is one design tick ahead of its writer.
-                    let expected = tone((i as f64 + rate as f64 / 44100.) * speed);
-                    for actual in [l[i], -r[i]] {
-                        assert!(
-                            (actual - expected).abs() < 5e-5,
-                            "{rate} Hz {speed}x at {i}, got {actual} vs {expected}"
-                        );
-                    }
+                let (mut sine, mut cosine, mut error) = (0., 0., 0.);
+                for i in 0..n {
+                    let (a, b) = (TAU * 997. * speed * i as f64 / hz).sin_cos();
+                    let index = n + lag + i;
+                    sine += a * l[index];
+                    cosine += b * l[index];
+                    error += (l[index] - 10. * r[index]).powi(2);
                 }
+                let amplitude = 2. * sine.hypot(cosine) / n as f64;
+                let rms = (error / n as f64).sqrt();
+                let tolerance = if rate == 44100 { 1e-6 } else { 0.0002 };
+                assert!(
+                    (amplitude - carrier).abs() < tolerance && (rms - difference).abs() < tolerance,
+                    "{rate} Hz {speed}x, carrier {amplitude}, mask difference {rms}"
+                );
             }
         }
     }
