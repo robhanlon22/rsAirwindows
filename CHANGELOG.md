@@ -1,9 +1,10 @@
 # rsAirwindows changelog
 
-## 0.4.0 (unreleased)
+## 0.4.0
 
 - On macOS, different AU, CLAP and VST3 plug-ins in the same process can now share identical sample-rate conversion filters. Each plug-in still works on its own. Closing the first instance leaves the filters available to the remaining instances.
-- Reduced the cost of rate conversion and fast automation, especially on the ConsoleX and ConsoleH strips, short averaging filters and groove wear effects. Control ramps still advance at the original resolution.
+- Reduced the cost of rate conversion and fast automation, especially on the ConsoleX and ConsoleH strips, short averaging filters and groove wear effects. Moving controls can now share work while others settle independently. Control ramps still advance at the original resolution.
+- On an Apple M4 Pro at 48 kHz with 32-frame calls, the 570 processors together used 17.8% less time sweeping and 11.9% less time with controls held than in 0.3.0. See [measurements and exceptions](VALIDATION.md#040) for the per-effect results and remaining costs.
 - Guitar stages, cabinets, EQs and modulation effects can process adjacent samples together. Stereo convolution uses a single copy of the audio history. ADClip7, ADClip8 and ADClip9 share more work across interpolation phases or skip intermediate outputs that cannot be heard.
 - Mono editions hosted in stereo share control and conversion work while keeping independent channel dynamics. PrimeFIR, Silken and the shared wet and mix paths reserve shorter histories where the project rate allows.
 - At 48 kHz, 328 effects now report one frame less delay. The conversion filters keep their full response. Hosts that cache plug-in delay may need to reopen the project to refresh compensation.

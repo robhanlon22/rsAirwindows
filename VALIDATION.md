@@ -1,5 +1,132 @@
 # Local verification
 
+## 0.4.0
+
+[PR #124](https://github.com/robhanlon22/rsAirwindows/pull/124) reduces processing cost and moves eligible returns one host frame earlier. The [0.3.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/f6529f95010f6c2f177a2a5e6fd19eba96912d43) and the [measured DSP revision](https://github.com/robhanlon22/rsAirwindows/tree/efdf2898e9b446fd5dbbeeef115a328c48576e16) use the same [per-effect calibrations](validation/design-rates.csv). See the [78 cost and verification records](validation/PROVENANCE.md#processing-costs-and-verification-in-040) for individual changes and regression tests.
+
+### Audio and host timing
+
+Compare the overlapping output of each stream after accounting for the difference in reported delay. Check both the original and shifted schedules at the same input positions, including one-frame automation. The [new schedule](dsp/src/resample/parallel.rs) emits a window early only when the unavailable input has zero weight. It retains the full filter response and supplies the real input for later windows. The corresponding dry audio, delayed controls, bypass and host delay move together. Detectors and final host stages that require the full interval retain it. The [C++ regression](validation/host_test.cpp) compares the corrected clock against the full history. The original C++ profile is unchanged.
+
+| Direct comparison with 0.3.0 | Cases | Overlapping channel samples |
+| --- | ---: | ---: |
+| Prepared at the active rate | 12,540 | 229,780,104 |
+| Direct Rust with a rate change and reset | 12,540 | 229,767,008 |
+| Zero and near-endpoint controls | 6,840 | 125,322,912 |
+| Delay wraps and moving taps | 96 | 31,157,292 |
+
+All 616,027,316 values matched bit for bit in these comparisons. For the endpoint comparison only, the baseline received +0 instead of −0 for the seven corrected room clocks. Each precision runs at seven standard rates and four unusual rates in the first two schedules. The sweep comparison retained all 4,420 results at the compensated positions. Concurrent rendering matched another 50,048,472 samples. The lifetime probe covered 5,130 create, activate, render, reset and drop cases. The instrumented build recorded no allocation or shared-cache entry during rendering and reset. After destruction the tracked allocation balance was zero.
+
+- **Signed zero.** With a sustained input, change the subdivision to −0 and compare with +0. In CreamCoat, kBeyond, kCathedral3, kCathedral4, kGuitarHall, kPlate140 and kPlate240 the two signs previously selected different periods. They now select the slowest subdivision. The separate two-sign comparison matched all 8,210,720 samples across 70 cases.
+- **Edits near a boundary.** Shifting the input edit by the latency difference changes the guitar waveform under the control. Keep the input edit fixed and move only the observation. All 648 trials across nine neighboring phases of 12 edits at three rates matched, including 4,616,064 samples of held and edited audio. The [PointyDeluxe2 regression](validation/host/tests/native/filter_motion.rs) also records the two largest neighboring responses. For [kRockstar2](validation/host/tests/recovery/reverb.rs), three 1,024-frame peaks changed when samples crossed a block boundary. The two corrected C++ schedules agreed on all 233,474 overlapping channel samples at 44.1, 48 and 192 kHz.
+- **Live change without reset.** Using the standalone unprepared Rust processor, change the sample rate without resetting. Some effects have already processed an additional design tick at that boundary. In 3,030 of 12,540 cases the output following the switch differed from 0.3.0, affecting 2,662,047 of 15,987,972 post-switch samples. With a reset, all cases matched. Native plug-ins prepare for the active rate on activation. The final automation pass also matched all 229,793,488 samples of the previous 0.4.0 build including these transitions.
+
+### Direct processor cost
+
+Apple M4 Pro, 48 GB, macOS 27.2.1, arm64, Rust 1.93.1. Run each stereo processor with the same 501 Hz left and 230 Hz right input. Hold continuous parameters at 0.68 or move them together in a 64-block triangle between 0 and 1. Leave menus at their defaults. Time the render call after warmup. The four rounds put each build in every position once. Take the median of three 512-block mean times per effect in each round and then the median across rounds. For callback p99, pool each round’s 1,536 timings per effect before taking the median across rounds.
+
+At 48 kHz and 32 frames the time columns sum per-effect costs in µs per stereo frame. Tail columns are the median individual callback p99 in µs. These totals treat all effects equally. Host scheduling and the combination of effects in a project determine actual DAW load.
+
+| Build | Held | Sweep | Held p99 | Sweep p99 |
+| --- | ---: | ---: | ---: | ---: |
+| 0.1.0 | 31.38 | 30.48 | 0.854 | 0.917 |
+| 0.3.0 | 46.70 | 67.92 | 2.146 | 3.407 |
+| 0.4.0 [before the last pass](https://github.com/robhanlon22/rsAirwindows/tree/98ae7a746622596557c44bfe67a3fd4b331c474b) | 41.26 | 56.16 | 1.823 | 2.823 |
+| 0.4.0 | 41.15 | 55.83 | 1.834 | 2.802 |
+
+Compared with 0.3.0 the totals fell 11.9% held and 17.8% moving. Of 570 effects, 545 measured faster on sweeps and 394 saved at least 10% in one or both modes. Compared with 0.1.0, totals remain 31.1% and 83.2% higher respectively. No 0.4.0 direct call exceeded 666.7 µs in the 3,502,080 observations per mode. The longest moving call took 485.5 µs. These observations do not establish a worst-case bound.
+
+The last pass saved another 0.59% during sweeps. Summing every measured sweep duration instead of taking medians gives 0.57%. That fell below the 5% threshold for another broad optimization pass. The 11 ConsoleH and ConsoleX processors saved 3.99% together. Their median sweep p99 fell from 25.77 to 24.63 µs. The biggest wins in this family came from processing adjacent ticks through each ConsoleX3 filter stage, retaining per-sample crossfade weights and separate histories for quiet channels. Small changes varied between runs.
+
+Each entry below gives sweep ns per stereo frame and p99 µs per 32-frame call. The last three rows cover two sweep regressions and a held-control outlier in the direct benchmark.
+
+| Processor | 0.1.0 | 0.3.0 | Before last pass | 0.4.0 |
+| --- | ---: | ---: | ---: | ---: |
+| ConsoleHBuss | 69.8 / 3.04 | 322.9 / 16.81 | 206.9 / 8.12 | 201.3 / 7.96 |
+| ConsoleHChannel | 243.7 / 12.42 | 684.9 / 31.21 | 568.8 / 27.21 | 564.7 / 26.10 |
+| ConsoleHPre | 210.4 / 8.69 | 630.0 / 28.71 | 522.6 / 24.50 | 517.4 / 23.42 |
+| ConsoleX2Buss | 76.4 / 3.29 | 314.3 / 17.35 | 282.8 / 11.71 | 275.8 / 11.94 |
+| ConsoleX2Channel | 255.6 / 11.40 | 657.2 / 29.75 | 554.2 / 26.69 | 555.0 / 26.81 |
+| ConsoleX2Pre | 210.1 / 8.94 | 615.6 / 29.19 | 514.2 / 26.17 | 509.3 / 23.63 |
+| ConsoleX3 | 298.5 / 21.71 | 593.7 / 36.33 | 547.1 / 33.96 | 460.8 / 27.23 |
+| ConsoleX3Mono | 355.8 / 23.19 | 612.1 / 35.42 | 555.7 / 33.65 | 460.6 / 27.08 |
+| ConsoleXBuss | 131.6 / 5.77 | 764.9 / 34.35 | 474.5 / 23.29 | 472.6 / 23.38 |
+| ConsoleXChannel | 135.7 / 6.00 | 720.1 / 31.00 | 552.1 / 25.77 | 551.3 / 26.21 |
+| ConsoleXPre | 107.5 / 4.40 | 648.3 / 28.02 | 490.4 / 23.15 | 490.6 / 24.62 |
+| ADClip7 | 138.8 / 5.77 | 384.8 / 17.75 | 327.1 / 16.54 | 325.7 / 14.31 |
+| ChimeyGuitar | 599.6 / 65.52 | 796.7 / 68.62 | 758.8 / 66.83 | 822.5 / 71.17 |
+| ToTape7Mono | 157.0 / 8.06 | 197.3 / 10.23 | 182.3 / 8.83 | 212.6 / 11.25 |
+| ToTape9Mono | 181.4 / 9.48 | 215.9 / 9.81 | 195.4 / 9.65 | 195.3 / 11.60 |
+
+Three additional rounds per host setting rotated 0.1.0, 0.3.0 and 0.4.0. They used 512 blocks per trial at 44.1, 48, 96 and 192 kHz, 192 at the other rates and 128 in the 128-frame test. The table gives time saved relative to 0.3.0 in this independent run. Delay counts are for default settings. No reported delay increased in 6,270 comparisons across 11 host rates.
+
+| Host kHz | Frames | Held saving | Sweep saving | Median delay in frames, 0.3 → 0.4 | One frame earlier |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 44.1 | 32 | 9.0% | 13.8% | 0 → 0 | 75 |
+| 48 | 32 | 11.6% | 17.3% | 48 → 47 | 328 |
+| 88.2 | 32 | 11.3% | 18.2% | 90 → 89 | 337 |
+| 96 | 32 | 12.1% | 18.6% | 96 → 95 | 272 |
+| 132.3 | 32 | 13.3% | 19.2% | 134 → 133 | 332 |
+| 176.4 | 32 | 12.5% | 18.1% | 178 → 177 | 332 |
+| 192 | 32 | 15.7% | 21.2% | 192 → 191 | 331 |
+| 48 | 128 | 12.3% | 17.4% | 48 → 47 | 328 |
+
+At 48 kHz, 367 processors still report more delay than 0.1.0. Among those, the median increase is 53 frames (1.10 ms). The largest is BezEQ2 at 4,510 frames (93.96 ms). Its impulse peak occurs at the reported frame with default, minimum and maximum band settings. The shorter wait removes only the unused edge. Trimming active filter support would change the response.
+
+### Host comparisons
+
+The local workspace passed 3,405 tests. The 1,710 locally signed AU, CLAP and VST3 bundles matched their Rust kernels. All three archives contained the same files tested, with unique plug-in identifiers, version 0.4.0 and build 4. All 638 tests in the release host suite passed with `STRESS_BLOCKS=512`, including the normally ignored cases.
+
+- VST3 covered all 570 effects at six rates in both precisions, plus longer renders of 13 effects. All 443,225,300 and 101,087,828 overlapping channel samples respectively matched 0.3.0 after delay compensation. Fresh and reset output matched. All 583 VST3 output file hashes matched the previous 0.4.0 build.
+- CLAP covered five rates, both precisions and four buffer layouts. Comparing layouts checked 597,360,000 samples over 1,094,400 callbacks. All 149,329,256 overlapping samples matched the reference. Bypass follows the host event position, so the check selects wet or compensated dry output there.
+- With the same 32-frame input at 48 kHz, a CLAP host timed 20 modules sequentially. Each instance wrote to its own output buffer. Each row shows mean / p99 time in µs for the whole group. The figures are medians across nine 2,048-block trials from three processes per version.
+
+| Automation | 0.1.0 | 0.3.0 | 0.4.0 |
+| --- | ---: | ---: | ---: |
+| Defaults | 25.85 / 37.25 | 50.77 / 59.25 | 44.32 / 52.42 |
+| One control per block | 27.53 / 36.12 | 78.92 / 94.33 | 68.74 / 85.62 |
+| One control per sample | 43.43 / 52.12 | 100.15 / 116.46 | 91.01 / 116.25 |
+| All continuous controls per block | 49.51 / 82.54 | 133.76 / 173.08 | 117.10 / 180.17 |
+
+With all continuous controls moving, the mean fell 12.5% from 0.3.0 but p99 rose 4.1%. Across all four modes 5, 0 and 14 of 73,728 calls per version exceeded the 666.7 µs block duration. In 0.4.0 one occurred with a per-sample edit and 13 with all controls moving. The longest took 8.38 ms.
+
+A second experiment timed the calling thread's CPU use alongside elapsed time. It ran all six orders of the same three versions, with 36,864 observations per mode and version. Captured output matched each version's original run. With all controls moving, pooled elapsed p99 fell from 172.83 to 139.83 µs and thread CPU p99 from 172.92 to 140.04 µs. Across all modes, two 0.3.0 calls exceeded the block duration in elapsed time. No 0.4.0 call did so in 147,456 observations. No thread CPU interval exceeded the budget in any version. The initial run measured elapsed time alone, so the cause of the original stalls is unknown. Both runs used an offline host with ordinary scheduling.
+
+The same test using eight instances of one packaged processor, with every continuous control moving once per block, gave these times.
+
+| Eight copies | 0.1.0 | 0.3.0 | 0.4.0 |
+| --- | ---: | ---: | ---: |
+| ConsoleXChannel | 35.62 / 42.54 | 186.66 / 211.25 | 157.07 / 179.58 |
+| ConsoleHChannel | 67.57 / 83.29 | 166.71 / 188.17 | 140.41 / 168.33 |
+| ConsoleX2Channel | 67.48 / 77.67 | 165.14 / 189.92 | 138.41 / 164.21 |
+| ConsoleX3Mono | 66.31 / 148.79 | 151.13 / 251.92 | 98.36 / 161.17 |
+
+Across the four eight-copy groups and four modes, 0.4.0 exceeded the block duration once in 294,912 calls, with one moving control per block on ConsoleXChannel. The counts for 0.1.0 and 0.3.0 were zero and eight.
+
+The direct benchmark's ChimeyGuitar and ToTape7Mono regressions did not repeat in separate CLAPs. In the last pass, mean times for all controls moving changed from 25.14 to 24.92 µs and 5.78 to 5.76 µs respectively. ToTape9Mono at defaults changed from 3.27 to 3.29 µs. ConsoleX3 and X3Mono fell from 17.16 and 17.30 to 12.15 and 12.34 µs. ConsoleHChannel and ConsoleX2Pre increased from 17.27 and 15.78 to 17.72 and 16.03 µs, but both improved with one control edited every sample.
+
+In separate 128-frame CLAP calls, the summed time at defaults for the 20 effects fell 13.4% from 0.3.0. For the 16 with continuous controls it fell 19.4% with all controls moving every 32 frames and 11.8% with one control moving every sample. Median activation and start time per plug-in after opening the module rose from 214.1 to 246.7 µs. It was 4.8 µs in 0.1.0.
+
+### Process memory
+
+A fresh macOS CLAP host opened each of the 570 independent bundles at one project rate, rendered 64 blocks of 128 frames per instance and kept them all active. Three more sets were added without releasing earlier ones. These are median increases in physical footprint in MiB from three processes per version and rate. They include loaded code, wrappers and touched pages. The first 0.4.0 run coincided with other validation processes loading the same new bundles. It took 110 seconds to complete all four layers, followed by 6.3 and 6.0 seconds on repeat. This experiment measures memory and does not isolate cold scan or activation time.
+
+| Host kHz | 570 in 0.1.0 | 570 in 0.3.0 | 570 in 0.4.0 | 2,280 in 0.1.0 | 2,280 in 0.3.0 | 2,280 in 0.4.0 |
+| ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 44.1 | 114.64 | 127.77 | 115.67 | 234.00 | 257.92 | 242.39 |
+| 48 | 114.67 | 150.98 | 120.30 | 234.28 | 281.89 | 248.94 |
+| 88.2 | 113.31 | 120.77 | 114.97 | 228.77 | 245.66 | 237.39 |
+| 96 | 113.44 | 176.06 | 121.16 | 229.00 | 299.28 | 241.89 |
+| 132.3 | 112.03 | 133.06 | 118.17 | 223.23 | 257.56 | 240.33 |
+| 176.4 | 110.72 | 117.61 | 113.80 | 218.31 | 235.64 | 229.78 |
+| 192 | 110.75 | 229.44 | 127.89 | 218.50 | 346.81 | 243.25 |
+
+At 48 kHz the footprint of one set fell 20.3% from 0.3.0 and remained 4.9% above 0.1.0. Four sets fell 11.7% and remained 6.3% above 0.1.0. Savings depend on which processors run together. With 64 copies of Acceleration at 48 kHz the median increase was 560, 1,248 and 1,264 KiB in the three versions. For ConsoleXChannel it was 944, 1,744 and 1,584 KiB. Repeating one processor already shared its filters in 0.3.0.
+
+The [macOS table registry](dsp/tables/src/lib.rs) shares byte-identical immutable buffers between plug-ins in one process. Each activation uses the current rate. Non-Mac hosts and separate processes cannot share storage this way. A separate counting-allocator test in one linked Rust program at 48 kHz used 54.69 MiB for the first set and 54.13 MiB for a second set. Counting each processor’s first allocation in isolation gives 82.76 MiB because it repeatedly counts identical filters.
+
+A second test opened all 570 CLAPs eight times at both 48 and 192 kHz. It varied the order on every pass and closed each owner before the next effect rendered its last block. The same audio repeated bit for bit in each build. From cycles two through eight, 0.4.0 live heap above the empty process after closing all instances remained at 237,488 bytes at 48 kHz and 247,424 bytes at 192 kHz. Physical footprint did not fall by the same amount. It includes mapped libraries and pages the allocator keeps for reuse. A smaller comparison closed the first owner while a second processed audio across that boundary. All 80 cases matched, including an unusual 50 kHz rate. macOS kept the modules mapped, so this exercise covers object release. It cannot establish how the runtime behaves if it unmaps executable code.
+
 ## 0.3.0
 
 Compare the [0.2.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/7d6f85305a9d4e70f91638438ce362e1fd73120d) with [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123). The target is identical audio in both precisions with the same automation, reported latency and tail. See [performance provenance](validation/PROVENANCE.md#processing-costs-and-verification-in-030) and the [native comparison instructions](validation/README.md#comparing-rust-revisions).
