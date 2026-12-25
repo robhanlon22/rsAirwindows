@@ -74,25 +74,36 @@ fn polar([x, y]: [f32; 2], radius: f32, value: f32) -> [f32; 2] {
     [x + radius * angle.sin(), y - radius * angle.cos()]
 }
 
+impl Canvas<'_> {
+    /// Paint a console knob with a normalized value and a formatted readout.
+    /// Allow at least 70 by 90 logical units and enough width for both strings.
+    pub fn dial(&mut self, area: Rect, label: &str, text: &str, value: f32, active: bool) {
+        if area.w > 0. && area.h > 42. && value.is_finite() {
+            self.clip(area, |c| {
+                dial(c, area, label, value.clamp(0., 1.), text, active, None);
+            });
+        }
+    }
+}
+
 fn dial(
     c: &mut Canvas<'_>,
-    ctrl: Control,
+    area: Rect,
+    label: &str,
     value: f32,
     text: &str,
     highlight: bool,
     lamp: Option<(u32, f32)>,
 ) {
-    let [x, _] = ctrl.area.mid();
-    let top = ctrl.area.y;
-    let tint = match ctrl.label {
+    let [x, _] = area.mid();
+    let top = area.y;
+    let tint = match label {
         "Freq" | "Highpass" | "Lowpass" | "Crossover" | "Display" => BLUE,
         _ => ORANGE,
     };
-    let radius = (ctrl.area.w * 0.34)
-        .min((ctrl.area.h - 42.) * 0.45)
-        .min(40.);
+    let radius = (area.w * 0.34).min((area.h - 42.) * 0.45).min(40.);
     let center = [x, top + 27. + radius];
-    let label = ctrl.label.to_uppercase();
+    let label = label.to_uppercase();
     let size = if label.len() > 10 { 11. } else { 12. };
     let width = c.width(&label, size, true);
     c.label(
@@ -130,16 +141,13 @@ fn dial(
         true,
         tint,
     );
-    if ctrl.id == DISPLAY {
-        for (offset, label) in [(-42., "Peak"), (0., "Slew"), (42., "Zero")] {
-            c.label(
-                label,
-                [x + offset, top + ctrl.area.h - 8.],
-                11.,
-                false,
-                SOFT,
-            );
-        }
+}
+
+fn display_labels(c: &mut Canvas<'_>, area: Rect) {
+    let [x, _] = area.mid();
+    let top = area.y;
+    for (offset, label) in [(-42., "Peak"), (0., "Slew"), (42., "Zero")] {
+        c.label(label, [x + offset, top + area.h - 8.], 11., false, SOFT);
     }
 }
 
@@ -255,9 +263,16 @@ impl Desk {
         let height = self.layout.size.height as f32;
         let area = Rect::new(0., 0., width, height);
         let mut c = Canvas::new(area, scale, atlas, fonts);
-        c.rect(area, SURFACE);
-        self.header(&mut c, width);
-        self.meter.draw(&mut c, self.layout.meter, self.blend);
+        self.paint(&mut c);
+        c.finish()
+    }
+
+    pub(crate) fn paint(&self, c: &mut Canvas<'_>) {
+        let size = self.layout.size;
+        let width = size.width as f32;
+        c.rect(Rect::new(0., 0., width, size.height as f32), SURFACE);
+        self.header(c, width);
+        self.meter.draw(c, self.layout.meter, self.blend);
         for (i, section) in self.layout.sections.iter().enumerate() {
             let r = section.area;
             let name = section
@@ -297,7 +312,7 @@ impl Desk {
             let text = readout(self.panel.desc, ctrl.id, value);
             let lamp = ctrl.lamp.map(|idx| self.lights[idx]);
             if ctrl.fader {
-                fader(&mut c, ctrl, value, &text, active, lamp);
+                fader(c, ctrl, value, &text, active, lamp);
             } else {
                 let indicator = if self.panel.desc.name == "ConsoleHChannel" && ctrl.label == "Pan"
                 {
@@ -309,7 +324,10 @@ impl Desk {
                 } else {
                     lamp.map(|level| (ORANGE, level))
                 };
-                dial(&mut c, ctrl, value, &text, active, indicator);
+                dial(c, ctrl.area, ctrl.label, value, &text, active, indicator);
+                if ctrl.id == DISPLAY {
+                    display_labels(c, ctrl.area);
+                }
             }
             if Some(i) == self.focus {
                 let [x, _] = ctrl.area.mid();
@@ -317,6 +335,5 @@ impl Desk {
                 c.line([x - 12., y], [x + 12., y], 2., BLUE);
             }
         }
-        c.finish()
     }
 }

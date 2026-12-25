@@ -9,23 +9,31 @@ use crate::gpui::{
 use std::{borrow::Cow, collections::HashMap};
 
 #[derive(Clone, Copy, Debug, Default)]
-pub(crate) struct Rect {
+/// A rectangle in logical units, measured from the top left.
+pub struct Rect {
+    /// Left edge.
     pub x: f32,
+    /// Top edge.
     pub y: f32,
+    /// Width.
     pub w: f32,
+    /// Height.
     pub h: f32,
 }
 
 impl Rect {
-    pub(crate) fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
+    /// Construct a rectangle from its origin and extent.
+    pub fn new(x: f32, y: f32, w: f32, h: f32) -> Self {
         Self { x, y, w, h }
     }
 
-    pub(crate) fn contains(self, [x, y]: [f32; 2]) -> bool {
+    /// Test a point, excluding the right and bottom edges.
+    pub fn contains(self, [x, y]: [f32; 2]) -> bool {
         (self.x..self.x + self.w).contains(&x) && (self.y..self.y + self.h).contains(&y)
     }
 
-    pub(crate) fn mid(self) -> [f32; 2] {
+    /// Center point.
+    pub fn mid(self) -> [f32; 2] {
         [self.x + self.w / 2., self.y + self.h / 2.]
     }
 
@@ -36,7 +44,8 @@ impl Rect {
 
 type Glyph = (Bounds<DevicePixels>, AtlasTile);
 
-pub(crate) struct Type {
+/// Text and glyph cache. Keep one per surface across frames.
+pub struct Type {
     system: std::sync::Arc<dyn PlatformTextSystem>,
     faces: [FontId; 2],
     lines: HashMap<(u32, bool), HashMap<String, LineLayout>>,
@@ -45,7 +54,8 @@ pub(crate) struct Type {
 }
 
 impl Type {
-    pub(crate) fn new() -> Option<Self> {
+    /// Load the regular and semibold system fonts, if available.
+    pub fn new() -> Option<Self> {
         let system = airwindows_gpui::text_system();
         let mut family = font(".SystemUIFont");
         let regular = system.font_id(&family).ok()?;
@@ -80,8 +90,10 @@ impl Type {
     }
 }
 
-pub(crate) struct Canvas<'a> {
+/// One GPUI frame. Coordinates are logical and colors are 0xRRGGBB.
+pub struct Canvas<'a> {
     scene: Scene,
+    offset: [f32; 2],
     mask: ContentMask<Pixels>,
     scale: f32,
     atlas: &'a dyn PlatformAtlas,
@@ -89,12 +101,8 @@ pub(crate) struct Canvas<'a> {
 }
 
 impl<'a> Canvas<'a> {
-    pub(crate) fn new(
-        area: Rect,
-        scale: f32,
-        atlas: &'a dyn PlatformAtlas,
-        text: &'a mut Type,
-    ) -> Self {
+    /// Start a scene with a logical clip and physical pixels per logical unit.
+    pub fn new(area: Rect, scale: f32, atlas: &'a dyn PlatformAtlas, text: &'a mut Type) -> Self {
         if text.scale != scale {
             atlas.remove_where(&mut |key| matches!(key, AtlasKey::Glyph(_)));
             text.scale = scale;
@@ -105,6 +113,7 @@ impl<'a> Canvas<'a> {
         }
         Self {
             scene: Scene::default(),
+            offset: [0.; 2],
             mask: ContentMask {
                 bounds: area.bounds(),
             },
@@ -114,68 +123,85 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    pub(crate) fn finish(mut self) -> Scene {
+    // Keep text layout in desk units. Only rasterization uses the fitted scale.
+    pub(crate) fn desk(&mut self, frame: Rect, zoom: f32, paint: impl FnOnce(&mut Self)) {
+        let (mask, scale, offset) = (self.mask, self.scale, self.offset);
+        self.mask.bounds = mask.bounds.intersect(&frame.bounds()).map(|v| v / zoom);
+        self.scale *= zoom;
+        self.offset = [frame.x / zoom, frame.y / zoom];
+        paint(self);
+        (self.mask, self.scale, self.offset) = (mask, scale, offset);
+    }
+
+    fn translated(&self, mut rect: Rect) -> Bounds<Pixels> {
+        rect.x += self.offset[0];
+        rect.y += self.offset[1];
+        rect.bounds()
+    }
+
+    /// Finalize the draw list for the surface.
+    pub fn finish(mut self) -> Scene {
         self.scene.finish();
         self.scene
     }
 
-    pub(crate) fn rect(&mut self, rect: Rect, color: u32) {
+    /// Fill a rectangle.
+    pub fn rect(&mut self, rect: Rect, color: u32) {
         self.tint(rect, color, 1.);
     }
 
-    pub(crate) fn tint(&mut self, rect: Rect, color: u32, opacity: f32) {
+    /// Fill a rectangle with opacity from zero to one.
+    pub fn tint(&mut self, rect: Rect, color: u32, opacity: f32) {
         if rect.w <= 0. || rect.h <= 0. || opacity <= 0. {
             return;
         }
         let mut ink = rgb(color);
         ink.a = opacity;
         self.scene.insert_primitive(Quad {
-            bounds: rect.bounds().scale(self.scale),
+            bounds: self.translated(rect).scale(self.scale),
             content_mask: self.mask.scale(self.scale),
             background: ink.into(),
             ..Quad::default()
         });
     }
 
-    pub(crate) fn clip(&mut self, area: Rect, paint: impl FnOnce(&mut Self)) {
+    /// Restrict drawing to the intersection with the current clip.
+    pub fn clip(&mut self, area: Rect, paint: impl FnOnce(&mut Self)) {
         let outer = self.mask;
-        self.mask.bounds = area.bounds();
+        self.mask.bounds = outer.bounds.intersect(&self.translated(area));
         paint(self);
         self.mask = outer;
     }
 
-    pub(crate) fn line(&mut self, from: [f32; 2], to: [f32; 2], width: f32, color: u32) {
+    /// Draw a segment, snapping horizontal and vertical rules to pixels.
+    pub fn line(&mut self, from: [f32; 2], to: [f32; 2], width: f32, color: u32) {
         if from[0] == to[0] || from[1] == to[1] {
-            let rule = |a: f32, b: f32| {
+            let rule = |a: f32, b: f32, offset: f32| {
                 if a == b {
                     (
-                        ((a - width / 2.) * self.scale).round() / self.scale,
+                        ((a + offset - width / 2.) * self.scale).round() / self.scale - offset,
                         (width * self.scale).round().max(1.) / self.scale,
                     )
                 } else {
                     (a.min(b), (a - b).abs())
                 }
             };
-            let (x, w) = rule(from[0], to[0]);
-            let (y, h) = rule(from[1], to[1]);
+            let (x, w) = rule(from[0], to[0], self.offset[0]);
+            let (y, h) = rule(from[1], to[1], self.offset[1]);
             self.rect(Rect::new(x, y, w, h), color);
         } else {
             self.stroke([from, to], width, color);
         }
     }
 
-    pub(crate) fn stroke(
-        &mut self,
-        points: impl IntoIterator<Item = [f32; 2]>,
-        width: f32,
-        color: u32,
-    ) {
+    /// Stroke a connected sequence of points.
+    pub fn stroke(&mut self, points: impl IntoIterator<Item = [f32; 2]>, width: f32, color: u32) {
         let mut points = points.into_iter();
         let Some([x, y]) = points.next() else { return };
         let mut path = PathBuilder::stroke(px(width));
-        path.move_to(point(px(x), px(y)));
+        path.move_to(point(px(x + self.offset[0]), px(y + self.offset[1])));
         for [x, y] in points {
-            path.line_to(point(px(x), px(y)));
+            path.line_to(point(px(x + self.offset[0]), px(y + self.offset[1])));
         }
         if let Ok(path) = path.build() {
             self.scene.insert_primitive(PaintedPath::new(
@@ -187,22 +213,17 @@ impl<'a> Canvas<'a> {
         }
     }
 
-    pub(crate) fn width(&mut self, text: &str, height: f32, strong: bool) -> f32 {
+    /// Measure a label in logical units.
+    pub fn width(&mut self, text: &str, height: f32, strong: bool) -> f32 {
         self.text.line(text, height, strong).width.into()
     }
 
-    pub(crate) fn label(
-        &mut self,
-        text: &str,
-        center: [f32; 2],
-        height: f32,
-        strong: bool,
-        color: u32,
-    ) {
+    /// Draw a centered label, optionally in semibold.
+    pub fn label(&mut self, text: &str, center: [f32; 2], height: f32, strong: bool, color: u32) {
         self.text.line(text, height, strong);
         let line = &self.text.lines[&(height.to_bits(), strong)][text];
-        let x = center[0] - f32::from(line.width) / 2.;
-        let y = center[1] + f32::from(line.ascent - line.descent) / 2.;
+        let x = self.offset[0] + center[0] - f32::from(line.width) / 2.;
+        let y = self.offset[1] + center[1] + f32::from(line.ascent - line.descent) / 2.;
         let scale = self.scale;
         for run in &line.runs {
             for glyph in &run.glyphs {
@@ -252,5 +273,23 @@ impl<'a> Canvas<'a> {
                 });
             }
         }
+    }
+}
+
+impl std::fmt::Debug for Type {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Type")
+            .field("scale", &self.scale)
+            .field("glyphs", &self.glyphs.len())
+            .finish_non_exhaustive()
+    }
+}
+
+impl std::fmt::Debug for Canvas<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Canvas")
+            .field("scale", &self.scale)
+            .field("offset", &self.offset)
+            .finish_non_exhaustive()
     }
 }

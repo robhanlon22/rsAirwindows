@@ -1,5 +1,6 @@
 use crate::baseview::{Event, MouseButton, MouseEvent, WindowEvent};
 use crate::{
+    Console, Rect,
     desk::Desk,
     layout::{DISPLAY, consoles},
 };
@@ -8,11 +9,15 @@ use airwindows_panel::{Edit, Feed, Panel};
 use keyboard_types::{Key, NamedKey};
 
 fn desk(desc: &'static Metadata) -> Desk {
-    Desk::new(Panel {
+    Desk::new(panel(desc))
+}
+
+fn panel(desc: &'static Metadata) -> Panel {
+    Panel {
         desc,
         reader: Feed::subscribe(None),
         value: Box::new(|i| desc.params[i].default),
-    })
+    }
 }
 
 fn key(desk: &mut Desk, key: Key) {
@@ -155,3 +160,141 @@ fn render_consoles() {
 }
 
 mod audio;
+
+#[test]
+fn only_catalog_consoles_open() {
+    static SHORT: Metadata = Metadata::stereo("ConsoleX3", &[]);
+    for entry in airwindows_catalog::entries() {
+        assert_eq!(
+            Console::new(panel(entry.metadata)).is_some(),
+            entry.has_editor(),
+            "{}",
+            entry.metadata.name
+        );
+    }
+    assert!(Console::new(panel(&SHORT)).is_none());
+}
+
+#[test]
+fn embedded_gestures_match_standalone_at_both_fit_limits() {
+    let down = Event::Mouse(MouseEvent::ButtonPressed {
+        button: MouseButton::Left,
+        modifiers: Default::default(),
+    });
+    let wheel = Event::Mouse(MouseEvent::WheelScrolled {
+        delta: crate::baseview::ScrollDelta::Lines { x: 0., y: 1. },
+        modifiers: Default::default(),
+    });
+    for desc in consoles() {
+        for (dx, dy) in [(80., 0.), (0., 60.)] {
+            let mut reference = desk(desc);
+            let mut console = Console::new(panel(desc)).expect("console");
+            let size = console.size();
+            let area = Rect::new(
+                31.,
+                27.,
+                size.width as f32 * 0.5 + dx,
+                size.height as f32 * 0.5 + dy,
+            );
+            let cursor = |x: f32, y: f32| {
+                Event::Mouse(MouseEvent::CursorMoved {
+                    position: crate::baseview::dpi::PhysicalPosition::new(
+                        f64::from((area.x + dx / 2. + x / 2.) * 1.5),
+                        f64::from((area.y + dy / 2. + y / 2.) * 1.5),
+                    ),
+                    modifiers: Default::default(),
+                })
+            };
+            let [x, y] = reference.layout.controls[0].area.mid();
+            assert!(!console.event(&cursor(-10., y), 1.5, area));
+            assert!(!console.event(&down, 1.5, area));
+            assert!(!console.event(&wheel, 1.5, area));
+            move_to(&mut reference, [x, y]);
+            assert!(console.event(&cursor(x, y), 1.5, area));
+            for event in [&wheel, &down] {
+                reference.event(event, 1.);
+                assert!(console.event(event, 1.5, area));
+            }
+            for next in [y - 20., y + 20., -100.] {
+                move_to(&mut reference, [x, next]);
+                assert!(console.event(&cursor(x, next), 1.5, area));
+            }
+            reference.cancel();
+            if dx > 0. {
+                let release = Event::Mouse(MouseEvent::ButtonReleased {
+                    button: MouseButton::Left,
+                    modifiers: Default::default(),
+                });
+                assert!(console.event(&release, 1.5, area));
+                assert!(!console.event(&release, 1.5, area));
+            } else {
+                console.cancel();
+            }
+            assert_eq!(console.edits(), reference.edits(), "{}", desc.name);
+            assert!(console.edits().is_empty());
+            assert!(!console.event(&wheel, 1.5, area));
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+#[test]
+#[ignore = "requires a Metal device"]
+fn render_embedded_consoles() {
+    use crate::{
+        Canvas, Type,
+        gpui::{DevicePixels, size},
+    };
+    use gpui_platform_apple::metal_renderer::MetalRenderer;
+
+    let mut renderer = MetalRenderer::new_headless(Default::default()).expect("Metal");
+    let mut fonts = Type::new().expect("text");
+    for desc in consoles() {
+        let console = Console::new(panel(desc)).expect("console");
+        let dims = console.size();
+        let (w, h) = (dims.width as f32 / 2., dims.height as f32 / 2.);
+        let root = Rect::new(0., 0., w + 160., h + 60.);
+        let atlas = renderer.sprite_atlas();
+        let mut canvas = Canvas::new(root, 2., atlas.as_ref(), &mut fonts);
+        canvas.rect(root, 0x123456);
+        // A half-size desk on a Retina surface has the standalone 1x raster.
+        canvas.clip(Rect::new(130., 30., w - 10., h), |c| {
+            console.paint(c, Rect::new(100., 30., w + 40., h));
+        });
+        canvas.dial(Rect::new(5., 5., 90., 110.), "Freq", "440 Hz", 0.5, true);
+        let frame = renderer
+            .render_scene_to_image(
+                &canvas.finish(),
+                size(
+                    DevicePixels((root.w * 2.) as i32),
+                    DevicePixels((root.h * 2.) as i32),
+                ),
+            )
+            .expect("embedded");
+        let scene = desk(desc).scene(1., renderer.sprite_atlas().as_ref(), &mut fonts);
+        let reference = renderer
+            .render_scene_to_image(
+                &scene,
+                size(
+                    DevicePixels(dims.width as i32),
+                    DevicePixels(dims.height as i32),
+                ),
+            )
+            .expect("standalone");
+        let mut differences = 0;
+        for (x, y, pixel) in reference.enumerate_pixels() {
+            let actual = frame.get_pixel(x + 240, y + 60);
+            if x < 20 {
+                assert_eq!(actual, frame.get_pixel(0, 0));
+            } else if actual != pixel {
+                differences += 1;
+            }
+        }
+        // Subpixel rounding of translated paths can change edge coverage.
+        assert!(
+            differences < dims.width * dims.height / 100,
+            "{}: {differences} pixels",
+            desc.name
+        );
+    }
+}
