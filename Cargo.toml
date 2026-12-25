@@ -1,5 +1,5 @@
 [workspace]
-members = ["build", "host-kit", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "vst3/core", "au", "au/core", "validation", "validation/host", "packaging", "packaging/core", "clap", "xtask"]
+members = ["build", "host-kit", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "manual", "processors", "vst3", "vst3/core", "au", "au/core", "validation", "validation/host", "packaging", "packaging/core", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]
