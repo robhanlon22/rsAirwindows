@@ -1,5 +1,11 @@
 # rsAirwindows changelog
 
+## 0.9.0
+
+- Rust hosts can now plan delay compensation without allocating a processor. [airwindows-processors](processors/README.md#planning-a-graph) reports graph frames for factory defaults or supplied controls, including rate conversion and Madoggy’s oversampling setting.
+- The [control guide](processors/README.md#planning-a-graph) explains which settings need stable compensation, which can change every frame and when the left and right channels can use separate values.
+- Building from source now requires Rust 1.101.0. The native plug-ins keep their controls, defaults and IDs. See the [verification results](VALIDATION.md#090).
+
 ## 0.8.0
 
 - Rust applications can use [airwindows-processors](processors/README.md) to link any of the 568 processors, query latency and render stereo audio without a plug-in host.
