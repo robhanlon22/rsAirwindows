@@ -1,7 +1,8 @@
-//! VST3 class identity, fixed-size strings and COM module factories.
+//! VST3 automation, native parent handles, class identity and COM factories.
 //! Product implementations retain their own parameter, audio and view logic.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+pub mod automation;
 pub mod view;
 
 use std::ffi::{c_char, c_void};
