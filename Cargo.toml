@@ -1,11 +1,12 @@
 [workspace]
-members = ["dsp", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
+members = ["dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.9.0"
+version = "0.10.0"
+rust-version = "1.101.0"
 
 [profile.release]
 codegen-units = 64
@@ -22,6 +23,11 @@ debug = 0
 strip = "none"
 
 [workspace.dependencies]
+airwindows-editor = { path = "editor" }
+airwindows-panel = { path = "editor/bridge" }
+raw-window-handle = "0.6"
+objc2 = "0.6"
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView"] }
 airwindows-dsp = { path = "dsp" }
 airwindows-catalog = { path = "catalog" }
 airwindows-validation = { path = "validation" }

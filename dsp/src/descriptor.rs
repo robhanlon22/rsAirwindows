@@ -55,9 +55,10 @@ pub struct Descriptor {
 /// the direct processor used by tests keep two independent channel histories.
 /// The generated `DIRECT` entry binds the same kernel for direct processing.
 /// Append `; clean = MyKernel` to specialize [direct::CleanKernel](crate::direct::CleanKernel).
+/// Append `; editor = factory` to include a child view only in native builds.
 #[macro_export]
 macro_rules! plugin {
-    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(; clean = $clean:ty)? $(,)?) => {
+    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(; clean = $clean:ty)? $(; editor = $editor:path)? $(,)?) => {
         /// Host metadata and constructor for this processor.
         pub const DESCRIPTOR: $crate::Descriptor =
             $crate::Descriptor::$layout::<$kernel, $($pair,)? _>($metadata);
@@ -67,13 +68,13 @@ macro_rules! plugin {
             $crate::plugin!(@entry $layout, $kernel $(, $clean)?);
 
         #[cfg(all(not(test), feature = "au", target_os = "macos"))]
-        $crate::plugin!(@au $layout, $kernel, $metadata);
+        $crate::plugin!(@au $layout, $kernel, $metadata $(, $editor)?);
 
         #[cfg(all(not(test), feature = "vst3"))]
-        ::airwindows_vst3::export!(DESCRIPTOR);
+        ::airwindows_vst3::export!(DESCRIPTOR $(, $editor)?);
 
         #[cfg(all(not(test), feature = "clap"))]
-        ::airwindows_clap::export!(DESCRIPTOR);
+        ::airwindows_clap::export!(DESCRIPTOR $(, $editor)?);
 
         #[cfg(test)]
         ::airwindows_validation::processor_tests!(DESCRIPTOR);
@@ -89,16 +90,16 @@ macro_rules! plugin {
     (@entry $layout:ident, $kernel:ty) => {
         $crate::direct::Entry::standard::<$crate::Dual<$kernel>, _>(&DESCRIPTOR)
     };
-    (@au stereo, $kernel:ty, $metadata:expr) => {
-        ::airwindows_au::export!(DESCRIPTOR);
+    (@au stereo, $kernel:ty, $metadata:expr $(, $editor:path)?) => {
+        ::airwindows_au::export!(DESCRIPTOR $(, $editor)?);
     };
-    (@au paired, $kernel:ty, $metadata:expr) => {
-        $crate::plugin!(@au mono, $kernel, $metadata);
+    (@au paired, $kernel:ty, $metadata:expr $(, $editor:path)?) => {
+        $crate::plugin!(@au mono, $kernel, $metadata $(, $editor)?);
     };
-    (@au mono, $kernel:ty, $metadata:expr) => {
+    (@au mono, $kernel:ty, $metadata:expr $(, $editor:path)?) => {
         const AU_DESCRIPTOR: $crate::Descriptor =
             $crate::Descriptor::mono_unit::<$kernel, _>($metadata);
-        ::airwindows_au::export!(AU_DESCRIPTOR);
+        ::airwindows_au::export!(AU_DESCRIPTOR $(, $editor)?);
     };
 }
 

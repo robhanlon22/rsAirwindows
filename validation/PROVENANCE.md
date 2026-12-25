@@ -14,6 +14,22 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 
 The audit attributes **797 defect families**. The 344 port findings span 223 processor changes, 36 shared API issues, 47 host integration issues and 38 build or validation issues. The upstream and fork counts cover different kinds of work.
 
+## Console displays in 0.10.0
+
+Chris Johnson’s standalone console projects supply the display references. Each link pins the reviewed `PluginProcessor`, `PluginEditor` and `AirwindowsUI` sources and headers.
+
+- [ConsoleXChannel](https://github.com/airwindows/ConsoleXChannel/tree/55ecb01f9e2ed656c2b6e9d9b4a92e2d4bab5939/source), [ConsoleXPre](https://github.com/airwindows/ConsoleXPre/tree/3f3872f4494fa5f760937ee95c9d18197f5008fc/source), [ConsoleXBuss](https://github.com/airwindows/ConsoleXBuss/tree/50e6f2d58befb4658bf1e9e26749988126586912/source)
+- [ConsoleHChannel](https://github.com/airwindows/ConsoleHChannel/tree/1337582694029a59a1aa8432c646e2fc9ba85a33/source), [ConsoleHPre](https://github.com/airwindows/ConsoleHPre/tree/88257d934d4895d8b6f94394e64ff4a01cad7720/source), [ConsoleHBuss](https://github.com/airwindows/ConsoleHBuss/tree/be50564a0cdf477683c20b95f8e3bfb55c9cb62c/source)
+- [ConsoleX2Channel](https://github.com/airwindows/ConsoleX2Channel/tree/689d84948b409adc6324d3819a499778b7765696/source), [ConsoleX2Pre](https://github.com/airwindows/ConsoleX2Pre/tree/b758cf3bd9a84e589e7ba2ca95806bb662243497/source), [ConsoleX2Buss](https://github.com/airwindows/ConsoleX2Buss/tree/c43a9efc5120ff4cba1b7c2027f616c077efd8cd/source)
+- [ConsoleX3](https://github.com/airwindows/ConsoleX3/tree/59302407fdeccdbdb4c8521d1a43bef82747126d/source), [ConsoleR](https://github.com/airwindows/ConsoleR/tree/eb8390e363b569268b0c96d3da489d164af1217c/source)
+
+The [capture](../dsp/src/console/meter.rs) uses the existing 96 kHz processing clock for X, H, X2 and X3. At the first block boundary past 1,881 / 44,100 seconds (4,095 design samples minimum), each display receives a square-root peak, square-root RMS, maximum absolute first difference scaled by 96,000 / 28,000 (32,000 for X3) and longest sign run in 44.1 kHz ticks. The sign and last sample carry into the next window. Display updates follow processed audio, including live input with the host transport stopped. A slow reader can retain the latest 32 updates.
+
+- [ConsoleX](../editor/src/meter/strip.rs) preserves the asymmetric left peak and right slew terms and the separate centre and edge decays. The Fire and Stone lamps start at unity and subsequently take the previous window’s band peaks as their baselines.
+- [H and X2](../editor/src/meter.rs) use blue sign-run marks and peak marks coloured by slew. The independent Pre detectors share one attack and release display update per stereo frame. A paused X2Channel audio detector leaves a separate gate indicator running. Both buss pan lamps accumulate positive differences between squared amplitude before darkening and absolute amplitude after saturation. The Pre meters follow this port’s pre-dither output, including its existing output knee.
+- [X3](../editor/src/meter/spectrum.rs) measures the input lamp after bus decoding and before trim, the fader lamp before pan and gain, and the graph after gain and before channel encoding. The upstream processor never raises its tape lamp. The 14-bin scores still set the backdrop hue, with brightness capped to keep metering dark. Display blend and history are local to the editor. The mono variant mirrors a single measured signal.
+- ConsoleR’s upstream `createEditor` opens a control panel with no signal meter. ConsoleR and ConsoleRMono retain their 48 kHz design clock and have no display capture.
+
 ## Direct processing in 0.8.0
 
 All 568 processors have a [direct Rust path](../processors/README.md). Plug-in mode calls the original descriptor. Clean mode removes the input guards, residue and host dither at their source. It retains random draws in the signal path, including intentional dither, the three room-tone sources in P187 and linked tape motion. The [capability list](../processors/profiles.rs) records which streams take a seed. Reset restores the original starting point. The standard clean adapter advances one frame per callback, retaining the kernel’s own time-based smoothing.

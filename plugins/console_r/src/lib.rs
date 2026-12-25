@@ -15,7 +15,7 @@ use airwindows_dsp::{
 airwindows_dsp::plugin!(
     stereo,
     airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 18, 48000>, 18, 0b1>,
-    metadata::METADATA
+    metadata::METADATA; editor = airwindows_editor::EDITOR
 );
 
 #[derive(Debug, Default)]

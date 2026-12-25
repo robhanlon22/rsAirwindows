@@ -47,8 +47,9 @@ pub(super) fn package(
     binary: &Path,
     out: &Path,
     format: &str,
-    desc: &Metadata,
+    entry: airwindows_catalog::Entry,
 ) -> io::Result<()> {
+    let desc = entry.metadata;
     let executable = desc.plugin_name();
     let (extension, component) = match format {
         "au" => ("component", au_entry(desc, &executable)),
@@ -86,7 +87,10 @@ pub(super) fn package(
         .arg(install_name)
         .arg(&staged))?;
     run(Command::new("/usr/bin/strip").arg("-x").arg(&staged))?;
-    at(&staged, check_binary(&fs::read(&staged)?, format))?;
+    at(
+        &staged,
+        check_binary(&fs::read(&staged)?, format, entry.has_editor()),
+    )?;
     run(Command::new("/usr/bin/codesign")
         .args(["--force", "--sign", "-", "--timestamp=none"])
         .arg(&bundle))?;
@@ -130,10 +134,16 @@ fn run(command: &mut Command) -> io::Result<()> {
     Ok(())
 }
 
-fn check_binary(data: &[u8], format: &str) -> io::Result<()> {
+fn check_binary(data: &[u8], format: &str, editor: bool) -> io::Result<()> {
     let image = MachOFile64::parse(data).map_err(Error::other)?;
     check_string_table(&image)?;
-    let names = crate::export_names(&image)?;
+    let mut names = crate::export_names(&image)?;
+    // objc2 emits these four versioned data symbols for the Metal backend's
+    // DisplayLinkTarget. Only GPUI bundles may have them. Keep the format
+    // entry-point check exact, including for the other 555 plug-ins.
+    if editor {
+        check_metal_exports(&mut names)?;
+    }
     if !expected_exports(&names, format) {
         return Err(Error::other(format!(
             "unexpected {format} exports: {names:?}"
@@ -158,6 +168,17 @@ fn check_string_table(image: &MachOFile64<'_>) -> io::Result<()> {
         }
     }
     Err(Error::other("missing Mach-O symbol table"))
+}
+
+fn check_metal_exports(names: &mut Vec<String>) -> io::Result<()> {
+    for prefix in ["CLASS", "DROP_FLAG_OFFSET", "IVAR_OFFSET", "REGISTER_CLASS"] {
+        let name = format!("___{prefix}_gpui_platform_apple::display_link::DisplayLinkTarget0.3.0");
+        let index = names
+            .binary_search(&name)
+            .map_err(|_| Error::other(format!("missing GPUI metadata: {name}")))?;
+        names.remove(index);
+    }
+    Ok(())
 }
 
 fn expected_exports(names: &[String], format: &str) -> bool {
@@ -208,7 +229,7 @@ fn manifest(executable: &str, identifier: &str, component: &str) -> String {
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>{version}</string>
-    <key>CFBundleVersion</key><string>9</string>
+    <key>CFBundleVersion</key><string>10</string>
 {component}</dict>
 </plist>
 "#
@@ -227,7 +248,7 @@ mod tests {
         let [hi, lo, minor, patch] = Metadata::AU_VERSION.to_be_bytes();
         let major = u16::from_be_bytes([hi, lo]);
         // Advance the Mac build number on every release, including patches.
-        let (release, build) = ("0.9.0", "9");
+        let (release, build) = ("0.10.0", "10");
         assert_eq!(release, env!("CARGO_PKG_VERSION"));
         assert_eq!(release, format!("{major}.{minor}.{patch}"));
         assert!(au.contains(&format!(
@@ -272,6 +293,23 @@ mod tests {
             let file = MachOFile64::parse(image.as_flattened()).expect("valid Mach-O");
             assert_eq!(check_string_table(&file).is_ok(), offset == 56);
         }
+    }
+
+    #[test]
+    fn a_metal_editor_has_exactly_four_known_metadata_exports() {
+        let mut names = vec!["_clap_entry".to_owned()];
+        names.extend(
+            ["CLASS", "DROP_FLAG_OFFSET", "IVAR_OFFSET", "REGISTER_CLASS"].map(|part| {
+                format!("___{part}_gpui_platform_apple::display_link::DisplayLinkTarget0.3.0")
+            }),
+        );
+        names.sort();
+        assert!(!expected_exports(&names, "clap"));
+        let mut bad = names.clone();
+        bad.remove(0);
+        assert!(super::check_metal_exports(&mut bad).is_err());
+        super::check_metal_exports(&mut names).expect("expected class metadata");
+        assert!(expected_exports(&names, "clap"));
     }
 
     #[test]

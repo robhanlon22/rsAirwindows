@@ -1,5 +1,9 @@
 //! Offline tests of the packaged CLAP entry, independently of its adapter.
+#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+mod editor;
 mod render;
+#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+pub(crate) use editor::check_view;
 pub use render::ClapStream;
 
 use airwindows_dsp::{Descriptor, Metadata, VENDOR};

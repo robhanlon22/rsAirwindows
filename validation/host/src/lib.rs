@@ -6,6 +6,10 @@
 #[cfg(target_os = "macos")]
 mod au;
 mod clap;
+#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+mod editor;
+#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+pub use editor::check_console_views;
 mod vst;
 
 pub use clap::{ClapStream, check_bundle as check_clap, check_controls as check_clap_controls};

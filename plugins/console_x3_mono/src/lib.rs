@@ -15,7 +15,7 @@ airwindows_dsp::plugin!(
     paired,
     Processor<State>,
     metadata::METADATA,
-    Processor<State<2>>
+    Processor<State<2>>; editor = airwindows_editor::EDITOR
 );
 
 const INITIAL_SEED: u32 = 123_456_789;

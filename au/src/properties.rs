@@ -172,6 +172,9 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         return Err(au::kAudioUnitErr_InvalidScope);
     }
     let (size, write) = match (id, scope) {
+        (au::kAudioUnitProperty_CocoaUI, GLOBAL) if unit.editor.is_some() => {
+            (size_of::<au::AudioUnitCocoaViewInfo>(), false)
+        }
         (au::kAudioUnitProperty_PresentPreset, GLOBAL) => (size_of::<AUPreset>(), true),
         (au::kAudioUnitProperty_ClassInfo, GLOBAL) => (size_of::<*const CFType>(), true),
         (au::kAudioUnitProperty_MakeConnection, INPUT) => (size_of::<AudioUnitConnection>(), true),
@@ -362,6 +365,9 @@ pub(super) unsafe extern "C" fn get(
         }
         let setup = unit.setup.try_borrow().map_err(|_| BUSY)?;
         match id {
+            au::kAudioUnitProperty_CocoaUI => {
+                write(output, crate::cocoa::info(unit).ok_or(INVALID)?)
+            }
             au::kAudioUnitProperty_ClassInfo => write(output, state::save(unit)?),
             au::kAudioUnitProperty_PresentPreset => {
                 let name = unit.preset_name.try_borrow().map_err(|_| BUSY)?;

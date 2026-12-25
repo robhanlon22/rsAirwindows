@@ -259,7 +259,18 @@ impl Kernel {
         Self::allocate(desc, frames, rate, [true; 2])
     }
 
+    #[cfg(test)]
     pub(super) fn allocate(
+        desc: &'static Descriptor,
+        frames: usize,
+        rate: f64,
+        allocate: [bool; 2],
+    ) -> Self {
+        Self::with_feed(None, desc, frames, rate, allocate)
+    }
+
+    pub(super) fn with_feed(
+        feed: Option<&std::sync::Arc<airwindows_panel::Feed>>,
         desc: &'static Descriptor,
         frames: usize,
         rate: f64,
@@ -268,7 +279,7 @@ impl Kernel {
         let channel_frames = |ch| if desc.mono && ch == 1 { 0 } else { frames };
         Self {
             desc,
-            effect: (desc.activate)(rate),
+            effect: airwindows_panel::Feed::observe(feed, (desc.activate)(rate)),
             failed: false,
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
             next_params: vec![0.0; desc.params.len()].into_boxed_slice(),

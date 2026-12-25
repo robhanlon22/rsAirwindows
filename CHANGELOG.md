@@ -1,5 +1,11 @@
 # rsAirwindows changelog
 
+## 0.10.0
+
+- [Thirteen consoles](editor/README.md) now open resizable GPUI editors in CLAP, VST3 and Audio Units. Adjust controls by dragging, scrolling or typing a value. Existing sessions keep their parameter IDs, defaults and automation.
+- ConsoleX has its centre-out colour strip. ConsoleH and ConsoleX2 plot peaks and zero crossings over time. ConsoleX3 blends three views and tints its dark background according to the signal. ConsoleR keeps its meter-free layout.
+- [airwindows-gpui](gpui/README.md) embeds a GPUI view or scene in a host window. Direct Rust processors keep their existing dependency set. See the [verification results](VALIDATION.md#0100).
+
 ## 0.9.0
 
 - Rust hosts can now plan delay compensation without allocating a processor. [airwindows-processors](processors/README.md#planning-a-graph) reports graph frames for factory defaults or supplied controls, including rate conversion and Madoggy’s oversampling setting.

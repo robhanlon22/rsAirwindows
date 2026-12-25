@@ -35,15 +35,28 @@ pub(crate) struct Processor {
     presets: Presets,
     sample_rate: AtomicU64,
     engine: AtomicRefCell<Engine>,
+    meter: Option<crate::setup::meter::Sender>,
 }
 
 impl Processor {
+    #[cfg(test)]
     pub(crate) fn new(desc: &'static Descriptor) -> Self {
+        Self::with_editor(desc, None)
+    }
+
+    pub(crate) fn with_editor(
+        desc: &'static Descriptor,
+        editor: Option<airwindows_panel::Factory>,
+    ) -> Self {
+        let mut engine = Engine::new(desc);
+        engine.feed = airwindows_panel::Factory::stream(editor, desc);
+        let meter = engine.feed.clone().map(crate::setup::meter::Sender::new);
         Self {
             desc,
+            meter,
             presets: Presets::new(desc),
             sample_rate: AtomicU64::new(44_100.0_f64.to_bits()),
-            engine: AtomicRefCell::new(Engine::new(desc)),
+            engine: AtomicRefCell::new(engine),
         }
     }
 }
@@ -57,13 +70,25 @@ impl Class for Processor {
     );
 }
 
-// Communication is one-way. Retaining the controller here would form a cycle.
+// Only metered consoles need replies. Release both sides of the connection
+// on disconnect, including when the host closes the editor during playback.
 impl IConnectionPointTrait for Processor {
-    unsafe fn connect(&self, _: *mut IConnectionPoint) -> tresult {
-        kResultOk
+    unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
+        let Some(meter) = &self.meter else {
+            return kResultOk;
+        };
+        // SAFETY: A successful VST3 connection provides a live peer.
+        let Some(peer) = (unsafe { ComRef::from_raw(other) }) else {
+            return kInvalidArgument;
+        };
+        meter.connection.connect(peer.to_com_ptr())
     }
-    unsafe fn disconnect(&self, _: *mut IConnectionPoint) -> tresult {
+    unsafe fn disconnect(&self, other: *mut IConnectionPoint) -> tresult {
         self.presets.latest().disconnect();
+        if let Some(meter) = &self.meter {
+            meter.close();
+            return meter.connection.disconnect(other);
+        }
         kResultOk
     }
     unsafe fn notify(&self, message: *mut IMessage) -> tresult {
@@ -71,15 +96,29 @@ impl IConnectionPointTrait for Processor {
         let Some(message) = (unsafe { ComRef::from_raw(message) }) else {
             return kInvalidArgument;
         };
+        if let Some(meter) = &self.meter {
+            return meter.notify(message);
+        }
         crate::setup::receive(self.presets.latest(), message)
     }
 }
 
 impl IPluginBaseTrait for Processor {
-    unsafe fn initialize(&self, _: *mut FUnknown) -> tresult {
+    unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
+        if let Some(meter) = &self.meter {
+            // SAFETY: The borrowed context is live throughout initialize.
+            let host = unsafe { ComRef::from_raw(context) };
+            meter
+                .connection
+                .initialize(host.and_then(|c| c.cast::<vst3::Steinberg::Vst::IHostApplication>()));
+        }
         kResultOk
     }
     unsafe fn terminate(&self) -> tresult {
+        if let Some(meter) = &self.meter {
+            meter.close();
+            meter.connection.terminate();
+        }
         kResultOk
     }
 }

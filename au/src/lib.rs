@@ -5,6 +5,7 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 #![cfg(target_os = "macos")]
 
+mod cocoa;
 mod kernel;
 mod properties;
 mod render;
@@ -20,6 +21,7 @@ pub use objc2_audio_toolbox::{AudioComponentDescription, AudioComponentPlugInInt
 use std::ffi::c_void;
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::ptr::{null, null_mut};
+use std::sync::Arc;
 use std::sync::atomic::{AtomicI32, Ordering::Relaxed};
 
 const TYPE: u32 = u32::from_be_bytes(*b"aufx");
@@ -49,7 +51,9 @@ struct Plugin {
     instance: AudioUnit,
     subtype: u32,
     desc: &'static Descriptor,
-    controls: Controls,
+    editor: Option<airwindows_panel::Factory>,
+    controls: Arc<Controls>,
+    feed: Option<Arc<airwindows_panel::Feed>>,
     preset_name: AtomicRefCell<String>,
     setup: AtomicRefCell<render::Setup>,
     kernel: AtomicRefCell<Option<Kernel>>,
@@ -60,14 +64,14 @@ struct Plugin {
 /// Export the Audio Unit factory for one effect in a standalone bundle.
 #[macro_export]
 macro_rules! export {
-    ($descriptor:path) => {
+    ($descriptor:path $(, $editor:path)?) => {
         // SAFETY: This is the sole factory symbol named by the bundle manifest.
         // Core Audio supplies a live description for the duration of the call.
         #[unsafe(export_name = "rsAirwindowsFactory")]
         extern "C" fn rs_airwindows_factory(
             request: ::core::option::Option<&$crate::AudioComponentDescription>,
         ) -> *mut $crate::AudioComponentPlugInInterface {
-            $crate::factory(&$descriptor, request)
+            $crate::factory_with_editor(&$descriptor, request, None$(.or(Some($editor)))?)
         }
     };
 }
@@ -77,6 +81,15 @@ macro_rules! export {
 pub fn factory(
     desc: &'static Descriptor,
     request: Option<&AudioComponentDescription>,
+) -> *mut AudioComponentPlugInInterface {
+    factory_with_editor(desc, request, None)
+}
+
+#[doc(hidden)]
+pub fn factory_with_editor(
+    desc: &'static Descriptor,
+    request: Option<&AudioComponentDescription>,
+    editor: Option<airwindows_panel::Factory>,
 ) -> *mut AudioComponentPlugInInterface {
     let Some(request) = request else {
         return null_mut();
@@ -90,7 +103,10 @@ pub fn factory(
     }
     // The interface is the first field of the repr(C) allocation. Core Audio
     // owns the returned instance until Close consumes it as a Box.
-    Box::into_raw(Box::new(Plugin::new(desc, subtype))).cast()
+    let mut plugin = Plugin::new(desc, subtype);
+    plugin.editor = editor;
+    plugin.feed = airwindows_panel::Factory::stream(editor, desc);
+    Box::into_raw(Box::new(plugin)).cast()
 }
 
 impl Plugin {
@@ -105,7 +121,9 @@ impl Plugin {
             instance: null_mut(),
             subtype,
             desc,
-            controls: Controls::new(desc),
+            editor: None,
+            controls: Arc::new(Controls::new(desc)),
+            feed: None,
             preset_name: AtomicRefCell::new(desc.plugin_name()),
             setup: AtomicRefCell::new(render::Setup::default()),
             kernel: AtomicRefCell::new(None),
@@ -120,7 +138,10 @@ extern "C" fn open(unit: &mut Plugin, instance: AudioUnit) -> i32 {
     0
 }
 
-extern "C" fn close(_unit: Box<Plugin>) -> i32 {
+extern "C" fn close(unit: Box<Plugin>) -> i32 {
+    if unit.editor.is_some() {
+        cocoa::detach(unit.instance);
+    }
     0
 }
 
@@ -212,7 +233,8 @@ impl Plugin {
         }
         if kernel.is_none() {
             self.controls.reset()?;
-            *kernel = Some(Kernel::allocate(
+            *kernel = Some(Kernel::with_feed(
+                self.feed.as_ref(),
                 self.desc,
                 setup.max_frames as usize,
                 setup.rates[1],

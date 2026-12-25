@@ -22,16 +22,28 @@ use crate::{
     wide,
 };
 
+use airwindows_panel::{Factory, Feed};
+use std::{rc::Rc, sync::Arc};
+
 pub(crate) struct Controller {
-    state: State,
-    connection: Connection,
+    state: Arc<State>,
+    connection: Rc<Connection>,
+    editor: Option<Factory>,
+    feed: Option<Arc<Feed>>,
 }
 
 impl Controller {
+    #[cfg(test)]
     pub(crate) fn new(desc: &'static Metadata) -> Self {
+        Self::with_editor(desc, None)
+    }
+
+    pub(crate) fn with_editor(desc: &'static Metadata, editor: Option<Factory>) -> Self {
         Self {
-            state: State::new(desc),
-            connection: Connection::default(),
+            state: Arc::new(State::new(desc)),
+            connection: Rc::new(Connection::default()),
+            editor,
+            feed: Factory::stream(editor, desc),
         }
     }
 
@@ -149,7 +161,7 @@ impl Class for Controller {
 
 impl IConnectionPointTrait for Controller {
     unsafe fn connect(&self, other: *mut IConnectionPoint) -> tresult {
-        if self.state.desc.setup_parameter().is_none() {
+        if self.state.desc.setup_parameter().is_none() && self.editor.is_none() {
             return kResultOk;
         }
         // SAFETY: The host supplies a live connection for this call.
@@ -160,20 +172,27 @@ impl IConnectionPointTrait for Controller {
     }
 
     unsafe fn disconnect(&self, other: *mut IConnectionPoint) -> tresult {
-        if self.state.desc.setup_parameter().is_some() {
+        if self.state.desc.setup_parameter().is_some() || self.editor.is_some() {
             return self.connection.disconnect(other);
         }
         kResultOk
     }
 
-    unsafe fn notify(&self, _: *mut IMessage) -> tresult {
-        kResultFalse
+    unsafe fn notify(&self, message: *mut IMessage) -> tresult {
+        // SAFETY: The sender owns the message during notify.
+        let Some(message) = (unsafe { ComRef::from_raw(message) }) else {
+            return kInvalidArgument;
+        };
+        let Some(feed) = &self.feed else {
+            return kResultFalse;
+        };
+        crate::setup::meter::receive(feed, message)
     }
 }
 
 impl IPluginBaseTrait for Controller {
     unsafe fn initialize(&self, context: *mut FUnknown) -> tresult {
-        if self.state.desc.setup_parameter().is_some() {
+        if self.state.desc.setup_parameter().is_some() || self.editor.is_some() {
             // SAFETY: The borrowed host context is live during initialize.
             let context = unsafe { ComRef::from_raw(context) };
             self.connection
@@ -274,7 +293,7 @@ impl IEditControllerTrait for Controller {
         self.update(true, |state| state.set(id, value))
     }
     unsafe fn setComponentHandler(&self, handler: *mut IComponentHandler) -> tresult {
-        if self.state.desc.setup_parameter().is_some() {
+        if self.state.desc.setup_parameter().is_some() || self.editor.is_some() {
             // SAFETY: The host supplies a live interface or null to detach.
             let handler = unsafe { ComRef::from_raw(handler) };
             self.connection.set_handler(handler.map(|h| h.to_com_ptr()));
@@ -282,9 +301,20 @@ impl IEditControllerTrait for Controller {
         kResultOk
     }
 
-    // Let the DAW provide its stock controls, as for the upstream effects.
-    unsafe fn createView(&self, _: *const c_char) -> *mut IPlugView {
-        ptr::null_mut()
+    unsafe fn createView(&self, name: *const c_char) -> *mut IPlugView {
+        let Some(editor) = self.editor else {
+            return ptr::null_mut();
+        };
+        // SAFETY: VST3 provides a null-terminated name for the requested view.
+        if name.is_null() || unsafe { std::ffi::CStr::from_ptr(name) } != c"editor" {
+            return ptr::null_mut();
+        }
+        crate::view::create(
+            editor,
+            Arc::clone(&self.state),
+            Rc::clone(&self.connection),
+            self.feed.clone(),
+        )
     }
 }
 

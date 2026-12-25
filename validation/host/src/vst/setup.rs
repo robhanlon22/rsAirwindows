@@ -1,8 +1,10 @@
 //! The host can query the processor synchronously from restartComponent,
 //! before it has sent a parameter queue. Exercise that order on a fresh pair.
 use std::cell::{OnceCell, RefCell};
+use std::collections::HashMap;
 use std::ffi::{CStr, CString, c_void};
 use std::ptr::{null, null_mut};
+use std::rc::Rc;
 
 use airwindows_dsp::Metadata;
 use vst3::Steinberg::Vst::{
@@ -18,6 +20,9 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComWrapper};
 
+#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+pub(crate) mod editor;
+
 use super::{class_ids, create};
 
 pub(super) fn check(factory: &ComPtr<IPluginFactory>, desc: &Metadata, index: usize) {
@@ -28,6 +33,8 @@ pub(super) fn check(factory: &ComPtr<IPluginFactory>, desc: &Metadata, index: us
     let host = ComWrapper::new(Host {
         processor: component.cast().expect("processor"),
         observed: RefCell::default(),
+        edits: RefCell::default(),
+        readings: Rc::default(),
     });
     let context = host.as_com_ref::<IHostApplication>().expect("host");
     let handler = host.as_com_ref::<IComponentHandler>().expect("handler");
@@ -91,7 +98,16 @@ pub(super) fn check(factory: &ComPtr<IPluginFactory>, desc: &Metadata, index: us
     }
 }
 
+#[derive(Debug, PartialEq)]
+enum Edit {
+    Begin(u32),
+    Value(u32, f64),
+    End(u32),
+}
+
 struct Host {
+    edits: RefCell<Vec<Edit>>,
+    readings: Rc<std::cell::Cell<usize>>,
     processor: ComPtr<IAudioProcessor>,
     observed: RefCell<Vec<(i32, u32)>>,
 }
@@ -101,14 +117,17 @@ impl Class for Host {
 }
 
 impl IComponentHandlerTrait for Host {
-    unsafe fn beginEdit(&self, _: u32) -> tresult {
-        kNotImplemented
+    unsafe fn beginEdit(&self, id: u32) -> tresult {
+        self.edits.borrow_mut().push(Edit::Begin(id));
+        kResultOk
     }
-    unsafe fn performEdit(&self, _: u32, _: f64) -> tresult {
-        kNotImplemented
+    unsafe fn performEdit(&self, id: u32, value: f64) -> tresult {
+        self.edits.borrow_mut().push(Edit::Value(id, value));
+        kResultOk
     }
-    unsafe fn endEdit(&self, _: u32) -> tresult {
-        kNotImplemented
+    unsafe fn endEdit(&self, id: u32) -> tresult {
+        self.edits.borrow_mut().push(Edit::End(id));
+        kResultOk
     }
     unsafe fn restartComponent(&self, flags: i32) -> tresult {
         // SAFETY: The host holds the initialized processor during the edit.
@@ -140,9 +159,12 @@ impl IHostApplicationTrait for Host {
             }
             let message = ComWrapper::new(Message {
                 id: OnceCell::new(),
-                attributes: ComWrapper::new(Attributes::default())
-                    .to_com_ptr()
-                    .expect("attributes"),
+                attributes: ComWrapper::new(Attributes {
+                    values: RefCell::default(),
+                    readings: Rc::clone(&self.readings),
+                })
+                .to_com_ptr()
+                .expect("attributes"),
             })
             .to_com_ptr::<IMessage>()
             .expect("message");
@@ -152,7 +174,7 @@ impl IHostApplicationTrait for Host {
     }
 }
 
-// Each setup message owns one ID and one named float for its lifetime.
+// Messages own their ID and attributes for the entire synchronous exchange.
 struct Message {
     id: OnceCell<CString>,
     attributes: ComPtr<IAttributeList>,
@@ -177,8 +199,10 @@ impl IMessageTrait for Message {
     }
 }
 
-#[derive(Default)]
-struct Attributes(OnceCell<(CString, f64)>);
+struct Attributes {
+    values: RefCell<HashMap<CString, f64>>,
+    readings: Rc<std::cell::Cell<usize>>,
+}
 
 impl Class for Attributes {
     type Interfaces = (IAttributeList,);
@@ -191,20 +215,25 @@ impl IAttributeListTrait for Attributes {
         }
         // SAFETY: The provided attribute name is NUL-terminated.
         let name = unsafe { CStr::from_ptr(id) }.to_owned();
-        self.0
-            .set((name, value))
-            .map_or(kInvalidArgument, |()| kResultOk)
+        self.values.borrow_mut().insert(name, value);
+        kResultOk
     }
     unsafe fn getFloat(&self, id: AttrID, value: *mut f64) -> tresult {
-        let Some((name, v)) = self.0.get() else {
+        if id.is_null() || value.is_null() {
+            return kInvalidArgument;
+        }
+        // SAFETY: VST3 supplies a NUL-terminated attribute name for this call.
+        let name = unsafe { CStr::from_ptr(id) };
+        let Some(v) = self.values.borrow().get(name).copied() else {
             return kInvalidArgument;
         };
-        // SAFETY: The caller supplies a NUL-terminated name and a writable float.
+        // Count a completed meter read at the last field.
+        if name == c"d" && self.values.borrow().len() == 12 {
+            self.readings.set(self.readings.get() + 1);
+        }
+        // SAFETY: The nonnull output holds one double.
         unsafe {
-            if id.is_null() || value.is_null() || CStr::from_ptr(id) != name.as_c_str() {
-                return kInvalidArgument;
-            }
-            value.write(*v);
+            value.write(v);
         }
         kResultOk
     }

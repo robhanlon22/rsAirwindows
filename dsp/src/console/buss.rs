@@ -170,12 +170,16 @@ impl Compressor {
     #[inline]
     pub fn process(&mut self, frame: [f64; 2]) -> [f64; 2] {
         if self.threshold == 0.0 {
+            #[cfg(feature = "meters")]
+            super::meter::buss(crate::math::peak(frame), None);
             return frame;
         }
         let driven = frame.map(|x| x * (self.threshold * 0.5 + 1.0));
         let peak = driven[0].abs().max(driven[1].abs());
         let fast = self.fast.sample(peak, self.fast_step, 1.0);
         let slow = self.slow.sample(peak, self.slow_step, 1.0);
+        #[cfg(feature = "meters")]
+        super::meter::buss(crate::math::peak(frame), Some([fast, slow]));
         let gain = compression_gain(fast, slow, self.threshold);
         driven.map(|x| x * gain)
     }
@@ -320,10 +324,13 @@ impl Output {
     #[inline]
     pub fn process(&mut self, frame: [f64; 2], ramp: ramp::Ramp) -> [f64; 2] {
         let frame = self.pan.apply(frame, self.fader.gain(ramp) * 2.0, ramp);
-        std::array::from_fn(|ch| {
+        super::meter::sample(std::array::from_fn(|ch| {
             let darkened = self.channels[ch].darken(frame[ch], self.weight);
-            purest::saturate(darkened)
-        })
+            let output = purest::saturate(darkened);
+            #[cfg(feature = "meters")]
+            super::meter::clipped(frame[ch], output);
+            output
+        }))
     }
 }
 

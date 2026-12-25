@@ -1,0 +1,31 @@
+[package]
+name = "airwindows-editor"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+airwindows-panel.workspace = true
+airwindows-dsp.workspace = true
+airwindows-gpui = { path = "../gpui" }
+keyboard-types = "0.8"
+raw-window-handle.workspace = true
+
+[dev-dependencies]
+allocation-counter.workspace = true
+airwindows-processors = { path = "../processors", default-features = false, features = [
+    "console_h_buss", "console_h_channel", "console_h_pre",
+    "console_r", "console_r_mono", "console_x2_buss",
+    "console_x2_channel", "console_x2_pre", "console_x3",
+    "console_x3_mono", "console_x_buss", "console_x_channel",
+    "console_x_pre",
+] }
+airwindows-catalog.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+gpui_platform_apple = { version = "=0.3.0", features = ["bench-support"] }
+
+[lints]
+workspace = true

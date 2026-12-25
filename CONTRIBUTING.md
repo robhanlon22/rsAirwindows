@@ -13,6 +13,12 @@ All crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from
 3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
 4. Run the [local checks](#local-checks). Build with `cargo xtask package all <Name>` and compare the native plug-ins with `cargo xtask verify all <Name>`.
 
+## Console editors
+
+Keep host window management in [airwindows-gpui](gpui/README.md), console drawing and input in [airwindows-editor](editor/README.md), and automation in each format adapter. An editor uses the descriptor’s existing parameter indices. Link its factory only from the native format features. The [panel interface](editor/bridge/src/lib.rs) lets the other plug-ins build without a renderer.
+
+Follow the [console verification steps](VALIDATION.md#0100) when changing a display, meter tap or host callback. Check the signal with the window open and closed. Keep allocations, locks, GPU work and host UI calls out of audio processing.
+
 ## Refactoring a signal path
 
 Use `render` to show the order of processing. Compute control mappings once per block, name the state that survives between samples, and give each stage a function that describes what it does. [Cabs](plugins/cabs/src/lib.rs) shows the midpoint, cabinet response and reconstruction. [Neverland](plugins/neverland/src/lib.rs) shows how a model can change the stage order in a shared processor.
@@ -136,7 +142,7 @@ runs every suite.
 
 The native builds package eight effects per format on pull requests
 and pushes to `main`. A manual run packages all 568. Linux checks the selected
-packages against the Rust processors. macOS and Windows load and render three
+packages against the Rust processors. macOS and Windows load and render four
 representative plug-ins per format. These checks also run on a package cache
 hit. The ZIP files are temporary Actions artifacts and expire after seven days.
 

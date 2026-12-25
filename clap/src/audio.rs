@@ -60,7 +60,7 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Processor<'a> {
             shared,
             rate,
             params,
-            effect: (desc.activate)(rate),
+            effect: airwindows_panel::Feed::observe(shared.feed(), (desc.activate)(rate)),
             left: vec![0.; frames],
             right: vec![0.; frames],
             delay: DryDelay::new(latency),
@@ -113,8 +113,8 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Processor<'a> {
             .ok_or(INVALID_PORTS)?
             .set_constant_mask(ConstantMask::from_bits(0));
         match ports.channels().map_err(|_| INVALID_PORTS)? {
-            SampleType::F32(channels) => self.transfer(channels, events.input)?,
-            SampleType::F64(channels) => self.transfer(channels, events.input)?,
+            SampleType::F32(channels) => self.transfer(channels, events.input, events.output)?,
+            SampleType::F64(channels) => self.transfer(channels, events.input, events.output)?,
             SampleType::Both(..) => return Err(INVALID_PORTS),
         }
         // Tails and generators can remain audible with silent input.
@@ -123,12 +123,13 @@ impl<'a> PluginAudioProcessor<'a, Shared, Main<'a>> for Processor<'a> {
 }
 
 impl PluginAudioProcessorParams for Processor<'_> {
-    fn flush(&mut self, input: &InputEvents<'_>, _: &mut OutputEvents<'_>) {
+    fn flush(&mut self, input: &InputEvents<'_>, output: &mut OutputEvents<'_>) {
         let desc = self.shared.desc;
         let bank = self.shared.slots.begin_block(&mut self.cursor);
         let setup = desc.setup_parameter();
         let before = setup.map(|i| bank.get(i));
         bank.flush(desc, input);
+        self.shared.editor_changes(bank, output);
         if before != setup.map(|i| bank.get(i)) {
             self.host.request_restart();
         }
@@ -140,6 +141,7 @@ impl Processor<'_> {
         &mut self,
         mut channels: PairedChannels<'_, S>,
         events: &InputEvents<'_>,
+        output: &mut OutputEvents<'_>,
     ) -> Result<(), PluginError> {
         if channels.input_channel_count() != 2 || channels.output_channel_count() != 2 {
             return Err(INVALID_PORTS);
@@ -157,7 +159,7 @@ impl Processor<'_> {
         // Both inputs are now private. The host outputs can hold the
         // delayed dry samples even for in-place processing. Only wet
         // positions are overwritten after the effect has run.
-        let has_dry = self.render(frames, S::SINGLE, events, |i, [l, r]| {
+        let has_dry = self.render(frames, S::SINGLE, events, output, |i, [l, r]| {
             left[i] = S::output(l);
             right[i] = S::output(r);
         });
@@ -183,12 +185,14 @@ impl Processor<'_> {
         frames: usize,
         single: bool,
         events: &InputEvents<'_>,
+        output: &mut OutputEvents<'_>,
         write_dry: impl FnMut(usize, [f64; 2]),
     ) -> bool {
         let desc = self.shared.desc;
         let bank = self.shared.slots.begin_block(&mut self.cursor);
         let setup = desc.setup_parameter();
         let before = setup.map(|i| bank.get(i));
+        self.shared.editor_changes(bank, output);
         for (i, param) in self.params.iter_mut().enumerate() {
             if Some(i) != setup {
                 *param = bank.get(i);

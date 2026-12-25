@@ -6,9 +6,11 @@ license.workspace = true
 publish = false
 
 [dependencies]
+airwindows-panel.workspace = true
+raw-window-handle.workspace = true
 airwindows-dsp = { workspace = true, features = ["process-tables"] }
 clack-plugin = "0.2"
-clack-extensions = { workspace = true, features = ["clack-plugin"] }
+clack-extensions = { workspace = true, features = ["clack-plugin", "gui", "timer", "raw-window-handle_06"] }
 
 [dev-dependencies]
 airwindows-catalog.workspace = true

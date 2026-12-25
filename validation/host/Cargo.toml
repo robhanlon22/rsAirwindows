@@ -5,6 +5,13 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+editor-checks = ["dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-quartz-core", "clack-extensions/gui", "objc2-core-foundation/CFURL"]
+
+[[example]]
+name = "console-views"
+required-features = ["editor-checks"]
+
 [dependencies]
 airwindows-dsp.workspace = true
 airwindows-catalog.workspace = true
@@ -14,6 +21,10 @@ clack-host = "0.2"
 clack-extensions = { workspace = true, features = ["clack-host"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true, features = ["NSApplication", "NSWindow", "NSResponder", "NSGraphics", "NSEvent", "NSGraphicsContext", "objc2-quartz-core"] }
+objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "NSGeometry", "NSDate", "NSRunLoop", "NSArray"] }
+objc2-quartz-core = { version = "0.3", default-features = false, optional = true, features = ["CALayer", "objc2-core-foundation"] }
 objc2-audio-toolbox.workspace = true
 objc2-core-audio-types.workspace = true
 objc2-core-foundation.workspace = true

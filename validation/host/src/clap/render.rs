@@ -95,20 +95,26 @@ impl<'a> ClapStream<'a> {
 }
 
 pub(super) fn probe(instance: &mut Instance) -> Result<(), Box<dyn Error>> {
+    probe_blocks(instance, 1)
+}
+
+pub(super) fn probe_blocks(instance: &mut Instance, blocks: usize) -> Result<(), Box<dyn Error>> {
     let config = PluginAudioConfiguration {
         sample_rate: 48_000.,
         min_frames_count: 1,
         max_frames_count: N as u32,
     };
     let mut processor = instance.activate(|_, ()| (), config)?.start_processing()?;
-    let output = process(
-        &mut processor,
-        SampleFormat::Single,
-        [[0.125; N], [-0.25; N]],
-        N,
-        &[],
-    )?;
-    assert!(output.iter().flatten().all(|x| x.is_finite()));
+    for _ in 0..blocks {
+        let output = process(
+            &mut processor,
+            SampleFormat::Single,
+            [[0.125; N], [-0.25; N]],
+            N,
+            &[],
+        )?;
+        assert!(output.iter().flatten().all(|x| x.is_finite()));
+    }
     instance.deactivate(processor.stop_processing());
     Ok(())
 }

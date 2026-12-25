@@ -16,7 +16,7 @@ airwindows_dsp::plugin!(
     paired,
     Continuous<State>,
     metadata::METADATA,
-    Continuous<State<2>>
+    Continuous<State<2>>; editor = airwindows_editor::EDITOR
 );
 
 #[derive(Debug)]

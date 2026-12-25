@@ -5,6 +5,8 @@
 
 mod module;
 mod setup;
+#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+pub(crate) use setup::editor::check_view;
 mod stream;
 use std::cell::Cell;
 pub use stream::Vst3;
@@ -351,7 +353,7 @@ fn class_ids(desc: &Metadata) -> [TUID; 2] {
 }
 
 fn check_text<const N: usize>(field: [c_char; N], expected: &str) {
-    let bytes = field.map(|c| c as u8);
+    let bytes = field.map(|c| c.to_ne_bytes()[0]);
     let text = CStr::from_bytes_until_nul(&bytes).expect("VST3 text must be NUL-terminated");
     assert_eq!(text.to_str().expect("invalid VST3 text"), expected);
 }

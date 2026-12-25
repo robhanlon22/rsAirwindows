@@ -283,11 +283,11 @@ struct Channel {
 }
 
 impl Channel {
-    fn input(&mut self, mut sample: f64, settings: &Settings) -> f64 {
+    fn decode(&mut self, mut sample: f64, settings: &Settings) -> f64 {
         if settings.mode > 0.5 {
             sample = self.transfer.decode(sample, settings.mode, Correction::Raw);
         }
-        sample * settings.input
+        sample
     }
 
     fn drive(&mut self, x: f64, levels: &Levels, amount: f64) -> f64 {
@@ -423,7 +423,10 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         let levels = smoother.advance(settings);
         let ticks =
             std::array::from_fn(|i| Tick::advance(&mut self.phases[i], settings.crossovers[i]));
-        let frame = std::array::from_fn(|i| self.channels[i].input(frame[i], settings));
+        let decoded: [_; N] = std::array::from_fn(|i| self.channels[i].decode(frame[i], settings));
+        #[cfg(feature = "meters")]
+        super::meter::input(decoded);
+        let frame = decoded.map(|x| x * settings.input);
         let input = self.eq[0].process(frame, &ticks, &levels);
         let comp = &settings.compression;
         const { assert!(DETECTORS == 1 || DETECTORS == N) }
@@ -481,9 +484,11 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
             .lowpass
             .group::<false, B>(high, points.map(|p| p.2), rate);
         std::array::from_fn(|i| {
-            std::array::from_fn(|ch| {
-                self.channels[ch].output(low[i][ch] * points[i].3[ch], settings)
-            })
+            #[cfg(feature = "meters")]
+            super::meter::fader(low[i]);
+            let frame: [_; N] =
+                super::meter::sample(std::array::from_fn(|ch| low[i][ch] * points[i].3[ch]));
+            std::array::from_fn(|ch| self.channels[ch].output(frame[ch], settings))
         })
     }
 }

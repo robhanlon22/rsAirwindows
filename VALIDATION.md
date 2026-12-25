@@ -1,5 +1,27 @@
 # Local verification
 
+## 0.10.0
+
+The [console tests](editor/src/tests/audio.rs) compare the observed and unobserved kernels for all 13 consoles at 44,100 and 192,000 Hz in single precision and at 50,003 and 96,000 Hz in double precision. Samples matched bit for bit with no audio-thread allocations during processing, including one-frame blocks, control edits and reset. A second reader on another instance received no updates. See [display calibration](validation/PROVENANCE.md#console-displays-in-0100).
+
+```sh
+cargo test --locked --all-features -p airwindows-dsp -p airwindows-editor -p airwindows-panel
+cargo test --locked --all-features -p airwindows-clap -p airwindows-vst3 -p airwindows-au
+```
+
+For the [AppKit host](validation/host/examples/console-views.rs), run the following on a Mac with Metal. The render test produces preview images under `target/console-previews`. The host exercise loads each trusted local bundle, changes its fader, resizes the child and reopens the editor. On Apple silicon all 39 CLAP, VST3 and AUv2 bundles passed, and their audio matched their respective Rust kernels.
+
+```sh
+cargo run --locked -p airwindows-gpui --example embedded
+cargo test --locked -p airwindows-editor --lib render_consoles -- --ignored
+consoles=(ConsoleHChannel ConsoleHPre ConsoleHBuss ConsoleXChannel ConsoleXPre ConsoleXBuss ConsoleX2Channel ConsoleX2Pre ConsoleX2Buss ConsoleX3 ConsoleX3Mono ConsoleR ConsoleRMono)
+cargo xtask package all "${consoles[@]}" --out target/console-native
+cargo xtask verify all "${consoles[@]}" --out target/console-native
+RSAIRWINDOWS_BUNDLES="$PWD/target/console-native" cargo run --locked -p airwindows-host --features editor-checks --example console-views
+```
+
+On Linux, `xvfb-run -a cargo test --locked -p airwindows-gpui --test x11 -- --ignored` checks the displayed pixel value before and after resizing and hiding, timer suspension, resume and teardown. A separate X11 CLAP host exercised ConsoleX3 fader gestures on the host thread and verified two open/close cycles on Debian ARM64 with Mesa llvmpipe. Windows was cross-checked at compile time.
+
 ## 0.9.0
 
 Run `cargo test --locked -p airwindows-processors --test latency` for the [graph latency checks](processors/tests/latency.rs). Both queries made zero allocations and matched preparation or rendering across all 568 entries at 8,000, 32,000.125, 44,100, 44,107, 48,000, 96,000 and 192,000 Hz. The checks include unsupported modes and rates, independent controls, every setup menu choice and reset.

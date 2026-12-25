@@ -96,6 +96,8 @@ impl Detector {
         let [old, mid, new] = self.points;
         let t = self.phase;
         let reduction = mid + old * (1.0 - t) * (1.0 - t) + mid * 2.0 * (1.0 - t) * t + new * t * t;
+        #[cfg(feature = "meters")]
+        super::meter::reduction(reduction);
         self.gain = 1.0 - reduction.min(0.9999);
     }
 
