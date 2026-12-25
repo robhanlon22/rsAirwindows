@@ -1,5 +1,5 @@
 [workspace]
-members = ["build", "host-kit", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
+members = ["build", "host-kit", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "packaging/core", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -25,6 +25,8 @@ strip = "none"
 
 [workspace.dependencies]
 airwindows-build = { path = "build" }
+airwindows-packaging = { path = "packaging/core" }
+zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 airwindows-editor = { path = "editor" }
 airwindows-panel = { path = "editor/bridge" }
 raw-window-handle = "0.6"

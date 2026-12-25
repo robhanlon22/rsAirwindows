@@ -1,19 +1,19 @@
 //! Windows and Linux distribute a flat CLAP library and a VST3 module.
 //! Only replace the native binary, leaving other architectures untouched.
 use crate::{check_directory, conflict, existing};
-use airwindows_catalog::vst3_binary;
 use airwindows_dsp::Metadata;
+use airwindows_packaging::vst3_path;
 use std::{
     fs::{self, File},
     io::{self, Error},
     path::{Path, PathBuf},
 };
 
-fn relative(format: &str, name: &str) -> PathBuf {
+fn relative(format: &str, name: &str) -> io::Result<PathBuf> {
     if format == "vst3" {
-        vst3_binary(name)
+        vst3_path(name)
     } else {
-        format!("{name}.clap").into()
+        Ok(format!("{name}.clap").into())
     }
 }
 
@@ -25,7 +25,7 @@ pub(super) fn package(
     entry: airwindows_catalog::Entry,
 ) -> io::Result<()> {
     let desc = entry.metadata;
-    let destination = out.join(relative(format, &desc.plugin_name()));
+    let destination = out.join(relative(format, &desc.plugin_name())?);
     let data = fs::read(binary)?;
     if !matches_effect(&data, format, desc)? {
         return Err(Error::other(format!(
@@ -42,7 +42,7 @@ pub(super) fn package(
 }
 
 pub(super) fn preflight(directory: &Path, format: &str, desc: &Metadata) -> io::Result<PathBuf> {
-    let relative = relative(format, &desc.plugin_name());
+    let relative = relative(format, &desc.plugin_name())?;
     let mut path = directory.to_path_buf();
     if let Some(parent) = relative.parent() {
         for part in parent {

@@ -3,59 +3,22 @@ use crate::{conflict, existing};
 use airwindows_catalog::CATALOG;
 use std::{
     collections::HashSet,
-    fs::{self, File},
-    io::{self, BufReader, BufWriter},
+    fs::File,
+    io::{self, BufReader},
     path::Path,
 };
-use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
+use zip::ZipArchive;
 
 pub(super) const DOCUMENTS: [&str; 3] = ["LICENSE", "THIRD_PARTY.txt", "INSTALL.txt"];
 
 pub(super) fn create(staging: &Path, path: &Path, format: &str) -> io::Result<()> {
-    let file = File::create(path)?;
-    let mut archive = ZipWriter::new(BufWriter::new(file));
-    for name in DOCUMENTS.into_iter().chain([format]) {
-        append(&mut archive, staging, Path::new(name))?;
-    }
-    let mut output = archive.finish()?;
-    io::Write::flush(&mut output)?;
-    drop(output);
-    // Reading every member through EOF also checks its CRC.
-    let mut archive = ZipArchive::new(BufReader::new(File::open(path)?))?;
-    for index in 0..archive.len() {
-        io::copy(&mut archive.by_index(index)?, &mut io::sink())?;
-    }
-    Ok(())
-}
-
-fn append(
-    archive: &mut ZipWriter<BufWriter<File>>,
-    root: &Path,
-    relative: &Path,
-) -> io::Result<()> {
-    let path = root.join(relative);
-    let kind = fs::symlink_metadata(&path)?.file_type();
-    if kind.is_dir() {
-        let mut names = fs::read_dir(path)?
-            .map(|entry| entry.map(|e| e.file_name()))
-            .collect::<io::Result<Vec<_>>>()?;
-        names.sort_unstable();
-        for name in names {
-            append(archive, root, &relative.join(name))?;
-        }
-    } else if kind.is_file() {
-        let executable = relative.starts_with("vst3") && !cfg!(target_os = "macos")
+    let mut entries = DOCUMENTS.to_vec();
+    entries.push(format);
+    airwindows_packaging::archive::write(staging, path, "", &entries, |relative| {
+        relative.starts_with("vst3") && !cfg!(target_os = "macos")
             || relative.extension().is_some_and(|ext| ext == "clap")
-            || relative.parent().is_some_and(|p| p.ends_with("MacOS"));
-        let options = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .unix_permissions(if executable { 0o755 } else { 0o644 });
-        archive.start_file_from_path(relative, options)?;
-        io::copy(&mut File::open(path)?, archive)?;
-    } else {
-        return Err(conflict(&path));
-    }
-    Ok(())
+            || relative.parent().is_some_and(|p| p.ends_with("MacOS"))
+    })
 }
 
 /// Recognize prior archives by inventory without extracting or executing them.

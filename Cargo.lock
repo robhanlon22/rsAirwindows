@@ -168,9 +168,19 @@ version = "0.0.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
+ "airwindows-packaging",
  "clap",
  "object",
  "xtask",
+ "zip",
+]
+
+[[package]]
+name = "airwindows-packaging"
+version = "0.0.0"
+dependencies = [
+ "tempfile",
+ "tiny-skia",
  "zip",
 ]
 
