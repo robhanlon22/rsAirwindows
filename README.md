@@ -32,6 +32,10 @@ of effects to build together.
 The plug-ins support sample rates from 44.1 to 192 kHz. If you have a ZIP,
 follow the [installation instructions](INSTALL.txt).
 
+Rust applications can [link processors directly](processors/README.md).
+Select any subset of the catalog with Cargo features. ToTape6 and PurestDrive
+also support deterministic, noise-free processing at 8–192 kHz.
+
 ## Try one effect
 
 Install [rustup](https://rustup.rs/), Git and a native linker. Use

@@ -1,5 +1,11 @@
 # Local verification
 
+## 0.8.0
+
+Run `cargo test --locked -p airwindows-processors` for the [catalog checks](processors/tests/catalog.rs) and [clean processing tests](processors/tests/clean.rs). The catalog check compares a one-frame call and a 78-frame block with each existing Rust descriptor at 48 kHz, then repeats after reset. The [converter tests](dsp/src/resample/frame.rs) check tick counts, control timing, impulse alignment and DC gain. See the [calibration notes](validation/PROVENANCE.md#direct-processing-in-080).
+
+On Apple silicon, the packaged ToTape6 and PurestDrive VST3s matched the [0.7.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/14a794aa980fa04ce72dbc86c568cb609b559763) bit for bit in both precisions across six rates, 64 blocks and reset replay. AU, CLAP and VST3 also matched the Rust kernels for both processors. This comparison covers the plug-in paths. Clean mode deliberately changes noise and automation behavior.
+
 ## 0.7.0
 
 [PR #128](https://github.com/robhanlon22/rsAirwindows/pull/128) restores six aspects of the sound across 14 processors. Compare the [0.6.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/eea0386daeb02450ec26e6d3f9edda9677149341) and [0.7.0 DSP](https://github.com/robhanlon22/rsAirwindows/tree/e95658c5f72d30b3376dd26d1254e1c424d8653e) against [unmodified Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). The [ledger](validation/PROVENANCE.md#sound-restoration-in-070) links the original decisions, test inputs and changes. Values below are normalized unless a unit is shown. Level differences are Rust minus original in dB. Peak errors are absolute sample differences.

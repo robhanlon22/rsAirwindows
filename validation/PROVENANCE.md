@@ -14,6 +14,13 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 
 The audit attributes **797 defect families**. The 344 port findings span 223 processor changes, 36 shared API issues, 47 host integration issues and 38 build or validation issues. The upstream and fork counts cover different kinds of work.
 
+## Direct processing in 0.8.0
+
+The optional clean paths retain the [registered design rates](design-rates.csv) and omit host automation ramps, denormal excitation and dither. These choices apply only to direct Rust callers. The native paths retain their existing noise and control timing.
+
+- **ToTape6** keeps the coupled transport and alternating banks at 44.1 kHz (RATE-48). The [frame converter](../dsp/src/resample/frame.rs) runs every design tick and retains the complete synthesis window, including 267 taps at 8 kHz. Both mix gains refer to the same delayed graph frame (RATE-114). A single seeded draw advances per design tick even during silence.
+- **PurestDrive** compares the shaped input with its value one 44.1 kHz period earlier (RATE-111). Below 44.1 kHz the causal four-point read interpolates between the current and previous samples. This preserves the physical lag without adding output delay. The [ramp test](../processors/tests/clean.rs) checks both channel histories at integer and fractional rates.
+
 ## Sound restoration in 0.7.0
 
 [PR #128](https://github.com/robhanlon22/rsAirwindows/pull/128) compared the remaining 502 upstream equivalents with [Airwindows at 2b01569](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). Six choices made in the port changed the sound of 14 processors. The links in the first column identify the 0.6.0 code that produced each difference. The [render notes](../VALIDATION.md#070) cover matched levels, the eleven other discrepancies, the eight optional AU settings and the separate corrected-reference check. The [rate register](design-rates.csv) updates all 14 rationales and preserves the earlier measurement columns.

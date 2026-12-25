@@ -1,5 +1,7 @@
 //! Rate conversion for processors with an independent design clock.
+mod frame;
 mod parallel;
+pub use frame::FrameReturn;
 
 mod wet;
 pub(crate) use parallel::GainReturn;

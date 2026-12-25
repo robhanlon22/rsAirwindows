@@ -53,12 +53,18 @@ pub struct Descriptor {
 /// the channel layout and parameter count at compile time. Each host feature
 /// selects its own adapter. A mono AU processes one channel. VST3, CLAP and
 /// the direct processor used by tests keep two independent channel histories.
+/// The generated `DIRECT` entry supports plug-in processing. Append
+/// `; clean = MyKernel` to opt in to [direct::CleanKernel](crate::direct::CleanKernel).
 #[macro_export]
 macro_rules! plugin {
-    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(,)?) => {
+    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(; clean = $clean:ty)? $(,)?) => {
         /// Host metadata and constructor for this processor.
         pub const DESCRIPTOR: $crate::Descriptor =
             $crate::Descriptor::$layout::<$kernel, $($pair,)? _>($metadata);
+
+        /// Direct Rust entry with the same metadata and optional clean processing.
+        pub const DIRECT: $crate::direct::Entry =
+            $crate::direct::Entry::new(&DESCRIPTOR)$(.with_clean::<$clean, _>())?;
 
         #[cfg(all(not(test), feature = "au", target_os = "macos"))]
         $crate::plugin!(@au $layout, $kernel, $metadata);
