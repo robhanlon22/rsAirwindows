@@ -170,7 +170,7 @@ Use the merge message to explain changes and any action users should take.
 The notes list the commits that landed in that push.
 
 Keep the development version at `0.0.0`. The versioned source tarball and
-native CI builds use [the same Rust task](xtask/src/release.rs) to set Cargo
+native CI builds use [the same Rust task](build/src/lib.rs) to set Cargo
 versions and the installation heading. The release title, archive name,
 installation guide, CLAP and VST3 descriptors and Mac build number use N.
 Cargo and the Mac bundle’s short version use `N.0.0`. The Audio Unit packs

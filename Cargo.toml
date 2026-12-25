@@ -1,5 +1,5 @@
 [workspace]
-members = ["dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
+members = ["build", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -24,6 +24,7 @@ debug = 0
 strip = "none"
 
 [workspace.dependencies]
+airwindows-build = { path = "build" }
 airwindows-editor = { path = "editor" }
 airwindows-panel = { path = "editor/bridge" }
 raw-window-handle = "0.6"
