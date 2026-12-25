@@ -155,7 +155,6 @@ dependencies = [
  "libloading",
  "objc2",
  "objc2-app-kit",
- "objc2-audio-toolbox",
  "objc2-foundation",
  "objc2-quartz-core",
  "vst3",

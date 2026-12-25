@@ -125,39 +125,3 @@ impl Drop for Window {
         self.window.close();
     }
 }
-
-/// Audio Unit argument for a Cocoa view factory compiled against Apple's
-/// desktop AUCocoaUIBase headers. For a Rust factory declared with objc2's
-/// opaque AudioUnit type, pass the original handle instead.
-#[derive(Debug, Clone, Copy)]
-#[repr(transparent)]
-pub struct CocoaUnit(pub objc2_audio_toolbox::AudioUnit);
-
-// SAFETY: The SDK declares ComponentInstanceRecord * for this argument.
-// Its record contains one long[1]. objc2 uses the opaque spelling of the
-// same pointer and this transparent wrapper never accesses the pointee.
-unsafe impl objc2::encode::Encode for CocoaUnit {
-    const ENCODING: objc2::encode::Encoding =
-        objc2::encode::Encoding::Pointer(&objc2::encode::Encoding::Struct(
-            "ComponentInstanceRecord",
-            &[<[std::ffi::c_long; 1]>::ENCODING],
-        ));
-}
-
-#[cfg(test)]
-mod tests {
-    use super::CocoaUnit;
-    use objc2::encode::Encode;
-
-    #[test]
-    fn cocoa_factory_uses_desktop_component_record_encoding() {
-        assert_eq!(
-            CocoaUnit::ENCODING.to_string(),
-            "^{ComponentInstanceRecord=[1q]}"
-        );
-        assert_eq!(
-            size_of::<CocoaUnit>(),
-            size_of::<objc2_audio_toolbox::AudioUnit>()
-        );
-    }
-}
