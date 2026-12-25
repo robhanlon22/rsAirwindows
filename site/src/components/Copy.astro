@@ -2,12 +2,14 @@
 import { Copy, Check } from '@lucide/astro';
 interface Props {
   command: string;
+  label?: string;
 }
+const { label = 'Copy command' } = Astro.props;
 ---
 
 <div class="command">
   <pre><code>{Astro.props.command}</code></pre>
-  <button class="icon copy" title="Copy command" aria-label="Copy command">
+  <button class="icon copy" title={label} aria-label={label}>
     <Copy size={17} class="normal" />
     <Check size={18} class="done" />
   </button>
@@ -31,7 +33,7 @@ interface Props {
         range.selectNodeContents(code);
         getSelection()?.removeAllRanges();
         getSelection()?.addRange(range);
-        status.textContent = 'Command selected. Copy with your keyboard.';
+        status.textContent = 'Text selected. Copy with your keyboard.';
       }
     };
   }

@@ -31,7 +31,11 @@ without a meter. All 568 processors expose their controls to the host.
 
 [Browse the plug-in directory](https://robhanlon22.github.io/rsAirwindows/)
 to search by sound or control, compare default settings and save a list
-of effects to build together.
+of effects to build together. The same manual covers
+[Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/),
+which puts the catalog in one plug-in, and
+[rsMeter](https://robhanlon22.github.io/rsAirwindows/meter/), which measures
+live audio and WAV files. Each project publishes its own releases.
 
 Each verified push to `main` gets a numbered [source release](https://github.com/robhanlon22/rsAirwindows/releases).
 Choose the attached `rsAirwindows-*.tar.gz` to build with its release number.
@@ -147,7 +151,6 @@ Each effect has a [design-rate record](validation/design-rates.csv) explaining
 its tuning, timing and comparison with Airwindows. Enable delay compensation.
 Some effects convert part or all of their signal to a fixed rate. That can
 add latency, limit the wet signal’s bandwidth and increase CPU use.
-Keep a render of an existing mix before moving to 0.2.0.
 
 [AU](au/README.md) and [VST3](vst3/README.md#interface-and-state) report a
 tail bound for nine effects. The remaining VST3s report an infinite tail.

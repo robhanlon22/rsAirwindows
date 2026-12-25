@@ -23,6 +23,10 @@ fn effect(entry: &Entry) -> String {
         ("name", quote(desc.name)),
         ("plugin", quote(&desc.plugin_name())),
         ("id", quote(&desc.id())),
+        (
+            "auSubtype",
+            u32::from_be_bytes(desc.au_subtype()).to_string(),
+        ),
         ("parent", desc.parent.map_or_else(|| "null".into(), quote)),
         ("module", quote(entry.module)),
         ("category", quote(entry.category)),

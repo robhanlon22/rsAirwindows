@@ -199,3 +199,41 @@
     border-top: 1px solid var(--line);
   }
 }
+.desk {
+  margin: 24px 0 32px;
+}
+.desk figcaption {
+  font-size: 0.89rem;
+  color: var(--muted);
+  margin-top: 8px;
+}
+.specs dl div {
+  gap: 10px;
+}
+.specs dl dd {
+  text-align: right;
+}
+.specs .identity dd {
+  text-align: left;
+}
+.specs section p {
+  margin-top: 0.6em;
+}
+.preset-links {
+  padding-left: 1.2em;
+  margin-top: 0.5em;
+}
+.original {
+  margin-top: 36px;
+  border-top: 1px solid var(--line);
+  padding-top: 20px;
+}
+.original summary {
+  cursor: pointer;
+  font-weight: 600;
+  color: var(--primary);
+}
+.original p {
+  white-space: pre-line;
+  margin-top: 1em;
+}

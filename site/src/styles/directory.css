@@ -435,3 +435,41 @@ li.entry:hover {
     margin: 14px 0 4px;
   }
 }
+.intro-links {
+  display: flex;
+  gap: 10px 22px;
+  flex-wrap: wrap;
+}
+.intro .app-shot {
+  justify-self: end;
+  display: block;
+  max-width: 440px;
+}
+.app-shot img {
+  display: block;
+  width: 100%;
+  height: auto;
+}
+#guide-results {
+  margin: 12px 0 22px;
+}
+#guide-results h3 {
+  font-size: 1rem;
+  margin-bottom: 8px;
+}
+#guide-results ul {
+  list-style: none;
+  padding: 0;
+}
+#guide-results a {
+  display: inline-block;
+  padding: 4px 0;
+}
+@media (max-width: 670px) {
+  .intro .app-shot {
+    display: none;
+  }
+  .intro-links {
+    gap: 8px 16px;
+  }
+}

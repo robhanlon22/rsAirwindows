@@ -1,3 +1,4 @@
+import { product } from './products';
 import { readFileSync } from 'node:fs';
 
 export type Entry = {
@@ -11,6 +12,11 @@ export type Entry = {
   parent: string | null;
   mono: boolean;
   recommended: boolean;
+  basic: boolean;
+  latest: boolean;
+  console: boolean;
+  compatible: boolean;
+  article: string;
   summary: string;
   params: {
     name: string;
@@ -31,16 +37,15 @@ export type Entry = {
   changes: string[];
 };
 
-export const repo = 'https://github.com/robhanlon22/rsAirwindows';
-export const url = (path = '') => import.meta.env.BASE_URL.replace(/\/$/, '') + '/' + path;
-export const page = (effect: Entry) => url('plugins/' + effect.slug + '/');
+export const { repo, url } = product('suite');
+export const page = (effect: Entry, consolidated = false) =>
+  url('plugins/' + effect.slug + '/' + (consolidated ? '?product=consolidated' : ''));
 export const effects: Entry[] = JSON.parse(readFileSync('.cache/catalog.json', 'utf8'));
 const byName = new Map(effects.map((e) => [e.plugin, e]));
 export const mention = (name: string) => byName.get(name);
 export const categories = [...new Set(effects.map((e) => e.category))].sort((a, b) =>
   a.localeCompare(b)
 );
-export const categoryLink = (category: string) => url('?category=' + encodeURIComponent(category));
 export function moreLike(effect: Entry) {
   const sameFamily = (e: Entry) =>
     e.base === effect.base ||
