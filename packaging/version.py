@@ -26,19 +26,19 @@ def stamp():
     cargo = manifest.read_text(encoding="utf-8")
     packages = lock.read_text(encoding="utf-8").split("[[package]]")
     instructions = guide.read_text(encoding="utf-8").splitlines(keepends=True)
-    if cargo.count(marker) != 1 or instructions[0] != "rsAirwindows 0.0.0\n":
+    if cargo.count(marker) != 1 or instructions[0] != "rsAirwindows 0\n":
         raise SystemExit("Expected an unstamped checkout")
     for i, package in enumerate(packages):
         if i and "\nsource = " not in package:
             if marker not in package:
                 raise SystemExit("Expected all local packages to use the workspace version")
             packages[i] = package.replace(marker, replacement, 1)
-    heading = f"rsAirwindows {version}"
+    heading = f"rsAirwindows {number}"
     instructions[:2] = [heading + "\n", "=" * len(heading) + "\n"]
     manifest.write_text(cargo.replace(marker, replacement), encoding="utf-8")
     lock.write_text("[[package]]".join(packages), encoding="utf-8")
     guide.write_text("".join(instructions), encoding="utf-8")
-    return version
+    return number
 
 
 if __name__ == "__main__":

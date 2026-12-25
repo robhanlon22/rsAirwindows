@@ -118,7 +118,7 @@ impl<B: EffectBinding> DefaultPluginFactory for Adapter<B> {
         let desc = B::DESCRIPTOR;
         PluginDescriptor::new(&desc.id(), &desc.plugin_name())
             .with_vendor(VENDOR)
-            .with_version(env!("CARGO_PKG_VERSION"))
+            .with_version(env!("CARGO_PKG_VERSION_MAJOR"))
             .with_url("https://github.com/robhanlon22/rsAirwindows")
             .with_features([features::AUDIO_EFFECT, features::STEREO])
     }

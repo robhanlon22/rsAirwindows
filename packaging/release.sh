@@ -34,8 +34,8 @@ fi
 
 # A late retry must not replace a newer release as Latest.
 latest=true
-newest=$(git tag --list 'v[0-9]*.0.0' --sort=version:refname | tail -1)
-if [[ $newest =~ ^v([0-9]+)\.0\.0$ ]] && (( BASH_REMATCH[1] > ${version%%.*} )); then
+newest=$(git tag --list 'v[0-9]*' | awk '/^v[0-9]+$/ { print substr($0, 2) }' | sort -n | tail -1)
+if (( newest > version )); then
   latest=false
 fi
 gh release create "$tag" "$name.tar.gz" --target "$GITHUB_SHA" \

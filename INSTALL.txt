@@ -1,5 +1,5 @@
-rsAirwindows 0.0.0
-==================
+rsAirwindows 0
+==============
 
 Choose the ZIP for your operating system, architecture and plug-in format.
 Extract it and close your audio host. Copy the effects you want from clap/,

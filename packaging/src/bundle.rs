@@ -262,9 +262,7 @@ mod tests {
         assert!(plist.contains(&format!(
             "<key>CFBundleVersion</key><string>{major}</string>"
         )));
-        assert!(
-            include_str!("../../INSTALL.txt").starts_with(&format!("rsAirwindows {release}\n"))
-        );
+        assert!(include_str!("../../INSTALL.txt").starts_with(&format!("rsAirwindows {major}\n")));
     }
 
     #[test]

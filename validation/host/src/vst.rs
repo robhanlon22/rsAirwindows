@@ -386,6 +386,7 @@ fn check_classes(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
             assert_eq!(details.cid, id, "{name} class {i}");
             check_text(details.name, &name);
             check_text(details.vendor, VENDOR);
+            check_text(details.version, env!("CARGO_PKG_VERSION_MAJOR"));
         }
         assert_ne!(factory.getClassInfo(2, info.as_mut_ptr()), kResultOk);
         assert_ne!(factory2.getClassInfo2(2, details.as_mut_ptr()), kResultOk);
