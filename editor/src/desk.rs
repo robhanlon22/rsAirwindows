@@ -349,3 +349,141 @@ pub(crate) fn fader_span(control: Control) -> f32 {
 pub(crate) fn fader_y(control: Control, value: f32) -> f32 {
     control.area.y + 36. + (1. - value) * fader_span(control)
 }
+
+use crate::{Canvas, Rect};
+use airwindows_panel::Size;
+
+/// A stateful console desk for a parent-owned GPUI scene and event loop.
+pub struct Console {
+    desk: Desk,
+    pointer: Option<[f32; 2]>,
+}
+
+impl Console {
+    /// Accept the original console descriptors, rejecting unknown names and
+    /// incompatible parameter counts before constructing indexed controls.
+    pub fn new(panel: Panel) -> Option<Self> {
+        let count = match panel.desc.name {
+            "ConsoleXChannel" | "ConsoleXPre" | "ConsoleXBuss" => 37,
+            "ConsoleHChannel" => 26,
+            "ConsoleHPre" => 25,
+            "ConsoleHBuss" => 8,
+            "ConsoleX2Channel" | "ConsoleR" => 18,
+            "ConsoleX2Pre" | "ConsoleRMono" => 17,
+            "ConsoleX2Buss" => 11,
+            "ConsoleX3" => 22,
+            "ConsoleX3Mono" => 21,
+            _ => return None,
+        };
+        if panel.desc.params.len() != count || panel.desc.params.last()?.name != "Fader" {
+            return None;
+        }
+        Some(Self {
+            desk: Desk::new(panel),
+            pointer: None,
+        })
+    }
+
+    /// Natural logical size including the header.
+    pub fn size(&self) -> Size {
+        self.desk.layout.size
+    }
+
+    fn fit(&self, area: Rect) -> Option<(Rect, f32)> {
+        let size = self.size();
+        let (w, h) = (size.width as f32, size.height as f32);
+        let zoom = (area.w / w).min(area.h / h);
+        let [x, y] = area.mid();
+        if zoom <= 0. || !zoom.is_finite() || !x.is_finite() || !y.is_finite() {
+            return None;
+        }
+        let (w, h) = (w * zoom, h * zoom);
+        Some((Rect::new(x - w / 2., y - h / 2., w, h), zoom))
+    }
+
+    /// Center the complete desk in a parent logical rectangle, preserving aspect ratio.
+    pub fn paint(&self, canvas: &mut Canvas<'_>, area: Rect) {
+        if let Some((frame, zoom)) = self.fit(area) {
+            canvas.desk(frame, zoom, |c| self.desk.paint(c));
+        }
+    }
+
+    /// Route a baseview event. Scale is physical pixels per parent logical unit.
+    /// Forward moves and releases outside the desk too, so drags can finish.
+    /// Returns whether the desk handled the event.
+    pub fn event(&mut self, event: &Event, scale: f32, area: Rect) -> bool {
+        if matches!(
+            event,
+            Event::Window(WindowEvent::Unfocused | WindowEvent::WillClose)
+        ) {
+            self.cancel();
+            return true;
+        }
+        if matches!(event, Event::Mouse(MouseEvent::CursorLeft)) {
+            self.pointer = None;
+            self.desk.hover = None;
+            return true;
+        }
+        if matches!(
+            event,
+            Event::Mouse(MouseEvent::ButtonReleased {
+                button: MouseButton::Left,
+                ..
+            })
+        ) {
+            return self.desk.drag.is_some() && self.desk.event(event, scale);
+        }
+        let Some((frame, zoom)) = self.fit(area) else {
+            return false;
+        };
+        if !scale.is_finite() || scale <= 0. {
+            return false;
+        }
+        if let Event::Mouse(mouse) = event {
+            if let MouseEvent::CursorMoved { position, .. } = mouse {
+                self.pointer = Some([position.x as f32, position.y as f32]);
+            }
+            let Some([x, y]) = self.pointer else {
+                return false;
+            };
+            let parent = [x / scale, y / scale];
+            let local = [(parent[0] - frame.x) / zoom, (parent[1] - frame.y) / zoom];
+            if let MouseEvent::CursorMoved { modifiers, .. } = mouse {
+                self.desk.move_to(local, modifiers.shift());
+                return frame.contains(parent) || self.desk.drag.is_some();
+            }
+            if !frame.contains(parent) {
+                return false;
+            }
+            // Buttons and wheel events carry no position. Reproject after resize.
+            self.desk.cursor = local;
+        }
+        self.desk.event(event, scale)
+    }
+
+    /// Poll the panel and meter feed. Returns whether a redraw is needed.
+    pub fn refresh(&mut self) -> bool {
+        self.desk.refresh()
+    }
+
+    /// Drain queued automation in order before calling back into the host.
+    pub fn edits(&mut self) -> Vec<Edit> {
+        self.desk.edits()
+    }
+
+    /// Clear focus and finish a gesture. Drain edits before discarding the desk.
+    pub fn cancel(&mut self) {
+        self.desk.cancel();
+        self.desk.hover = None;
+        self.pointer = None;
+    }
+}
+
+impl std::fmt::Debug for Console {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Console")
+            .field("name", &self.desk.panel.desc.name)
+            .field("focus", &self.desk.focus)
+            .finish_non_exhaustive()
+    }
+}

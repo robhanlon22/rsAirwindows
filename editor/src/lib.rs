@@ -14,3 +14,6 @@ pub const EDITOR: airwindows_panel::Factory = airwindows_panel::Factory {
     size: layout::size,
     open: window::open,
 };
+
+pub use canvas::{Canvas, Rect, Type};
+pub use desk::Console;

@@ -46,3 +46,35 @@ controls remain available.
 See the [meter sources and calibration](../validation/PROVENANCE.md#console-displays-in-0100),
 [host tests](../VALIDATION.md#0100) and the reusable
 [airwindows-gpui bridge](../gpui/README.md).
+
+## Embedding a desk in a GPUI scene
+
+Keep one `Type` per surface and one `Console` per open desk on the UI thread.
+Pass the original processor metadata, value reader and meter subscription
+in `airwindows_panel::Panel`. If `Console::new(panel)` returns `None`, use
+generic controls. `Canvas::dial(area, label, text, value, active)` draws the
+same knob with a normalized value and your formatted readout. The parent
+handles interaction for generic controls.
+
+On each frame, draw the parent and desk into the same scene.
+
+```rust
+let mut canvas = Canvas::new(bounds, scale, atlas, fonts);
+canvas.rect(bounds, 0x1b1f21);
+console.paint(&mut canvas, area);
+surface.draw(&canvas.finish());
+```
+
+Use parent logical units for `bounds` and `area`. The desk fits its natural
+`size()` uniformly, centers itself and leaves any margins untouched.
+Pass the same `area` to `console.event(&event, scale, area)`. Both calls
+use the parent’s physical pixels per logical unit for `scale`. Forward
+baseview cursor moves and releases even outside the desk. Button and wheel
+events use the last pointer position. Route keys to the focused desk only.
+
+Redraw after handled input, when the pointer leaves the desk to clear a
+highlight, and when `console.refresh()` reports new values or meter data.
+Call `console.cancel()` before switching effects or dropping a focused desk.
+After events and cancellation, drain `console.edits()`, release any mutable
+borrow of the editor, then deliver the edits in order to the host. The host
+can call back synchronously.
