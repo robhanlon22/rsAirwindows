@@ -13,6 +13,27 @@ All crates inherit Rust 2024 and the [workspace lints](Cargo.toml), adapted from
 3. Cover any behavior change with a regression test. For an intentional change from the pinned sources, document the failing case and compare it with the original using the [validation harness](validation/README.md).
 4. Run the [local checks](#local-checks). Build with `cargo xtask package all <Name>` and compare the native plug-ins with `cargo xtask verify all <Name>`.
 
+## Shared product support
+
+The individual plug-ins, rsAirwindowsConsolidated and rsMeter share a few
+small crates. A consumer pins its dependencies to the same suite commit.
+Each product owns its identifiers, control layout, state, editor policy,
+audio processing and independent host checks.
+
+- [CLAP](clap/core) owns the child window lifecycle and gesture queue.
+  [VST3](vst3/core) provides single and split factories and class IDs.
+  [AUv2](au/core) validates planar buffers, pulls audio, manages render
+  timestamps and delivers notifications on macOS.
+- [airwindows-host-kit](host-kit) loads trusted VST3 modules. The optional
+  `native` feature supports validation in a real parent window.
+- [airwindows-packaging](packaging/core) stages bundles and checks archives.
+  App builds use its `desktop` feature. [airwindows-build](build) stamps and
+  publishes the calling repository's release. Always pass the product's
+  own version and keep build tools out of plug-ins and DSP dependencies.
+- [airwindows-manual](manual/README.md) builds the native browser and web
+  catalog from the same notes. Run its tests with `--all-features` to
+  include the downloadable Consolidated presets.
+
 ## Console editors
 
 Keep host window management in [airwindows-gpui](gpui/README.md), console drawing and input in [airwindows-editor](editor/README.md), and automation in each format adapter. An editor uses the descriptor’s existing parameter indices. Link its factory only from the native format features. The [panel interface](editor/bridge/src/lib.rs) lets the other plug-ins build without a renderer.
@@ -146,7 +167,7 @@ packages against the Rust processors. macOS and Windows load and render four
 representative plug-ins per format. These checks also run on a package cache
 hit. The ZIP files are temporary Actions artifacts and expire after seven days.
 
-The `main` ruleset requires `verify-linux`. It waits for the Linux checks,
+The `main` ruleset requires code scanning and `verify-linux`. The latter waits for the Linux checks,
 including the action lockfile, documentation, tests, C++ comparisons and
 both Linux package formats. Windows and macOS run in a separate optional
 matrix. Their queues and failures never delay merging or publishing the
@@ -162,7 +183,8 @@ npm --prefix site run build
 
 ## Releases
 
-Every push to `main` that passes `verify-linux` publishes a source release.
+Every push to `main` publishes a source release and the manual after both
+`verify-linux` and all CodeQL jobs succeed.
 The tag `vN` points to the tested commit. N counts its first-parent
 history, including the commit itself. A merge counts once regardless of
 the size of its side branch. Rebuilding a revision keeps its number.
