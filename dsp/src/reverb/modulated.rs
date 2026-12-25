@@ -167,7 +167,7 @@ impl Tank {
         let tuning = s.tune();
         if !left.is_empty() {
             self.filters
-                .tune(s.cutoff, 1.618033988749895, 0.6180339887498949);
+                .tune(s.cutoff, std::f64::consts::GOLDEN_RATIO, 0.6180339887498949);
         }
         for (left, right) in left.iter_mut().zip(right) {
             let input = self.noise.input(*left, *right);

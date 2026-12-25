@@ -639,7 +639,7 @@ mod tests {
         let (mut pending, _) = controls.pending()?;
         order_changes(&mut pending.changes);
         assert_eq!(pending.changes.len(), MAX_CHANGES);
-        for (i, pair) in pending.changes.chunks_exact(2).enumerate() {
+        for (i, pair) in pending.changes.as_chunks::<2>().0.iter().enumerate() {
             assert_eq!([pair[0].offset, pair[1].offset], [i as u32 + 1; 2]);
             assert_eq!([pair[0].value, pair[1].value], [0.25, 0.75]);
         }

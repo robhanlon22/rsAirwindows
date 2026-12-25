@@ -852,7 +852,7 @@ fn a_square_root_cannot_turn_denormal_noise_into_a_signal() {
                 let mut lanes = [[0.; 128]; 2];
                 // A silent channel used to take the positive branch even
                 // when the only real signal was in the opposite channel.
-                for chunk in lanes[1 - side].chunks_exact_mut(4) {
+                for chunk in lanes[1 - side].as_chunks_mut::<4>().0 {
                     chunk.copy_from_slice(&[1., 0., -1., 0.]);
                 }
                 let [l, r] = &mut lanes;

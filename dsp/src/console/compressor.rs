@@ -4,7 +4,7 @@
 use super::Timing;
 
 const GOLDEN: f64 = 0.6180339887498949;
-const PHI: f64 = 1.618033988749895;
+const PHI: f64 = std::f64::consts::GOLDEN_RATIO;
 
 pub(crate) fn threshold(control: f64) -> f64 {
     (control + GOLDEN).powf(2.0) * PHI

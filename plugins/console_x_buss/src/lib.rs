@@ -34,7 +34,7 @@ impl State {
             self.noise.high_gain_input(raw[0], raw[1]),
             ramp,
         );
-        let decoded = input.map(|x| curve::power_decode(x) * 1.618033988749895);
+        let decoded = input.map(|x| curve::power_decode(x) * std::f64::consts::GOLDEN_RATIO);
         let mixed = self.mixer.process_buss(decoded, gains, block, |bands| {
             self.cuts.process_x(buss::Stage::Middle, bands, ramp)
         });

@@ -376,7 +376,7 @@ pub(super) unsafe extern "C" fn get(
             }
             au::kAudioUnitProperty_SampleRate => write(output, setup.rates[bus]),
             au::kAudioUnitProperty_ParameterList => {
-                for (id, slot) in (0u32..).zip(output.chunks_exact_mut(size_of::<u32>())) {
+                for (id, slot) in (0u32..).zip(output.as_chunks_mut::<{ size_of::<u32>() }>().0) {
                     write(slot, id)?;
                 }
                 Ok(())

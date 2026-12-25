@@ -68,7 +68,7 @@ impl Kernel<3> for State {
             _ => {}
         }
         if filter {
-            self.pre.tune(cutoff, 1.618033988749895);
+            self.pre.tune(cutoff, std::f64::consts::GOLDEN_RATIO);
             self.post.tune(cutoff, 0.6180339887498949);
         }
         for (l, r) in left.iter_mut().zip(right) {

@@ -150,7 +150,7 @@ pub fn thresholds(amount: f32, rate: f64) -> [f64; 10] {
     let mut stages = [0.0; 10];
     for stage in stages.iter_mut().rev() {
         *stage = limit;
-        limit *= 1.618033988749895;
+        limit *= std::f64::consts::GOLDEN_RATIO;
     }
     stages
 }

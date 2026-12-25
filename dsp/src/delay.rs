@@ -231,27 +231,6 @@ pub fn retreat(
     })
 }
 
-#[cfg(test)]
-mod tests {
-    use super::retreat;
-
-    #[test]
-    fn a_fraction_smaller_than_a_wrap_ulp_still_writes_both_crossed_slots() {
-        let mut position = 1.0;
-        let slots: Vec<_> = retreat(&mut position, 1.0 + 1.25e-12, 88200).collect();
-        assert_eq!(slots, [1, 0]);
-        assert_eq!(position as usize, 88199);
-    }
-
-    #[test]
-    fn shorter_active_lengths_keep_pending_slots_then_wrap() {
-        let mut position = 6.5;
-        assert!(retreat(&mut position, 2.0, 5).eq([6, 5]));
-        assert!(retreat(&mut position, 4.75, 5).eq([4, 3, 2, 1, 0]));
-        assert_eq!(position, 4.75);
-    }
-}
-
 /// A recording sized for a fixed host rate. MAX covers the longest tap
 /// and filter support at 192 kHz. A fixed activation reserves a proportional
 /// duration plus interpolation support. A changing-rate host retains MAX.
@@ -313,5 +292,26 @@ impl<T: Copy + Default, const MAX: usize> PreparedHistory<T, MAX> {
         } else {
             index
         }]
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::retreat;
+
+    #[test]
+    fn a_fraction_smaller_than_a_wrap_ulp_still_writes_both_crossed_slots() {
+        let mut position = 1.0;
+        let slots: Vec<_> = retreat(&mut position, 1.0 + 1.25e-12, 88200).collect();
+        assert_eq!(slots, [1, 0]);
+        assert_eq!(position as usize, 88199);
+    }
+
+    #[test]
+    fn shorter_active_lengths_keep_pending_slots_then_wrap() {
+        let mut position = 6.5;
+        assert!(retreat(&mut position, 2.0, 5).eq([6, 5]));
+        assert!(retreat(&mut position, 4.75, 5).eq([4, 3, 2, 1, 0]));
+        assert_eq!(position, 4.75);
     }
 }

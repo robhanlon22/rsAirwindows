@@ -78,7 +78,7 @@ impl Bias {
         let mut limits = [0.0; 9];
         for stage in limits.iter_mut().rev() {
             *stage = limit;
-            limit *= 1.618033988749895;
+            limit *= std::f64::consts::GOLDEN_RATIO;
         }
         Self {
             enabled: bias.abs() > 0.001,

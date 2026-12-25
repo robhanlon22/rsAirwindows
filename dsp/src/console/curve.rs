@@ -16,7 +16,7 @@ fn power_curve(x: f64, exponent: f64) -> f64 {
 
 #[inline]
 pub fn power_encode(x: f64) -> f64 {
-    power_curve(x, 1.618033988749895)
+    power_curve(x, std::f64::consts::GOLDEN_RATIO)
 }
 
 #[inline]

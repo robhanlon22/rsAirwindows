@@ -60,9 +60,10 @@ impl Band {
         let k = (std::f64::consts::PI * frequency).tan();
         let q = (drive + 0.6180339887498949).powf(2.0);
         self.first.tune(k, self.previous_k, q * 0.6180339887498949);
-        self.second.tune(k, self.previous_k, q * 1.618033988749895);
+        self.second
+            .tune(k, self.previous_k, q * std::f64::consts::GOLDEN_RATIO);
         self.previous_k = k;
-        self.level = (1.0 - (1.0 - drive).powf(2.0)) * 1.618033988749895;
+        self.level = (1.0 - (1.0 - drive).powf(2.0)) * std::f64::consts::GOLDEN_RATIO;
         let bit = crush * 2.0 - 1.0;
         self.factor = if bit == 0.0 {
             0.0

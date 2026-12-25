@@ -25,7 +25,7 @@ impl Kernel<0> for State {
         let cutoff = 30000.0 / rate;
         let filter = cutoff < 0.49999;
         if filter {
-            self.ultrasonic.tune(cutoff, 1.618033988749895);
+            self.ultrasonic.tune(cutoff, std::f64::consts::GOLDEN_RATIO);
         } else if !left.is_empty() {
             self.ultrasonic.bypass();
         }

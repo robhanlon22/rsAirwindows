@@ -16,15 +16,18 @@ pub(crate) struct GraphClock<const N: usize> {
     offset: f64,
 }
 
+/// Whole graph frames for compensation and fractional return-filter offset.
+pub(crate) fn graph_delay(rate: f64, delay: u32) -> (u32, f64) {
+    let (whole, offset) = align_delay::<44100>(rate, delay as usize);
+    (parallel_latency(rate) + whole as u32, offset)
+}
+
 impl<const N: usize> GraphClock<N> {
     pub(crate) fn new(rate: f64, delay: u32) -> (Self, u32) {
-        let (whole, offset) = align_delay::<44100>(rate, delay as usize);
+        let (delay, offset) = graph_delay(rate, delay);
         let mut clock = Bridge::routed(false, crate::Preparation(rate), false);
         clock.start_at_zero(rate);
-        (
-            Self { clock, offset },
-            parallel_latency(rate) + whole as u32,
-        )
+        (Self { clock, offset }, delay)
     }
 
     pub(crate) fn reset(&mut self) {

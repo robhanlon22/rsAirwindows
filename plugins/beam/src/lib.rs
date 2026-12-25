@@ -23,7 +23,7 @@ impl Kernel<3> for State {
         right: &mut [f64],
     ) {
         let &[quant, focus, derez] = params;
-        let sonority = (f64::from(focus) * 1.618033988749895) as f32;
+        let sonority = (f64::from(focus) * std::f64::consts::GOLDEN_RATIO) as f32;
         let depth = SlopeWindow::beam(rate);
         self.0.process_at(
             left,

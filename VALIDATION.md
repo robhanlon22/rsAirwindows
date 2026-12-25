@@ -1,5 +1,11 @@
 # Local verification
 
+## 0.9.0
+
+Run `cargo test --locked -p airwindows-processors --test latency` for the [graph latency checks](processors/tests/latency.rs). Both queries made zero allocations and matched preparation or rendering across all 568 entries at 8,000, 32,000.125, 44,100, 44,107, 48,000, 96,000 and 192,000 Hz. The checks include unsupported modes and rates, independent controls, every setup menu choice and reset.
+
+On Apple silicon with Rust 1.101.0, direct stereo output and reported latency matched the [0.8.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/0f630684f8ad004561e8149528548f994462319c) bit for bit in 5,472 supported combinations of processor, mode and rate. The comparison used plug-in, clean and seeded (77) modes at 8,000, 44,107, 48,000, 96,000 and 192,000 Hz. Each run started at defaults and changed shared controls across blocks of 1, 31, 128, 77, 255 and 64 frames.
+
 ## 0.8.0
 
 Run `cargo test --locked -p airwindows-processors` for the following direct-consumer checks.

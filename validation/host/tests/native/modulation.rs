@@ -205,7 +205,7 @@ fn modulation_filters_do_not_convert_alternating_input_into_dc() {
         let desc = find(name);
         let controls: Vec<_> = desc.params.iter().map(|p| p.default).collect();
         let mut left = vec![0.125; 44_100];
-        for frame in left.chunks_exact_mut(2) {
+        for frame in left.as_chunks_mut::<2>().0 {
             frame[1] = -0.125;
         }
         let mut right = left.clone();
