@@ -125,6 +125,7 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
     let prefix = format!("{}/", root.to_string_lossy().replace('\\', "/"));
     let effect = format!("plugins/{module}/");
     let adapter = format!("{format}/src/");
+    let core = format!("{format}/core/src/");
     let mut has_adapter = false;
     let mut has_library = false;
     let mut has_metadata = false;
@@ -143,7 +144,7 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
         if path.contains("/../") {
             return false;
         }
-        if path.starts_with("editor/bridge/src/") {
+        if path.starts_with("editor/bridge/src/") || path.starts_with(&core) {
             continue;
         }
         if editor && (path.starts_with("editor/src/") || path.starts_with("gpui/src/")) {
@@ -247,6 +248,25 @@ mod tests {
         let deps = r"C:\out\rs_test.dll: C:\my\ repo\plugins\test\src\lib.rs C:\my\ repo\plugins\test\src\metadata.rs C:\my\ repo\clap\src\lib.rs";
         assert!(isolated(root, deps, "test", "clap"));
         assert!(!isolated(root, deps, "test", "vst3"));
+    }
+
+    #[test]
+    fn only_the_matching_format_core_may_accompany_its_adapter() {
+        let root = Path::new("/repo");
+        let sources = "out: /repo/plugins/test/src/lib.rs /repo/plugins/test/src/metadata.rs";
+        for format in ["au", "vst3", "clap"] {
+            let valid = |deps: &str| isolated(root, deps, "test", format);
+            let deps = format!("{sources} /repo/{format}/core/src/lib.rs");
+            assert!(!valid(&deps));
+            let deps = format!("{deps} /repo/{format}/src/lib.rs");
+            assert!(valid(&deps));
+            assert!(!valid(&format!(
+                "{deps} /repo/{format}/core/tests/check.rs"
+            )));
+            for other in ["au", "vst3", "clap"].into_iter().filter(|s| *s != format) {
+                assert!(!valid(&format!("{deps} /repo/{other}/core/src/lib.rs")));
+            }
+        }
     }
 
     #[test]

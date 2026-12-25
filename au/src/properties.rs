@@ -1,8 +1,8 @@
 //! Property validation, control changes and Core Foundation ownership at the AU boundary.
-use crate::render::{Callback, Source};
 use crate::{BUSY, Plugin, Status, guard, state};
+use airwindows_au_core::{Callback, ListenerProc, Source};
 use objc2_audio_toolbox::{
-    self as au, AUChannelInfo, AUPreset, AudioUnit, AudioUnitConnection, AudioUnitParameterInfo,
+    self as au, AUChannelInfo, AUPreset, AudioUnitConnection, AudioUnitParameterInfo,
     AudioUnitParameterOptions, AudioUnitParameterStringFromValue, AudioUnitParameterUnit,
     AudioUnitParameterValueFromString,
 };
@@ -21,15 +21,6 @@ const INPUT: u32 = au::kAudioUnitScope_Input;
 const OUTPUT: u32 = au::kAudioUnitScope_Output;
 const INVALID: i32 = au::kAudioUnitErr_InvalidPropertyValue;
 
-type ListenerProc = unsafe extern "C" fn(*mut c_void, AudioUnit, u32, u32, u32);
-
-#[derive(Clone, Copy)]
-pub(super) struct Listener {
-    id: u32,
-    function: ListenerProc,
-    context: *mut c_void,
-}
-
 /// # Safety
 /// The host must keep the callback and context valid through removal or close.
 pub(super) unsafe extern "C" fn listen(
@@ -38,42 +29,12 @@ pub(super) unsafe extern "C" fn listen(
     function: Option<ListenerProc>,
     context: *mut c_void,
 ) -> i32 {
-    guard(|| {
-        let function = function.ok_or(INVALID)?;
-        unit.listeners
-            .try_borrow_mut()
-            .map_err(|_| BUSY)?
-            .push(Listener {
-                id,
-                function,
-                context,
-            });
-        Ok(())
-    })
-}
-
-fn unregister(
-    unit: &Plugin,
-    id: u32,
-    function: Option<ListenerProc>,
-    context: Option<*mut c_void>,
-) -> i32 {
-    guard(|| {
-        let function = function.ok_or(INVALID)?;
-        unit.listeners
-            .try_borrow_mut()
-            .map_err(|_| BUSY)?
-            .retain(|listener| {
-                listener.id != id
-                    || !std::ptr::fn_addr_eq(listener.function, function)
-                    || context.is_some_and(|ctx| ctx != listener.context)
-            });
-        Ok(())
-    })
+    // SAFETY: The caller guarantees the observer lifetime through removal.
+    guard(|| unsafe { unit.listeners.add(id, function, context) })
 }
 
 pub(super) extern "C" fn remove(unit: &Plugin, id: u32, function: Option<ListenerProc>) -> i32 {
-    unregister(unit, id, function, None)
+    guard(|| unit.listeners.remove(id, function, None))
 }
 
 pub(super) extern "C" fn remove_exact(
@@ -82,19 +43,13 @@ pub(super) extern "C" fn remove_exact(
     function: Option<ListenerProc>,
     context: *mut c_void,
 ) -> i32 {
-    unregister(unit, id, function, Some(context))
+    guard(|| unit.listeners.remove(id, function, Some(context)))
 }
 
 pub(super) fn changed(unit: &Plugin, id: u32, scope: u32, elem: u32) {
-    if let Ok(listeners) = unit.listeners.try_borrow() {
-        for listener in listeners.iter().filter(|l| l.id == id) {
-            // SAFETY: registration keeps this host callback and its opaque
-            // context live until removal. Never hold processing state here.
-            unsafe {
-                (listener.function)(listener.context, unit.instance, id, scope, elem);
-            }
-        }
-    }
+    // SAFETY: This unit owns all registrations. Setup and processing borrows
+    // have been released before calling host listeners.
+    unsafe { unit.listeners.notify(unit.instance, id, scope, elem) };
 }
 
 fn stream(rate: f64, channels: u32) -> AudioStreamBasicDescription {
@@ -900,7 +855,7 @@ mod lifecycle_tests {
             static UNIT: Plugin = stereo();
             static CALLS: Cell<usize> = const { Cell::new(0) };
         }
-        extern "C" fn listener(_: *mut c_void, _: AudioUnit, id: u32, scope: u32, elem: u32) {
+        extern "C" fn listener(_: *mut c_void, _: au::AudioUnit, id: u32, scope: u32, elem: u32) {
             UNIT.with(|unit| {
                 let mut data = MaybeUninit::<AudioStreamBasicDescription>::uninit();
                 let mut size = size_of_val(&data) as u32;

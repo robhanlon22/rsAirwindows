@@ -250,7 +250,7 @@ pub(super) struct Kernel {
     pub(super) audio: [Box<[f64]>; 2],
     pub(super) input: [Box<[f32]>; 2],
     pub(super) output: [Box<[f32]>; 2],
-    pub(super) last_render: Option<crate::render::RenderKey>,
+    pub(super) last_render: Option<airwindows_au_core::RenderKey>,
 }
 
 impl Kernel {

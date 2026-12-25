@@ -57,7 +57,7 @@ struct Plugin {
     preset_name: AtomicRefCell<String>,
     setup: AtomicRefCell<render::Setup>,
     kernel: AtomicRefCell<Option<Kernel>>,
-    listeners: AtomicRefCell<Vec<properties::Listener>>,
+    listeners: airwindows_au_core::Listeners,
     last_error: AtomicI32,
 }
 
@@ -127,7 +127,7 @@ impl Plugin {
             preset_name: AtomicRefCell::new(desc.plugin_name()),
             setup: AtomicRefCell::new(render::Setup::default()),
             kernel: AtomicRefCell::new(None),
-            listeners: AtomicRefCell::new(Vec::new()),
+            listeners: airwindows_au_core::Listeners::default(),
             last_error: AtomicI32::new(0),
         }
     }
@@ -222,7 +222,7 @@ impl Plugin {
         // The source can change format between MakeConnection and Initialize.
         // Hold only a shared borrow while querying it, so reentrant reads work
         // and the host cannot replace the connection during the query.
-        if let render::Source::Connection(source) = setup.source()
+        if let airwindows_au_core::Source::Connection(source) = setup.source()
             && source_rate(self, source)? != setup.rates[0]
         {
             return Err(au::kAudioUnitErr_FormatNotSupported);

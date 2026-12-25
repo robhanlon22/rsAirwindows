@@ -8,13 +8,12 @@ publish = false
 [lib]
 crate-type = ["rlib"]
 
-[dependencies]
+[target.'cfg(target_os = "macos")'.dependencies]
 airwindows-panel.workspace = true
 raw-window-handle.workspace = true
 airwindows-dsp = { workspace = true, features = ["process-tables"] }
 atomic_refcell.workspace = true
-
-[target.'cfg(target_os = "macos")'.dependencies]
+airwindows-au-core.workspace = true
 libc = "0.2"
 objc2.workspace = true
 objc2-app-kit.workspace = true
