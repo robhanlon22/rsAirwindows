@@ -7,7 +7,7 @@ publish = false
 
 [dependencies]
 airwindows-panel.workspace = true
-airwindows-clap-core.workspace = true
+airwindows-clap-core = { workspace = true, features = ["timer"] }
 airwindows-dsp = { workspace = true, features = ["process-tables"] }
 clack-plugin.workspace = true
 clack-extensions = { workspace = true, features = ["clack-plugin", "gui", "timer"] }

@@ -16,8 +16,6 @@ use std::{rc::Rc, sync::Arc};
 #[cfg(target_os = "linux")]
 use clack_extensions::timer::{HostTimer, PluginTimerImpl, TimerId};
 
-#[cfg(target_os = "linux")]
-use std::cell::Cell;
 const INVALID: PluginError = PluginError::Message("Invalid CLAP editor configuration or lifecycle");
 
 #[derive(Debug)]
@@ -53,8 +51,6 @@ impl Shared {
 pub(super) struct Gui {
     child: Child<Size, dyn View>,
     lifetime: Rc<()>,
-    #[cfg(target_os = "linux")]
-    timer: Cell<Option<TimerId>>,
 }
 
 impl Main<'_> {
@@ -90,27 +86,20 @@ impl PluginGuiImpl for Main<'_> {
         if !self.is_api_supported(config) {
             return Err(INVALID);
         }
-        self.gui.child.create(|| {
-            let size = self.natural()?;
-            #[cfg(target_os = "linux")]
-            {
-                let host = self.host.get_extension::<HostTimer>().ok_or(INVALID)?;
-                self.gui.timer.set(Some(
-                    host.register_timer(&self.host, 25).map_err(|_| INVALID)?,
-                ));
-            }
-            Ok(size)
-        })
+        #[cfg(target_os = "linux")]
+        return self
+            .gui
+            .child
+            .create_with_timer(&self.host, || self.natural());
+        #[cfg(not(target_os = "linux"))]
+        self.gui.child.create(|| self.natural())
     }
 
     fn destroy(&self) {
-        self.gui.child.destroy();
         #[cfg(target_os = "linux")]
-        if let Some(id) = self.gui.timer.take()
-            && let Some(host) = self.host.get_extension::<HostTimer>()
-        {
-            let _ = host.unregister_timer(&self.host, id);
-        }
+        self.gui.child.destroy_with_timer(&self.host);
+        #[cfg(not(target_os = "linux"))]
+        self.gui.child.destroy();
     }
 
     fn set_scale(&self, scale: f64) -> Result<(), PluginError> {
@@ -227,7 +216,7 @@ impl PluginGuiImpl for Main<'_> {
 #[cfg(target_os = "linux")]
 impl PluginTimerImpl for Main<'_> {
     fn on_timer(&self, id: TimerId) {
-        if self.gui.timer.get() == Some(id)
+        if self.gui.child.timer_id() == Some(id)
             && let Ok(view) = self.gui.child.view()
         {
             view.poll();

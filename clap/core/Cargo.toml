@@ -6,6 +6,9 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+timer = ["clack-extensions/timer"]
+
 [dependencies]
 clack-plugin.workspace = true
 clack-extensions = { workspace = true, features = ["clack-plugin", "gui", "raw-window-handle_06"] }
