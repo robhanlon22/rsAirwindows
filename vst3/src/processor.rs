@@ -138,7 +138,7 @@ impl IComponentTrait for Processor {
             return kInvalidArgument;
         }
         // SAFETY: The host provides storage for a VST3 ID.
-        unsafe { out.write(Role::Controller.id(self.desc)) };
+        unsafe { out.write(Role::Controller.id(self.desc.key)) };
         kResultOk
     }
 

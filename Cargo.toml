@@ -1,5 +1,5 @@
 [workspace]
-members = ["build", "host-kit", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "packaging/core", "clap", "xtask"]
+members = ["build", "host-kit", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "vst3/core", "au", "validation", "validation/host", "packaging", "packaging/core", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -41,6 +41,7 @@ airwindows-host = { path = "validation/host" }
 airwindows-au = { path = "au" }
 airwindows-clap = { path = "clap" }
 clack-extensions = { version = "0.2", features = ["audio-ports", "latency", "params", "state"] }
+airwindows-vst3-core = { path = "vst3/core" }
 airwindows-vst3 = { path = "vst3" }
 clap = { version = "4.6", features = ["derive"] }
 atomic_refcell = "0.1"

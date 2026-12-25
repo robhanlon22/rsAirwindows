@@ -228,9 +228,17 @@ dependencies = [
  "airwindows-dsp",
  "airwindows-panel",
  "airwindows-validation",
+ "airwindows-vst3-core",
  "allocation-counter",
  "atomic_refcell",
  "raw-window-handle",
+ "vst3",
+]
+
+[[package]]
+name = "airwindows-vst3-core"
+version = "0.0.0"
+dependencies = [
  "vst3",
 ]
 
