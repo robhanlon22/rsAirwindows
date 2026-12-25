@@ -3,32 +3,21 @@
 mod edits;
 
 use crate::{Main, Shared, controls::Bank};
+use airwindows_clap_core::Child;
 use airwindows_dsp::Metadata;
 use airwindows_panel::{Edit, Factory, Feed, Panel, Size, View};
 use clack_extensions::{
-    gui::{
-        AspectRatioStrategy, GuiApiType, GuiConfiguration, GuiResizeHints, GuiSize, PluginGuiImpl,
-        Window,
-    },
+    gui::{AspectRatioStrategy, GuiConfiguration, GuiResizeHints, GuiSize, PluginGuiImpl, Window},
     params::HostParams,
 };
 use clack_plugin::prelude::*;
-use raw_window_handle::HasWindowHandle;
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-    sync::Arc,
-};
+use std::{rc::Rc, sync::Arc};
 
 #[cfg(target_os = "linux")]
 use clack_extensions::timer::{HostTimer, PluginTimerImpl, TimerId};
 
-#[cfg(target_os = "macos")]
-const API: GuiApiType<'_> = GuiApiType::COCOA;
-#[cfg(target_os = "windows")]
-const API: GuiApiType<'_> = GuiApiType::WIN32;
 #[cfg(target_os = "linux")]
-const API: GuiApiType<'_> = GuiApiType::X11;
+use std::cell::Cell;
 const INVALID: PluginError = PluginError::Message("Invalid CLAP editor configuration or lifecycle");
 
 #[derive(Debug)]
@@ -62,17 +51,10 @@ impl Shared {
 
 #[derive(Default)]
 pub(super) struct Gui {
-    size: Cell<Option<Size>>,
-    view: RefCell<Option<Rc<dyn View>>>,
+    child: Child<Size, dyn View>,
     lifetime: Rc<()>,
     #[cfg(target_os = "linux")]
     timer: Cell<Option<TimerId>>,
-}
-
-impl Gui {
-    fn view(&self) -> Result<Rc<dyn View>, PluginError> {
-        self.view.borrow().clone().ok_or(INVALID)
-    }
 }
 
 impl Main<'_> {
@@ -97,36 +79,32 @@ impl Main<'_> {
 
 impl PluginGuiImpl for Main<'_> {
     fn is_api_supported(&self, config: GuiConfiguration<'_>) -> bool {
-        !config.is_floating && config.api_type == API && self.supports_child()
+        airwindows_clap_core::supports(config) && self.supports_child()
     }
 
     fn get_preferred_api(&self) -> Option<GuiConfiguration<'_>> {
-        self.supports_child().then_some(GuiConfiguration {
-            api_type: API,
-            is_floating: false,
-        })
+        airwindows_clap_core::preferred_api().filter(|_| self.supports_child())
     }
 
     fn create(&self, config: GuiConfiguration<'_>) -> Result<(), PluginError> {
-        if self.gui.size.get().is_some() || !self.is_api_supported(config) {
+        if !self.is_api_supported(config) {
             return Err(INVALID);
         }
-        let size = self.natural()?;
-        #[cfg(target_os = "linux")]
-        {
-            let host = self.host.get_extension::<HostTimer>().ok_or(INVALID)?;
-            self.gui.timer.set(Some(
-                host.register_timer(&self.host, 25).map_err(|_| INVALID)?,
-            ));
-        }
-        self.gui.size.set(Some(size));
-        Ok(())
+        self.gui.child.create(|| {
+            let size = self.natural()?;
+            #[cfg(target_os = "linux")]
+            {
+                let host = self.host.get_extension::<HostTimer>().ok_or(INVALID)?;
+                self.gui.timer.set(Some(
+                    host.register_timer(&self.host, 25).map_err(|_| INVALID)?,
+                ));
+            }
+            Ok(size)
+        })
     }
 
     fn destroy(&self) {
-        self.gui.size.set(None);
-        let view = self.gui.view.take();
-        drop(view);
+        self.gui.child.destroy();
         #[cfg(target_os = "linux")]
         if let Some(id) = self.gui.timer.take()
             && let Some(host) = self.host.get_extension::<HostTimer>()
@@ -145,8 +123,8 @@ impl PluginGuiImpl for Main<'_> {
 
     fn get_size(&self) -> Option<GuiSize> {
         self.gui
-            .size
-            .get()
+            .child
+            .size()
             .map(|Size { width, height }| GuiSize { width, height })
     }
 
@@ -172,7 +150,7 @@ impl PluginGuiImpl for Main<'_> {
         let Some(size) = self.adjust_size(requested) else {
             return Err(INVALID);
         };
-        if self.gui.size.get().is_none()
+        if !self.gui.child.is_created()
             || size.width.abs_diff(requested.width) > 1
             || size.height.abs_diff(requested.height) > 1
         {
@@ -182,53 +160,45 @@ impl PluginGuiImpl for Main<'_> {
             width: requested.width,
             height: requested.height,
         };
-        if let Ok(view) = self.gui.view()
+        if let Ok(view) = self.gui.child.view()
             && !view.resize(size)
         {
             return Err(INVALID);
         }
-        self.gui.size.set(Some(size));
-        Ok(())
+        self.gui.child.set_size(size)
     }
 
     fn set_parent(&self, window: Window<'_, '_>) -> Result<(), PluginError> {
-        if window.api_type() != API
-            || window.as_generic_ptr().is_null()
-            || self.gui.view.borrow().is_some()
-        {
-            return Err(INVALID);
-        }
-        let parent = window.window_handle().map_err(|_| INVALID)?;
-        let size = self.gui.size.get().ok_or(INVALID)?;
-        let binding = self.binding()?;
-        let edits = Arc::clone(&binding.edits);
-        let slots = Arc::clone(&self.shared.slots);
-        let panel = Panel {
-            desc: &self.shared.desc.metadata,
-            value: Box::new(move |i| slots.latest().get(i)),
-            reader: Feed::subscribe(binding.feed.as_ref()),
-        };
-        let lifetime = Rc::downgrade(&self.gui.lifetime);
-        let raw = std::ptr::NonNull::from(self.host.as_raw());
-        let params = self.host.get_extension::<HostParams>();
-        let notify = Rc::new(move |edit| {
-            if edit == Edit::Poll || lifetime.strong_count() == 0 {
-                return;
-            }
-            // SAFETY: the sole lifetime token is held by Main, on this
-            // thread. CLAP guarantees that its host outlives Main. Borrow
-            // only for this call, even if a child retains its callback.
-            let host = unsafe { HostSharedHandle::from_raw(raw) };
-            edits.send(edit);
-            if let Some(params) = params {
-                params.request_flush(&host);
-            } else {
-                host.request_process();
-            }
-        });
-        let view = (binding.factory.open)(parent, size, panel, notify).ok_or(INVALID)?;
-        self.gui.view.replace(Some(Rc::from(view)));
-        Ok(())
+        self.gui.child.attach(window, |parent, size| {
+            let binding = self.binding()?;
+            let edits = Arc::clone(&binding.edits);
+            let slots = Arc::clone(&self.shared.slots);
+            let panel = Panel {
+                desc: &self.shared.desc.metadata,
+                value: Box::new(move |i| slots.latest().get(i)),
+                reader: Feed::subscribe(binding.feed.as_ref()),
+            };
+            let lifetime = Rc::downgrade(&self.gui.lifetime);
+            let raw = std::ptr::NonNull::from(self.host.as_raw());
+            let params = self.host.get_extension::<HostParams>();
+            let notify = Rc::new(move |edit| {
+                if edit == Edit::Poll || lifetime.strong_count() == 0 {
+                    return;
+                }
+                // SAFETY: the sole lifetime token is held by Main, on this
+                // thread. CLAP guarantees that its host outlives Main. Borrow
+                // only for this call, even if a child retains its callback.
+                let host = unsafe { HostSharedHandle::from_raw(raw) };
+                edits.send(edit);
+                if let Some(params) = params {
+                    params.request_flush(&host);
+                } else {
+                    host.request_process();
+                }
+            });
+            let view = (binding.factory.open)(parent, size, panel, notify).ok_or(INVALID)?;
+            Ok(Rc::from(view))
+        })
     }
 
     fn set_transient(&self, _: Window<'_, '_>) -> Result<(), PluginError> {
@@ -236,11 +206,21 @@ impl PluginGuiImpl for Main<'_> {
     }
 
     fn show(&self) -> Result<(), PluginError> {
-        self.gui.view()?.visible(true).then_some(()).ok_or(INVALID)
+        self.gui
+            .child
+            .view()?
+            .visible(true)
+            .then_some(())
+            .ok_or(INVALID)
     }
 
     fn hide(&self) -> Result<(), PluginError> {
-        self.gui.view()?.visible(false).then_some(()).ok_or(INVALID)
+        self.gui
+            .child
+            .view()?
+            .visible(false)
+            .then_some(())
+            .ok_or(INVALID)
     }
 }
 
@@ -248,7 +228,7 @@ impl PluginGuiImpl for Main<'_> {
 impl PluginTimerImpl for Main<'_> {
     fn on_timer(&self, id: TimerId) {
         if self.gui.timer.get() == Some(id)
-            && let Ok(view) = self.gui.view()
+            && let Ok(view) = self.gui.child.view()
         {
             view.poll();
         }

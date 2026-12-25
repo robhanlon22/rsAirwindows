@@ -85,12 +85,22 @@ name = "airwindows-clap"
 version = "0.0.0"
 dependencies = [
  "airwindows-catalog",
+ "airwindows-clap-core",
  "airwindows-dsp",
  "airwindows-panel",
  "airwindows-validation",
  "allocation-counter",
  "clack-extensions",
  "clack-host",
+ "clack-plugin",
+]
+
+[[package]]
+name = "airwindows-clap-core"
+version = "0.0.0"
+dependencies = [
+ "allocation-counter",
+ "clack-extensions",
  "clack-plugin",
  "raw-window-handle",
 ]
