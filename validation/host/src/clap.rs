@@ -65,11 +65,15 @@ fn open(path: &Path, desc: &Metadata) -> Result<Instance, Box<dyn Error>> {
         plugin.vendor().ok_or("missing CLAP vendor")?.to_str()?,
         VENDOR
     );
+    assert_eq!(
+        plugin.version().ok_or("missing CLAP version")?.to_str()?,
+        env!("CARGO_PKG_VERSION_MAJOR")
+    );
     let info = HostInfo::new(
         "Offline validation",
         VENDOR,
         "https://github.com/robhanlon22/rsAirwindows",
-        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION_MAJOR"),
     )?;
     Ok(Instance::new(
         |()| Requests::default(),

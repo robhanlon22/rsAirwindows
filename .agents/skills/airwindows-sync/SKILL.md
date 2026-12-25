@@ -1,13 +1,13 @@
 ---
 name: airwindows-sync
-description: Sync Airwindows into rsAirwindows with upstream history, a combined catalog, manual and version update, CI validation and a clean local plug-in install. Also use for scoped backports and read-only upstream audits.
+description: Sync Airwindows into rsAirwindows with upstream history, a combined catalog, manual and release notes, CI validation and a clean local plug-in install. Also use for scoped backports and read-only upstream audits.
 ---
 
 # Sync Airwindows into the Rust fork
 
 Follow Morgan Linton’s [BeautifulRust `rust-port`](https://github.com/morganlinton/BeautifulRust/blob/355776404b0a115df476401f86e3cbe2bc9cd15d/skills/rust-port/SKILL.md) workflow. Capture observable behavior in tests first, implement it with owned Rust state, then compare both versions on identical inputs. Run commands from the fork root. Write regression coverage here and let CI execute it.
 
-For a **full sync**, merge Chris’s commits first, then sync and bump in one follow-up commit. Open one draft PR, build and install locally while CI runs, then merge with history intact. Skip release work if already current. For **audits**, stop at inventory. For **partial backports**, port only the selected changes, keep the full-sync pins and skip the full upstream merge, bump and install unless explicitly requested.
+For a **full sync**, merge Chris’s commits first, then sync in one follow-up commit. Open one draft PR, build and install locally while CI runs, then merge with history intact. Skip release work if already current. For **audits**, stop at inventory. For **partial backports**, port only the selected changes, keep the full-sync pins and skip the full upstream merge and install unless explicitly requested.
 
 ## Find the upstream changes
 
@@ -36,7 +36,7 @@ git diff --no-renames --name-status "$base" "$candidate" -- plugins Airwindopedi
 1. Save the full candidate SHA before another fetch overwrites `FETCH_HEAD`. Fetch `origin/main` and start a clean, dedicated `codex/` branch there. Recheck the baseline against that tip. Confirm the candidate descends from the baseline. Investigate divergent history or a pin missing from fork ancestry before proceeding.
 2. If the candidate is already an ancestor of the branch, check for outstanding port work and skip the duplicate merge. Otherwise run `git merge --no-ff --no-commit "$candidate"`. Resolve conflicts before committing. Keep Chris’s original commits and SHAs, including for documentation-only deltas.
 3. Inspect **all** incoming paths, including automatic additions. On this clean branch only, restore the fork’s Rust plug-in tree with `git restore --source=HEAD --staged --worktree -- plugins`. Keep upstream platform projects out of the fork. Preserve fork tooling and metadata. Take the candidate’s Airwindopedia.txt and what.txt verbatim, preserving line endings. Review the staged diff and unresolved paths. Read upstream sources directly with `git show "$candidate:path/to/file"`.
-4. Commit the merge before changing Rust, the manual, pins or versions, even if the resolved tree matches the fork. Confirm `git rev-parse HEAD^2` equals the captured candidate and the first parent is the starting fork tip. Never squash, rebase or cherry-pick a full sync.
+4. Commit the merge before changing Rust, the manual or pins, even if the resolved tree matches the fork. Confirm `git rev-parse HEAD^2` equals the captured candidate and the first parent is the starting fork tip. Never squash, rebase or cherry-pick a full sync.
 
 ## Sync the catalog
 
@@ -72,7 +72,7 @@ Include documentation in the same change as each port or backport. Start with th
 - For existing effects, check the published advice against the updated Rust render path and host controls. Use host control names, choices and displayed units in the listening steps. Convert any normalized example values. Recheck routing, defaults, latency claims and linked examples. Combine Chris’s notes and [posts](https://www.airwindows.com/) into one short practical guide. Let the port settle conflicting claims and distinguish listening suggestions from measured results.
 - Keep control tables and latency in sync through the Rust metadata and [exporter](../../../catalog/src/bin/export_catalog.rs). Update affected Rust API docs, examples and [setup instructions](../../../site/src/pages/start.astro). Leave generated files out of Git.
 
-## Commit the sync and bump together
+## Commit the sync
 
 Review manual coverage, categories, controls and listening advice against the port. Record changed pages and remaining gaps in the PR. CI cannot detect stale advice.
 
@@ -84,7 +84,7 @@ Update the [provenance ledger](../../../validation/PROVENANCE.md) and [CSV](../.
 
 Record the source-to-Rust mapping, regression cases, preserved quirks and deliberate fixes in the PR and existing validation notes. Update the changelog for session or sound changes. Advance the README, validation and [Linux comparison](../../../.github/workflows/rust.yml) `UPSTREAM` pins and current counts only after accounting for the whole upstream range. For partial backports record the selected commits and outstanding effects while keeping the full-sync baseline. Preserve historical results.
 
-For a full sync, include the port, catalog, manual, pins, regression coverage and release bump in **one commit after the merge**. Use the requested version or the next minor for a catalog release. Update `[workspace.package]` in Cargo.toml, refresh Cargo.lock with `cargo metadata --format-version 1 >/dev/null` and review for unrelated dependency changes. Update INSTALL.txt, CHANGELOG.md and the macOS build number and expected release/build pair in [bundle.rs](../../../packaging/src/bundle.rs). Skip tags and GitHub Releases unless requested.
+For a full sync, include the port, catalog, manual, pins, regression coverage and changelog in **one commit after the merge**. Describe compatibility changes in the PR and its merge message. [Release numbering](../../../CONTRIBUTING.md#releases) is automatic on main. Leave the development version, installation heading, build number and tags to the release workflow.
 
 ## Let CI run the tests
 

@@ -217,6 +217,7 @@ fn au_entry(desc: &Metadata, name: &str) -> String {
 
 fn manifest(executable: &str, identifier: &str, component: &str) -> String {
     let version = env!("CARGO_PKG_VERSION");
+    let build = env!("CARGO_PKG_VERSION_MAJOR");
     format!(
         r#"<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
@@ -229,7 +230,7 @@ fn manifest(executable: &str, identifier: &str, component: &str) -> String {
     <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
     <key>CFBundlePackageType</key><string>BNDL</string>
     <key>CFBundleShortVersionString</key><string>{version}</string>
-    <key>CFBundleVersion</key><string>11</string>
+    <key>CFBundleVersion</key><string>{build}</string>
 {component}</dict>
 </plist>
 "#
@@ -247,10 +248,9 @@ mod tests {
         let au = au_entry(&desc, "rsPurestGain");
         let [hi, lo, minor, patch] = Metadata::AU_VERSION.to_be_bytes();
         let major = u16::from_be_bytes([hi, lo]);
-        // Advance the Mac build number on every release, including patches.
-        let (release, build) = ("0.10.1", "11");
-        assert_eq!(release, env!("CARGO_PKG_VERSION"));
-        assert_eq!(release, format!("{major}.{minor}.{patch}"));
+        let release = env!("CARGO_PKG_VERSION");
+        assert_eq!(release, format!("{major}.0.0"));
+        assert_eq!((minor, patch), (0, 0));
         assert!(au.contains(&format!(
             "<key>version</key><integer>{}</integer>",
             Metadata::AU_VERSION
@@ -260,11 +260,9 @@ mod tests {
             "<key>CFBundleShortVersionString</key><string>{release}</string>"
         )));
         assert!(plist.contains(&format!(
-            "<key>CFBundleVersion</key><string>{build}</string>"
+            "<key>CFBundleVersion</key><string>{major}</string>"
         )));
-        assert!(
-            include_str!("../../INSTALL.txt").starts_with(&format!("rsAirwindows {release}\n"))
-        );
+        assert!(include_str!("../../INSTALL.txt").starts_with(&format!("rsAirwindows {major}\n")));
     }
 
     #[test]

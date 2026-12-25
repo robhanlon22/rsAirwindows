@@ -160,6 +160,28 @@ npm --prefix site ci --ignore-scripts
 npm --prefix site run build
 ```
 
+## Releases
+
+Every push to `main` that passes `verify-linux` publishes a source release.
+The tag `vN` points to the tested commit. N counts its first-parent
+history, including the commit itself. A merge counts once regardless of
+the size of its side branch. Rebuilding a revision keeps its number.
+Use the merge message to explain changes and any action users should take.
+The notes list the commits that landed in that push.
+
+Keep the development version at `0.0.0`. The versioned source tarball and
+native CI builds use [the same script](packaging/version.py) to set Cargo
+versions and the installation heading. The release title, archive name,
+installation guide, CLAP and VST3 descriptors and Mac build number use N.
+Cargo and the Mac bundle’s short version use `N.0.0`. The Audio Unit packs
+N into the high 16 bits. GitHub’s automatic source links contain the original checkout.
+To stamp a disposable full clone locally, run `python3 packaging/version.py`
+once before building. Never commit the generated values.
+
+Full plug-in ZIPs remain a manual workflow dispatch. Select the release
+tag to reproduce its version. A failed release job can be retried on the
+original push. The workflow checks for a matching published tag first.
+
 ## Updating GitHub Actions
 
 Use full release tags in the workflows. [Dependabot](.github/dependabot.yml)

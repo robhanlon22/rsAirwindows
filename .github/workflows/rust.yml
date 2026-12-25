@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -25,12 +25,17 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
       - name: Verify locked actions for all workflows
         uses: github/gh-actions-lock@verify/v0.5.1
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           cache-workspace-crates: "true"
       - run: cargo xtask check
+      - name: Rehearse the source release without publishing
+        env:
+          BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: bash packaging/release.sh
 
   docs:
     if: github.event_name != 'workflow_dispatch'
@@ -263,6 +268,9 @@ jobs:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
+      - name: Stamp the native packages before computing cache keys
+        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} packaging/version.py
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}
@@ -340,6 +348,26 @@ jobs:
           for result in $RESULTS; do
             [[ "$result" == success ]] || exit 1
           done
+
+  release:
+    needs: verify-linux
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    concurrency:
+      group: source-releases
+      queue: max
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Publish the tested revision and its versioned source
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BEFORE: ${{ github.event.before }}
+        run: bash packaging/release.sh --publish
 
   deploy:
     needs: verify-linux
