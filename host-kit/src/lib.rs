@@ -1,12 +1,18 @@
 //! Validation tools for trusted local plug-ins. Each product supplies its
 //! own host expectations, audio checks and editor dimensions.
 //!
-//! The optional native feature adds a parent window for GUI integration tests.
+//! The optional native feature adds a parent window for GUI integration tests
+//! and independent desktop bundle checks on macOS.
 //! This crate is never linked into the audio plug-in.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod module;
 pub use module::Module;
+
+#[cfg(all(feature = "native", target_os = "macos"))]
+mod bundles;
+#[cfg(all(feature = "native", target_os = "macos"))]
+pub use bundles::DesktopBundles;
 
 #[cfg(feature = "native")]
 #[cfg_attr(target_os = "macos", path = "mac.rs")]
