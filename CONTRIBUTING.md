@@ -134,11 +134,17 @@ libraries in `DIR/<format>/debug`. CI uses `--exclude` for packages whose
 unit and integration tests run separately. Local `cargo xtask test` still
 runs every suite.
 
-The native build matrix packages eight effects per format on pull requests
+The native builds package eight effects per format on pull requests
 and pushes to `main`. A manual run packages all 568. Linux checks the selected
 packages against the Rust processors. macOS and Windows load and render three
 representative plug-ins per format. These checks also run on a package cache
 hit. The ZIP files are temporary Actions artifacts and expire after seven days.
+
+The `main` ruleset requires `verify-linux`. It waits for the Linux checks,
+including the action lockfile, documentation, tests, C++ comparisons and
+both Linux package formats. Windows and macOS run in a separate optional
+matrix. Their queues and failures never delay merging or publishing the
+manual. A manual full-catalog run still reports failures on every platform.
 
 ```sh
 cargo xtask check
@@ -162,7 +168,8 @@ gh actions-lock --verify
 ```
 
 Review the changed commits in [actions.lock](.github/workflows/actions.lock)
-and commit the lockfile with the workflows. The required `verify` job waits for the lockfile check and all other scheduled jobs. For a quick offline coverage check, run `gh actions-lock --verify-local`.
+and commit the lockfile with the workflows if it changed. For a quick
+offline coverage check, run `gh actions-lock --verify-local`.
 
 ## Full catalog checks
 
