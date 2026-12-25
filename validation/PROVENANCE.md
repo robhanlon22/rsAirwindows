@@ -1,18 +1,24 @@
 # Fix provenance
 
-[Browse the 843 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+[Browse the 844 records](provenance.csv) or download the CSV to filter by effect, origin or area.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122), [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123), [PR #124](https://github.com/robhanlon22/rsAirwindows/pull/124), [PR #127](https://github.com/robhanlon22/rsAirwindows/pull/127) and [PR #128](https://github.com/robhanlon22/rsAirwindows/pull/128). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream (U) | 453 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 188 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port (P) | 189 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 156 | Intermediate revisions introduced 128 processor errors, 10 API errors, 3 host errors and 15 tooling errors. |
 | Intentional (I, U027 and U203) | 46 | Selected behavior retained or changed for sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **797 defect families**. The 344 port findings span 223 processor changes, 36 shared API issues, 47 host integration issues and 38 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **798 defect families**. The 345 port findings span 223 processor changes, 36 shared API issues, 47 host integration issues and 39 build or validation issues. The upstream and fork counts cover different kinds of work.
+
+## Standalone Audio Unit builds in 0.10.1
+
+[P189](https://github.com/robhanlon22/rsAirwindows/actions/runs/51737306541/job/159939834383) surfaced when the Mac check compiled the [AU adapter](../au/src/cocoa.rs) without the console editors. The `objc2-app-kit` crate exports `NSView` only with both `NSView` and `NSResponder` enabled. Building consoles alongside other plug-ins supplied the missing feature through Cargo feature unification. The [workspace](../Cargo.toml) now requests both features together.
+
+On macOS, run `cargo check --locked -p airwindows-au` and `cargo xtask package au PurestGain` to exercise the isolated build. The signed PurestGain Audio Unit matched its Rust kernel with `cargo xtask verify au PurestGain`.
 
 ## Console displays in 0.10.0
 

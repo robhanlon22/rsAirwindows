@@ -19,7 +19,7 @@ raw-window-handle = { version = "0.6", features = ["std"] }
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView", "objc2-quartz-core"] }
+objc2-app-kit = { workspace = true, features = ["objc2-quartz-core"] }
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["CALayer"] }
 
 [target.'cfg(not(target_os = "macos"))'.dependencies]
@@ -33,7 +33,7 @@ windows = { version = "0.62", features = ["Win32_Foundation"] }
 x11rb = "0.13.2"
 
 [target.'cfg(target_os = "macos")'.dev-dependencies]
-objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSWindow", "NSResponder", "NSGraphics", "NSEvent", "NSGraphicsContext"] }
+objc2-app-kit = { workspace = true, features = ["NSApplication", "NSWindow", "NSGraphics", "NSEvent", "NSGraphicsContext"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSDate", "NSRunLoop", "NSArray"] }
 
 [lints]
