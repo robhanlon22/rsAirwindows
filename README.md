@@ -33,6 +33,11 @@ without a meter. All 568 processors expose their controls to the host.
 to search by sound or control, compare default settings and save a list
 of effects to build together.
 
+Each verified push to `main` gets a numbered [source release](https://github.com/robhanlon22/rsAirwindows/releases).
+Choose the attached `rsAirwindows-*.tar.gz` to build with its release number.
+Higher numbers mean newer builds. Check the notes for changes to sound,
+sessions and the Rust API.
+
 The plug-ins support sample rates from 44.1 to 192 kHz. If you have a ZIP,
 follow the [installation instructions](INSTALL.txt).
 
