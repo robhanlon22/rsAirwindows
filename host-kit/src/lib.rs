@@ -14,6 +14,8 @@ pub use module::Module;
 #[cfg_attr(target_os = "linux", path = "x11.rs")]
 mod parent;
 
+#[cfg(all(feature = "native", target_os = "macos"))]
+pub use parent::CocoaUnit;
 #[cfg(feature = "native")]
 pub use parent::Window;
 
