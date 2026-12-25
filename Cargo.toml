@@ -1,5 +1,5 @@
 [workspace]
-members = ["build", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
+members = ["build", "host-kit", "dsp", "gpui", "editor", "editor/bridge", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -34,6 +34,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["std", 
 airwindows-dsp = { path = "dsp" }
 airwindows-catalog = { path = "catalog" }
 airwindows-validation = { path = "validation" }
+airwindows-host-kit = { path = "host-kit" }
 airwindows-host = { path = "validation/host" }
 airwindows-au = { path = "au" }
 airwindows-clap = { path = "clap" }

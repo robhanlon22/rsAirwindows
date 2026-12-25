@@ -126,8 +126,10 @@ impl<'a> Vst3<'a> {
         if !(1..=1_048_576).contains(&capacity) {
             return Err(io::Error::other("invalid VST3 block size"));
         }
-        let module = Module::load(path)?;
-        let component = create::<IComponent>(&module.factory, &class_ids(desc)[0]);
+        // SAFETY: Only trusted suite binaries are loaded. All derived interfaces
+        // are dropped before this module, including on early return.
+        let module = unsafe { Module::load(path) }?;
+        let component = create::<IComponent>(module.factory(), &class_ids(desc)[0]);
         let processor = component
             .cast::<IAudioProcessor>()
             .ok_or_else(|| io::Error::other("missing VST3 processor"))?;

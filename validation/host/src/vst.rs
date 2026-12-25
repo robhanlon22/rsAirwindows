@@ -3,7 +3,6 @@
 //! both sample formats, setup-only latency changes, and sample-offset bypass.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
-mod module;
 mod setup;
 #[cfg(all(target_os = "macos", feature = "editor-checks"))]
 pub(crate) use setup::editor::check_view;
@@ -19,7 +18,7 @@ use std::ptr::null_mut;
 
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::{Descriptor, Metadata};
-use module::Module;
+use airwindows_host_kit::Module;
 use vst3::Steinberg::Vst::{
     AudioBusBuffers, AudioBusBuffers__type0, BusDirections_, IAudioProcessor, IAudioProcessorTrait,
     IComponent, IComponentTrait, IEditController, IEditControllerTrait, IParamValueQueue,
@@ -560,8 +559,10 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
 pub fn check_bundle(root: &Path, desc: &Descriptor, rates: &[u32]) -> Result<(), Box<dyn Error>> {
     let name = desc.plugin_name();
     let path = root.join(airwindows_catalog::vst3_binary(&name));
-    let loaded = Module::load(&path)?;
-    check(&loaded.factory, desc, rates);
+    // SAFETY: Only trusted suite binaries are loaded. All derived interfaces
+    // are dropped before this module, including on early return.
+    let loaded = unsafe { Module::load(&path) }?;
+    check(loaded.factory(), desc, rates);
     if !loaded.close() {
         return Err(format!("{name} failed to exit its VST3 bundle").into());
     }

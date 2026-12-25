@@ -132,6 +132,7 @@ version = "0.0.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
+ "airwindows-host-kit",
  "clack-extensions",
  "clack-host",
  "libloading",
@@ -143,6 +144,22 @@ dependencies = [
  "objc2-foundation",
  "objc2-quartz-core",
  "vst3",
+]
+
+[[package]]
+name = "airwindows-host-kit"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "clack-extensions",
+ "libloading",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "vst3",
+ "windows-sys 0.101.0",
+ "x11rb",
 ]
 
 [[package]]

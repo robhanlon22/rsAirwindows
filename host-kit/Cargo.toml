@@ -1,0 +1,31 @@
+[package]
+name = "airwindows-host-kit"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+native = ["dep:anyhow", "dep:clack-extensions", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-quartz-core", "dep:x11rb", "dep:windows-sys"]
+
+[dependencies]
+libloading.workspace = true
+vst3.workspace = true
+anyhow = { version = "1", optional = true }
+clack-extensions = { workspace = true, optional = true, features = ["clack-host", "gui"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+objc2 = { workspace = true, optional = true }
+objc2-app-kit = { workspace = true, optional = true, features = ["NSApplication", "NSWindow", "NSGraphics", "objc2-quartz-core"] }
+objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "NSGeometry", "NSDate", "NSRunLoop", "NSArray", "objc2-core-foundation"] }
+objc2-quartz-core = { version = "0.3", default-features = false, optional = true, features = ["CALayer", "objc2-core-foundation"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+x11rb = { version = "0.13.2", optional = true }
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.101", optional = true, features = ["Win32_Foundation", "Win32_UI_WindowsAndMessaging", "Win32_Graphics_Gdi"] }
+
+[lints]
+workspace = true
