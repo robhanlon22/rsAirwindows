@@ -274,7 +274,7 @@ fn nonlinear_space_releases_dc_and_abandoned_delays() {
             for i in 0..12 {
                 let mut l = [0.; 1024];
                 if i < 4 {
-                    for pair in l.chunks_exact_mut(2) {
+                    for pair in l.as_chunks_mut::<2>().0 {
                         pair.copy_from_slice(&[-0.125, 0.125]);
                     }
                 }
@@ -553,7 +553,7 @@ fn check_focused_reflection(host: &mut Offline<'_>, params: &[f32], level: f64) 
     // Time-reverse the signs of the room's response so that many
     // small reflections reach just one channel at the same time.
     let mut response = vec![[0.; 2]; 8192];
-    for (i, chunk) in response.chunks_exact_mut(1024).enumerate() {
+    for (i, chunk) in response.as_chunks_mut::<1024>().0.iter_mut().enumerate() {
         let mut l = [0.; 1024];
         if i == 0 {
             l[1] = 0.125;

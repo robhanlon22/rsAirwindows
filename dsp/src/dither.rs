@@ -356,7 +356,7 @@ impl Spatial {
         let first = uniform(*seed);
         noise::xorshift(seed);
         let triangular = first + (uniform(*seed) - 1.0);
-        let offset = triangular * 1.618033988749895 - self.fraction.previous() * OMEGA;
+        let offset = triangular * std::f64::consts::GOLDEN_RATIO - self.fraction.previous() * OMEGA;
         let fraction = x.abs().fract();
         self.fraction.push(fraction);
         let twice = fraction * 2.0;

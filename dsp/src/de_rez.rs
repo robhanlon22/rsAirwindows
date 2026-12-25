@@ -488,8 +488,8 @@ struct ToneFrame {
 impl Filters {
     fn prepare(&mut self, tone: &Tone, frames: usize) -> bool {
         let bass = self.bass_idle.advance(tone.bass > 0., frames, [0; 2]);
-        for ch in 0..2 {
-            self.bass[ch].resume(&bass, ch);
+        for (ch, filter) in self.bass.iter_mut().enumerate() {
+            filter.resume(&bass, ch);
         }
         bass == Resume::Reset
     }

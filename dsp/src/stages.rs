@@ -789,8 +789,12 @@ impl<const N: usize> Depth<N> {
         if count < self.active {
             self.idle_since[count..self.active].fill(self.frame);
         } else {
-            for stage in self.active..count {
-                if now.wrapping_sub(self.idle_since[stage]) >= HISTORY_FRAMES {
+            for (stage, &since) in self.idle_since[..count]
+                .iter()
+                .enumerate()
+                .skip(self.active)
+            {
+                if now.wrapping_sub(since) >= HISTORY_FRAMES {
                     retire(stage);
                 }
             }

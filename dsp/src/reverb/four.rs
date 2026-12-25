@@ -461,7 +461,7 @@ impl Headphones {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        const CURVE: f64 = 1.618033988749895;
+        const CURVE: f64 = std::f64::consts::GOLDEN_RATIO;
         let [diffusion, damping, crossfeed] = settings;
         let diffuse = (diffusion.powf(CURVE) * 16.0) as usize;
         let damping = 1.0 - (1.0 - damping).powf(CURVE);

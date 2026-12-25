@@ -197,7 +197,9 @@ fn crossing_matches_stay_in_phase_across_repeated_upward_splices() {
         assert!(settled.windows(2).all(|w| (w[1] - w[0]).abs() < 0.016));
         assert!(
             settled
-                .chunks_exact(1024)
+                .as_chunks::<1024>()
+                .0
+                .iter()
                 .all(|chunk| chunk.iter().any(|x| x.abs() > 0.2))
         );
     }

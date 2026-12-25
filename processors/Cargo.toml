@@ -3,7 +3,7 @@ name = "airwindows-processors"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
-rust-version = "1.93.1"
+rust-version = "1.101.0"
 publish = false
 
 [lib]

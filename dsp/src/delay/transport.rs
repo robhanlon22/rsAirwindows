@@ -77,7 +77,7 @@ impl Tuning {
             frequency,
             q,
             record: Coefficients::from_warped::<Bandpass>(k, q),
-            playback: Coefficients::from_warped::<Bandpass>(k, q * 1.618033988749895),
+            playback: Coefficients::from_warped::<Bandpass>(k, q * std::f64::consts::GOLDEN_RATIO),
         }
     }
 

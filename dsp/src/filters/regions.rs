@@ -299,7 +299,7 @@ impl Isolator {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let tuning = [0.5, 0.6180339887498949, 1.618033988749895]
+        let tuning = [0.5, 0.6180339887498949, std::f64::consts::GOLDEN_RATIO]
             .map(|q| Coefficients::tune::<Lowpass>(frequency, q));
         if let Some(previous) = self.last.replace(tuning) {
             for ((stage, old), next) in self.stages.iter_mut().zip(previous).zip(tuning) {
@@ -324,6 +324,48 @@ impl Isolator {
             };
             [*l, *r] = self.noise.output(output, precision);
         }
+    }
+}
+
+/// A fully open low-pass explicitly bypasses the original filter. In
+/// gain space that is High=Low=1. Ramp to that equivalent mix before
+/// splitting off the dry branch, so a one-frame visit to the endpoint
+/// cannot insert a single dry sample into a phase-shifted waveform.
+#[derive(Debug, Default)]
+pub struct IsolatorControls<T, const N: usize>(
+    ramp::Continuous<crate::resample::Calibrated<T, N>, N>,
+);
+
+impl<T: crate::Kernel<N> + crate::resample::Direct<N>, const N: usize> crate::Kernel<N>
+    for IsolatorControls<T, N>
+{
+    fn prepared(c: crate::Preparation) -> Self {
+        Self(crate::Kernel::prepared(c))
+    }
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        const { assert!(N == 3 || N == 4) }
+        let mut settings = *params;
+        // One float below full bypass must not cut the entire native
+        // upper band. Measure the distance before ramping, in control
+        // space, so the host and the filtered path see the same mix.
+        let high = f64::from(params[N - 2]);
+        let resonance = if N == 4 { f64::from(params[1]) } else { 0. };
+        let distance = (1. - f64::from(params[0]))
+            .max(resonance)
+            .max(high)
+            .max(1. - f64::from(params[N - 1]));
+        settings[N - 2] = (high + (1. - high) * (1. - ramp::engagement(distance))) as f32;
+        self.0.render(precision, rate, &settings, left, right);
     }
 }
 
@@ -401,47 +443,5 @@ mod tests {
             std::array::from_fn::<_, 128, _>(|_| active.process([0.; 2]))
         };
         assert_eq!(resume(0.1875), resume(0.3125));
-    }
-}
-
-/// A fully open low-pass explicitly bypasses the original filter. In
-/// gain space that is High=Low=1. Ramp to that equivalent mix before
-/// splitting off the dry branch, so a one-frame visit to the endpoint
-/// cannot insert a single dry sample into a phase-shifted waveform.
-#[derive(Debug, Default)]
-pub struct IsolatorControls<T, const N: usize>(
-    ramp::Continuous<crate::resample::Calibrated<T, N>, N>,
-);
-
-impl<T: crate::Kernel<N> + crate::resample::Direct<N>, const N: usize> crate::Kernel<N>
-    for IsolatorControls<T, N>
-{
-    fn prepared(c: crate::Preparation) -> Self {
-        Self(crate::Kernel::prepared(c))
-    }
-    fn reset(&mut self) {
-        self.0.reset();
-    }
-    fn render(
-        &mut self,
-        precision: Precision,
-        rate: f64,
-        params: &[f32; N],
-        left: &mut [f64],
-        right: &mut [f64],
-    ) {
-        const { assert!(N == 3 || N == 4) }
-        let mut settings = *params;
-        // One float below full bypass must not cut the entire native
-        // upper band. Measure the distance before ramping, in control
-        // space, so the host and the filtered path see the same mix.
-        let high = f64::from(params[N - 2]);
-        let resonance = if N == 4 { f64::from(params[1]) } else { 0. };
-        let distance = (1. - f64::from(params[0]))
-            .max(resonance)
-            .max(high)
-            .max(1. - f64::from(params[N - 1]));
-        settings[N - 2] = (high + (1. - high) * (1. - ramp::engagement(distance))) as f32;
-        self.0.render(precision, rate, &settings, left, right);
     }
 }

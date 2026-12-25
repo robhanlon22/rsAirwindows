@@ -110,6 +110,10 @@ impl Kernel<4> for State {
     ) {
         let [input, glitter, output, wet] = params.map(f64::from);
         let period = (((glitter + 1.0).powf(7.0) + 2.0) * math::scale(sample_rate)).trunc();
+        #[expect(
+            clippy::approx_constant,
+            reason = "the original rounded ratio sets the second capture clock"
+        )]
         let rates = [1.0 / period, 1.61803398875 / period];
         let input_gain = gain(input);
         let output_gain = gain(output);

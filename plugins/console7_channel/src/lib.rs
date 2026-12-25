@@ -25,7 +25,8 @@ impl Kernel<1> for State {
     ) {
         self.gain
             .set_fader(f64::from(params[0]) * 1.272019649514069);
-        self.pre.tune(20000.0 / rate, 1.618033988749895);
+        self.pre
+            .tune(20000.0 / rate, std::f64::consts::GOLDEN_RATIO);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let gain = self.gain.advance();

@@ -473,8 +473,8 @@ impl<const C: usize> VariableCut<C> {
             }
         }
         for (i, count) in counts.into_iter().enumerate() {
-            for j in prefix..count {
-                apply(&mut self.poles[j], i, j);
+            for (j, stage) in self.poles[..count].iter_mut().enumerate().skip(prefix) {
+                apply(stage, i, j);
             }
         }
         std::array::from_fn(|i| {

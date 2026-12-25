@@ -45,7 +45,7 @@ impl Kernel<6> for State {
         let makeup = 1.0 / threshold;
         let release = (1.28 - speed).powf(5.0) * 32768.0;
         let fastest = release.sqrt();
-        let sensitivity = -(paw_claw - 0.5) * 1.618033988749895;
+        let sensitivity = -(paw_claw - 0.5) * std::f64::consts::GOLDEN_RATIO;
         let output = (output * 2.0).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.high_gain_input(*l, *r);

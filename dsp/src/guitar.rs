@@ -718,8 +718,8 @@ impl Deluxe<15> {
 }
 pub fn voicing(params: &[f32; 10]) -> [f64; 10] {
     let mut gains = [0.0; 10];
-    for (pair, &control) in gains.chunks_exact_mut(2).zip(&params[1..6]) {
-        pair[0] = (f64::from(control) * 2.0).sqrt();
+    for (gain, &control) in gains.iter_mut().step_by(2).zip(&params[1..6]) {
+        *gain = (f64::from(control) * 2.0).sqrt();
     }
     for i in (1..9).step_by(2) {
         gains[i] = (gains[i - 1] + gains[i + 1]) * 0.5;

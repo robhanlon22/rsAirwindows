@@ -72,7 +72,7 @@ impl Kernel<3> for State {
         let ips = tape::inches_per_second(speed);
         let frequency = 24000.0 / sample_rate;
         let filtered = frequency < 0.49999;
-        let before = Coefficients::tune::<Lowpass>(frequency, 1.618033988749895);
+        let before = Coefficients::tune::<Lowpass>(frequency, std::f64::consts::GOLDEN_RATIO);
         let after = Coefficients::tune::<Lowpass>(frequency, 0.6180339887498949);
         if !filtered {
             self.before = Direct::default();

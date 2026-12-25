@@ -34,7 +34,7 @@ impl Kernel<5> for State {
 
 impl airwindows_dsp::resample::Balance<5> for State {
     fn gains(p: &[f32; 5]) -> [f64; 2] {
-        let wet = f64::from(p[4]).powf(1.618033988749895);
+        let wet = f64::from(p[4]).powf(std::f64::consts::GOLDEN_RATIO);
         [wet, 1. - wet]
     }
 }

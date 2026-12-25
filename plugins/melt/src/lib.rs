@@ -141,7 +141,7 @@ impl Channel {
         self.scale = (f64::from(decay) + correction).clamp(0.0, 1.0) as f32;
 
         let mut sum = self.sum;
-        for pair in taps.chunks_exact(2).rev() {
+        for pair in taps.as_chunks::<2>().0.iter().rev() {
             sum *= self.scale;
             sum -= self.history.at(pair[1].delay);
             sum += self.history.at(pair[0].delay);
@@ -254,7 +254,7 @@ mod tests {
             let mut right = left;
             for block in 0..128 {
                 if block < 32 {
-                    for pair in left.chunks_exact_mut(2) {
+                    for pair in left.as_chunks_mut::<2>().0 {
                         pair.copy_from_slice(&[4096., -4096.]);
                     }
                     right.fill(-3072.);

@@ -41,7 +41,7 @@ const SEATS: [[f64; 4]; 4] = [
 
 impl airwindows_dsp::resample::Balance<1> for State {
     fn gains(p: &[f32; 1]) -> [f64; 2] {
-        let wet = SEATS[MODES.index(p[0])][3].powf(1.618033988749895);
+        let wet = SEATS[MODES.index(p[0])][3].powf(std::f64::consts::GOLDEN_RATIO);
         [wet, 1. - wet]
     }
 }

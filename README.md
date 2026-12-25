@@ -44,7 +44,7 @@ Install [rustup](https://rustup.rs/), Git and a native linker. Use
 on macOS, Visual Studio Build Tools with **Desktop development with C++**
 on Windows, or your distribution’s C build tools on Linux (for example,
 `build-essential` on Ubuntu). The [toolchain file](rust-toolchain.toml)
-selects Rust 1.93.1. No separate Airwindows checkout or plug-in SDK is needed.
+selects Rust 1.101.0. No separate Airwindows checkout or plug-in SDK is needed.
 
 ### Build
 
