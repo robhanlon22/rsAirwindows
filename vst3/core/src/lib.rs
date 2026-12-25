@@ -2,6 +2,8 @@
 //! Product implementations retain their own parameter, audio and view logic.
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+pub mod view;
+
 use std::ffi::{c_char, c_void};
 use std::ptr;
 
