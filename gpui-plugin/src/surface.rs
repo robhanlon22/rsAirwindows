@@ -1,0 +1,315 @@
+//! PlatformWindow for a DAW-provided parent. Baseview owns the native view
+//! lifetime. GPUI owns all scene construction, hit testing, fonts and rendering.
+use anyhow::Result;
+use baseview::{MouseCursor, WindowContext, WindowSize};
+use futures::channel::oneshot;
+use gpui::{
+    Bounds, Capslock, CursorStyle, DevicePixels, DispatchEventResult, Modifiers, Pixels,
+    PlatformAtlas, PlatformDisplay, PlatformInput, PlatformInputHandler, PlatformWindow, Point,
+    PromptButton, PromptLevel, RequestFrameOptions, Scene, Size, WindowAppearance,
+    WindowBackgroundAppearance, WindowBounds, WindowControlArea, WindowVisibility, px, size,
+};
+use raw_window_handle::{
+    DisplayHandle, HandleError, HasDisplayHandle, HasWindowHandle, WindowHandle,
+};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+    sync::Arc,
+};
+
+#[cfg(target_os = "macos")]
+use gpui_platform_apple::metal_renderer::MetalRenderer as Renderer;
+#[cfg(not(target_os = "macos"))]
+use gpui_renderer_wgpu::{WgpuRenderer as Renderer, WgpuSurfaceConfig};
+
+#[cfg(target_os = "macos")]
+fn renderer(ctx: &WindowContext) -> Result<Renderer> {
+    let raw_window_handle::RawWindowHandle::AppKit(handle) = ctx.window_handle()?.as_raw() else {
+        anyhow::bail!("expected a macOS view");
+    };
+    let renderer = Renderer::new(Default::default(), false, false)?;
+    // SAFETY: Baseview provides its live NSView on the main thread for the
+    // duration of this callback. AppKit retains the layer, never the Rust view.
+    let view = unsafe { handle.ns_view.cast::<objc2_app_kit::NSView>().as_ref() };
+    // This is the backing layer of the child itself. AppKit sizes it with the
+    // view. Tracking the parent layer as well would apply each resize twice.
+    if let Some(layer) = renderer.layer() {
+        view.setLayer(Some(layer));
+        view.setWantsLayer(true);
+        layer.setAutoresizingMask(objc2_quartz_core::CAAutoresizingMask::LayerNotSizable);
+    } else {
+        anyhow::bail!("Metal did not create a backing layer");
+    }
+    view.setHidden(true);
+    Ok(renderer)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn renderer(ctx: &WindowContext) -> Result<Renderer> {
+    let config = WgpuSurfaceConfig {
+        size: device_size(ctx.size()),
+        transparent: false,
+        preferred_present_mode: None,
+    };
+    Renderer::new(Default::default(), &ctx.platform_handle(), config, None)
+}
+
+fn device_size(s: WindowSize) -> Size<DevicePixels> {
+    size(
+        DevicePixels(s.physical.width.max(1) as i32),
+        DevicePixels(s.physical.height.max(1) as i32),
+    )
+}
+
+type FrameCallback = Box<dyn FnMut(RequestFrameOptions)>;
+type ResizeCallback = Box<dyn FnMut(Size<Pixels>, f32)>;
+type InputCallback = Box<dyn FnMut(PlatformInput) -> DispatchEventResult>;
+
+struct State {
+    ctx: WindowContext,
+    renderer: RefCell<Renderer>,
+    dimensions: Cell<WindowSize>,
+    mouse: Cell<Point<Pixels>>,
+    frame: RefCell<Option<FrameCallback>>,
+    resize: RefCell<Option<ResizeCallback>>,
+    input: RefCell<Option<InputCallback>>,
+}
+
+impl Drop for State {
+    fn drop(&mut self) {
+        self.renderer.get_mut().destroy();
+    }
+}
+
+#[derive(Clone)]
+/// A GPUI child surface for a custom scene renderer. Its platform window
+/// handles the device scale, backing layer, sprite atlas and GPU lifetime.
+pub struct Surface(Rc<State>);
+
+impl std::fmt::Debug for Surface {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Surface")
+            .field("size", &self.size())
+            .finish_non_exhaustive()
+    }
+}
+
+impl Surface {
+    /// Current logical and physical dimensions of the child.
+    pub fn size(&self) -> WindowSize {
+        self.0.dimensions.get()
+    }
+
+    /// Baseview context for requesting paint or keyboard focus.
+    pub fn context(&self) -> &WindowContext {
+        &self.0.ctx
+    }
+
+    pub(super) fn new(ctx: WindowContext) -> Result<Self> {
+        let dimensions = ctx.size();
+        let surface = Self(Rc::new(State {
+            renderer: RefCell::new(renderer(&ctx)?),
+            ctx,
+            dimensions: Cell::new(dimensions),
+            mouse: Cell::default(),
+            frame: RefCell::default(),
+            resize: RefCell::default(),
+            input: RefCell::default(),
+        }));
+        surface.resized(dimensions);
+        Ok(surface)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(super) fn show_child(&self, show: bool) {
+        // Baseview's show/hide only acts on top-level NSWindows on macOS.
+        if let Ok(handle) = self.0.ctx.window_handle()
+            && let raw_window_handle::RawWindowHandle::AppKit(child) = handle.as_raw()
+        {
+            // SAFETY: The WindowContext owns this live view for this main-thread callback.
+            let view = unsafe { child.ns_view.cast::<objc2_app_kit::NSView>().as_ref() };
+            view.setHidden(!show);
+        }
+    }
+
+    pub(super) fn cursor(&self, style: CursorStyle) {
+        let cursor = if style == CursorStyle::PointingHand {
+            MouseCursor::Hand
+        } else {
+            MouseCursor::Default
+        };
+        let _ = self.0.ctx.set_mouse_cursor(cursor);
+    }
+
+    pub(super) fn frame(&self) {
+        if let Ok(mut callback) = self.0.frame.try_borrow_mut()
+            && let Some(f) = callback.as_mut()
+        {
+            f(RequestFrameOptions {
+                require_presentation: true,
+                ..Default::default()
+            });
+        }
+    }
+
+    pub(super) fn send_input(&self, event: PlatformInput) {
+        if let PlatformInput::MouseMove(e) = &event {
+            self.0.mouse.set(e.position);
+        }
+        if let Ok(mut callback) = self.0.input.try_borrow_mut()
+            && let Some(f) = callback.as_mut()
+        {
+            f(event);
+        }
+    }
+
+    pub(super) fn resized(&self, dimensions: WindowSize) {
+        self.0.dimensions.set(dimensions);
+        {
+            let mut renderer = self.0.renderer.borrow_mut();
+            #[cfg(target_os = "macos")]
+            if let Some(layer) = renderer.layer() {
+                layer.setContentsScale(dimensions.scale_factor);
+            }
+            renderer.update_drawable_size(device_size(dimensions));
+        }
+        if let Some(f) = self.0.resize.borrow_mut().as_mut() {
+            f(self.content_size(), self.scale_factor());
+        }
+    }
+}
+
+impl HasWindowHandle for Surface {
+    fn window_handle(&self) -> Result<WindowHandle<'_>, HandleError> {
+        self.0.ctx.window_handle()
+    }
+}
+impl HasDisplayHandle for Surface {
+    fn display_handle(&self) -> Result<DisplayHandle<'_>, HandleError> {
+        self.0.ctx.display_handle()
+    }
+}
+
+impl PlatformWindow for Surface {
+    fn gpu_specs(&self) -> Option<gpui::GpuSpecs> {
+        None
+    }
+    fn update_ime_position(&self, _: Bounds<Pixels>) {}
+    fn bounds(&self) -> Bounds<Pixels> {
+        Bounds::new(Point::default(), self.content_size())
+    }
+    fn window_bounds(&self) -> WindowBounds {
+        WindowBounds::Windowed(self.bounds())
+    }
+    fn content_size(&self) -> Size<Pixels> {
+        let s = self.0.dimensions.get().logical;
+        size(px(s.width as f32), px(s.height as f32))
+    }
+    fn resize(&mut self, size: Size<Pixels>) {
+        let _ = self.0.ctx.resize(baseview::dpi::LogicalSize::new(
+            f64::from(size.width),
+            f64::from(size.height),
+        ));
+    }
+    fn scale_factor(&self) -> f32 {
+        self.0.dimensions.get().scale_factor as f32
+    }
+    fn appearance(&self) -> WindowAppearance {
+        WindowAppearance::Dark
+    }
+    fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
+        None
+    }
+    fn mouse_position(&self) -> Point<Pixels> {
+        self.0.mouse.get()
+    }
+    fn modifiers(&self) -> Modifiers {
+        Modifiers::default()
+    }
+    fn capslock(&self) -> Capslock {
+        Capslock::default()
+    }
+    fn is_active(&self) -> bool {
+        true
+    }
+    fn visibility(&self) -> WindowVisibility {
+        WindowVisibility::Visible
+    }
+    fn is_hovered(&self) -> bool {
+        self.bounds().contains(&self.mouse_position())
+    }
+    fn background_appearance(&self) -> WindowBackgroundAppearance {
+        WindowBackgroundAppearance::Opaque
+    }
+    fn on_request_frame(&self, callback: FrameCallback) {
+        self.0.frame.replace(Some(callback));
+    }
+    fn on_input(&self, callback: InputCallback) {
+        self.0.input.replace(Some(callback));
+    }
+    fn on_resize(&self, callback: ResizeCallback) {
+        self.0.resize.replace(Some(callback));
+    }
+    fn draw(&self, scene: &Scene) {
+        self.0.renderer.borrow_mut().draw(scene);
+    }
+    fn schedule_frame(&self) {
+        self.0.ctx.request_redraw();
+    }
+    fn frame_waker(&self) -> Option<Rc<dyn Fn()>> {
+        let context = self.0.ctx.clone();
+        Some(Rc::new(move || context.request_redraw()))
+    }
+    fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
+        Arc::clone(self.0.renderer.borrow().sprite_atlas()) as _
+    }
+    fn is_subpixel_rendering_supported(&self) -> bool {
+        false
+    }
+
+    // Window management, keyboard focus and text entry belong to the DAW.
+    fn is_maximized(&self) -> bool {
+        false
+    }
+    fn set_input_handler(&mut self, _: PlatformInputHandler) {}
+    fn take_input_handler(&mut self) -> Option<PlatformInputHandler> {
+        None
+    }
+    fn prompt(
+        &self,
+        _: PromptLevel,
+        _: &str,
+        _: Option<&str>,
+        _: &[PromptButton],
+    ) -> Option<oneshot::Receiver<usize>> {
+        None
+    }
+    fn activate(&self) {}
+    fn set_title(&mut self, _: &str) {}
+    fn set_background_appearance(&self, _: WindowBackgroundAppearance) {}
+    fn minimize(&self) {}
+    fn zoom(&self) {}
+    fn toggle_fullscreen(&self) {}
+    fn is_fullscreen(&self) -> bool {
+        false
+    }
+    fn on_active_status_change(&self, _: Box<dyn FnMut(bool)>) {}
+    fn on_visibility_change(&self, _: Box<dyn FnMut(WindowVisibility)>) {}
+    fn on_hover_status_change(&self, _: Box<dyn FnMut(bool)>) {}
+    fn on_moved(&self, _: Box<dyn FnMut()>) {}
+    fn on_display_changed(&self, _: Box<dyn FnMut()>) {}
+    fn on_should_close(&self, _: Box<dyn FnMut() -> bool>) {}
+    fn on_hit_test_window_control(&self, _: Box<dyn FnMut() -> Option<WindowControlArea>>) {}
+    fn on_close(&self, _: Box<dyn FnOnce()>) {}
+    fn on_appearance_changed(&self, _: Box<dyn FnMut()>) {}
+    #[cfg(target_os = "windows")]
+    fn get_raw_handle(&self) -> windows::Win32::Foundation::HWND {
+        if let Ok(handle) = self.window_handle()
+            && let raw_window_handle::RawWindowHandle::Win32(win) = handle.as_raw()
+        {
+            return windows::Win32::Foundation::HWND(win.hwnd.get() as *mut _);
+        }
+        windows::Win32::Foundation::HWND::default()
+    }
+}
