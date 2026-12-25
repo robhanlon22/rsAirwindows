@@ -7,6 +7,8 @@
 
 mod listeners;
 pub use listeners::{ListenerProc, Listeners};
+mod stream;
+pub use stream::PlanarFloat;
 
 use objc2_audio_toolbox::{
     self as au, AURenderCallbackStruct, AudioUnitConnection, AudioUnitRenderActionFlags,

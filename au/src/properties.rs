@@ -1,15 +1,12 @@
 //! Property validation, control changes and Core Foundation ownership at the AU boundary.
 use crate::{BUSY, Plugin, Status, guard, state};
-use airwindows_au_core::{Callback, ListenerProc, Source};
+use airwindows_au_core::{Callback, ListenerProc, PlanarFloat, Source};
 use objc2_audio_toolbox::{
     self as au, AUChannelInfo, AUPreset, AudioUnitConnection, AudioUnitParameterInfo,
     AudioUnitParameterOptions, AudioUnitParameterStringFromValue, AudioUnitParameterUnit,
     AudioUnitParameterValueFromString,
 };
-use objc2_core_audio_types::{
-    AudioStreamBasicDescription, kAudioFormatFlagIsNonInterleaved,
-    kAudioFormatFlagsNativeFloatPacked, kAudioFormatLinearPCM,
-};
+use objc2_core_audio_types::{AudioStreamBasicDescription, kAudioFormatFlagIsNonInterleaved};
 use objc2_core_foundation::{CFArray, CFRetained, CFString, CFType};
 use std::ffi::c_void;
 use std::mem::MaybeUninit;
@@ -53,17 +50,7 @@ pub(super) fn changed(unit: &Plugin, id: u32, scope: u32, elem: u32) {
 }
 
 fn stream(rate: f64, channels: u32) -> AudioStreamBasicDescription {
-    AudioStreamBasicDescription {
-        mSampleRate: rate,
-        mFormatID: kAudioFormatLinearPCM,
-        mFormatFlags: kAudioFormatFlagsNativeFloatPacked | kAudioFormatFlagIsNonInterleaved,
-        mBytesPerPacket: 4,
-        mFramesPerPacket: 1,
-        mBytesPerFrame: 4,
-        mChannelsPerFrame: channels,
-        mBitsPerChannel: 32,
-        mReserved: 0,
-    }
+    PlanarFloat::F32.stream(rate, channels)
 }
 
 fn param_info(unit: &Plugin, index: usize) -> AudioUnitParameterInfo {
@@ -410,7 +397,7 @@ fn stream_rate(unit: &Plugin, mut format: AudioStreamBasicDescription) -> Result
     if unit.desc.mono {
         format.mFormatFlags |= kAudioFormatFlagIsNonInterleaved;
     }
-    if format != stream(format.mSampleRate, unit.channels()) {
+    if PlanarFloat::from_stream(&format, unit.channels()) != Some(PlanarFloat::F32) {
         return Err(au::kAudioUnitErr_FormatNotSupported);
     }
     supported_rate(format.mSampleRate)
