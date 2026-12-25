@@ -1,6 +1,56 @@
 //! Per-instance noise generators, denormal suppression and output dithering.
 //! The sequence of random draws is part of each processor's sound.
 
+// Kernels construct their random streams at preparation, at reset, and in
+// some cases on the first render at a new rate. Scope the *policy* to the
+// synchronous call. No random state lives here. Const TLS needs neither a
+// lazy initializer nor a destructor. Native builds compile this out.
+#[cfg(feature = "direct")]
+std::thread_local! {
+    static CLEAN: std::cell::Cell<Option<u32>> = const { std::cell::Cell::new(None) };
+}
+
+#[cfg(feature = "direct")]
+pub(crate) fn clean<T>(seed: u32, render: impl FnOnce() -> T) -> T {
+    struct Restore(Option<u32>);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            CLEAN.set(self.0);
+        }
+    }
+    let _restore = Restore(CLEAN.replace(Some(seed)));
+    render()
+}
+
+#[cfg(not(feature = "direct"))]
+pub(crate) fn clean<T>(_: u32, render: impl FnOnce() -> T) -> T {
+    render()
+}
+
+#[inline]
+fn policy() -> Option<u32> {
+    #[cfg(feature = "direct")]
+    {
+        CLEAN.get()
+    }
+    #[cfg(not(feature = "direct"))]
+    {
+        None
+    }
+}
+
+/// Whether to apply the plug-in's incidental input floor and output dither.
+#[inline]
+pub fn host_noise() -> bool {
+    policy().is_none()
+}
+
+/// Initial position for processors using a quadratic residue sequence
+/// as a sound source. A zero seed keeps the original starting position.
+pub fn sequence_start(default: i32) -> i32 {
+    policy().filter(|&s| s != 0).map_or(default, |s| s as i32)
+}
+
 /// The same two quantization settings are used by the dither processors.
 pub const RESOLUTIONS: crate::Menu = crate::Menu::new(&["16-bit", "24-bit"]);
 
@@ -14,10 +64,7 @@ pub struct Stereo {
 
 impl Default for Stereo {
     fn default() -> Self {
-        Self {
-            left: 123_456_789,
-            right: 987_654_321,
-        }
+        Self::with_defaults(123_456_789, 987_654_321)
     }
 }
 
@@ -33,6 +80,19 @@ pub fn float_history_sample(sample: f64) -> f64 {
 }
 
 impl Stereo {
+    /// Zero selects the original pair. Keep both xorshifts out of the
+    /// absorbing zero state and start the two streams apart on the ring.
+    pub fn with_defaults(left: u32, right: u32) -> Self {
+        if let Some(seed) = policy().filter(|&s| s != 0) {
+            Self {
+                left: seed,
+                right: (seed ^ 0x8000_0000).max(1),
+            }
+        } else {
+            Self { left, right }
+        }
+    }
+
     #[inline]
     pub fn input(&self, left: f64, right: f64) -> [f64; 2] {
         [denormal(left, self.left), denormal(right, self.right)]
@@ -133,7 +193,9 @@ impl Default for Random {
 
 impl Random {
     pub fn new() -> Self {
-        Self(1)
+        // Map zero to the original state (1) and keep every state in
+        // the Park–Miller period, including seeds above i32::MAX.
+        Self(1 + u64::from(policy().unwrap_or(0)) % 2_147_483_646)
     }
     pub fn next_int(&mut self) -> i32 {
         self.0 = (self.0 * 16807) % 2147483647;
@@ -189,6 +251,9 @@ pub fn float_dither_scale(sample: f64) -> f64 {
 /// Apply dither at the actual host precision with an already advanced seed.
 #[inline]
 pub(crate) fn dither_at_precision(mut sample: f64, seed: u32, precision: crate::Precision) -> f64 {
+    if !host_noise() {
+        return sample;
+    }
     if precision.is_single() {
         dither(&mut sample, seed, 5.5e-36);
     } else {
@@ -201,7 +266,9 @@ pub(crate) fn dither_at_precision(mut sample: f64, seed: u32, precision: crate::
 /// sample. The two dither weights come from different Airwindows generations.
 #[inline]
 pub fn dither(x: &mut f64, seed: u32, weight: f64) {
-    *x += (f64::from(seed) - f64::from(i32::MAX)) * weight * float_dither_scale(*x);
+    if host_noise() {
+        *x += (f64::from(seed) - f64::from(i32::MAX)) * weight * float_dither_scale(*x);
+    }
 }
 
 /// Input magnitude below which the noise guard replaces a sample.
@@ -221,7 +288,7 @@ pub fn flush_tiny(sample: f64) -> f64 {
 /// The original denormal guard uses the pre-shift random state.
 #[inline]
 pub fn denormal(sample: f64, seed: u32) -> f64 {
-    if sample.abs() < DENORMAL_THRESHOLD {
+    if sample.abs() < DENORMAL_THRESHOLD && host_noise() {
         f64::from(seed) * 1.18e-17
     } else {
         sample
@@ -235,7 +302,7 @@ pub(crate) const HIGH_GAIN_FLOOR: f64 = 1.18e-37;
 /// Read the same seed as the standard guard, without advancing it.
 #[inline]
 pub fn high_gain_denormal(sample: f64, seed: u32) -> f64 {
-    if sample.abs() < DENORMAL_THRESHOLD {
+    if sample.abs() < DENORMAL_THRESHOLD && host_noise() {
         f64::from(seed) * HIGH_GAIN_FLOOR
     } else {
         sample
@@ -245,6 +312,9 @@ pub fn high_gain_denormal(sample: f64, seed: u32) -> f64 {
 /// The earlier Airwindows residue sequence. Keep the two scale operations
 /// separate and preserve the signed 32-bit wrap at each squaring step.
 pub fn residue(input: f64, source: &mut i32) -> f64 {
+    if !host_noise() {
+        return input;
+    }
     *source = *source % 1_700_021 + 1;
     let mut residue = *source;
     for modulus in [170_003, 17_011, 1_709, 173, 17] {
@@ -269,7 +339,7 @@ pub struct WalkClock {
 impl Default for WalkClock {
     fn default() -> Self {
         Self {
-            position: 99_999_999,
+            position: sequence_start(99_999_999),
             remaining: 0,
         }
     }
@@ -340,6 +410,37 @@ pub fn smoothing_weights(width: f64) -> [f64; 10] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(feature = "direct")]
+    #[test]
+    fn clean_policy_is_scoped_and_excludes_both_host_precisions() {
+        let original = Stereo::default();
+        assert_ne!(original.input(0., 0.), [0.; 2]);
+        clean(0x8000_0000, || {
+            let mut pair = Stereo::default();
+            assert_eq!(pair.left, 0x8000_0000);
+            assert_ne!(pair.right, 0);
+            assert_eq!(pair.input(0., -1e-80), [0., -1e-80]);
+            assert_eq!(pair.high_gain_input(-1e-80, 0.), [-1e-80, 0.]);
+            assert_eq!(residue(0., &mut 123), 0.);
+            for precision in [crate::Precision::Single, crate::Precision::Double] {
+                let input = [0.4, -0.9];
+                assert_eq!(pair.dither_both(input, precision), input);
+            }
+            // Nested rendering and unwinding restore the outer policy.
+            assert_eq!(clean(7, || Stereo::default().left), 7);
+            let nested = std::panic::catch_unwind(|| clean(7, || panic!("abort nested render")));
+            assert!(nested.is_err());
+            assert_eq!(Stereo::default().left, 0x8000_0000);
+            let other = std::thread::spawn(Stereo::default).join().expect("worker");
+            assert_eq!(other.input(0., 0.), original.input(0., 0.));
+        });
+        assert_eq!(Stereo::default().input(0., 0.), original.input(0., 0.));
+        let draw = |seed| clean(seed, || Random::new().next_int());
+        assert_eq!(draw(0), Random::new().next_int());
+        assert_ne!(draw(0), draw(1));
+        assert!(draw(u32::MAX) > 0);
+    }
 
     #[test]
     fn history_headroom_is_checked_per_channel_before_denormal_protection() {

@@ -59,7 +59,9 @@ Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency
 
 ### Direct Rust processing
 
-The [processor crate](processors/README.md) compiles the selected kernels from the catalog in order. Each `plugin!` declaration supplies its existing double path. To opt in to clean processing, implement [`CleanKernel<N>`](dsp/src/direct.rs) using the same signal stages and add `; clean = Clean` after the metadata or paired kernel. The macro checks the control count. Keep seed state local, advance it on the correct clock and reset it in place. Enable independent controls only when both channels can honor them. Cover the advertised clock range, latency, arbitrary splits, silence and real tails in the [consumer tests](processors/tests/clean.rs).
+Each `plugin!` declaration binds the original double path and the [clean graph adapter](dsp/src/direct.rs). The [processor crate](processors/README.md) compiles the selected kernels in catalog order. Mono and paired declarations get two independent mono histories. To specialize the frame calculation, share the signal stages with the native kernel, implement `CleanKernel<N>` and add `; clean = Clean` after the metadata or paired kernel.
+
+Review the [direct capabilities](processors/profiles.rs) when adding or changing a kernel. Distinguish intentional sources from host noise. Keep random state local and advance it on its design clock. Check the [reference rate](validation/design-rates.csv), output word grid, setup latency and dry endpoint. Some mix controls adjust only part of a signal chain. Run the [consumer tests](processors/tests/) with `cargo test --locked -p airwindows-processors` and include a render that exercises each new capability.
 
 ## Plug-in identity
 

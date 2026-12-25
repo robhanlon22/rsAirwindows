@@ -1,8 +1,52 @@
 //! Sample-at-a-time wet returns for clean graph processors.
 use super::{
+    align_delay,
     parallel::{Bridge, capacity},
+    parallel_latency,
     wet::{Blend, Routing},
 };
+
+type RenderTick<'a, const N: usize> = dyn FnMut([f64; 2], &[[f32; 2]; N]) -> [f64; 2] + 'a;
+
+/// Embed an intact 44.1 kHz activation in a slower graph. The inner
+/// processor still owns its original design clock and rate calibration.
+/// Carry controls with each analysis center, including independent lanes.
+pub(crate) struct GraphClock<const N: usize> {
+    clock: Bridge<[[f32; 2]; N], 44100, 512, 0>,
+    offset: f64,
+}
+
+impl<const N: usize> GraphClock<N> {
+    pub(crate) fn new(rate: f64, delay: u32) -> (Self, u32) {
+        let (whole, offset) = align_delay::<44100>(rate, delay as usize);
+        let mut clock = Bridge::routed(false, crate::Preparation(rate), false);
+        clock.start_at_zero(rate);
+        (
+            Self { clock, offset },
+            parallel_latency(rate) + whole as u32,
+        )
+    }
+
+    pub(crate) fn reset(&mut self) {
+        let rate = self.clock.rate();
+        self.clock.reset();
+        self.clock.start_at_zero(rate);
+    }
+
+    pub(crate) fn process(
+        &mut self,
+        input: [f64; 2],
+        params: [[f32; 2]; N],
+        kernel: &mut RenderTick<'_, N>,
+    ) -> [f64; 2] {
+        let mut tick = self.clock.capture_ready(input, None, params, None);
+        while let Some((frame, controls)) = tick {
+            self.clock.push(kernel(frame, &controls));
+            tick = self.clock.next();
+        }
+        self.clock.reconstruct(self.clock.phase(), self.offset)
+    }
+}
 
 /// Clock one wet kernel at 44.1 kHz, including graphs below that rate.
 /// A full return window at 8 kHz needs ceil(48 * 44100 / 8000) + 2
@@ -62,8 +106,40 @@ impl<const N: usize, const MIX: usize> FrameReturn<N, MIX> {
 
 #[cfg(test)]
 mod tests {
-    use super::FrameReturn;
+    use super::{FrameReturn, GraphClock};
     use crate::resample::parallel_latency;
+
+    #[test]
+    fn inner_lookahead_rounds_up_to_the_actual_graph_impulse_peak() {
+        for rate in [8000., 8000.1, 11025., 16_003., 22050., 32000., 44099.9] {
+            for ticks in [0, 1, 7, 47, 2205] {
+                let (mut converter, delay) = GraphClock::<1>::new(rate, ticks);
+                let mut history = std::collections::VecDeque::from(vec![[0.; 2]; ticks as usize]);
+                let mut largest = (0, 0.);
+                let mut sum = 0.;
+                for i in 0..delay + 256 {
+                    let x = if i == 128 { 1. } else { 0. };
+                    let [out, silent] =
+                        converter.process([x, x], [[1., 0.]], &mut |input, [gain]| {
+                            history.push_back(std::array::from_fn(|ch| {
+                                input[ch] * f64::from(gain[ch])
+                            }));
+                            history.pop_front().expect("one frame in, one frame out")
+                        });
+                    assert_eq!(silent, 0.);
+                    sum += out;
+                    if out.abs() > largest.1 {
+                        largest = (i, out.abs());
+                    }
+                }
+                assert_eq!(largest.0, 128 + delay, "{ticks} ticks at {rate} Hz");
+                assert!(
+                    (sum - 1.).abs() < 1e-4,
+                    "{ticks} ticks at {rate} Hz, area {sum}"
+                );
+            }
+        }
+    }
 
     #[test]
     fn the_first_tick_is_at_zero_and_all_source_intervals_are_covered() {

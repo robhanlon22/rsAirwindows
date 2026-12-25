@@ -123,6 +123,31 @@ pub trait Kernel<const N: usize>: Default + Send {
     fn prepared(_clock: Preparation) -> Self {
         Self::default()
     }
+
+    /// Only independent channels may consume two control streams.
+    #[doc(hidden)]
+    const INDEPENDENT_CONTROLS: bool = false;
+
+    /// One clean frame uses one callback, even inside a larger graph block.
+    /// This gives block ramps a time base independent of the caller's splits.
+    #[doc(hidden)]
+    fn render_graph_frame(
+        &mut self,
+        rate: f64,
+        [l, r]: [f64; 2],
+        params: &[[f32; 2]; N],
+    ) -> [f64; 2] {
+        let (mut left, mut right) = ([l], [r]);
+        self.render(
+            Precision::Double,
+            rate,
+            &params.map(|p| p[0]),
+            &mut left,
+            &mut right,
+        );
+        [left[0], right[0]]
+    }
+
     /// Allow the converter to group equal controls across host frames.
     /// Only opt in when this preserves per-tick state and ramp boundaries.
     #[doc(hidden)]
@@ -305,6 +330,22 @@ impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Single<T> {
 pub struct Dual<T>(T, T);
 
 impl<T: MonoKernel<N>, const N: usize> Kernel<N> for Dual<T> {
+    const INDEPENDENT_CONTROLS: bool = true;
+
+    fn render_graph_frame(
+        &mut self,
+        rate: f64,
+        [l, r]: [f64; 2],
+        params: &[[f32; 2]; N],
+    ) -> [f64; 2] {
+        let (mut left, mut right) = ([l], [r]);
+        self.0
+            .render_mono(Precision::Double, rate, &params.map(|p| p[0]), &mut left);
+        self.1
+            .render_mono(Precision::Double, rate, &params.map(|p| p[1]), &mut right);
+        [left[0], right[0]]
+    }
+
     fn prepared(c: Preparation) -> Self {
         Self(T::prepared(c), T::prepared(c))
     }

@@ -6,6 +6,8 @@ license.workspace = true
 publish = false
 
 [features]
+# Enable the clean rendering policy for consumers of airwindows-processors.
+direct = []
 # The host adapters opt in when independently loaded modules share a process.
 process-tables = ["dep:airwindows-tables"]
 

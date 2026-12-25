@@ -2,6 +2,7 @@
 mod frame;
 mod parallel;
 pub use frame::FrameReturn;
+pub(crate) use frame::GraphClock;
 
 mod wet;
 pub(crate) use parallel::GainReturn;
@@ -29,7 +30,11 @@ impl<const N: usize> Direct<N> for Unity {
 /// design lookahead. The phase offset is in host-frame × design-Hz units.
 #[inline]
 fn alignment<const HZ: usize, const FRAMES: usize>(rate: f64) -> (usize, f64) {
-    let span = FRAMES as f64 * rate;
+    align_delay::<HZ>(rate, FRAMES)
+}
+
+fn align_delay<const HZ: usize>(rate: f64, frames: usize) -> (usize, f64) {
+    let span = frames as f64 * rate;
     let whole = (span / HZ as f64).ceil();
     (whole as usize, whole * HZ as f64 - span)
 }

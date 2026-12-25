@@ -11,7 +11,7 @@ publish = false
 test = false
 
 [dependencies]
-airwindows-dsp.workspace = true
+airwindows-dsp = { workspace = true, features = ["direct"] }
 
 [build-dependencies]
 airwindows-catalog.workspace = true

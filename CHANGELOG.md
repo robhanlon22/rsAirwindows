@@ -3,7 +3,8 @@
 ## 0.8.0
 
 - Rust applications can use [airwindows-processors](processors/README.md) to link any of the 568 processors, query latency and render stereo audio without a plug-in host.
-- ToTape6 and PurestDrive also accept frame-by-frame controls at 8–192 kHz without added noise or dither. ToTape6 can replay seeded stereo flutter. PurestDrive accepts independent left and right intensities.
+- Clean rendering works across the catalog. It removes incidental noise and output dither while preserving deliberate sounds like room tone, tape dust and dither effects. Split blocks down to one frame and reset for repeatable renders.
+- 541 processors accept graph rates down to 8 kHz. Check each processor’s rate range, exact dry setting and control layout before rendering. 80 processors accept a seed, including ToTape6 for linked stereo flutter. PurestDrive accepts separate left and right intensities on every frame.
 - The native plug-ins keep their existing sound, controls, rates and IDs. See the [verification results](VALIDATION.md#080).
 
 ## 0.7.0

@@ -193,6 +193,7 @@ struct Clean {
 impl CleanKernel<6> for Clean {
     const MIN_RATE: f64 = 8000.;
     const SEEDED: bool = true;
+    const DRY: Option<(usize, f32)> = Some((5, 0.));
 
     fn prepare(rate: f64, seed: Option<u32>) -> Self {
         // Xorshift has an absorbing zero state.

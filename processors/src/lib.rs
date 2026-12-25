@@ -18,8 +18,10 @@
 //! # }
 //! ```
 //!
-//! [Mode::Plugin] follows the native double path at 44.1–192 kHz. Check
-//! [Entry::rates] and [Entry::supports_independent] for additional capabilities.
+//! [Mode::Plugin] follows the native double path at 44.1–192 kHz.
+//! [Mode::Clean] keeps intentional sound and removes incidental noise.
+//! Check [Entry::rates], [Entry::activation_rate], [Entry::may_generate],
+//! [Entry::dry_setting] and [Entry::supports_independent] at setup.
 //! Prepare and drop outside the render loop. Call [Processor::reset] to replay.
 #![forbid(unsafe_code)]
 // --all-targets requests a unit-test build even with lib.test = false.

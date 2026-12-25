@@ -2,9 +2,13 @@
 
 ## 0.8.0
 
-Run `cargo test --locked -p airwindows-processors` for the [catalog checks](processors/tests/catalog.rs) and [clean processing tests](processors/tests/clean.rs). The catalog check compares a one-frame call and a 78-frame block with each existing Rust descriptor at 48 kHz, then repeats after reset. The [converter tests](dsp/src/resample/frame.rs) check tick counts, control timing, impulse alignment and DC gain. See the [calibration notes](validation/PROVENANCE.md#direct-processing-in-080).
+Run `cargo test --locked -p airwindows-processors` for the following direct-consumer checks.
 
-On Apple silicon, the packaged ToTape6 and PurestDrive VST3s matched the [0.7.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/14a794aa980fa04ce72dbc86c568cb609b559763) bit for bit in both precisions across six rates, 64 blocks and reset replay. AU, CLAP and VST3 also matched the Rust kernels for both processors. This comparison covers the plug-in paths. Clean mode deliberately changes noise and automation behavior.
+- [Catalog](processors/tests/catalog.rs) compares the plug-in path with each descriptor at 48 kHz through a one-frame call, a block and reset.
+- [Graph processing](processors/tests/graph.rs) checks clock limits, reported delay, exact dry settings, independent controls, split blocks, reset and allocation counts. The [converter tests](dsp/src/resample/frame.rs) measure the actual impulse peak, DC gain, analysis ticks and control timing. See [calibration](validation/PROVENANCE.md#direct-processing-in-080).
+- [Noise](processors/tests/noise.rs) exercises all 80 seedable paths, the 28 processors that can generate from silence, and a delayed 10⁻⁵⁰ sample. [Tape and drive](processors/tests/clean.rs) checks the linked flutter sequence and fractional history at 12 rates.
+
+On Apple silicon the 568 original descriptor paths matched their pre-adapter renders bit for bit in both precisions at 44.1, 47.952048, 48, 88.2, 96 and 192 kHz. The test used six block lengths including a single frame, silence, signal and control edits. The packaged ToTape6 and PurestDrive VST3s also matched the [0.7.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/14a794aa980fa04ce72dbc86c568cb609b559763) across the six validation rates, both precisions, 64 blocks and reset replay. AU, CLAP and VST3 matched their Rust kernels for a 17-processor selection.
 
 ## 0.7.0
 

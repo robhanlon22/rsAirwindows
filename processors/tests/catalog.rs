@@ -70,21 +70,52 @@ fn every_linked_processor_matches_its_native_kernel_and_replays() -> Result<(), 
 
 #[cfg(any(feature = "all", feature = "madoggy"))]
 #[test]
-fn setup_control_changes_latency_and_clean_requests_never_fall_back() -> Result<(), Error> {
+fn setup_control_changes_latency_in_both_modes() -> Result<(), Error> {
     let entry = find("Madoggy").expect("Madoggy linked");
     assert_eq!(
-        entry.prepare(48_000., Mode::Clean).unwrap_err(),
-        Error::CleanUnavailable
+        entry.prepare(32_000., Mode::Clean).unwrap_err(),
+        Error::UnsupportedRate
     );
-    let mut processor = entry.prepare(48_000., Mode::Plugin)?;
-    let initial = processor.latency_frames();
-    for setting in [0., 1.] {
-        processor.process_frame([0.; 2], Controls::Shared(&[0.5, 1., setting, 1.]))?;
-        let delay = entry.descriptor().configured_latency(48_000., |_| setting);
-        assert_ne!(delay, initial);
-        assert_eq!(processor.latency_frames(), delay);
+    for mode in [Mode::Plugin, Mode::Clean] {
+        let mut processor = entry.prepare(48_000., mode)?;
+        let initial = processor.latency_frames();
+        for setting in [0., 1.] {
+            processor.process_frame([0.; 2], Controls::Shared(&[0.5, 1., setting, 1.]))?;
+            let delay = entry.descriptor().configured_latency(48_000., |_| setting);
+            assert_ne!(delay, initial);
+            assert_eq!(processor.latency_frames(), delay);
+        }
+        processor.reset();
+        assert_eq!(processor.latency_frames(), initial);
     }
-    processor.reset();
-    assert_eq!(processor.latency_frames(), initial);
+    Ok(())
+}
+
+#[test]
+fn clean_defaults_retain_the_transfer_of_the_original_kernel() -> Result<(), Error> {
+    let rate = 44_100.;
+    for entry in entries() {
+        let d = entry.descriptor();
+        let params: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        let mut reference = (d.activate)(rate);
+        let mut clean = entry.prepare(rate, Mode::Clean)?;
+        for i in 0..512 {
+            // Stay above the input guards. One-frame calls give the same
+            // block time base to both paths. Some kernels dither to float
+            // even in their double callback or process legacy residue.
+            let input = [
+                f64::from((i * 37 + 41) % 167) / 321. - 0.234,
+                f64::from((i * 57 + 11) % 209) / 367. - 0.289,
+            ];
+            let (mut left, mut right) = ([input[0]], [input[1]]);
+            reference.process(rate, &params, &mut left, &mut right);
+            let [a, b] = clean.process_frame(input, Controls::Shared(&params))?;
+            assert!(
+                (a - left[0]).abs() < 2e-7 && (b - right[0]).abs() < 2e-7,
+                "{} at frame {i}",
+                d.name
+            );
+        }
+    }
     Ok(())
 }

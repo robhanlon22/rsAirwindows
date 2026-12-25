@@ -40,15 +40,42 @@ fn render() -> Result<(), Box<dyn std::error::Error>> {
 }
 ```
 
-| Mode | Processors | Graph rate | Controls and state |
-| --- | --- | --- | --- |
-| `Plugin` | All | 44.1–192 kHz | Shared controls, original double path with its noise, ramps and block timing |
-| `Clean` | PurestDrive | 8–192 kHz | Shared or independent intensity, zero latency |
-| `Clean` or `Seeded(u32)` | ToTape6 | 8–192 kHz | Shared controls, linked flutter, latency-compensated mix |
+## Choosing a path
 
-- Query `entry.rates(mode)` and `entry.supports_independent(mode)` at setup. Unsupported requests return errors. To use a plug-in path below 44.1 kHz, resample the graph branch to a supported rate and back, accounting for both converters and the processor delay.
-- Prepare and drop off the audio thread. Create a new instance for a rate change. Render equal-length planar `f64` slices or a single stereo frame. Bad control counts, nonfinite controls and mismatched lengths leave state and audio untouched.
-- Pass normalized `f32` controls in `entry.descriptor().params` order. Finite values clamp to 0–1. ToTape6 uses Input, Soften, Head Bump, Flutter, Output and Dry/Wet. Convert either gain with `db / 24.0 + 0.5`.
-- In clean mode, split freely at control changes, including every frame. Supply your own smoothing for abrupt edits. Silence stays silent from reset. Feed zeros to render existing tails. Clean inputs outside ±`f32::MAX` or nonfinite become zero.
-- For ToTape6, seed zero selects the default seed (123456789). Reset replays the original seed. At 0% mix the exact input emerges after `latency_frames()`, including when mix changes. The wet state keeps running. Delay parallel branches by that many graph frames. Flutter itself is part of the sound.
-- For a plug-in with a setup menu, use `entry.descriptor().configured_latency(rate, |i| params[i])` before rendering. `latency_frames()` reflects the last nonempty call or the factory default after preparation and reset.
+| Mode | Availability | Behavior |
+| --- | --- | --- |
+| `Plugin` | All 568, 44.1–192 kHz | Original double path with shared controls, host noise, ramps and block timing |
+| `Clean` | All 568 at 44.1–192 kHz, 541 down to 8 kHz | Repeatable frame processing with incidental noise and output dither disabled |
+| `Seeded(u32)` | 80 processors, same rates as their clean path | A caller-selected starting point for randomness that affects the sound |
+
+`entry.rates(mode)` returns the supported range in Hz or a capability error.
+`entry.activation_rate(rate, mode)` gives the rate passed to the kernel.
+Below 44.1 kHz some kernels run directly and others run inside a band-limited
+round trip to 44.1 kHz. The processor retains its own internal design clocks.
+`processor.latency_frames()` includes conversion and lookahead in graph frames.
+
+The remaining 27 processors require at least 44.1 kHz. These are [output
+quantizers](profiles.rs) whose word grid a return filter would change, plus
+Madoggy with setup-dependent delay. For Madoggy, resample the branch to a
+supported rate and compensate both converters. For exact output codes,
+quantize last at a supported delivery rate. No path silently substitutes a rate.
+
+## Rendering
+
+- Prepare and drop off the audio thread. Create a new instance for a rate change. Call `reset()` to clear histories and restore the initial seed without reallocating. Zero selects the original seed. Some algorithms use a smaller state space or draw only after a phase wrap.
+- Pass normalized `f32` settings in `entry.descriptor().params` order. Finite values clamp to 0–1. Both channels must have equal length. Invalid calls leave audio and history untouched. Clean inputs outside ±`f32::MAX` or nonfinite become zero.
+- Split a clean or seeded block at any edit, including every frame. The standard adapter uses one-frame callbacks and retains the kernel’s time-based smoothing. `entry.supports_independent(mode)` identifies the mono pairs, SampleUndelay and PurestDrive that accept separate settings for each channel.
+- `entry.may_generate()` identifies intentional output from silence, including dither modes, clocks, tape dust and room tone. A silent input can also follow a live signal. Continue feeding zeros to render tails.
+- `entry.dry_setting()` returns an optional `(parameter_index, normalized_value)` for exact, latency-aligned dry samples in clean and seeded modes. The wet kernel keeps running. A centered mix can use 0.5. Controls that retain gain, distance or difference monitoring can have no exact dry setting.
+- For a setup menu use `entry.descriptor().configured_latency(rate, |i| params[i])` before rendering. The processor reports the factory delay until the first nonempty call and again after reset.
+
+## Tape and drive
+
+ToTape6 takes Input, Soften, Head Bump, Flutter, Output and Dry/Wet.
+Convert either gain with `db / 24.0 + 0.5`. One seeded flutter trajectory drives
+both channels. Seed zero uses 123456789. The wet mix follows the delayed input
+even when edited every frame. Delay parallel branches by `latency_frames()`.
+
+PurestDrive accepts separate intensities on every frame and has zero latency.
+Both specialized paths apply frame controls without host ramps. Supply your
+own smoothing for abrupt edits.
