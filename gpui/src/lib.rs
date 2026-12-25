@@ -109,12 +109,13 @@ impl Editor {
         let requested = Arc::clone(&visible);
         let window = Window::create(settings.with_parent(&parent), move |ctx| {
             let create = || -> Result<_> {
-                ctx.create_timer(interval).map_err(|e| anyhow!("{e}"))?;
+                let timer = ctx.create_timer(interval).map_err(|e| anyhow!("{e}"))?;
                 let surface = Surface::new(ctx)?;
                 let inner = build(surface.clone())?;
                 Ok(Driver {
                     inner,
                     surface,
+                    _timer: timer,
                     requested,
                     shown: Cell::new(false),
                 })
@@ -146,6 +147,9 @@ impl Editor {
 struct Driver<H> {
     inner: H,
     surface: Surface,
+    // Baseview 0.4.2's X11 callback holds a Weak reference. Retain the
+    // handle for as long as this child needs ticks on every platform.
+    _timer: TimerHandle,
     requested: Arc<AtomicBool>,
     shown: Cell<bool>,
 }
@@ -179,6 +183,8 @@ impl<H: WindowHandler> WindowHandler for Driver<H> {
 
     fn on_timer(&self, timer: &TimerHandle) {
         if self.requested.load(Relaxed) {
+            #[cfg(not(target_os = "macos"))]
+            self.surface.retry();
             self.inner.on_timer(timer);
         }
     }

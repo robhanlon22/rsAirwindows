@@ -47,12 +47,44 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
 
 #[cfg(not(target_os = "macos"))]
 fn renderer(ctx: &WindowContext) -> Result<Renderer> {
-    let config = WgpuSurfaceConfig {
+    let config = || WgpuSurfaceConfig {
         size: device_size(ctx.size()),
         transparent: false,
         preferred_present_mode: None,
     };
-    Renderer::new(Default::default(), &ctx.platform_handle(), config, None)
+    let window = ctx.platform_handle();
+    let gpu = gpui_renderer_wgpu::GpuContext::default();
+    let renderer = Renderer::new(Rc::clone(&gpu), &window, config(), None)?;
+    // Mesa's software Vulkan path can report successful presentation to
+    // a black X11 child. Keep GPUI's normal hardware choice. On llvmpipe,
+    // select EGL locally without altering the DAW's loader environment.
+    #[cfg(target_os = "linux")]
+    if gpu.borrow().as_ref().is_some_and(|device| {
+        use gpui_renderer_wgpu::wgpu::{Backend, DeviceType};
+        let adapter = device.adapter.get_info();
+        adapter.backend == Backend::Vulkan
+            && adapter.device_type == DeviceType::Cpu
+            && adapter.name.starts_with("llvmpipe")
+    }) {
+        drop(renderer);
+        drop(gpu);
+        return software_gl(ctx, config());
+    }
+    Ok(renderer)
+}
+
+#[cfg(target_os = "linux")]
+fn software_gl(ctx: &WindowContext, config: WgpuSurfaceConfig) -> Result<Renderer> {
+    use gpui_renderer_wgpu::{WgpuContext, wgpu};
+    let window = ctx.platform_handle();
+    let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+        backends: wgpu::Backends::GL,
+        ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))
+    });
+    let surface = instance.create_surface(window.clone())?;
+    let context = WgpuContext::new(instance, &surface, &config, None)?;
+    drop(surface);
+    Renderer::new(Rc::new(RefCell::new(Some(context))), &window, config, None)
 }
 
 fn device_size(s: WindowSize) -> Size<DevicePixels> {
@@ -71,6 +103,8 @@ struct State {
     renderer: RefCell<Renderer>,
     dimensions: Cell<WindowSize>,
     mouse: Cell<Point<Pixels>>,
+    #[cfg(not(target_os = "macos"))]
+    retry_draw: Cell<bool>,
     frame: RefCell<Option<FrameCallback>>,
     resize: RefCell<Option<ResizeCallback>>,
     input: RefCell<Option<InputCallback>>,
@@ -113,6 +147,8 @@ impl Surface {
             ctx,
             dimensions: Cell::new(dimensions),
             mouse: Cell::default(),
+            #[cfg(not(target_os = "macos"))]
+            retry_draw: Cell::new(false),
             frame: RefCell::default(),
             resize: RefCell::default(),
             input: RefCell::default(),
@@ -130,6 +166,15 @@ impl Surface {
             // SAFETY: The WindowContext owns this live view for this main-thread callback.
             let view = unsafe { child.ns_view.cast::<objc2_app_kit::NSView>().as_ref() };
             view.setHidden(!show);
+        }
+    }
+
+    // Swapchain reconfiguration and temporary occlusion can discard the
+    // only frame of a static editor. Retry on the next visible tick.
+    #[cfg(not(target_os = "macos"))]
+    pub(super) fn retry(&self) {
+        if self.0.retry_draw.replace(false) {
+            self.0.ctx.request_redraw();
         }
     }
 
@@ -252,7 +297,14 @@ impl PlatformWindow for Surface {
         self.0.resize.replace(Some(callback));
     }
     fn draw(&self, scene: &Scene) {
-        self.0.renderer.borrow_mut().draw(scene);
+        let mut renderer = self.0.renderer.borrow_mut();
+        #[cfg(target_os = "macos")]
+        renderer.draw(scene);
+        #[cfg(not(target_os = "macos"))]
+        {
+            let drawn = renderer.draw(scene);
+            self.0.retry_draw.set(renderer.needs_redraw() || !drawn);
+        }
     }
     fn schedule_frame(&self) {
         self.0.ctx.request_redraw();

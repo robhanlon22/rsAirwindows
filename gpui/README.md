@@ -38,6 +38,11 @@ The supplied `Surface` implements `gpui::PlatformWindow`. Use its atlas and
 `draw` method for a GPUI scene. Both entry points start hidden and share the
 same renderer, scaling, visibility and timer handling.
 
+On X11 the bridge uses GPUI’s default hardware selection. With Mesa’s
+llvmpipe software driver it uses EGL/OpenGL, since software Vulkan can
+report a successful draw while leaving the child black. This fallback
+needs a working EGL driver. It does not change the host’s environment.
+
 ## Ownership
 
 - Create, resize, show, hide and drop the editor on the host UI thread. Keep
