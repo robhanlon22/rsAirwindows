@@ -170,17 +170,22 @@ Use the merge message to explain changes and any action users should take.
 The notes list the commits that landed in that push.
 
 Keep the development version at `0.0.0`. The versioned source tarball and
-native CI builds use [the same script](packaging/version.py) to set Cargo
+native CI builds use [the same Rust task](xtask/src/release.rs) to set Cargo
 versions and the installation heading. The release title, archive name,
 installation guide, CLAP and VST3 descriptors and Mac build number use N.
 Cargo and the Mac bundle’s short version use `N.0.0`. The Audio Unit packs
 N into the high 16 bits. GitHub’s automatic source links contain the original checkout.
-To stamp a disposable full clone locally, run `python3 packaging/version.py`
+To stamp a disposable full clone locally, run `cargo xtask release --stamp`
 once before building. Never commit the generated values.
 
+Run `cargo xtask release` in a full clone to build and check the archive
+in a temporary directory. This rehearsal leaves the checkout untouched.
+Only the release job on a push to main uses `--publish`. Rerun that job on
+the original push to resume an interrupted draft. The task checks its target,
+uploads the archive and publishes the draft. Published releases stay intact.
+
 Full plug-in ZIPs remain a manual workflow dispatch. Select the release
-tag to reproduce its version. A failed release job can be retried on the
-original push. The workflow checks for a matching published tag first.
+tag to reproduce its version.
 
 ## Updating GitHub Actions
 
