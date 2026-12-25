@@ -20,6 +20,10 @@ pub enum Mode {
 }
 
 /// One normalized setting per parameter, held for the duration of this call.
+/// Keep `entry.descriptor().setup_parameter()` stable between compensation
+/// updates. Other controls can change each frame. Clean and seeded modes
+/// preserve block-split equivalence, including any internal kernel smoothing.
+/// Plug-in mode retains the original callback-dependent behavior.
 #[derive(Clone, Copy, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum Controls<'a> {
@@ -27,6 +31,36 @@ pub enum Controls<'a> {
     Shared(&'a [f32]),
     /// Each parameter has a left and right setting. Setup menus must agree.
     Independent(&'a [[f32; 2]]),
+}
+
+impl<'a> Controls<'a> {
+    fn validate(
+        self,
+        descriptor: &crate::Metadata,
+        independent: bool,
+    ) -> Result<(&'a [f32], Option<f32>), Error> {
+        let expected = descriptor.params.len();
+        let (actual, values) = match self {
+            Controls::Shared(p) => (p.len(), p),
+            Controls::Independent(_) if !independent => {
+                return Err(Error::IndependentUnavailable);
+            }
+            Controls::Independent(p) => (p.len(), p.as_flattened()),
+        };
+        if actual != expected {
+            return Err(Error::ControlCount { expected, actual });
+        }
+        if !values.iter().all(|x| x.is_finite()) {
+            return Err(Error::NonFiniteControl);
+        }
+        let setup = match (descriptor.setup_parameter(), self) {
+            (None, _) => None,
+            (Some(i), Self::Shared(p)) => Some(p[i]),
+            (Some(i), Self::Independent(p)) if p[i][0] == p[i][1] => Some(p[i][0]),
+            (Some(_), Self::Independent(_)) => return Err(Error::IndependentUnavailable),
+        };
+        Ok((values, setup))
+    }
 }
 
 /// A request rejected before it could modify audio or history.
@@ -268,6 +302,58 @@ impl Entry {
         })
     }
 
+    /// Compensation in graph frames at factory defaults, without allocating.
+    /// Includes conversion below 44.1 kHz. Matches [Processor::latency_frames]
+    /// immediately after preparation or reset.
+    ///
+    /// # Errors
+    /// Rejects unsupported modes and rates as in [Self::prepare].
+    pub fn latency_frames(&self, rate: f64, mode: Mode) -> Result<u32, Error> {
+        self.graph_latency(rate, mode, None)
+    }
+
+    /// Compensation in graph frames after a nonempty call with these controls.
+    /// Validates the full slice without allocating. Only the parameter identified
+    /// by `entry.descriptor().setup_parameter()` can change compensation at a
+    /// fixed rate and mode. Keep it stable while rendering a compensated graph.
+    ///
+    /// # Errors
+    /// Rejects unsupported modes and rates as in [Self::prepare] and invalid
+    /// controls as in [Processor::process].
+    pub fn configured_latency_frames(
+        &self,
+        rate: f64,
+        mode: Mode,
+        controls: Controls<'_>,
+    ) -> Result<u32, Error> {
+        self.graph_latency(rate, mode, Some(controls))
+    }
+
+    fn graph_latency(
+        &self,
+        rate: f64,
+        mode: Mode,
+        controls: Option<Controls<'_>>,
+    ) -> Result<u32, Error> {
+        let activation = self.activation_rate(rate, mode)?;
+        let rate = clock_rate(rate);
+        let setup = if let Some(settings) = controls {
+            let (_, setup) = settings.validate(self.descriptor, self.supports_independent(mode))?;
+            setup
+        } else {
+            None
+        };
+        let delay = match setup {
+            None => self.descriptor.latency_at(activation),
+            Some(value) => self.descriptor.configured_latency(activation, |_| value),
+        };
+        Ok(if rate < activation {
+            crate::resample::graph_delay(rate, delay).0
+        } else {
+            delay
+        })
+    }
+
     /// Allocate a processor for one rate in Hz. Recreate it for a rate change.
     ///
     /// # Errors
@@ -388,30 +474,11 @@ impl Processor {
         if left.len() != right.len() {
             return Err(Error::ChannelLengths);
         }
-        let expected = self.descriptor.params.len();
-        let (actual, values) = match controls {
-            Controls::Shared(p) => (p.len(), p),
-            Controls::Independent(_) if !self.independent => {
-                return Err(Error::IndependentUnavailable);
-            }
-            Controls::Independent(p) => (p.len(), p.as_flattened()),
-        };
-        if actual != expected {
-            return Err(Error::ControlCount { expected, actual });
-        }
-        if !values.iter().all(|x| x.is_finite()) {
-            return Err(Error::NonFiniteControl);
-        }
+        let (values, setup) = controls.validate(self.descriptor, self.independent)?;
         if left.is_empty() {
             return Ok(());
         }
-        if let Some(index) = self.descriptor.setup_parameter() {
-            // Both channels must agree on a single setup delay.
-            let value = match controls {
-                Controls::Shared(p) => p[index],
-                Controls::Independent(p) if p[index][0] == p[index][1] => p[index][0],
-                Controls::Independent(_) => return Err(Error::IndependentUnavailable),
-            };
+        if let Some(value) = setup {
             self.latency = self.descriptor.configured_latency(self.rate, |_| value);
         }
         match &mut self.backend {
@@ -588,5 +655,31 @@ impl<K: CleanKernel<N>, const N: usize> Render for Frames<K, N> {
                 None => wet,
             };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Controls, Error};
+    use crate::{Menu, Metadata, Parameter};
+
+    #[test]
+    fn independent_lanes_must_share_one_setup_value() {
+        const MENU: Menu = Menu::indexed(&["Short", "Long"]);
+        const META: Metadata = Metadata::mono(
+            "Pair",
+            &[
+                Parameter::new("Gain", 0.5),
+                Parameter::new("Delay", 0.).menu(MENU),
+            ],
+        )
+        .with_setup_latency(1, |x| MENU.index(x) as u32, 0);
+        let different = Controls::Independent(&[[0., 1.], [0., 1.]]);
+        assert_eq!(
+            different.validate(&META, true),
+            Err(Error::IndependentUnavailable)
+        );
+        let same = Controls::Independent(&[[0., 1.], [1., 1.]]);
+        assert_eq!(same.validate(&META, true).unwrap().1, Some(1.));
     }
 }

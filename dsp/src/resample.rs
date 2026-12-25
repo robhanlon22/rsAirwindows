@@ -2,7 +2,7 @@
 mod frame;
 mod parallel;
 pub use frame::FrameReturn;
-pub(crate) use frame::GraphClock;
+pub(crate) use frame::{GraphClock, graph_delay};
 
 mod wet;
 pub(crate) use parallel::GainReturn;
