@@ -1,10 +1,10 @@
 //! Keep the module mapped until the last COM interface has been released.
-use super::{ComPtr, IPluginFactory};
 use libloading::Library;
 use std::io;
 use std::path::Path;
 #[cfg(not(windows))]
 use std::{ffi::c_void, ptr::null};
+use vst3::{ComPtr, Steinberg::IPluginFactory};
 
 #[cfg(windows)]
 type Enter = unsafe extern "system" fn() -> bool;
@@ -40,14 +40,30 @@ impl Drop for Entered {
     }
 }
 
-pub(super) struct Module {
+/// A loaded VST3 test fixture. Its factory is dropped before the exit hook runs.
+pub struct Module {
     // Struct fields drop in declaration order. The factory must go first.
-    pub(super) factory: ComPtr<IPluginFactory>,
+    factory: ComPtr<IPluginFactory>,
     entry: Entered,
 }
 
+impl std::fmt::Debug for Module {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Module").finish_non_exhaustive()
+    }
+}
+
 impl Module {
-    pub(super) fn load(path: &Path) -> io::Result<Self> {
+    /// Enter a trusted VST3 image and acquire its factory.
+    ///
+    /// # Safety
+    /// The image must implement the native VST3 ABI, accept the test host's null
+    /// module handle and be safe to initialize and unload on this thread. Release
+    /// every derived COM interface (including factory clones) before drop or close.
+    ///
+    /// # Errors
+    /// Returns a load, symbol lookup, module entry or factory initialization failure.
+    pub unsafe fn load(path: &Path) -> io::Result<Self> {
         let context = |e: libloading::Error| io::Error::other(format!("{}: {e}", path.display()));
         // SAFETY: The test runner loads only trusted, locally built plug-ins.
         let image = unsafe { Library::new(path) }.map_err(context)?;
@@ -84,7 +100,14 @@ impl Module {
         Ok(Self { factory, entry })
     }
 
-    pub(super) fn close(mut self) -> bool {
+    /// Borrow the factory. All interfaces it returns must be released before unload.
+    pub fn factory(&self) -> &ComPtr<IPluginFactory> {
+        &self.factory
+    }
+
+    /// Release the factory, exit once, and report the image's exit status.
+    #[must_use]
+    pub fn close(mut self) -> bool {
         drop(self.factory);
         self.entry.finish()
     }

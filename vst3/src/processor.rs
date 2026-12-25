@@ -5,14 +5,14 @@ use audio::{Audio, precision};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use airwindows_dsp::Descriptor;
+use airwindows_vst3_core::automation::{Mode, Parameters, Track};
 use atomic_refcell::AtomicRefCell;
 use vst3::Steinberg::Vst::{
     BusDirection, BusDirections, BusDirections_, BusInfo, BusInfo_, BusType, BusTypes_,
     IAudioProcessor, IAudioProcessorTrait, IComponent, IComponentTrait, IConnectionPoint,
-    IConnectionPointTrait, IMessage, IParamValueQueue, IParamValueQueueTrait, IParameterChanges,
-    IParameterChangesTrait, IProcessContextRequirements, IProcessContextRequirementsTrait, IoMode,
-    MediaType, MediaTypes_, ProcessData, ProcessSetup, RoutingInfo, SpeakerArr, SpeakerArrangement,
-    kInfiniteTail,
+    IConnectionPointTrait, IMessage, IParamValueQueue, IParameterChanges, IParameterChangesTrait,
+    IProcessContextRequirements, IProcessContextRequirementsTrait, IoMode, MediaType, MediaTypes_,
+    ProcessData, ProcessSetup, RoutingInfo, SpeakerArr, SpeakerArrangement, kInfiniteTail,
 };
 use vst3::Steinberg::{
     FUnknown, IBStream, IPluginBaseTrait, TBool, TUID, int32, kInvalidArgument, kNotImplemented,
@@ -22,7 +22,7 @@ use vst3::{Class, ComRef};
 
 use crate::{
     Role,
-    engine::{Buses, Cursor, Engine, Track},
+    engine::{Buses, Engine},
     state::{Presets, State},
     wide,
 };
@@ -138,7 +138,7 @@ impl IComponentTrait for Processor {
             return kInvalidArgument;
         }
         // SAFETY: The host provides storage for a VST3 ID.
-        unsafe { out.write(Role::Controller.id(self.desc)) };
+        unsafe { out.write(Role::Controller.id(self.desc.key)) };
         kResultOk
     }
 
@@ -355,7 +355,7 @@ impl IAudioProcessorTrait for Processor {
         // SAFETY: The host lends at most one queue per parameter.
         let count = changes.map_or(0, |c| unsafe { c.getParameterCount() }.max(0) as usize);
         let count = count.min(engine.cursors.len());
-        engine.cursors[..count].fill((Cursor::Start, None));
+        engine.cursors[..count].fill(Track::START);
         let mut queues = Queues {
             changes,
             last: None,
@@ -418,46 +418,17 @@ impl<'call> Queues<'call> {
     fn advance(&mut self, state: &State, cursors: &mut [Track], at: usize, n: usize) -> usize {
         let mut next = n;
         for (index, track) in cursors.iter_mut().enumerate() {
-            *track = read_queue(
-                state,
-                track.0,
-                at,
-                n,
-                || self.get(index),
-                |queue| {
-                    // SAFETY: These accessors take only the live borrowed queue.
-                    unsafe { (queue.getParameterId(), queue.getPointCount()) }
-                },
-                |queue, i| {
-                    let mut offset = 0;
-                    let mut value = 0.0;
-                    // SAFETY: i is within the reported point count, and the
-                    // two local output slots are valid throughout the call.
-                    let status = unsafe { queue.getPoint(i, &raw mut offset, &raw mut value) };
-                    (status == kResultOk).then_some((offset, value))
-                },
-            );
-            if let Cursor::Pending {
-                offset,
-                start,
-                value,
-                continuous,
-                ..
-            } = track.0
-            {
-                next = next.min(if continuous && start != value {
-                    at + 1
-                } else {
-                    offset
-                });
+            track.advance(state, at, n, || self.get(index));
+            if let Some(boundary) = track.next_boundary(at) {
+                next = next.min(boundary);
             }
         }
         // Do all host calls before publishing. A state save from getPoint
         // must see the last complete set and must never wait for itself.
-        if cursors.iter().any(|t| t.1.is_some()) {
+        if cursors.iter().any(|t| t.update().is_some()) {
             state.revision.publish(|| {
-                for &(_, update) in cursors.iter() {
-                    apply(state, update);
+                for track in cursors.iter() {
+                    apply(state, track.update());
                 }
             });
         }
@@ -475,119 +446,22 @@ fn apply(state: &State, update: Option<(u32, f64)>) {
     }
 }
 
-fn interpolate(cursor: Cursor, at: usize) -> Track {
-    let Cursor::Pending {
-        id,
-        start,
-        origin,
-        value,
-        offset,
-        continuous: true,
-        ..
-    } = cursor
-    else {
-        return (cursor, None);
-    };
-    let fraction = (at + 1 - origin) as f64 / (offset + 1 - origin) as f64;
-    (cursor, Some((id, start + (value - start) * fraction)))
-}
-
-// Consume every point at most once. Keep one extra continuous endpoint
-// to resolve duplicate offsets *before* interpolating toward the winner.
-// Discrete queues use sample-and-hold, including bypass. A setup change
-// applies to the entire callback, even when sent as a last-sample point.
-fn read_queue<Q>(
-    state: &State,
-    cursor: Cursor,
-    at: usize,
-    n: usize,
-    borrow: impl FnOnce() -> Option<Q>,
-    metadata: impl FnOnce(&Q) -> (u32, i32),
-    mut point: impl FnMut(&Q, i32) -> Option<(i32, f64)>,
-) -> Track {
-    let (queue, id, points, first, mut current, mut future) = match cursor {
-        Cursor::Start => {
-            let Some(queue) = borrow() else {
-                return (Cursor::Done, None);
-            };
-            let (id, points) = metadata(&queue);
-            if id as usize >= state.len() {
-                return (Cursor::Done, None);
-            }
-            (Some(queue), id, points, 0, None, None)
-        }
-        Cursor::Pending { offset, .. } if at < offset => return interpolate(cursor, at),
-        Cursor::Pending {
-            id,
-            points,
-            index,
-            offset,
-            value,
-            lookahead,
-            ..
-        } => {
-            if index + 1 == points && lookahead.is_none() {
-                return (Cursor::Done, Some((id, value)));
-            }
-            (
-                borrow(),
-                id,
-                points,
-                index + 1,
-                Some((offset, value)),
-                lookahead,
-            )
-        }
-        Cursor::Done => return (Cursor::Done, None),
-    };
-    let setup = state.desc.setup_parameter() == Some(id as usize);
-    let continuous = id != state.bypass_id() && state.desc.menu_steps(id as usize) == 0;
-    let mut last = first - 1;
-    let mut lookahead = None;
-    if let Some(queue) = queue {
-        for index in first..points {
-            last = index;
-            let Some((offset, value)) = point(&queue, index) else {
-                continue;
-            };
-            let offset = offset as usize;
-            if !value.is_finite() || (n > 0 && offset >= n) {
-                continue;
-            }
-            let value = value.clamp(0., 1.);
-            if setup || n == 0 || offset <= at {
-                current = Some((offset, value));
-            } else if future.is_some_and(|(end, _)| offset > end) {
-                lookahead = Some((offset, value));
-                break;
-            } else {
-                future = Some((offset, value));
-                if !continuous {
-                    break;
-                }
-            }
+impl Parameters for State {
+    fn mode(&self, id: u32) -> Option<Mode> {
+        let index = id as usize;
+        if index >= self.len() {
+            None
+        } else if self.desc.setup_parameter() == Some(index) {
+            Some(Mode::Setup)
+        } else if id == self.bypass_id() || self.desc.menu_steps(index) != 0 {
+            Some(Mode::Discrete)
+        } else {
+            Some(Mode::Continuous)
         }
     }
-    let update = current.map(|(_, value)| (id, value));
-    let Some((offset, value)) = future else {
-        return (Cursor::Done, update);
-    };
-    let (origin, start) = current.map_or_else(|| (0, state.normalized(id)), |(i, v)| (i + 1, v));
-    let next = Cursor::Pending {
-        id,
-        points,
-        index: last,
-        offset,
-        value,
-        start,
-        origin,
-        continuous,
-        lookahead,
-    };
-    if current.is_none() {
-        interpolate(next, at)
-    } else {
-        (next, update)
+
+    fn normalized(&self, id: u32) -> f64 {
+        State::normalized(self, id)
     }
 }
 
@@ -775,27 +649,28 @@ mod tests {
 
     fn advance_queue<Q>(
         state: &State,
-        cursor: Cursor,
+        cursor: Track,
         at: usize,
         n: usize,
         borrow: impl FnOnce() -> Option<Q>,
         metadata: impl FnOnce(&Q) -> (u32, i32),
         point: impl FnMut(&Q, i32) -> Option<(i32, f64)>,
-    ) -> Cursor {
-        let (next, update) = read_queue(state, cursor, at, n, borrow, metadata, point);
-        apply(state, update);
-        next
+    ) -> Track {
+        let mut track = cursor;
+        track.advance_by(state, at, n, borrow, metadata, point);
+        apply(state, track.update());
+        track
     }
 
     fn scan(
         state: &State,
         id: u32,
-        cursor: Cursor,
+        cursor: Track,
         count: i32,
         at: usize,
         n: usize,
         mut read: impl FnMut(i32) -> Option<(i32, f64)>,
-    ) -> Cursor {
+    ) -> Track {
         advance_queue(
             state,
             cursor,
@@ -820,7 +695,7 @@ mod tests {
             (7, 0.5),
         ];
         let expected = [0.625, 0.75, 0.875, 0.875, 0.125, 0.25, 0.375, 0.5];
-        let mut cursor = Cursor::Start;
+        let mut cursor = Track::START;
         let mut reads = [0; 6];
         let activity = allocation_counter::measure(|| {
             for (at, x) in expected.into_iter().enumerate() {
@@ -833,13 +708,13 @@ mod tests {
         });
         assert_eq!(activity.count_total, 0);
         assert_eq!(reads, [1; 6]);
-        assert!(matches!(cursor, Cursor::Done));
+        assert_eq!(cursor.next_boundary(0), None);
         // Preserve more precision than the f32 value used in the DSP.
         let initial = 0.5_f64.next_up().next_up();
         state.set(4, initial);
-        scan(&state, 4, Cursor::Start, 1, 0, 2, |_| Some((1, 0.5)));
+        scan(&state, 4, Track::START, 1, 0, 2, |_| Some((1, 0.5)));
         assert_eq!(state.normalized(4), 0.5_f64.next_up());
-        scan(&state, 4, Cursor::Start, 6, 0, 0, |i| {
+        scan(&state, 4, Track::START, 6, 0, 0, |i| {
             Some(points[i as usize])
         });
         assert_eq!(state.normalized(4), 0.5);
@@ -851,7 +726,7 @@ mod tests {
         let state = State::new(desc);
         let id = desc.setup_parameter().unwrap() as u32;
         let flush = |value| {
-            scan(&state, id, Cursor::Start, 1, 0, 0, |_| Some((0, value)));
+            scan(&state, id, Track::START, 1, 0, 0, |_| Some((0, value)));
         };
         assert_eq!(state.receive_setup(1.0), kResultOk);
         assert_eq!(state.receive_setup(0.0), kResultOk);
@@ -874,10 +749,10 @@ mod tests {
         assert_eq!(state.latency(48_000.0), 80);
         for n in [0, 256] {
             let points = [(0, 0.0), (3, 1.0)];
-            let end = scan(&state, id, Cursor::Start, points.len() as i32, 0, n, |i| {
+            let end = scan(&state, id, Track::START, points.len() as i32, 0, n, |i| {
                 Some(points[i as usize])
             });
-            assert!(matches!(end, Cursor::Done));
+            assert_eq!(end.next_boundary(0), None);
             assert_eq!(state.latency(48_000.0), 84);
             state.set(id, 0.0);
             assert_eq!(state.latency(48_000.0), 0);
@@ -888,7 +763,7 @@ mod tests {
     fn future_changes_wait_for_their_offset_without_reading_a_point_twice() {
         let state = State::new(&CATALOG[0]);
         let bypass = state.bypass_id();
-        let mut cursor = Cursor::Start;
+        let mut cursor = Track::START;
         let points = [(2, 1.0), (7, 0.499_999_999)];
         let mut reads = [0; 2];
         let mut borrows = 0;
@@ -914,7 +789,7 @@ mod tests {
             );
             assert_eq!(state.get(bypass), expected, "frame {at}");
         }
-        assert!(matches!(cursor, Cursor::Done));
+        assert_eq!(cursor.next_boundary(0), None);
         assert_eq!(reads, [1, 1]);
         assert_eq!((borrows, headers), (2, 1));
     }
@@ -924,12 +799,12 @@ mod tests {
         let state = State::new(&CATALOG[0]);
         let id = state.bypass_id();
         let point = |i| Some((7, if i == 0 { 0.0 } else { 1.0 }));
-        let cursor = scan(&state, id, Cursor::Start, 2, 0, 8, point);
+        let cursor = scan(&state, id, Track::START, 2, 0, 8, point);
         assert_eq!(state.get(id), 0.);
-        assert!(matches!(
-            scan(&state, id, cursor, 2, 7, 8, point),
-            Cursor::Done
-        ));
+        assert_eq!(
+            scan(&state, id, cursor, 2, 7, 8, point).next_boundary(7),
+            None
+        );
         assert_eq!(state.get(id), 1.);
     }
 
@@ -937,7 +812,7 @@ mod tests {
     fn a_lost_queue_does_not_cancel_a_value_already_read() {
         let state = State::new(&CATALOG[0]);
         let id = state.bypass_id();
-        let cursor = scan(&state, id, Cursor::Start, 2, 0, 8, |_| Some((2, 1.)));
+        let cursor = scan(&state, id, Track::START, 2, 0, 8, |_| Some((2, 1.)));
         let end = advance_queue(
             &state,
             cursor,
@@ -947,7 +822,7 @@ mod tests {
             |()| unreachable!(),
             |(), _| unreachable!(),
         );
-        assert!(matches!(end, Cursor::Done));
+        assert_eq!(end.next_boundary(0), None);
         assert_eq!(state.get(id), 1.);
     }
 
@@ -965,16 +840,16 @@ mod tests {
         ];
         let count = points.len() as i32;
         let point = |i: i32| points[i as usize];
-        let skip = scan(&state, u32::MAX, Cursor::Start, count, 0, 8, point);
-        assert!(matches!(skip, Cursor::Done));
-        let pending = scan(&state, bypass, Cursor::Start, count, 0, 8, point);
-        assert!(matches!(pending, Cursor::Pending { offset: 6, .. }));
+        let skip = scan(&state, u32::MAX, Track::START, count, 0, 8, point);
+        assert_eq!(skip.next_boundary(0), None);
+        let pending = scan(&state, bypass, Track::START, count, 0, 8, point);
+        assert_eq!(pending.next_boundary(0), Some(6));
         assert_eq!(state.get(bypass), 0.0);
         let end = scan(&state, bypass, pending, count, 6, 8, point);
-        assert!(matches!(end, Cursor::Done));
+        assert_eq!(end.next_boundary(0), None);
         assert_eq!(state.get(bypass), 1.0);
-        let flush = scan(&state, bypass, Cursor::Start, count, 0, 0, point);
-        assert!(matches!(flush, Cursor::Done));
+        let flush = scan(&state, bypass, Track::START, count, 0, 0, point);
+        assert_eq!(flush.next_boundary(0), None);
         assert_eq!(state.get(bypass), 0.0);
     }
 }

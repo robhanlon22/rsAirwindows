@@ -1,0 +1,13 @@
+[package]
+name = "airwindows-build"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+tempfile = "3"
+
+[lints]
+workspace = true

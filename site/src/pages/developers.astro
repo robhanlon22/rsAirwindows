@@ -12,6 +12,7 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
 ---
 
 <Manual
+  guide="developers/"
   title="Developers"
   section="Developers"
   description="Trace a control through the Rust DSP library, test a plug-in in each native format and compare renders with Airwindows."
@@ -41,8 +42,8 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
       <li>
         The <a href={source('dsp/src/purest.rs')}>gain processor</a> converts decibels to a
         multiplier and smooths it separately from Slow Fade. Keep one{' '}
-        <a href={api + 'trait.Effect.html'}>Effect</a>
-        instance per plug-in so those ramps continue across audio buffers.
+        <a href={api + 'trait.Effect.html'}>Effect</a> instance per plug-in so those ramps continue
+        across audio buffers.
       </li>
     </ol>
 
@@ -58,7 +59,7 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
     </p>
     <Copy command="cargo check --locked -p rs-purest-gain --lib" />
     <p>
-      Before submitting a change, run rustfmt, Clippy and the full test suite. The
+      Before submitting a change, run rustfmt, Clippy and the full test suite. The{' '}
       <a href={source('catalog/tests/display.rs')}>display tests</a> check whether typing a value
       back into a control preserves the setting.
     </p>
@@ -97,18 +98,20 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
     <h2 id="credits">Sources and credits</h2>
     <p>
       Chris Johnson wrote <a href="https://github.com/airwindows/airwindows">Airwindows</a>, the{' '}
-      <a href={source('Airwindopedia.txt')}>Airwindopedia</a> and the original
-      <a href="https://www.airwindows.com/">plug-in articles</a>. The directory follows the
-      Airwindopedia categories and uses
-      <a href={source('what.txt')}>Chris’s recommendations</a> for the Recommended filter. Each
-      guide pairs a listening suggestion with the behavior of the Rust port. The manual draws
-      control names, defaults and latency from the
-      <a href={source('catalog/src/bin/export_catalog.rs')}>Rust catalog exporter</a>.
+      <a href={source('Airwindopedia.txt')}>Airwindopedia</a> and the original{' '}
+      <a href="https://www.airwindows.com/">plug-in articles</a>. Paul Walker created{' '}
+      <a href="https://github.com/baconpaul/airwin2rack">Airwindows Consolidated</a>. The{' '}
+      <a href={source('manual/registry.tsv')}>original registry</a> supplies categories, mono
+      compatibility and the Basic, Recommended and Latest collections. The{' '}
+      <a href={url('api/airwindows_manual/struct.Entry.html')}>offline browser</a> and the{' '}
+      <a href={source('manual/src/bin/export_catalog.rs')}>Rust catalog exporter</a> share listening
+      notes, control names, defaults and timing with each effect page.
     </p>
     <p>
-      See the <a href={url('LICENSE.txt')}>MIT license</a> and
+      See the <a href={url('LICENSE.txt')}>MIT license</a>, the{' '}
+      <a href={url('consolidated/LICENSE.txt')}>registry license</a> and{' '}
       <a href={source('THIRD_PARTY.txt')}>third-party notices</a> for the plug-ins. The site uses{' '}
-      <a href={url('Inter-LICENSE.txt')}>Inter</a> and
+      <a href={url('Inter-LICENSE.txt')}>Inter</a> and{' '}
       <a href={url('Lucide-LICENSE.txt')}>Lucide icons</a>.
     </p>
   </article>

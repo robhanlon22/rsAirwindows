@@ -1,6 +1,6 @@
 //! A pull counter catches duplicate work even for effects that return silence.
 use super::*;
-use objc2_core_audio_types::{SMPTETime, SMPTETimeFlags, SMPTETimeType};
+use objc2_core_audio_types::{AudioTimeStampFlags, SMPTETime, SMPTETimeFlags, SMPTETimeType};
 use std::cell::Cell;
 
 thread_local! {

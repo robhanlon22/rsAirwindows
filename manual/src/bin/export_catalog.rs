@@ -1,18 +1,19 @@
 //! Export the host-facing effect catalog as JSON for the documentation site.
 #![forbid(unsafe_code)]
 
-use airwindows_catalog::entries;
 use airwindows_dsp::Metadata;
+use airwindows_manual::{Collection, Entry, entries};
 use std::fmt::Write;
 
 const RATES: [u32; 6] = [44_100, 48_000, 88_200, 96_000, 176_400, 192_000];
 
 fn main() {
-    let effects = entries().map(|entry| effect(entry.metadata, entry.module));
+    let effects = entries().map(effect);
     println!("{}", array(effects));
 }
 
-fn effect(desc: &Metadata, module: &str) -> String {
+fn effect(entry: &Entry) -> String {
+    let desc = entry.metadata;
     let params = (0..desc.params.len()).map(|index| parameter(desc, index));
     let latency = RATES.map(|rate| {
         let samples = desc.latency_at(f64::from(rate));
@@ -22,8 +23,25 @@ fn effect(desc: &Metadata, module: &str) -> String {
         ("name", quote(desc.name)),
         ("plugin", quote(&desc.plugin_name())),
         ("id", quote(&desc.id())),
+        (
+            "auSubtype",
+            u32::from_be_bytes(desc.au_subtype()).to_string(),
+        ),
         ("parent", desc.parent.map_or_else(|| "null".into(), quote)),
-        ("module", quote(module)),
+        ("module", quote(entry.module)),
+        ("category", quote(entry.category)),
+        (
+            "recommended",
+            entry.belongs(Collection::Recommended).to_string(),
+        ),
+        ("basic", entry.belongs(Collection::Basic).to_string()),
+        ("latest", entry.belongs(Collection::Latest).to_string()),
+        ("console", entry.console.to_string()),
+        ("compatible", entry.mono.to_string()),
+        ("summary", quote(entry.summary)),
+        ("guide", quote(entry.guide)),
+        ("signalPath", quote(entry.signal_path)),
+        ("article", quote(entry.article)),
         ("mono", desc.mono.to_string()),
         ("params", array(params)),
         ("latency", array(latency)),
@@ -47,12 +65,11 @@ fn parameter(desc: &Metadata, index: usize) -> String {
     ])
 }
 
-// The host represents menu entries by equally spaced normalized values,
-// regardless of where the DSP switches between them.
-fn menu_values(desc: &Metadata, index: usize) -> impl Iterator<Item = f64> + use<> {
+// Use the same positions as the editor, including uneven menus.
+fn menu_values(desc: &Metadata, index: usize) -> impl Iterator<Item = f64> + '_ {
     let steps = desc.menu_steps(index);
     let count = if steps == 0 { 0 } else { steps + 1 };
-    (0..count).map(move |step| step as f64 / steps as f64)
+    (0..count).filter_map(move |step| desc.menu_value(index, step))
 }
 
 fn setup_latency(desc: &Metadata) -> String {

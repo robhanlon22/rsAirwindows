@@ -1,0 +1,20 @@
+---
+import { renderMarkdown } from '../../lib/markdown';
+import Manual from '../../layouts/Manual.astro';
+import { product } from '../../lib/products';
+const { source, url } = product('consolidated');
+const content = renderMarkdown('src/content/rack.md', source('rack/README.md'));
+---
+
+<Manual
+  title="VCV Rack"
+  edition="consolidated"
+  guide="consolidated/rack/"
+  section="Get started"
+  description="Patch a stereo voice, add CV to the first ten controls or route polyphonic signals through Consolidated for VCV Rack 2."
+>
+  <article class="guide">
+    <a href={url('start/#install')}>Get started with Consolidated</a>
+    <Fragment set:html={content} />
+  </article>
+</Manual>

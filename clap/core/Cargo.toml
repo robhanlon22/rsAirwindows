@@ -1,0 +1,21 @@
+[package]
+name = "airwindows-clap-core"
+edition.workspace = true
+version.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+timer = ["clack-extensions/timer"]
+
+[dependencies]
+clack-plugin.workspace = true
+clack-extensions = { workspace = true, features = ["clack-plugin", "gui", "raw-window-handle_06"] }
+raw-window-handle.workspace = true
+
+[dev-dependencies]
+allocation-counter.workspace = true
+
+[lints]
+workspace = true

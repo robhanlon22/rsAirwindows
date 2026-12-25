@@ -1,0 +1,35 @@
+<h3>macOS</h3>
+<p>
+  In Finder, press <strong>Shift–Command–G</strong> and paste the path. Mac bundles are signed
+  locally without notarization.
+</p>
+<ul>
+  <li>
+    CLAP <code>~/Library/Audio/Plug-Ins/CLAP/</code>
+  </li>
+  <li>
+    VST3 <code>~/Library/Audio/Plug-Ins/VST3/</code>
+  </li>
+  <li>
+    Audio Units <code>~/Library/Audio/Plug-Ins/Components/</code>
+  </li>
+</ul>
+<slot />
+<h3>Windows</h3>
+<ul>
+  <li>
+    CLAP <code>%LOCALAPPDATA%\Programs\Common\CLAP\</code>
+  </li>
+  <li>
+    VST3 <code>%LOCALAPPDATA%\Programs\Common\VST3\</code>
+  </li>
+</ul>
+<h3>Linux</h3>
+<ul>
+  <li>
+    CLAP <code>~/.clap/</code>
+  </li>
+  <li>
+    VST3 <code>~/.vst3/</code>
+  </li>
+</ul>

@@ -1,99 +1,33 @@
-//! A coalescing mailbox per parameter. The editor never touches the bank
-//! being rendered. The process/flush side takes at most one value per ID,
-//! then reports it in CLAP's plain units to the host.
+//! Translate panel edits into the fixed parameter bank and host units.
 use crate::controls::Bank;
+use airwindows_clap_core::Gestures;
 use airwindows_dsp::Metadata;
 use airwindows_panel::Edit;
-use clack_plugin::{
-    events::event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent},
-    prelude::*,
-};
-use std::sync::atomic::{
-    AtomicU64,
-    Ordering::{Acquire, Relaxed, Release},
-};
-
-const BEGIN: u64 = 1 << 32;
-const SET: u64 = 1 << 33;
-const END: u64 = 1 << 34;
-const VALUE: u64 = 0xffff_ffff;
-
-// Concatenate two ordered batches, coalescing a release followed by a
-// fresh press into one gesture. If a begin reached the host, neither a
-// second begin nor an end before the latest pending value can overtake it.
-fn append(old: u64, new: u64) -> u64 {
-    let boundary = old & END != 0 && new & BEGIN != 0;
-    let edges = if boundary {
-        (old & BEGIN) | (new & END)
-    } else {
-        (old | new) & (BEGIN | END)
-    };
-    let value = if new & SET != 0 { new } else { old };
-    edges | (value & (SET | VALUE))
-}
-
-#[derive(Debug, Default)]
-struct Slot {
-    pending: AtomicU64,
-    retry: AtomicU64,
-}
+use clack_plugin::prelude::OutputEvents;
 
 #[derive(Debug)]
-pub(super) struct Edits(Box<[Slot]>);
+pub(super) struct Edits(Gestures);
 
 impl Edits {
     pub(super) fn new(count: usize) -> Self {
-        Self((0..count).map(|_| Slot::default()).collect())
+        Self(Gestures::new(count))
     }
 
     pub(super) fn send(&self, edit: Edit) {
-        let (i, next) = match edit {
-            Edit::Begin(i) => (i, BEGIN),
-            Edit::Set(i, x) => (i, SET | u64::from(x.to_bits())),
-            Edit::End(i) => (i, END),
-            _ => return,
-        };
-        let _ = self.0[i]
-            .pending
-            .try_update(Release, Relaxed, |bits| Some(append(bits, next)));
+        match edit {
+            Edit::Begin(i) => self.0.begin(i, 0),
+            Edit::Set(i, x) => self.0.set(i, x, 0),
+            Edit::End(i) => self.0.end(i, 0),
+            _ => {}
+        }
     }
 
     pub(super) fn flush(&self, desc: &Metadata, bank: &Bank, out: &mut OutputEvents<'_>) {
-        let mut changed = false;
-        for (index, slot) in self.0.iter().enumerate() {
-            let event = slot.pending.swap(0, Acquire);
-            let old = slot.retry.load(Relaxed);
-            if event | old == 0 {
-                continue;
-            }
-            let id = ClapId::new(index as u32);
-            if event & SET != 0 {
-                bank.stage(index, f32::from_bits(event as u32));
-                changed = true;
-            }
-            // Retry only undelivered events, preserving the newest value.
-            // The host may have room for just one event at a time.
-            let mut event = append(old, event);
-            if event & BEGIN != 0 && out.try_push(ParamGestureBeginEvent::new(0, id)).is_ok() {
-                event &= !BEGIN;
-            }
-            if event & (BEGIN | SET) == SET {
-                let value = desc.params[index].host_value(f64::from(f32::from_bits(event as u32)));
-                if out
-                    .try_push(ParamValueEvent::new(0, id, Pckn::match_all(), value))
-                    .is_ok()
-                {
-                    event &= !(SET | VALUE);
-                }
-            }
-            if event & (BEGIN | SET | END) == END
-                && out.try_push(ParamGestureEndEvent::new(0, id)).is_ok()
-            {
-                event = 0;
-            }
-            slot.retry.store(event, Relaxed);
-        }
-        if changed {
+        if self.0.flush_fixed(
+            out,
+            |i, x| bank.stage(i, x),
+            |i, x| desc.params[i].host_value(f64::from(x)),
+        ) {
             bank.commit();
         }
     }
@@ -102,7 +36,13 @@ impl Edits {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clack_plugin::events::io::EventBuffer;
+    use clack_plugin::{
+        events::{
+            event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent},
+            io::EventBuffer,
+        },
+        prelude::ClapId,
+    };
 
     #[test]
     fn retries_keep_one_matched_gesture_and_the_latest_value() {
@@ -149,15 +89,5 @@ mod tests {
         events.clear();
         edits.flush(desc, &bank, &mut events.as_output());
         assert!(events.is_empty());
-    }
-
-    #[test]
-    fn a_drag_restarted_between_callbacks_has_no_duplicate_begin() {
-        assert_eq!(append(END, BEGIN), 0);
-        assert_eq!(append(BEGIN | END, BEGIN), BEGIN);
-        assert_eq!(
-            append(BEGIN | SET | 123 | END, BEGIN | END | SET | 45),
-            BEGIN | SET | 45 | END
-        );
     }
 }

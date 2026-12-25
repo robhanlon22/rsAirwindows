@@ -1,6 +1,7 @@
 //! Repository tasks. Keep this crate independent of DSP so checks can run before it builds.
 #![forbid(unsafe_code)]
 
+use airwindows_build::Release;
 use clap::{CommandFactory, Parser};
 use std::env;
 use std::fs;
@@ -8,8 +9,6 @@ use std::io::{self, Error};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use xtask::Package;
-
-mod release;
 
 /// Check, test and package rsAirwindows.
 #[derive(Debug, Parser)]
@@ -65,7 +64,16 @@ fn dispatch() -> io::Result<()> {
     match Task::parse() {
         Task::Check { format } => check(format),
         Task::Test { prebuilt, exclude } => test(prebuilt.as_deref(), &exclude),
-        Task::Release { stamp, publish } => release::run(stamp, publish),
+        Task::Release { stamp, publish } => {
+            let mode = if stamp {
+                Release::Stamp
+            } else if publish {
+                Release::Publish
+            } else {
+                Release::Rehearse
+            };
+            mode.run("rsAirwindows")
+        }
         Task::Package(_) => package("airwindows-package"),
         Task::Verify(_) => package("verify"),
     }

@@ -3,17 +3,9 @@ import { ArrowUpRight, ChevronRight, CodeXml, BookOpen } from '@lucide/astro';
 import Manual from '../../layouts/Manual.astro';
 import Save from '../../components/Save.astro';
 import Copy from '../../components/Copy.astro';
-import { build } from '../../lib/commands';
-import {
-  effects,
-  url,
-  repo,
-  page,
-  moreLike,
-  mention,
-  categoryLink,
-  type Entry,
-} from '../../lib/manual';
+import { build, launch } from '../../lib/commands';
+import { effects, url, repo, page, moreLike, mention, type Entry } from '../../lib/manual';
+import { product } from '../../lib/products';
 import '../../styles/effect.css';
 
 export function getStaticPaths() {
@@ -25,6 +17,12 @@ interface Props {
 }
 const { effect: e } = Astro.props;
 const related = moreLike(e);
+const consolidated = product('consolidated');
+const preview = consolidated.url('screens/' + e.name + '.png');
+const contextual = (href: string, alternate: string) => ({ href, 'data-alternate': alternate });
+const directory = (path = '') => contextual(url(path), consolidated.url(path));
+const detail = (target: Entry) => contextual(page(target), page(target, true));
+const category = directory('?category=' + encodeURIComponent(e.category));
 const source = repo + '/blob/main/plugins/' + e.module + '/src/lib.rs';
 const changing = e.latency.some((l) => l.samples !== e.latency[0].samples);
 const setup = e.params.find((p) => p.setup);
@@ -39,7 +37,7 @@ function value(text: string, p: Entry['params'][number]) {
 }
 ---
 
-<Manual title={e.plugin} description={e.summary} section="Directory">
+<Manual effect={e} title={e.plugin} description={e.summary} section="Directory">
   <article
     class="effect"
     data-pagefind-body
@@ -47,21 +45,21 @@ function value(text: string, p: Entry['params'][number]) {
     data-pagefind-filter="plugin[data-slug]"
   >
     <div class="crumbs" data-pagefind-ignore>
-      <a href={url()}>Directory</a>
+      <a {...directory()}>Directory</a>
       <ChevronRight size={15} />
-      <a href={categoryLink(e.category)}>{e.category}</a>
+      <a {...category}>{e.category}</a>
     </div>
     <header class="effect-title">
       <div>
         <h1 data-pagefind-meta="title">
-          <span>rs</span>
+          <span data-context="suite">rs</span>
           {e.name}
         </h1>
         <p>{e.summary}</p>
       </div>
       <div class="save-links" data-pagefind-ignore>
         <Save name={e.plugin} showLabel />
-        <a href={url('?category=saved')}>Saved list</a>
+        <a {...directory('?category=saved')}>Saved list</a>
       </div>
     </header>
     <div class="detail">
@@ -73,14 +71,41 @@ function value(text: string, p: Entry['params'][number]) {
           <p>
             {e.guide.split(/(\brs[A-Za-z0-9]+\b)/g).map((word) => {
               const target = mention(word);
-              return target && target.slug !== e.slug ? <a href={page(target)}>{word}</a> : word;
+              if (!target) return word;
+              return target.slug === e.slug ? (
+                <>
+                  <span data-context="suite">rs</span>
+                  {target.name}
+                </>
+              ) : (
+                <a {...detail(target)}>
+                  <span data-context="suite">rs</span>
+                  {target.name}
+                </a>
+              );
             })}
           </p>
         </section>
+        {e.console && (
+          <figure class="desk">
+            <a href={preview}>
+              <img
+                src={preview}
+                width="1200"
+                height="750"
+                alt={e.name + ' desk in the Consolidated browser'}
+              />
+            </a>
+            <figcaption>
+              {e.name} in <a href={consolidated.url('start/#browser')}>Consolidated</a>. The
+              individual plug-in uses the same desk.
+            </figcaption>
+          </figure>
+        )}
         {routing && (
           <p class="routing">
             For the signal path and gain settings, see{' '}
-            <a href={url('start/#console')}>Routing Console8</a>.
+            <a {...directory('start/#console')}>Routing Console8</a>.
           </p>
         )}
         <section>
@@ -127,35 +152,91 @@ function value(text: string, p: Entry['params'][number]) {
               </tbody>
             </table>
           ) : (
-            <p>No adjustable controls.</p>
+            <p>
+              This effect has no controls of its own.
+              <span data-context="consolidated"> Use Input and Output for level matching.</span>
+            </p>
           )}
         </section>
         {e.auStart && (
           <section>
             <h2>Original Airwindows AU settings</h2>
             <p>{e.auStart}</p>
-            <a href={url('presets/' + e.plugin + '.aupreset')} download>
-              Download the {e.plugin} AU preset
-            </a>
+            <p>Choose the preset for the plug-in you loaded.</p>
+            <ul class="preset-links">
+              <li>
+                {e.plugin}{' '}
+                <a
+                  href={url('presets/' + e.plugin + '.aupreset')}
+                  aria-label={e.plugin + ' AUv2 preset'}
+                  download
+                >
+                  AUv2
+                </a>
+              </li>
+              <li>
+                Consolidated{' '}
+                <a
+                  href={consolidated.url('presets/' + e.plugin + '.aupreset')}
+                  aria-label={e.name + ' in Consolidated, AUv2 preset'}
+                  download
+                >
+                  AUv2
+                </a>{' '}
+                or{' '}
+                <a
+                  href={consolidated.url('presets/auv3/' + e.plugin + '-AUv3.aupreset')}
+                  aria-label={e.name + ' in Consolidated, AUv3 preset'}
+                  download
+                >
+                  AUv3
+                </a>
+              </li>
+            </ul>
           </section>
+        )}
+        {e.article && (
+          <details class="original" id="airwindopedia">
+            <summary>Airwindopedia by Chris Johnson</summary>
+            {e.article
+              .replace(/^# /, '')
+              .split(/\n\s*\n/)
+              .map((text) => (
+                <p>{text}</p>
+              ))}
+          </details>
         )}
       </div>
       <aside class="specs" aria-label="Plug-in details" data-pagefind-ignore>
         <section>
-          <h2>Plug-in details</h2>
+          <h2 data-context="suite">Individual plug-in</h2>
+          <h2 data-context="consolidated">Consolidated</h2>
           <dl>
-            <div>
+            <div data-context="consolidated">
+              <dt>Formats</dt>
+              <dd>CLAP / VST3 / AUv2 / AUv3 / LV2</dd>
+            </div>
+            <div data-context="consolidated">
+              <dt>Editor</dt>
+              <dd>{e.console ? 'Console desk' : 'Standard'}</dd>
+            </div>
+            <div data-context="consolidated">
+              <dt>Mono filter</dt>
+              <dd>{e.compatible ? 'Included' : 'Excluded'}</dd>
+            </div>
+            <div data-context="suite">
               <dt>Audio Unit</dt>
               <dd>{e.mono ? 'Mono' : 'Stereo'}</dd>
             </div>
-            <div>
+            <div data-context="suite">
               <dt>CLAP / VST3</dt>
               <dd>{e.mono ? 'Independent L/R' : 'Stereo'}</dd>
             </div>
             <div class="identity">
               <dt>CLAP ID</dt>
               <dd>
-                <code>{e.id}</code>
+                <code data-context="suite">{e.id}</code>
+                <code data-context="consolidated">rsAirwindows.Consolidated</code>
               </dd>
             </div>
             {!delays.length && (
@@ -188,10 +269,24 @@ function value(text: string, p: Entry['params'][number]) {
             </table>
           )}
         </section>
-        <section>
+        <section data-context="consolidated">
+          <h2>Open in the app</h2>
+          <Copy command={launch(e.name)} />
+          <a href={consolidated.url('start/')}>Build and install Consolidated</a>
+          <p>
+            <a href={consolidated.url('rack/')}>Use in VCV Rack</a>
+          </p>
+          <p>
+            <a href={page(e)}>Build {e.plugin} separately</a>
+          </p>
+        </section>
+        <section data-context="suite">
           <h2>Build this plug-in</h2>
           <Copy command={build([e.plugin])} />
           <a href={url('start/')}>Build and install guide</a>
+          <p>
+            <a href={page(e, true)}>Use {e.name} in Consolidated</a>
+          </p>
         </section>
         <section>
           <h2>Sources</h2>
@@ -217,10 +312,13 @@ function value(text: string, p: Entry['params'][number]) {
         </section>
         {!!related.length && (
           <section>
-            <h2>Related plug-ins</h2>
+            <h2>Related effects</h2>
             {related.map((other) => (
-              <a class="resource" href={page(other)}>
-                {other.plugin}
+              <a class="resource" {...detail(other)}>
+                <span>
+                  <span data-context="suite">rs</span>
+                  {other.name}
+                </span>
                 <ChevronRight size={15} />
               </a>
             ))}
@@ -228,8 +326,8 @@ function value(text: string, p: Entry['params'][number]) {
         )}
       </aside>
     </div>
-    <a class="return" href={categoryLink(e.category)}>
-      Browse all {e.category} plug-ins →
+    <a class="return" {...category}>
+      Browse all {e.category} effects →
     </a>
   </article>
 </Manual>

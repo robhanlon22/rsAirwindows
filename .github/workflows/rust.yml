@@ -18,6 +18,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  codeql:
+    if: github.event_name == 'push'
+    permissions:
+      contents: read
+      security-events: write
+    uses: ./.github/workflows/codeql.yml
+
   checks:
     if: github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
@@ -56,7 +63,7 @@ jobs:
           node-version: 26
           cache: npm
           cache-dependency-path: site/package-lock.json
-      - name: Build and check the plug-in manual
+      - name: Build and check the shared manual
         working-directory: site
         run: |
           npm ci --ignore-scripts
@@ -278,8 +285,9 @@ jobs:
       - name: Check Mac-only code
         if: matrix.format == 'au'
         run: |
-          cargo clippy --locked --all-targets -p airwindows-au -p airwindows-host -p airwindows-package -- -D warnings
-          cargo test --locked -p airwindows-au -p airwindows-package
+          adapters=(-p airwindows-au -p airwindows-au-core -p airwindows-host-kit -p airwindows-package -p airwindows-packaging)
+          cargo clippy --locked --all-targets --all-features "${adapters[@]}" -p airwindows-host -- -D warnings
+          cargo test --locked --all-features "${adapters[@]}"
       - name: Identify the native build environment
         id: image
         shell: bash
@@ -289,7 +297,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ci-dist
-          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'catalog/**', 'plugins/**', 'packaging/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
+          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'catalog/**', 'plugins/**', 'packaging/**', 'build/**', 'host-kit/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
       - name: Package and check the catalog or a representative selection
         shell: bash
         env:
@@ -350,7 +358,7 @@ jobs:
           done
 
   release:
-    needs: verify-linux
+    needs: [verify-linux, codeql]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     concurrency:
@@ -370,7 +378,7 @@ jobs:
         run: cargo xtask release --publish
 
   deploy:
-    needs: verify-linux
+    needs: [verify-linux, codeql]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

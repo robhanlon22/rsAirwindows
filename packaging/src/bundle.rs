@@ -3,6 +3,7 @@
 
 use crate::{check_directory, conflict, existing};
 use airwindows_dsp::{Metadata, VENDOR};
+use airwindows_packaging::{copy, macos};
 use object::read::macho::MachOFile64;
 use std::fs;
 use std::io::{self, Error, ErrorKind};
@@ -76,62 +77,28 @@ pub(super) fn package(
     at(&contents, fs::create_dir_all(contents.join("MacOS")))?;
     at(&resources, fs::create_dir(&resources))?;
     copy(binary, &staged)?;
-    copy(&root.join("LICENSE"), &resources.join("LICENSE"))?;
+    copy(&root.join("LICENSE"), resources.join("LICENSE"))?;
     let xml = manifest(&executable, &identifier, &component);
     at(&plist, fs::write(&plist, xml))?;
-    run(Command::new("/usr/bin/plutil").arg("-lint").arg(&plist))?;
+    macos::run(Command::new("/usr/bin/plutil").arg("-lint").arg(&plist))?;
 
     let install_name = format!("@rpath/{bundle_name}/Contents/MacOS/{executable}");
-    run(Command::new("/usr/bin/install_name_tool")
-        .arg("-id")
-        .arg(install_name)
-        .arg(&staged))?;
-    run(Command::new("/usr/bin/strip").arg("-x").arg(&staged))?;
+    macos::run(
+        Command::new("/usr/bin/install_name_tool")
+            .arg("-id")
+            .arg(install_name)
+            .arg(&staged),
+    )?;
+    macos::run(Command::new("/usr/bin/strip").arg("-x").arg(&staged))?;
     at(
         &staged,
         check_binary(&fs::read(&staged)?, format, entry.has_editor()),
     )?;
-    run(Command::new("/usr/bin/codesign")
-        .args(["--force", "--sign", "-", "--timestamp=none"])
-        .arg(&bundle))?;
-    run(Command::new("/usr/bin/codesign")
-        .args(["--verify", "--strict"])
-        .arg(&bundle))
+    macos::sign(&bundle, None)
 }
 
 fn at<T>(path: &Path, result: io::Result<T>) -> io::Result<T> {
     result.map_err(|error| Error::new(error.kind(), format!("{}: {error}", path.display())))
-}
-
-fn copy(source: &Path, destination: &Path) -> io::Result<()> {
-    fs::copy(source, destination).map_err(|error| {
-        Error::new(
-            error.kind(),
-            format!(
-                "copy {} to {}: {error}",
-                source.display(),
-                destination.display()
-            ),
-        )
-    })?;
-    Ok(())
-}
-
-// Keep successful parallel jobs quiet. Include both output streams on error
-// because plutil and the signing tools report failures on different streams.
-fn run(command: &mut Command) -> io::Result<()> {
-    let output = command
-        .output()
-        .map_err(|error| Error::new(error.kind(), format!("could not run {command:?}: {error}")))?;
-    if !output.status.success() {
-        return Err(Error::other(format!(
-            "{command:?} failed ({})\n{}\n{}",
-            output.status,
-            String::from_utf8_lossy(&output.stdout).trim(),
-            String::from_utf8_lossy(&output.stderr).trim()
-        )));
-    }
-    Ok(())
 }
 
 fn check_binary(data: &[u8], format: &str, editor: bool) -> io::Result<()> {
@@ -216,24 +183,13 @@ fn au_entry(desc: &Metadata, name: &str) -> String {
 }
 
 fn manifest(executable: &str, identifier: &str, component: &str) -> String {
-    let version = env!("CARGO_PKG_VERSION");
-    let build = env!("CARGO_PKG_VERSION_MAJOR");
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-    <key>CFBundleDevelopmentRegion</key><string>en</string>
-    <key>CFBundleName</key><string>{executable}</string>
-    <key>CFBundleExecutable</key><string>{executable}</string>
-    <key>CFBundleIdentifier</key><string>{identifier}</string>
-    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
-    <key>CFBundlePackageType</key><string>BNDL</string>
-    <key>CFBundleShortVersionString</key><string>{version}</string>
-    <key>CFBundleVersion</key><string>{build}</string>
-{component}</dict>
-</plist>
-"#
+    macos::manifest(
+        executable,
+        identifier,
+        "BNDL",
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        component,
     )
 }
 

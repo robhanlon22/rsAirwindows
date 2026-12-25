@@ -8,7 +8,7 @@ const read = (file) => readFileSync(file, 'utf8').replaceAll('\r', '');
 const effects = JSON.parse(
   execFileSync(
     'cargo',
-    ['run', '--locked', '-q', '-p', 'airwindows-catalog', '--bin', 'export_catalog'],
+    ['run', '--locked', '-q', '-p', 'airwindows-manual', '--bin', 'export_catalog'],
     { encoding: 'utf8', maxBuffer: 8 * 1024 * 1024 }
   )
 );
@@ -23,9 +23,6 @@ function editorial(file) {
 }
 
 const posts = editorial('posts');
-const descriptions = editorial('descriptions');
-const guides = editorial('guides');
-const technical = editorial('technical');
 const auStarts = editorial('au-starts');
 // A ledger row can cover a whole family, or several unrelated fixes can
 // affect one processor. Keep the listening notes explicit for each member.
@@ -43,76 +40,14 @@ for (const { records, effects: targets, note } of JSON.parse(read('src/data/diff
     notes.push(note);
   }
 }
-const fold = (text) => text.toLowerCase().replaceAll(/[^a-z0-9]/g, '');
-const canonical = new Map(effects.map((e) => [fold(e.name), e.name]));
-const index = read('../Airwindopedia.txt').split(/^#{8,}[ \t]+/m, 1)[0];
-const categories = new Map();
-for (const [, category, list] of index
-  .split('# Categories')
-  .at(-1)
-  .matchAll(/^([A-Za-z -]+): (.*)$/gm)) {
-  // Two lists use a period or omit the space after a comma.
-  for (const token of list.split(/[,.]/)) {
-    const name = canonical.get(fold(token));
-    assert(name, 'Unmapped Airwindopedia name: ' + token);
-    categories.set(name, category);
-  }
-}
-
-const additions = {
-  Consoles: [
-    'ConsoleHChannel',
-    'ConsoleHBuss',
-    'ConsoleHPre',
-    'ConsoleR',
-    'ConsoleXChannel',
-    'ConsoleXBuss',
-    'ConsoleXPre',
-    'ConsoleX2Buss',
-    'ConsoleX2Channel',
-    'ConsoleX2Pre',
-    'ConsoleX3',
-  ],
-  Biquads: ['BiquadStereo'],
-  Reverb: ['Ultralight3'],
-  Filter: ['CStrip', 'FastDistance2', 'MidBump'],
-  Dynamics: ['Dynamics4', 'Gatelinked'],
-  Effects: ['Pafnuty'],
-  'Amp Sims': ['PointyDeluxe2', 'PunchyGuitar'],
-  Utility: ['SampleUndelay'],
-  Saturation: ['Spiral3'],
-  Tape: ['TapeHack3'],
-};
-for (const [category, list] of Object.entries(additions)) {
-  for (const name of list) {
-    assert(names.has(name), 'Unknown category assignment: ' + name);
-    if (!categories.has(name)) categories.set(name, category);
-  }
-}
-const recommended = new Set();
-for (const line of read('../what.txt').split('\n')) {
-  const collections = line.match(/\[coll=([^\]]+)\]/)?.[1].split(',');
-  if (collections?.includes('Recommended')) {
-    const name = canonical.get(fold(line.split(' ')[0]));
-    if (name) recommended.add(name);
-  }
-}
-
 const plugins = new Set(effects.map((e) => e.plugin));
 const catalog = effects.map((effect) => {
-  const { name, mono, parent } = effect;
+  const { name, mono, parent, category, guide } = effect;
   const base = parent ?? (mono ? name.replace(/mono$/i, '') : name);
-  const category = categories.get(name) ?? categories.get(base);
   const post = posts[name] ?? posts[base];
-  const guide = guides[name] ?? (mono ? guides[base] : null);
-  const summary = descriptions[name];
-  const signalPath = technical[name];
   const changes = differences.get(name);
   if (parent) assert(changes.length, 'Missing fork comparison: ' + name);
   assert(category && names.has(base), 'Missing category or parent: ' + name);
-  assert(summary?.trim(), 'Missing description: ' + name);
-  assert(guide?.trim(), 'Missing listening notes: ' + name);
-  assert(signalPath?.trim(), 'Missing signal path: ' + name);
   for (const mention of guide.match(/\brs[A-Za-z0-9]+\b/g) ?? []) {
     assert(plugins.has(mention), 'Unknown plug-in in ' + name + ' guide: ' + mention);
   }
@@ -124,16 +59,11 @@ const catalog = effects.map((effect) => {
   }
   return {
     ...effect,
-    category,
     post,
-    guide,
-    signalPath,
     auStart: auStarts[name],
     changes,
-    summary,
     base,
     slug: name.toLowerCase(),
-    recommended: recommended.has(name),
   };
 });
 catalog.sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));

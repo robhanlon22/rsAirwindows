@@ -14,8 +14,10 @@ use vst3::Steinberg::{
 };
 
 pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
-    let loaded = Module::load(&crate::binary(desc, "vst3", "vst3")?)?;
-    exercise(&loaded.factory, desc);
+    // SAFETY: Only trusted suite binaries are loaded. All derived interfaces
+    // are dropped before this module, including on early return.
+    let loaded = unsafe { Module::load(&crate::binary(desc, "vst3", "vst3")?) }?;
+    exercise(loaded.factory(), desc);
     assert!(loaded.close());
     Ok(())
 }

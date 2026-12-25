@@ -5,10 +5,11 @@ mod timer;
 
 use crate::{setup::Connection, state::State};
 use airwindows_panel::{Edit, Factory, Feed, Panel, Size, View};
-use raw_window_handle::{RawWindowHandle, WindowHandle};
+use airwindows_vst3_core::view::{raw_parent, supports_platform};
+use raw_window_handle::WindowHandle;
 use std::{
     cell::{Cell, RefCell},
-    ffi::{CStr, c_void},
+    ffi::c_void,
     ptr,
     rc::Rc,
     sync::Arc,
@@ -20,13 +21,6 @@ use vst3::{
         kResultFalse, kResultOk, tresult,
     },
 };
-
-#[cfg(target_os = "macos")]
-const PLATFORM: &CStr = c"NSView";
-#[cfg(target_os = "windows")]
-const PLATFORM: &CStr = c"HWND";
-#[cfg(target_os = "linux")]
-const PLATFORM: &CStr = c"X11EmbedWindowID";
 
 struct Editor {
     factory: Factory,
@@ -147,33 +141,20 @@ impl vst3::Steinberg::IPlugViewContentScaleSupportTrait for Editor {
 impl IPlugViewTrait for Editor {
     unsafe fn isPlatformTypeSupported(&self, kind: FIDString) -> tresult {
         // SAFETY: The host supplies a NUL-terminated platform identifier.
-        if !kind.is_null() && unsafe { CStr::from_ptr(kind) } == PLATFORM {
-            kResultOk
-        } else {
-            kResultFalse
-        }
+        unsafe { supports_platform(kind) }
     }
 
     unsafe fn attached(&self, parent: *mut c_void, kind: FIDString) -> tresult {
-        if parent.is_null() || self.child.borrow().is_some() {
+        let Some(handle) = raw_parent(parent) else {
+            return kInvalidArgument;
+        };
+        if self.child.borrow().is_some() {
             return kInvalidArgument;
         }
         // SAFETY: The identifier is live throughout attached.
-        if unsafe { self.isPlatformTypeSupported(kind) } != kResultOk {
+        if unsafe { supports_platform(kind) } != kResultOk {
             return kResultFalse;
         }
-        #[cfg(target_os = "macos")]
-        let handle = RawWindowHandle::AppKit(raw_window_handle::AppKitWindowHandle::new(
-            ptr::NonNull::new(parent).expect("nonnull parent"),
-        ));
-        #[cfg(target_os = "windows")]
-        let handle = RawWindowHandle::Win32(raw_window_handle::Win32WindowHandle::new(
-            std::num::NonZeroIsize::new(parent as isize).expect("nonnull parent"),
-        ));
-        #[cfg(target_os = "linux")]
-        let handle = RawWindowHandle::Xlib(raw_window_handle::XlibWindowHandle::new(
-            parent as usize as _,
-        ));
         // SAFETY: VST3 keeps the platform-specific parent alive until
         // removed. The child is closed synchronously before removed returns.
         let parent = unsafe { WindowHandle::borrow_raw(handle) };

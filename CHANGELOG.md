@@ -1,5 +1,11 @@
 # rsAirwindows changelog
 
+## Numbered releases
+
+- The [manual](https://robhanlon22.github.io/rsAirwindows/) now covers individual plug-ins, [Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/) and [Meter](https://robhanlon22.github.io/rsAirwindows/meter/). Search original articles and guides, open the same effect in either directory and download the preset for the right product and AU format.
+- [airwindows-manual](manual/README.md) supplies the offline browser and web directory from one catalog. The projects share host adapters, native validation helpers, packaging and release tools. The processor kernels, plug-in IDs and automation mappings are unchanged.
+- Each project numbers releases from its own main branch. Download the named source archive for a stamped build. A Git checkout reports build 0.
+
 ## 0.10.1
 
 - Fixed a macOS build error when compiling an Audio Unit without a console editor. The AU adapter now requests both AppKit features needed for `NSView`. Audio processing and plug-in IDs are unchanged.

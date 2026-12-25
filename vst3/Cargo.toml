@@ -9,6 +9,7 @@ publish = false
 crate-type = ["rlib"]
 
 [dependencies]
+airwindows-vst3-core.workspace = true
 airwindows-panel.workspace = true
 raw-window-handle.workspace = true
 airwindows-dsp = { workspace = true, features = ["process-tables"] }

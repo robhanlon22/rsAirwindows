@@ -7,6 +7,7 @@ use std::panic::{AssertUnwindSafe, catch_unwind};
 use airwindows_dsp::{Descriptor, Effect, bypass::DryDelay};
 
 use crate::state::{ActivePreset, State};
+use airwindows_vst3_core::automation::Track;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Precision {
@@ -26,27 +27,6 @@ impl Buses {
         output: true,
     };
 }
-
-/// Cache a future automation point by value. Never retain a host queue.
-#[derive(Clone, Copy)]
-pub(crate) enum Cursor {
-    Start,
-    Pending {
-        id: u32,
-        points: i32,
-        index: i32,
-        offset: usize,
-        value: f64,
-        // Previous point offset + 1, including zero for the implicit point.
-        origin: usize,
-        start: f64,
-        continuous: bool,
-        lookahead: Option<(usize, f64)>,
-    },
-    Done,
-}
-
-pub(crate) type Track = (Cursor, Option<(u32, f64)>);
 
 // Retain a failed instance until the host resets or deactivates it so that
 // a failure cannot free its buffers on the render thread.
@@ -83,7 +63,7 @@ impl Engine {
             precision: Precision::Single,
             buses: None,
             params: vec![0.0; desc.params.len()].into_boxed_slice(),
-            cursors: vec![(Cursor::Start, None); desc.params.len() + 1].into_boxed_slice(),
+            cursors: vec![Track::START; desc.params.len() + 1].into_boxed_slice(),
             left: vec![],
             right: vec![],
             delay: DryDelay::default(),

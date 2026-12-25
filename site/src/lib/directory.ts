@@ -1,4 +1,4 @@
-import { build } from './commands';
+import { build, favorites } from './commands';
 import { getSaved } from './saved';
 
 function element<T extends HTMLElement = HTMLElement>(id: string) {
@@ -16,6 +16,10 @@ const clear = element('clear');
 const message = element('message');
 const filters = document.querySelectorAll<HTMLButtonElement>('[data-filter]');
 const buildList = element('build-list');
+const browser = document.querySelector<HTMLElement>('.browser')!;
+const consolidated = browser.dataset.edition === 'consolidated';
+const guideResults = element('guide-results');
+const guideLinks = guideResults.querySelectorAll<HTMLElement>('[data-guide-link]');
 const normalize = (term: string) => term.toLowerCase().replace(/[^a-z0-9]+/g, '');
 const entries = Array.from(catalog.querySelectorAll('li'), (row) => {
   const d = row.dataset;
@@ -25,6 +29,9 @@ const entries = Array.from(catalog.querySelectorAll('li'), (row) => {
     slug: d.slug!,
     category: d.category!,
     recommended: row.hasAttribute('data-recommended'),
+    basic: row.hasAttribute('data-basic'),
+    latest: row.hasAttribute('data-latest'),
+    desk: row.hasAttribute('data-desk'),
     variant: row.hasAttribute('data-variant'),
     controls: Number(d.controls),
     latency: Number(d.latency),
@@ -53,11 +60,13 @@ function arrange() {
 
 type Pagefind = {
   filters(): Promise<unknown>;
-  search(q: string): Promise<{ filters: { plugin?: Record<string, number> } }>;
+  search(
+    q: string
+  ): Promise<{ filters: { plugin?: Record<string, number>; guide?: Record<string, number> } }>;
 };
 let searchEngine: Promise<Pagefind> | undefined;
 async function findNotes(q: string) {
-  const base = document.querySelector<HTMLElement>('[data-base]')!.dataset.base!;
+  const base = browser.dataset.base!;
   const script = base + 'pagefind/pagefind.js';
   searchEngine ??= import(/* @vite-ignore */ script).then(async (engine: Pagefind) => {
     await engine.filters();
@@ -65,11 +74,13 @@ async function findNotes(q: string) {
   });
   // Use the filter counts to find every match without downloading an excerpt for each plug-in.
   const { filters } = await (await searchEngine).search(q);
-  return new Set(
-    Object.entries(filters.plugin ?? {})
-      .filter(([, matches]) => matches > 0)
-      .map(([slug]) => slug)
-  );
+  const matched = (counts?: Record<string, number>) =>
+    new Set(
+      Object.entries(counts ?? {})
+        .filter(([, count]) => count > 0)
+        .map(([key]) => key)
+    );
+  return { effects: matched(filters.plugin), guides: matched(filters.guide) };
 }
 
 let revision = 0;
@@ -98,9 +109,7 @@ function update(writeURL = true) {
   }
   clear.hidden = !query.value;
   document.querySelector('kbd')!.hidden = !!query.value;
-  query.placeholder = notes.checked
-    ? 'Search effects and listening notes'
-    : 'Search by name, sound or control';
+  query.placeholder = notes.checked ? 'Effect or listening note' : 'Name, sound or control';
   for (const button of filters) {
     button.setAttribute('aria-pressed', String(button.dataset.filter === selected));
     if (button.dataset.filter === 'saved')
@@ -109,6 +118,15 @@ function update(writeURL = true) {
   const collection = element('collection');
   const context = [
     selected === 'recommended' ? 'Chris Johnson’s picks from the Airwindows catalog.' : '',
+    selected === 'basic'
+      ? 'A small selection of essentials from the original Consolidated browser.'
+      : '',
+    selected === 'latest'
+      ? 'The Latest collection in the original Consolidated release used for this port.'
+      : '',
+    selected === 'desks'
+      ? 'These effects open the same console editor as their individual rsAirwindows plug-ins.'
+      : '',
     selected === 'variants'
       ? 'Three alternative takes on ClipOnly3, Mackity and Slew4. The original ports are also available.'
       : '',
@@ -119,14 +137,30 @@ function update(writeURL = true) {
   collection.textContent = context;
   collection.hidden = !context;
   buildList.hidden = selected !== 'saved' || savedNames.length === 0;
-  if (!buildList.hidden) buildList.querySelector('code')!.textContent = build(savedNames);
+  if (!buildList.hidden)
+    buildList.querySelector('code')!.textContent = consolidated
+      ? favorites(savedNames)
+      : build(savedNames);
 
-  function render(matches = new Set<string>()) {
+  // Switching directories should keep a search or a saved selection intact.
+  for (const link of document.querySelectorAll<HTMLAnchorElement>(
+    '#products [data-edition]:not([data-edition="meter"])'
+  )) {
+    link.search = location.search;
+  }
+
+  function render(matches = new Set<string>(), matchedGuides = new Set<string>()) {
+    for (const link of guideLinks) link.hidden = !matchedGuides.has(link.dataset.guideLink!);
+    const guideCount = [...guideLinks].filter((link) => !link.hidden).length;
+    guideResults.hidden = !guideCount;
     let count = 0;
     for (const e of ordered) {
       const included =
         selected === '' ||
         selected === e.category ||
+        (selected === 'basic' && e.basic) ||
+        (selected === 'latest' && e.latest) ||
+        (selected === 'desks' && e.desk) ||
         (selected === 'variants' && e.variant) ||
         (selected === 'recommended' && e.recommended) ||
         (selected === 'saved' && saved.has(e.name));
@@ -136,28 +170,36 @@ function update(writeURL = true) {
     }
     const emptySaved = selected === 'saved' && !savedNames.length;
     const label = filter.selectedOptions[0].text;
-    element('count').textContent = selected
+    const effectLabel = selected
       ? label + ' (' + count + ')'
-      : count + ' plug-in' + (count === 1 ? '' : 's');
+      : count + ' effect' + (count === 1 ? '' : 's');
+    const guideLabel = guideCount + (guideCount === 1 ? ' guide' : ' guides');
+    element('count').textContent = !guideCount
+      ? effectLabel
+      : count
+        ? effectLabel + ', ' + guideLabel
+        : guideLabel;
     element('labels').hidden = count === 0;
     const empty = element('empty');
-    empty.hidden = count > 0;
+    empty.hidden = count + guideCount > 0;
     empty.querySelector('h2')!.textContent = emptySaved ? 'Your list is empty' : 'No matches';
     empty.querySelector('p')!.textContent = emptySaved
-      ? 'Bookmark a plug-in to save it in this browser and build it with the rest of your list.'
+      ? consolidated
+        ? 'Bookmark an effect to copy it to Favorites.'
+        : 'Bookmark a plug-in to add it to your build list.'
       : 'Try a different effect, control or category.';
   }
   render();
   message.hidden = true;
   if (!notes.checked || !q) return;
   message.hidden = false;
-  message.textContent = 'Searching listening notes…';
+  message.textContent = 'Searching notes and guides…';
   timeout = window.setTimeout(async () => {
     try {
       const matches = await findNotes(q);
       if (current !== revision) return;
       message.hidden = true;
-      render(matches);
+      render(matches.effects, matches.guides);
     } catch {
       if (current !== revision) return;
       searchEngine = undefined;
