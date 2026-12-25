@@ -101,7 +101,7 @@ fn append(
 ///
 /// # Errors
 /// Fails on an incomplete product (including the nested AUv3), missing notices,
-/// invalid layout, link, non-executable app or archive error.
+/// stale installation notes, invalid layout, link, non-executable app or archive error.
 pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<PathBuf> {
     component(name)?;
     if version.is_empty() || !version.bytes().all(|b| b.is_ascii_digit()) {
@@ -109,6 +109,17 @@ pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<
     }
     if lv2 && OS != "linux" {
         return Err(Error::other("LV2 is a Linux bundle"));
+    }
+    reject_link(dist)?;
+    let install = dist.join("INSTALL.txt");
+    let heading = format!("{name} {version}");
+    if !fs::symlink_metadata(&install)?.is_file()
+        || fs::read_to_string(&install)?.lines().next() != Some(heading.as_str())
+    {
+        return Err(Error::other(format!(
+            "{} must start with {heading:?}",
+            install.display()
+        )));
     }
     let app = format!(
         "{name}{}",

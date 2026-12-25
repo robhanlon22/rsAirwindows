@@ -75,7 +75,8 @@ fn desktop_checks_the_app_extension_notices_and_optional_lv2() -> io::Result<()>
         fixture(root, file)?;
     }
     notices(root, &out)?;
-    fixture(&out, "INSTALL.txt")?;
+    let instructions = out.join("INSTALL.txt");
+    fs::write(&instructions, "Sound 46\r\n")?;
     fixture(&out, "old-build")?;
     let app = if cfg!(target_os = "macos") {
         for item in ["app", "component", "clap", "vst3"] {
@@ -109,6 +110,12 @@ fn desktop_checks_the_app_extension_notices_and_optional_lv2() -> io::Result<()>
         assert!(archive::desktop(&out, "Sound", "46", true).is_err());
         fixture(&out, "Sound.lv2/presets.ttl")?;
     }
+    for wrong in ["Sound 45", "Sound 460", "Another 46", ""] {
+        fs::write(&instructions, wrong)?;
+        let error = archive::desktop(&out, "Sound", "46", lv2).expect_err("stale staging");
+        assert!(error.to_string().contains("INSTALL.txt"));
+    }
+    fs::write(&instructions, "Sound 46\r\n========\r\n")?;
     let path = archive::desktop(&out, "Sound", "46", lv2)?;
     let label = path.file_stem().expect("archive name").to_string_lossy();
     assert!(label.starts_with("Sound-46-"));
