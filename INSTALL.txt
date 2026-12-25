@@ -1,5 +1,5 @@
 rsAirwindows 0.10.0
-==================
+===================
 
 Choose the ZIP for your operating system, architecture and plug-in format.
 Extract it and close your audio host. Copy the effects you want from clap/,
@@ -35,6 +35,11 @@ Using the plug-ins
 You can use rsAirwindows and the original Airwindows plug-ins side by side.
 rsClipOnly3Mod, rsMadoggy and rsSlew4Mod appear separately from rsClipOnly3,
 rsMackity and rsSlew4.
+
+The ConsoleH, ConsoleR, ConsoleX, ConsoleX2 and ConsoleX3 families include
+custom editors. Drag or scroll a control, hold Shift for smaller changes,
+or double-click to reset it. If the editor cannot open, use your host's
+generic controls. Linux editors need an X11 parent and host timer support.
 
 Stop the transport before changing rsMadoggy's Oversampling. A CLAP host
 must reactivate the plug-in to apply this change and update delay

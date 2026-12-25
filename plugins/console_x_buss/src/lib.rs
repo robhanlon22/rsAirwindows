@@ -9,7 +9,7 @@ use airwindows_dsp::{
     noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 37, { (1 << 37) - 1 }>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::Strip<State, 37, { (1 << 37) - 1 }>, metadata::METADATA; editor = airwindows_editor::EDITOR);
 
 #[derive(Debug, Default)]
 struct State {
@@ -39,7 +39,8 @@ impl State {
             self.cuts.process_x(buss::Stage::Middle, bands, ramp)
         });
         let filtered = self.cuts.process_x(buss::Stage::Output, mixed, ramp);
-        self.noise.dither_both(filtered, precision)
+        self.noise
+            .dither_both(airwindows_dsp::console::meter::sample(filtered), precision)
     }
 }
 

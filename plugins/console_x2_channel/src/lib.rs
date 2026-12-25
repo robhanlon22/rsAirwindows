@@ -9,7 +9,7 @@ use airwindows_dsp::{
     math, noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 18, { (1 << 18) - 2 }, { 1 << 10 }>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 18, { (1 << 18) - 2 }, { 1 << 10 }>, metadata::METADATA; editor = airwindows_editor::EDITOR);
 
 #[derive(Debug, Default)]
 struct State {
@@ -142,6 +142,7 @@ impl State {
             |guarded, _| {
                 let input = self.tape.process(guarded, &tape);
                 let mut frame = self.eq.process(input);
+                dynamics.observe_stereo(frame, !enabled);
 
                 // Channel links the detector and pauses its clock on bypass.
                 if enabled {

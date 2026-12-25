@@ -5,6 +5,7 @@
 mod audio;
 mod controls;
 mod entry;
+mod gui;
 mod state;
 #[cfg(test)]
 mod tests;
@@ -27,21 +28,25 @@ use controls::Bank;
 use std::{
     cell::{Cell, RefCell},
     marker::PhantomData,
+    sync::Arc,
 };
 
+#[doc(hidden)]
+pub use airwindows_panel::Factory as Editor;
 #[doc(hidden)]
 pub use entry::{EffectBinding, EntryDescriptor, Holder, descriptor};
 
 /// Export only the descriptor attached to this effect crate.
 #[macro_export]
 macro_rules! export {
-    ($descriptor:path) => {
+    ($descriptor:path $(, $editor:path)?) => {
         // SAFETY: Each cdylib exports exactly one CLAP entry descriptor.
         #[unsafe(export_name = "clap_entry")]
         static CLAP_ENTRY: $crate::EntryDescriptor = {
             struct Binding;
             impl $crate::EffectBinding for Binding {
                 const DESCRIPTOR: &'static ::airwindows_dsp::Descriptor = &$descriptor;
+                $(const EDITOR: Option<$crate::Editor> = Some($editor);)?
                 fn holder() -> &'static $crate::Holder<Self> {
                     static HOLDER: $crate::Holder<Binding> = $crate::Holder::new();
                     &HOLDER
@@ -60,7 +65,8 @@ pub struct Adapter<B>(PhantomData<B>);
 #[derive(Debug)]
 pub struct Shared {
     desc: &'static Descriptor,
-    slots: PresetSlots<Bank>,
+    slots: Arc<PresetSlots<Bank>>,
+    editor: Option<gui::Binding>,
 }
 
 impl PluginShared<'_> for Shared {}
@@ -73,6 +79,7 @@ pub struct Main<'a> {
     cursor: Cell<ActivePreset>,
     latency: Cell<u32>,
     active: Cell<bool>,
+    gui: gui::Gui,
 }
 
 impl std::fmt::Debug for Main<'_> {
@@ -98,6 +105,11 @@ impl<B: EffectBinding> Plugin for Adapter<B> {
             .register::<PluginParams>()
             .register::<PluginState>()
             .register::<PluginLatency>();
+        if B::EDITOR.is_some() {
+            builder.register::<clack_extensions::gui::PluginGui>();
+            #[cfg(target_os = "linux")]
+            builder.register::<clack_extensions::timer::PluginTimer>();
+        }
     }
 }
 
@@ -115,7 +127,8 @@ impl<B: EffectBinding> DefaultPluginFactory for Adapter<B> {
         let desc = B::DESCRIPTOR;
         Ok(Shared {
             desc,
-            slots: PresetSlots::new(|| Bank::new(desc)),
+            slots: Arc::new(PresetSlots::new(|| Bank::new(desc))),
+            editor: B::EDITOR.map(|editor| gui::Binding::new(editor, desc)),
         })
     }
 
@@ -130,6 +143,7 @@ impl<B: EffectBinding> DefaultPluginFactory for Adapter<B> {
             cursor: Cell::default(),
             latency: Cell::new(shared.desc.latency),
             active: Cell::new(false),
+            gui: gui::Gui::default(),
         })
     }
 }

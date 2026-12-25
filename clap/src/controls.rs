@@ -209,8 +209,10 @@ impl PluginMainThreadParams for Main<'_> {
         Some(plain(desc, i, desc.parse_display(i, text)?))
     }
 
-    fn flush(&self, input: &InputEvents<'_>, _: &mut OutputEvents<'_>) {
-        self.shared.slots.latest().flush(self.shared.desc, input);
+    fn flush(&self, input: &InputEvents<'_>, output: &mut OutputEvents<'_>) {
+        let bank = self.shared.slots.latest();
+        bank.flush(self.shared.desc, input);
+        self.shared.editor_changes(bank, output);
     }
 }
 

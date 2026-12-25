@@ -332,11 +332,19 @@ impl Mixer {
         let air = [air_l, air_r].map(|x| x * air_gain);
         let mut fire = [fire_l, fire_r];
         let mut stone = [stone_l, stone_r];
+        #[cfg(feature = "meters")]
+        let peaks = [math::peak(fire), math::peak(stone)];
         let upper_gate = self.fire.process_band(&mut fire, gains.fire, &block.fire);
         let lower_gate = self
             .stone
             .process_band(&mut stone, gains.stone, &block.stone);
 
+        #[cfg(feature = "meters")]
+        super::meter::bands(
+            peaks,
+            [self.fire.minimum_gain(), self.stone.minimum_gain()],
+            [upper_gate, lower_gate],
+        );
         let bands = std::array::from_fn(|i| {
             stone[i] * lower_gate + fire[i] * upper_gate + air[i] * upper_gate
         });
@@ -422,7 +430,8 @@ impl Strip {
 
     #[inline(always)]
     pub fn output(&mut self, frame: [f64; 2], precision: Precision) -> [f64; 2] {
-        self.noise.dither_both(self.cuts.stage(2, frame), precision)
+        self.noise
+            .dither_both(super::meter::sample(self.cuts.stage(2, frame)), precision)
     }
 }
 

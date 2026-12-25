@@ -9,13 +9,19 @@ publish = false
 crate-type = ["rlib"]
 
 [dependencies]
+airwindows-panel.workspace = true
+raw-window-handle.workspace = true
 airwindows-dsp = { workspace = true, features = ["process-tables"] }
 atomic_refcell.workspace = true
 
 [target.'cfg(target_os = "macos")'.dependencies]
-objc2-audio-toolbox.workspace = true
+libc = "0.2"
+objc2.workspace = true
+objc2-app-kit.workspace = true
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSString", "NSObject", "NSGeometry"] }
+objc2-audio-toolbox = { workspace = true, features = ["AudioUnitUtilities", "AUCocoaUIView"] }
 objc2-core-audio-types.workspace = true
-objc2-core-foundation.workspace = true
+objc2-core-foundation = { workspace = true, features = ["CFURL"] }
 
 [dev-dependencies]
 airwindows-validation.workspace = true

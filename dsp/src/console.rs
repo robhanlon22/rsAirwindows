@@ -8,6 +8,17 @@ pub mod desk;
 pub mod h;
 pub mod m;
 pub mod mackity;
+#[cfg(feature = "meters")]
+pub mod meter;
+#[cfg(not(feature = "meters"))]
+/// Identity tap for builds that have no native editor.
+pub mod meter {
+    /// Pass the signal through unchanged.
+    #[inline]
+    pub fn sample<const N: usize>(frame: [f64; N]) -> [f64; N] {
+        frame
+    }
+}
 pub mod purest;
 pub mod r;
 pub mod strip;

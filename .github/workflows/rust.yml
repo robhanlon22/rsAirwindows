@@ -109,7 +109,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: test-libraries
-          key: libraries-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ matrix.group }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'plugins/**', format('{0}/**', matrix.format)) }}
+          key: libraries-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ matrix.group }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'plugins/**', format('{0}/**', matrix.format)) }}
       - uses: Swatinem/rust-cache@v2.9.3
         if: steps.libraries.outputs.cache-hit != 'true'
         with:
@@ -169,6 +169,15 @@ jobs:
         run: |
           cargo xtask test --prebuilt "$RSAIRWINDOWS_TEST_LIBS" --exclude 'rs-*' --exclude airwindows-host
           cargo test --locked --all-features -p airwindows-host --lib
+      - name: Check embedded GPUI pixels and timers under X11
+        if: matrix.suite == 'workspace'
+        run: |
+          packages=(libegl1 libgl1-mesa-dri libxkbcommon-x11-0 xauth xvfb)
+          if ! dpkg -s "${packages[@]}" >/dev/null 2>&1; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends "${packages[@]}"
+          fi
+          xvfb-run -a cargo test --locked -p airwindows-gpui --test x11 -- --ignored
       - name: Run host integration tests
         env:
           RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
@@ -272,7 +281,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ci-dist
-          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'catalog/**', 'plugins/**', 'packaging/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
+          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'catalog/**', 'plugins/**', 'packaging/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
       - name: Package and check the catalog or a representative selection
         shell: bash
         env:

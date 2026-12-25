@@ -11,6 +11,7 @@ mod engine;
 mod processor;
 mod setup;
 mod state;
+mod view;
 
 use std::ffi::{c_char, c_void};
 use std::ptr;
@@ -82,6 +83,7 @@ impl Role {
 }
 
 struct Factory {
+    editor: Option<airwindows_panel::Factory>,
     desc: &'static Descriptor,
 }
 
@@ -153,9 +155,10 @@ impl IPluginFactoryTrait for Factory {
         // C-string pointer types. TUID and Guid have byte alignment.
         let (class, iid) = unsafe { (class.cast::<TUID>().read(), iid.cast::<Guid>().read()) };
         let instance = if class == Role::Processor.id(self.desc) {
-            ComWrapper::new(Processor::new(self.desc)).to_com_ptr::<FUnknown>()
+            ComWrapper::new(Processor::with_editor(self.desc, self.editor)).to_com_ptr::<FUnknown>()
         } else if class == Role::Controller.id(self.desc) {
-            ComWrapper::new(Controller::new(self.desc)).to_com_ptr::<FUnknown>()
+            ComWrapper::new(Controller::with_editor(self.desc, self.editor))
+                .to_com_ptr::<FUnknown>()
         } else {
             return kNoInterface;
         };
@@ -203,7 +206,7 @@ impl IPluginFactory2Trait for Factory {
 /// Export the VST3 module entry points for a single processor and controller.
 #[macro_export]
 macro_rules! export {
-    ($descriptor:path) => {
+    ($descriptor:path $(, $editor:path)?) => {
         // SAFETY: Each module exports one set of VST3 entry points for
         // the native ABI. No entry point borrows the module handle.
         #[cfg_attr(target_os = "macos", unsafe(export_name = "bundleEntry"))]
@@ -226,7 +229,7 @@ macro_rules! export {
         // SAFETY: See bundle_entry. The caller owns the returned reference.
         #[unsafe(export_name = "GetPluginFactory")]
         extern "system" fn get_plugin_factory() -> *mut $crate::IPluginFactory {
-            $crate::factory(&$descriptor)
+            $crate::factory_with_editor(&$descriptor, None$(.or(Some($editor)))?)
         }
     };
 }
@@ -234,7 +237,15 @@ macro_rules! export {
 #[doc(hidden)]
 #[must_use = "the host must release the returned factory reference"]
 pub fn factory(desc: &'static Descriptor) -> *mut IPluginFactory {
-    ComWrapper::new(Factory { desc })
+    factory_with_editor(desc, None)
+}
+
+#[doc(hidden)]
+pub fn factory_with_editor(
+    desc: &'static Descriptor,
+    editor: Option<airwindows_panel::Factory>,
+) -> *mut IPluginFactory {
+    ComWrapper::new(Factory { editor, desc })
         .to_com_ptr::<IPluginFactory>()
         .map_or(ptr::null_mut(), ComPtr::into_raw)
 }

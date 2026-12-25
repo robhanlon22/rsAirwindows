@@ -16,6 +16,8 @@ pub type Holder<B> = EntryHolder<SinglePluginEntry<Adapter<B>>>;
 pub trait EffectBinding: Sized + 'static {
     /// DSP and parameter definition.
     const DESCRIPTOR: &'static Descriptor;
+    /// Only the console binaries supply a native editor.
+    const EDITOR: Option<airwindows_panel::Factory> = None;
     /// Library-local entry storage.
     fn holder() -> &'static Holder<Self>;
 }

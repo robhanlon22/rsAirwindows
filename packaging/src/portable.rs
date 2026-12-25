@@ -22,8 +22,9 @@ pub(super) fn package(
     binary: &Path,
     out: &Path,
     format: &str,
-    desc: &Metadata,
+    entry: airwindows_catalog::Entry,
 ) -> io::Result<()> {
+    let desc = entry.metadata;
     let destination = out.join(relative(format, &desc.plugin_name()));
     let data = fs::read(binary)?;
     if !matches_effect(&data, format, desc)? {

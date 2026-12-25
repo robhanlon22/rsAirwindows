@@ -9,11 +9,12 @@ publish = false
 crate-type = ["cdylib"]
 
 [features]
-au = ["dep:airwindows-au"]
-vst3 = ["dep:airwindows-vst3"]
-clap = ["dep:airwindows-clap"]
+au = ["dep:airwindows-au", "dep:airwindows-editor"]
+vst3 = ["dep:airwindows-vst3", "dep:airwindows-editor"]
+clap = ["dep:airwindows-clap", "dep:airwindows-editor"]
 
 [dependencies]
+airwindows-editor = { workspace = true, optional = true }
 airwindows-dsp.workspace = true
 airwindows-au = { workspace = true, optional = true }
 airwindows-vst3 = { workspace = true, optional = true }

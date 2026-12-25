@@ -16,7 +16,7 @@ airwindows_dsp::plugin!(
         22,
         0b10100011100011110000,
     >,
-    metadata::METADATA
+    metadata::METADATA; editor = airwindows_editor::EDITOR
 );
 
 #[derive(Default)]

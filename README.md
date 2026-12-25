@@ -21,9 +21,13 @@ with **568 audio effects** for macOS, Windows and Linux. It includes the full 56
 catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
 
 Build **CLAP** and **VST3** on all three platforms, plus **Audio Units
-(AUv2)** on macOS. Each plug-in contains one processor and uses your host’s
-controls. The `rs` prefix and separate plug-in IDs let you compare the Rust
-and original versions side by side in the same session.
+(AUv2)** on macOS. Each plug-in contains one processor. The `rs` prefix and
+separate plug-in IDs let you compare the Rust and original versions side by
+side in the same session.
+
+[Thirteen consoles](editor/README.md) have resizable GPUI editors. ConsoleX,
+H, X2 and X3 show Chris’s signal displays. ConsoleR has a control panel
+without a meter. All 568 processors expose their controls to the host.
 
 [Browse the plug-in directory](https://robhanlon22.github.io/rsAirwindows/)
 to search by sound or control, compare default settings and save a list

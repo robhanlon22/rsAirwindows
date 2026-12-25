@@ -128,6 +128,9 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
     let mut has_adapter = false;
     let mut has_library = false;
     let mut has_metadata = false;
+    let editor = airwindows_catalog::entries().any(|e| e.module == module && e.has_editor());
+    let mut has_layout = false;
+    let mut has_surface = false;
     let mut rest = inputs.trim_ascii_start();
     while !rest.is_empty() {
         let Some(input) = rest.strip_prefix(&prefix) else {
@@ -139,6 +142,14 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
         rest = tail.trim_ascii_start();
         if path.contains("/../") {
             return false;
+        }
+        if path.starts_with("editor/bridge/src/") {
+            continue;
+        }
+        if editor && (path.starts_with("editor/src/") || path.starts_with("gpui/src/")) {
+            has_layout |= path == "editor/src/lib.rs";
+            has_surface |= path == "gpui/src/lib.rs";
+            continue;
         }
         if path.starts_with("dsp/src/") || path == "dsp/tables/src/lib.rs" {
             continue;
@@ -157,7 +168,7 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
             _ => return false,
         }
     }
-    has_library && has_metadata && has_adapter
+    has_library && has_metadata && has_adapter && (!editor || (has_layout && has_surface))
 }
 
 #[cfg(test)]
@@ -239,6 +250,19 @@ mod tests {
     }
 
     #[test]
+    fn console_binaries_require_the_editor_and_the_standalone_bridge() {
+        let root = Path::new("/repo");
+        let valid = |deps: &str| isolated(root, deps, "console_x3", "vst3");
+        let binary = "out: /repo/plugins/console_x3/src/lib.rs /repo/plugins/console_x3/src/metadata.rs /repo/vst3/src/lib.rs /repo/editor/bridge/src/lib.rs";
+        assert!(!valid(binary));
+        assert!(!valid(&format!("{binary} /repo/editor/src/lib.rs")));
+        assert!(!valid(&format!("{binary} /repo/gpui/src/lib.rs")));
+        assert!(valid(&format!(
+            "{binary} /repo/editor/src/lib.rs /repo/gpui/src/lib.rs"
+        )));
+    }
+
+    #[test]
     fn requires_the_selected_crate_and_format_and_rejects_other_effects() {
         let root = Path::new("/plugins/my checkout");
         let valid = |deps: &str| isolated(root, deps, "slew4", "au");
@@ -270,6 +294,8 @@ mod tests {
             "vst3/src/lib.rs",
             "plugins/slew4/src/../../slew3/src/lib.rs",
             "dsp/tables/tests/other.rs",
+            "editor/src/lib.rs",
+            "gpui/src/lib.rs",
             "catalog/src/lib.rs",
             "catalog/tests/catalog.rs",
             "xtask/src/lib.rs",

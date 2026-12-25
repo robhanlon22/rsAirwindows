@@ -37,6 +37,27 @@ pub struct Entry {
 }
 
 impl Entry {
+    /// Whether the native plug-in includes a custom GPUI editor.
+    #[must_use]
+    pub fn has_editor(self) -> bool {
+        matches!(
+            self.module,
+            "console_x3"
+                | "console_x3_mono"
+                | "console_r"
+                | "console_r_mono"
+                | "console_x_channel"
+                | "console_x_pre"
+                | "console_x_buss"
+                | "console_h_channel"
+                | "console_h_pre"
+                | "console_h_buss"
+                | "console_x2_channel"
+                | "console_x2_pre"
+                | "console_x2_buss"
+        )
+    }
+
     /// Cargo package to select for builds and processor tests.
     #[must_use]
     pub fn package_name(self) -> String {

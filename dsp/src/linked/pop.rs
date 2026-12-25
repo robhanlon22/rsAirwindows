@@ -161,6 +161,12 @@ impl Settings {
 }
 
 impl Band {
+    #[cfg(feature = "meters")]
+    pub(crate) fn minimum_gain(&self) -> f64 {
+        let [l, r] = self.compressor.0;
+        l.min(r)
+    }
+
     // The gate listens before compression. ConsoleX also uses this
     // gain on the uncompressed EQ sends and Air band.
     #[inline]

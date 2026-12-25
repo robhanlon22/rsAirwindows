@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, console::x2, math, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 17, { (1 << 17) - 2 }, { 1 << 10 },airwindows_dsp::console::Preamp>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 17, { (1 << 17) - 2 }, { 1 << 10 },airwindows_dsp::console::Preamp>, metadata::METADATA; editor = airwindows_editor::EDITOR);
 
 #[derive(Debug, Default)]
 struct State {
@@ -124,6 +124,7 @@ impl State {
             |guarded, _| {
                 let input = self.tape.process(guarded, &tape);
                 let mut frame = self.eq.process(input);
+                dynamics.observe_stereo(frame, false);
 
                 // Pre keeps both independent detectors running on bypass.
                 for (sample, detector) in frame.iter_mut().zip(&mut self.detectors) {

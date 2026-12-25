@@ -360,6 +360,31 @@ impl Dynamics {
     }
 
     #[inline]
+    fn next_gate(&self, previous: f64, peak: f64) -> f64 {
+        if peak > self.gate {
+            self.hold
+        } else {
+            (previous - self.decay).max(1e-06)
+        }
+    }
+
+    /// Advance the stereo indicator once, before either detector applies
+    /// gain. Only X2Channel pauses the audio detector on bypass.
+    #[inline]
+    pub fn observe_stereo(&self, frame: [f64; 2], paused: bool) {
+        #[cfg(not(feature = "meters"))]
+        let _ = (frame, paused);
+        #[cfg(feature = "meters")]
+        {
+            let peak = crate::math::peak(frame);
+            super::meter::dynamics(peak, self.threshold, self.attack, self.release);
+            if paused {
+                super::meter::bypass_gate(|previous| self.next_gate(previous, peak));
+            }
+        }
+    }
+
+    #[inline]
     pub fn boost(&self, sample: f64) -> f64 {
         sample * (self.threshold + 1.0)
     }
@@ -438,13 +463,11 @@ impl Detector {
     #[inline]
     pub fn gain(&mut self, peak: f64, settings: &Dynamics) -> f64 {
         // Gate on the dry peak, then track the boosted peak.
-        if peak > settings.gate {
-            self.gate = settings.hold;
-        } else {
-            self.gate = (self.gate - settings.decay).max(1e-06);
-        }
+        self.gate = settings.next_gate(self.gate, peak);
         self.peak = (self.peak - settings.release).max(settings.boost(peak));
         let level = self.envelope.sample(self.peak, settings.attack, self.gate);
+        #[cfg(feature = "meters")]
+        super::meter::detector(self.gate, level, settings.enabled());
         1.0 - (level * settings.threshold).min(1.0)
     }
 }
@@ -589,7 +612,7 @@ impl Output {
                 enter,
                 |frame, gain, step| {
                     if let Some(pan) = pan.as_mut() {
-                        pan.apply(frame, gain, step).map(curve::power_encode)
+                        super::meter::sample(pan.apply(frame, gain, step).map(curve::power_encode))
                     } else {
                         Self::finish_preamp(frame, gain, step)
                     }
@@ -610,7 +633,7 @@ impl Output {
     ) {
         let finish = |frame, e: Endpoint| {
             if CHANNEL {
-                Pan::scale(frame, e.gain, e.angle).map(curve::power_encode)
+                super::meter::sample(Pan::scale(frame, e.gain, e.angle).map(curve::power_encode))
             } else {
                 Self::finish_preamp(frame, e.gain, Ramp::END)
             }
@@ -701,7 +724,7 @@ impl Output {
 
     #[inline]
     pub fn finish_preamp(frame: [f64; 2], gain: f64, _: Ramp) -> [f64; 2] {
-        frame.map(|x| clip::soft_limit(x * gain, 8.))
+        super::meter::sample(frame.map(|x| clip::soft_limit(x * gain, 8.)))
     }
 
     #[inline]

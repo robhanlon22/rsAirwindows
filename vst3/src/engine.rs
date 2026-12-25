@@ -56,6 +56,7 @@ struct ActiveEffect {
 }
 
 pub(crate) struct Engine {
+    pub(super) feed: Option<std::sync::Arc<airwindows_panel::Feed>>,
     pub(crate) preset: ActivePreset,
     active: Option<ActiveEffect>,
     rate: f64,
@@ -75,6 +76,7 @@ pub(crate) struct Engine {
 impl Engine {
     pub(crate) fn new(desc: &Descriptor) -> Self {
         Self {
+            feed: None,
             preset: ActivePreset::default(),
             active: None,
             rate: 44_100.0,
@@ -122,7 +124,7 @@ impl Engine {
         self.active = catch_unwind(|| activate(rate))
             .ok()
             .map(|effect| ActiveEffect {
-                effect,
+                effect: airwindows_panel::Feed::observe(self.feed.as_ref(), effect),
                 failed: false,
             });
         self.active.is_some()

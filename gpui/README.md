@@ -32,6 +32,8 @@ editor.show();
 reads new observations and calls `cx.notify()` when the view changes. The
 [AppKit example](examples/embedded.rs) is a complete host and view.
 Run it on macOS with `cargo run --locked -p airwindows-gpui --example embedded`.
+On Linux, `xvfb-run -a cargo test --locked -p airwindows-gpui --test x11 -- --ignored`
+checks actual pixels, timer ticks, hide/show, resize and teardown.
 
 Use `Editor::attach_scene` for a custom drawing loop with raw Baseview events.
 The supplied `Surface` implements `gpui::PlatformWindow`. Use its atlas and

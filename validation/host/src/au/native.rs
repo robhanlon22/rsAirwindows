@@ -2,6 +2,9 @@
 //! A component stays registered for the process lifetime. An instance owns
 //! exactly one `AudioUnit` handle and closes it even if a check fails.
 
+#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+pub(crate) mod editor;
+
 use super::{MAX, Result, sample};
 use airwindows_catalog::CATALOG;
 use airwindows_dsp::{Metadata, VENDOR};

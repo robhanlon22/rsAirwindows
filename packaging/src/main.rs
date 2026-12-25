@@ -72,7 +72,7 @@ impl Selection {
                                     &binary,
                                     &staging.join(format),
                                     format,
-                                    effect.metadata,
+                                    effect,
                                 )?;
                             }
                         }

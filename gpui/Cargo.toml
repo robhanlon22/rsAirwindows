@@ -28,6 +28,10 @@ gpui_renderer_wgpu = "=0.3.0"
 [target.'cfg(target_os = "windows")'.dependencies]
 windows = { version = "0.62", features = ["Win32_Foundation"] }
 
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+# Reuse Baseview's X11 client for the in-process host and pixel check.
+x11rb = "0.13.2"
+
 [target.'cfg(target_os = "macos")'.dev-dependencies]
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSWindow", "NSResponder", "NSGraphics", "NSEvent", "NSGraphicsContext"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSGeometry", "NSDate", "NSRunLoop", "NSArray"] }

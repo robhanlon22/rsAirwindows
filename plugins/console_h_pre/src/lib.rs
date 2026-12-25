@@ -9,7 +9,7 @@ use airwindows_dsp::{
     math, noise, ramp,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 25, { (1 << 25) - 2 }, { 1 << 18 },airwindows_dsp::console::Preamp>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::console::LinkedStrip<State, 25, { (1 << 25) - 2 }, { 1 << 18 },airwindows_dsp::console::Preamp>, metadata::METADATA; editor = airwindows_editor::EDITOR);
 
 #[derive(Debug, Default)]
 struct State {
@@ -128,6 +128,7 @@ impl State {
             |guarded, dry| {
                 let input = self.tape.process(guarded, &tape);
                 let frame = self.eq.process(input, dry, &dynamics);
+                dynamics.observe_stereo(input, false);
                 // ConsoleH keeps the detector running on the tape signal even at bypass.
                 std::array::from_fn(|ch| {
                     let gain = self.detectors[ch].gain(input[ch].abs(), &dynamics);

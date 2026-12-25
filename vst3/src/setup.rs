@@ -1,14 +1,15 @@
 //! Publish a setup change on the UI thread before asking the host to
 //! re-read latency. The normal parameter queue can arrive after that query.
 
+pub(super) mod meter;
 use std::ffi::CStr;
 use std::ptr;
 
 use atomic_refcell::AtomicRefCell;
 use vst3::Steinberg::Vst::{
-    IAttributeListTrait, IComponentHandler, IComponentHandlerTrait, IConnectionPoint,
-    IConnectionPointTrait, IHostApplication, IHostApplicationTrait, IMessage, IMessage_iid,
-    IMessageTrait, RestartFlags_::kLatencyChanged,
+    IAttributeList, IAttributeListTrait, IComponentHandler, IComponentHandlerTrait,
+    IConnectionPoint, IConnectionPointTrait, IHostApplication, IHostApplicationTrait, IMessage,
+    IMessage_iid, IMessageTrait, RestartFlags_::kLatencyChanged,
 };
 use vst3::Steinberg::{kInvalidArgument, kResultFalse, kResultOk, tresult};
 use vst3::{ComPtr, ComRef};
@@ -66,11 +67,48 @@ impl Connection {
     pub(super) fn publish(&self, value: f32) -> bool {
         // Release all borrows before making reentrant host calls. Hosts
         // without a connection can still supply a parameter-only flush.
+        self.send(SETUP, |attributes| {
+            // SAFETY: The message owns this attribute list throughout the call.
+            unsafe { attributes.setFloat(VALUE.as_ptr(), f64::from(value)) == kResultOk }
+        })
+    }
+
+    fn send(&self, id: &CStr, fill: impl FnOnce(ComRef<'_, IAttributeList>) -> bool) -> bool {
         let host = self.host.borrow().clone();
         let processor = self.processor.borrow().clone();
         match (host, processor) {
-            (Some(host), Some(processor)) => send(&host, &processor, value),
+            (Some(host), Some(processor)) => send(&host, &processor, id, fill),
             _ => false,
+        }
+    }
+
+    pub(super) fn edit(&self, state: &State, edit: airwindows_panel::Edit) {
+        use airwindows_panel::Edit;
+        let handler = self.handler.borrow().clone();
+        // SAFETY: The controller retains the interface during each synchronous
+        // main-thread callback. Release every cell borrow before entering the host.
+        unsafe {
+            match edit {
+                Edit::Begin(id) => {
+                    if let Some(h) = handler {
+                        h.beginEdit(id as u32);
+                    }
+                }
+                Edit::End(id) => {
+                    if let Some(h) = handler {
+                        h.endEdit(id as u32);
+                    }
+                }
+                Edit::Set(id, value) => {
+                    let normalized = crate::state::from_kernel(state.desc, id, f64::from(value));
+                    if state.set(id as u32, normalized) == kResultOk
+                        && let Some(h) = handler
+                    {
+                        h.performEdit(id as u32, normalized);
+                    }
+                }
+                _ => (),
+            }
         }
     }
 
@@ -83,7 +121,12 @@ impl Connection {
     }
 }
 
-fn send(host: &ComPtr<IHostApplication>, processor: &ComPtr<IConnectionPoint>, value: f32) -> bool {
+fn send(
+    host: &ComPtr<IHostApplication>,
+    processor: &ComPtr<IConnectionPoint>,
+    id: &CStr,
+    fill: impl FnOnce(ComRef<'_, IAttributeList>) -> bool,
+) -> bool {
     let mut class = IMessage_iid;
     let mut iid = IMessage_iid;
     let mut raw = ptr::null_mut();
@@ -96,12 +139,11 @@ fn send(host: &ComPtr<IHostApplication>, processor: &ComPtr<IConnectionPoint>, v
         let Some(message) = ComPtr::<IMessage>::from_raw(raw.cast()) else {
             return false;
         };
-        message.setMessageID(SETUP.as_ptr());
+        message.setMessageID(id.as_ptr());
         let Some(attributes) = ComRef::from_raw(message.getAttributes()) else {
             return false;
         };
-        attributes.setFloat(VALUE.as_ptr(), f64::from(value)) == kResultOk
-            && processor.notify(message.as_ptr()) == kResultOk
+        fill(attributes) && processor.notify(message.as_ptr()) == kResultOk
     }
 }
 
