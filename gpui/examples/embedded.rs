@@ -6,12 +6,12 @@ fn main() {
 
 #[cfg(target_os = "macos")]
 fn main() -> anyhow::Result<()> {
+    use airwindows_gpui::Editor;
     use anyhow::{Context as _, ensure};
     use baseview::{WindowSettings, dpi::NativeSize};
     use gpui::{
         Context, InteractiveElement, IntoElement, MouseButton, Render, Styled, Window, div,
     };
-    use gpui_plugin::Editor;
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
         NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSWindow,

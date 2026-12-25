@@ -1,4 +1,4 @@
-# gpui-plugin
+# airwindows-gpui
 
 An embedded [GPUI](https://gpui.rs/) window for Rust audio plug-ins. This crate
 has no Airwindows DSP, plug-in SDK or product UI dependencies. It uses Baseview
@@ -7,11 +7,11 @@ keeps its application delegate, menus and main event loop.
 
 ## Use
 
-Add `gpui-plugin` as a path dependency or pin a Git revision of this repository.
+Add `airwindows-gpui` as a path dependency or pin a Git revision of this repository.
 The crate re-exports its versions of `gpui`, `baseview` and `raw_window_handle`.
 
 ```rust
-use gpui_plugin::{Editor, baseview::{WindowSettings, dpi::NativeSize}};
+use airwindows_gpui::{Editor, baseview::{WindowSettings, dpi::NativeSize}};
 use std::time::Duration;
 
 let settings = WindowSettings::new()
@@ -31,7 +31,7 @@ editor.show();
 `Monitor` implements `gpui::Render`. Its `tick(&mut self, cx: &mut Context<'_, Self>)`
 reads new observations and calls `cx.notify()` when the view changes. The
 [AppKit example](examples/embedded.rs) is a complete host and view.
-Run it on macOS with `cargo run --locked -p gpui-plugin --example embedded`.
+Run it on macOS with `cargo run --locked -p airwindows-gpui --example embedded`.
 
 Use `Editor::attach_scene` for a custom drawing loop with raw Baseview events.
 The supplied `Surface` implements `gpui::PlatformWindow`. Use its atlas and

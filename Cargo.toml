@@ -1,5 +1,5 @@
 [workspace]
-members = ["dsp", "gpui-plugin", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
+members = ["dsp", "gpui", "plugins/*", "catalog", "processors", "vst3", "au", "validation", "validation/host", "packaging", "clap", "xtask"]
 resolver = "3"
 
 [workspace.package]

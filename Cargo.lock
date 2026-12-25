@@ -77,6 +77,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "airwindows-gpui"
+version = "0.10.0"
+dependencies = [
+ "anyhow",
+ "baseview",
+ "futures",
+ "gpui",
+ "gpui_platform_apple",
+ "gpui_renderer_wgpu",
+ "keyboard-types",
+ "objc2",
+ "objc2-app-kit",
+ "objc2-foundation",
+ "objc2-quartz-core",
+ "raw-window-handle",
+ "windows",
+]
+
+[[package]]
 name = "airwindows-host"
 version = "0.10.0"
 dependencies = [
@@ -1486,25 +1505,6 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 2.0.119",
-]
-
-[[package]]
-name = "gpui-plugin"
-version = "0.10.0"
-dependencies = [
- "anyhow",
- "baseview",
- "futures",
- "gpui",
- "gpui_platform_apple",
- "gpui_renderer_wgpu",
- "keyboard-types",
- "objc2",
- "objc2-app-kit",
- "objc2-foundation",
- "objc2-quartz-core",
- "raw-window-handle",
- "windows",
 ]
 
 [[package]]
