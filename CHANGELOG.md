@@ -1,5 +1,9 @@
 # rsAirwindows changelog
 
+## 0.10.1
+
+- Fixed a macOS build error when compiling an Audio Unit without a console editor. The AU adapter now requests both AppKit features needed for `NSView`. Audio processing and plug-in IDs are unchanged.
+
 ## 0.10.0
 
 - [Thirteen consoles](editor/README.md) now open resizable GPUI editors in CLAP, VST3 and Audio Units. Adjust controls by dragging, scrolling or typing a value. Existing sessions keep their parameter IDs, defaults and automation.

@@ -1,4 +1,4 @@
-rsAirwindows 0.10.0
+rsAirwindows 0.10.1
 ===================
 
 Choose the ZIP for your operating system, architecture and plug-in format.

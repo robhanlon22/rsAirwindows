@@ -22,7 +22,7 @@ clack-extensions = { workspace = true, features = ["clack-host"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true, optional = true }
-objc2-app-kit = { workspace = true, optional = true, features = ["NSApplication", "NSWindow", "NSResponder", "NSGraphics", "NSEvent", "NSGraphicsContext", "objc2-quartz-core"] }
+objc2-app-kit = { workspace = true, optional = true, features = ["NSApplication", "NSWindow", "NSGraphics", "NSEvent", "NSGraphicsContext", "objc2-quartz-core"] }
 objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "NSGeometry", "NSDate", "NSRunLoop", "NSArray"] }
 objc2-quartz-core = { version = "0.3", default-features = false, optional = true, features = ["CALayer", "objc2-core-foundation"] }
 objc2-audio-toolbox.workspace = true

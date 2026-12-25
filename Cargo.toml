@@ -5,7 +5,7 @@ resolver = "3"
 [workspace.package]
 edition = "2024"
 license = "MIT"
-version = "0.10.0"
+version = "0.10.1"
 rust-version = "1.101.0"
 
 [profile.release]
@@ -27,7 +27,8 @@ airwindows-editor = { path = "editor" }
 airwindows-panel = { path = "editor/bridge" }
 raw-window-handle = "0.6"
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSView"] }
+# objc2-app-kit exports NSView only when both class features are enabled.
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSResponder", "NSView"] }
 airwindows-dsp = { path = "dsp" }
 airwindows-catalog = { path = "catalog" }
 airwindows-validation = { path = "validation" }
