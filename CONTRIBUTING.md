@@ -40,7 +40,7 @@ Use [PurestGain](plugins/purest_gain/) as a template. The effect owns its signal
 1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au`, `clap` and `vst3` features.
 2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, ordered controls and latency. Keep any display and menu selectors here so the kernel and every adapter use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
 3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. A mono AU runs one kernel. Its CLAP, VST3 and direct reference each run two independent kernels, one per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
-4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name once in `catalog!(...)`. Each entry uses that name for the crate directory and reads `METADATA` from the same module. Preserve the existing order. The catalog depends only on `airwindows-dsp`.
+4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name once in `catalog!(...)`. Each entry uses that name for the crate directory and reads `METADATA` from the same module. Preserve the existing order. The catalog depends only on `airwindows-dsp`. Add the same module name as an empty feature in [processors/Cargo.toml](processors/Cargo.toml) so Rust callers can select it individually.
 5. Update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). For a port whose only reference is MacAU, add its upstream name to [the AU reference list](validation/au-only.txt). A stereo port may also need a MacAU reference. Run `cargo check -p rs-purest-gain --lib` with the new package name to update `Cargo.lock` before the locked checks.
 
 For example, [Balanced](plugins/balanced/src/metadata.rs) shares the `shift` function between the readout and the kernel. Its [library](plugins/balanced/src/lib.rs) binds the control count and channel layout at compile time.
@@ -56,6 +56,12 @@ The [Balanced kernel](plugins/balanced/src/lib.rs) implements `Kernel<1>` for `S
 Append fork variants after the upstream entries and use `.variant_of("Parent")` with the upstream catalog name. Preserve the parent’s ID and behavior. Update the [sync inventory](.agents/skills/airwindows-sync/scripts/upstream_delta.py) and its tests. Compare the variant to its own renders and verify that the parent still passes the C++ comparisons.
 
 Use `.with_latency(samples)` for fixed latency and `.with_rate_dependent_latency` for sample-rate changes. A non-automatable menu that changes the delay can use `.with_setup_latency`, as in [Madoggy](plugins/madoggy/src/metadata.rs). Use the kernel’s menu selector to compute the delay. The adapters reserve dry history at setup. CLAP requests reactivation to change the delay. Test any new latency through every adapter, including a bypass change partway through a block. For the standard dither paths, use `noise::Stereo::input` before processing and `output` or `output_decorrelated` afterward. Keep any processor-specific noise draws in their original order.
+
+### Direct Rust processing
+
+Each `plugin!` declaration binds the original double path and the [clean graph adapter](dsp/src/direct.rs). The [processor crate](processors/README.md) compiles the selected kernels in catalog order. Mono and paired declarations get two independent mono histories. To specialize the frame calculation, share the signal stages with the native kernel, implement `CleanKernel<N>` and add `; clean = Clean` after the metadata or paired kernel.
+
+Review the [direct capabilities](processors/profiles.rs) when adding or changing a kernel. Distinguish intentional sources from host noise. Keep random state local and advance it on its design clock. Check the [reference rate](validation/design-rates.csv), output word grid, setup latency and dry endpoint. Some mix controls adjust only part of a signal chain. Run the [consumer tests](processors/tests/) with `cargo test --locked -p airwindows-processors` and include a render that exercises each new capability.
 
 ## Plug-in identity
 
@@ -128,11 +134,17 @@ libraries in `DIR/<format>/debug`. CI uses `--exclude` for packages whose
 unit and integration tests run separately. Local `cargo xtask test` still
 runs every suite.
 
-The native build matrix packages eight effects per format on pull requests
+The native builds package eight effects per format on pull requests
 and pushes to `main`. A manual run packages all 568. Linux checks the selected
 packages against the Rust processors. macOS and Windows load and render three
 representative plug-ins per format. These checks also run on a package cache
 hit. The ZIP files are temporary Actions artifacts and expire after seven days.
+
+The `main` ruleset requires `verify-linux`. It waits for the Linux checks,
+including the action lockfile, documentation, tests, C++ comparisons and
+both Linux package formats. Windows and macOS run in a separate optional
+matrix. Their queues and failures never delay merging or publishing the
+manual. A manual full-catalog run still reports failures on every platform.
 
 ```sh
 cargo xtask check
@@ -156,7 +168,8 @@ gh actions-lock --verify
 ```
 
 Review the changed commits in [actions.lock](.github/workflows/actions.lock)
-and commit the lockfile with the workflows. The required `verify` job waits for the lockfile check and all other scheduled jobs. For a quick offline coverage check, run `gh actions-lock --verify-local`.
+and commit the lockfile with the workflows if it changed. For a quick
+offline coverage check, run `gh actions-lock --verify-local`.
 
 ## Full catalog checks
 

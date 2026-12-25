@@ -52,7 +52,7 @@ struct Clock {
 impl Default for Clock {
     fn default() -> Self {
         Self {
-            tick: 3746926,
+            tick: noise::sequence_start(3746926),
             previous: 0,
         }
     }

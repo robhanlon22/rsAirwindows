@@ -84,10 +84,7 @@ impl Default for State {
         Self {
             channels: Default::default(),
             // Keep each channel’s noise sequence in sync with the reference render.
-            random: noise::Stereo {
-                left: 0x868c_eb93,
-                right: 0x12a9_bd37,
-            },
+            random: noise::Stereo::with_defaults(0x868c_eb93, 0x12a9_bd37),
             rate: 0.0,
             ceiling: Smoother::default(),
         }

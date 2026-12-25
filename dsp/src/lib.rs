@@ -38,6 +38,7 @@ pub mod de_rez;
 #[doc(hidden)]
 pub mod delay;
 mod descriptor;
+pub mod direct;
 mod display;
 #[doc(hidden)]
 pub mod distance;

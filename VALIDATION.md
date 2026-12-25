@@ -1,5 +1,15 @@
 # Local verification
 
+## 0.8.0
+
+Run `cargo test --locked -p airwindows-processors` for the following direct-consumer checks.
+
+- [Catalog](processors/tests/catalog.rs) compares the plug-in path with each descriptor at 48 kHz through a one-frame call, a block and reset.
+- [Graph processing](processors/tests/graph.rs) checks clock limits, reported delay, exact dry settings, independent controls, split blocks, reset and allocation counts. The [converter tests](dsp/src/resample/frame.rs) measure the actual impulse peak, DC gain, analysis ticks and control timing. See [calibration](validation/PROVENANCE.md#direct-processing-in-080).
+- [Noise](processors/tests/noise.rs) exercises all 80 seedable paths, the 28 processors that can generate from silence, and a delayed 10⁻⁵⁰ sample. [Tape and drive](processors/tests/clean.rs) checks the linked flutter sequence and fractional history at 12 rates.
+
+On Apple silicon the 568 original descriptor paths matched their pre-adapter renders bit for bit in both precisions at 44.1, 47.952048, 48, 88.2, 96 and 192 kHz. The test used six block lengths including a single frame, silence, signal and control edits. The packaged ToTape6 and PurestDrive VST3s also matched the [0.7.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/14a794aa980fa04ce72dbc86c568cb609b559763) across the six validation rates, both precisions, 64 blocks and reset replay. AU, CLAP and VST3 matched their Rust kernels for a 17-processor selection.
+
 ## 0.7.0
 
 [PR #128](https://github.com/robhanlon22/rsAirwindows/pull/128) restores six aspects of the sound across 14 processors. Compare the [0.6.0 baseline](https://github.com/robhanlon22/rsAirwindows/tree/eea0386daeb02450ec26e6d3f9edda9677149341) and [0.7.0 DSP](https://github.com/robhanlon22/rsAirwindows/tree/e95658c5f72d30b3376dd26d1254e1c424d8653e) against [unmodified Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). The [ledger](validation/PROVENANCE.md#sound-restoration-in-070) links the original decisions, test inputs and changes. Values below are normalized unless a unit is shown. Level differences are Rust minus original in dB. Peak errors are absolute sample differences.

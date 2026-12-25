@@ -21,7 +21,7 @@ impl Default for State {
             demotimer: 0.0,
             phase: 0.,
             rate: 0.,
-            fpd: 123456789,
+            fpd: noise::Stereo::default().left,
         }
     }
 }

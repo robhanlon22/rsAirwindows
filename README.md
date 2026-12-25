@@ -32,6 +32,11 @@ of effects to build together.
 The plug-ins support sample rates from 44.1 to 192 kHz. If you have a ZIP,
 follow the [installation instructions](INSTALL.txt).
 
+Rust applications can [link processors directly](processors/README.md).
+Select any subset of the 568 processors with Cargo features. Each has a clean
+graph mode that removes incidental noise and keeps the processor’s own sound.
+Query sample rates, seeds, independent controls and dry settings at setup.
+
 ## Try one effect
 
 Install [rustup](https://rustup.rs/), Git and a native linker. Use

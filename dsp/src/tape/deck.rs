@@ -103,8 +103,6 @@ impl StereoDeck {
     }
 }
 
-const MONO_SEED: u32 = 123_456_789;
-
 /// A mono AU has one track, its stereo adapter two. Both tracks start
 /// on the same seed and take one draw per tick, independent of the signal
 /// and even in double precision. Only the controls and the clock are shared.
@@ -129,7 +127,7 @@ impl<const C: usize> Default for MonoDeck<C> {
             bias_idle: Default::default(),
             silence: std::array::from_fn(|_| SilentFrames::default()),
             head: Default::default(),
-            seed: MONO_SEED,
+            seed: noise::Stereo::default().left,
         }
     }
 }
@@ -144,7 +142,7 @@ impl<const C: usize> MonoDeck<C> {
         self.bias_idle = Default::default();
         self.silence = std::array::from_fn(|_| SilentFrames::default());
         self.head = Default::default();
-        self.seed = MONO_SEED;
+        self.seed = noise::Stereo::default().left;
     }
 
     /// The mono AU uses a linear frequency control rounded to f32 in hertz.

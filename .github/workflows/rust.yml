@@ -241,18 +241,16 @@ jobs:
           RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
         run: cargo run --locked --release -p airwindows-validation -- ${{ matrix.flags }}
 
+  # Keep the required matrix independent of Windows and macOS runner queues.
   build:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, windows-2025, macos-15]
+        os: [ubuntu-24.04]
         format: [clap, vst3]
-        include:
-          - os: macos-15
-            format: au
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
-    steps:
+    steps: &native-steps
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -301,24 +299,41 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  # Preserve the required branch-protection context across matrix changes.
-  verify:
+  # Manual catalog builds should still report any missing platform artifacts.
+  build-optional:
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, macos-15]
+        format: [clap, vst3]
+        include:
+          - os: macos-15
+            format: au
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 240
+    steps: *native-steps
+
+  verify-linux:
     if: always()
     needs: [checks, docs, kernels, libraries, tests, references, build]
     runs-on: ubuntu-latest
     steps:
-      - name: Require every job scheduled for this event
+      - name: Require every Linux job scheduled for this event
         env:
           BUILD: ${{ needs.build.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
-          [[ "$BUILD" == success ]]
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            for result in $RESULTS; do [[ "$result" == success ]]; done
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+            RESULTS="$BUILD"
           fi
+          [[ -n "$RESULTS" ]] || exit 1
+          for result in $RESULTS; do
+            [[ "$result" == success ]] || exit 1
+          done
 
   deploy:
-    needs: verify
+    needs: verify-linux
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:

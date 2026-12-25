@@ -120,7 +120,7 @@ impl Kernel<4> for State {
             let phase = self.resonator.checked_sub(1).map(|i| Phase::new(i, random));
             let output = std::array::from_fn(|i| {
                 let channel = &mut self.channels[i];
-                let x = if input[i].abs() < floor {
+                let x = if input[i].abs() < floor && noise::host_noise() {
                     f64::from(seeds[i]) * floor
                 } else {
                     input[i]

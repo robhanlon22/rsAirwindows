@@ -4,7 +4,7 @@ version = 4
 
 [[package]]
 name = "airwindows-au"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-dsp",
  "airwindows-validation",
@@ -17,14 +17,14 @@ dependencies = [
 
 [[package]]
 name = "airwindows-catalog"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-dsp",
 ]
 
 [[package]]
 name = "airwindows-clap"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
@@ -37,14 +37,14 @@ dependencies = [
 
 [[package]]
 name = "airwindows-dsp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-tables",
 ]
 
 [[package]]
 name = "airwindows-host"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
@@ -59,7 +59,7 @@ dependencies = [
 
 [[package]]
 name = "airwindows-package"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
@@ -70,8 +70,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "airwindows-processors"
+version = "0.8.0"
+dependencies = [
+ "airwindows-catalog",
+ "airwindows-dsp",
+ "allocation-counter",
+]
+
+[[package]]
 name = "airwindows-tables"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "objc2",
  "objc2-foundation",
@@ -79,7 +88,7 @@ dependencies = [
 
 [[package]]
 name = "airwindows-validation"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
@@ -89,7 +98,7 @@ dependencies = [
 
 [[package]]
 name = "airwindows-vst3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
@@ -529,7 +538,7 @@ checksum = "985ede7b27e96936c369ba18787c9178af0ef38d130792fc88e936242a7071c4"
 
 [[package]]
 name = "rs-a-quick-voice-clip"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -541,7 +550,7 @@ dependencies = [
 
 [[package]]
 name = "rs-acceleration"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -553,7 +562,7 @@ dependencies = [
 
 [[package]]
 name = "rs-acceleration2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -565,7 +574,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ad-clip7"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -577,7 +586,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ad-clip8"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -589,7 +598,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ad-clip9"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -601,7 +610,7 @@ dependencies = [
 
 [[package]]
 name = "rs-adt"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -613,7 +622,7 @@ dependencies = [
 
 [[package]]
 name = "rs-air"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -625,7 +634,7 @@ dependencies = [
 
 [[package]]
 name = "rs-air2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -637,7 +646,7 @@ dependencies = [
 
 [[package]]
 name = "rs-air3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -649,7 +658,7 @@ dependencies = [
 
 [[package]]
 name = "rs-air4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -661,7 +670,7 @@ dependencies = [
 
 [[package]]
 name = "rs-angle-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -673,7 +682,7 @@ dependencies = [
 
 [[package]]
 name = "rs-angle-filter"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -685,7 +694,7 @@ dependencies = [
 
 [[package]]
 name = "rs-apicolypse"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -697,7 +706,7 @@ dependencies = [
 
 [[package]]
 name = "rs-atmosphere-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -709,7 +718,7 @@ dependencies = [
 
 [[package]]
 name = "rs-atmosphere-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -721,7 +730,7 @@ dependencies = [
 
 [[package]]
 name = "rs-aura"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -733,7 +742,7 @@ dependencies = [
 
 [[package]]
 name = "rs-auto-pan"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -745,7 +754,7 @@ dependencies = [
 
 [[package]]
 name = "rs-aver-matrix"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -757,7 +766,7 @@ dependencies = [
 
 [[package]]
 name = "rs-average"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -769,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "rs-balanced"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -781,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bass-amp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -793,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bass-drive"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -805,7 +814,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bass-kit"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -817,7 +826,7 @@ dependencies = [
 
 [[package]]
 name = "rs-baxandall"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -829,7 +838,7 @@ dependencies = [
 
 [[package]]
 name = "rs-baxandall2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -841,7 +850,7 @@ dependencies = [
 
 [[package]]
 name = "rs-baxandall3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -853,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "rs-beam"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -865,7 +874,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bez-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -877,7 +886,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bez-eq2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -889,7 +898,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bez-eq3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -901,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bez-eq4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -913,7 +922,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bezi-comp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -925,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bezi-comp-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -937,7 +946,7 @@ dependencies = [
 
 [[package]]
 name = "rs-big-amp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -949,7 +958,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -961,7 +970,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-double"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -973,7 +982,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-hi-lo"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -985,7 +994,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-non-lin"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -997,7 +1006,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-one-half"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1009,7 +1018,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-plus"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1021,7 +1030,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-stack"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1033,7 +1042,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-stereo"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1045,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad-triple"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1057,7 +1066,7 @@ dependencies = [
 
 [[package]]
 name = "rs-biquad2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1069,7 +1078,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bit-dual-pan"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1081,7 +1090,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bit-glitter"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1093,7 +1102,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bit-shift-gain"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1105,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bit-shift-pan"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1117,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bite"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1129,7 +1138,7 @@ dependencies = [
 
 [[package]]
 name = "rs-block-party"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1141,7 +1150,7 @@ dependencies = [
 
 [[package]]
 name = "rs-brass-rider"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1153,7 +1162,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bright-ambience"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1165,7 +1174,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bright-ambience2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1177,7 +1186,7 @@ dependencies = [
 
 [[package]]
 name = "rs-bright-ambience3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1189,7 +1198,7 @@ dependencies = [
 
 [[package]]
 name = "rs-build-atpdf"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1201,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "rs-buss-colors4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1213,7 +1222,7 @@ dependencies = [
 
 [[package]]
 name = "rs-butter-comp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1225,7 +1234,7 @@ dependencies = [
 
 [[package]]
 name = "rs-butter-comp2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1237,7 +1246,7 @@ dependencies = [
 
 [[package]]
 name = "rs-c-strip"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1249,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "rs-c-strip2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1261,7 +1270,7 @@ dependencies = [
 
 [[package]]
 name = "rs-c5-raw-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1273,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "rs-c5-raw-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1285,7 +1294,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cabs"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1297,7 +1306,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cabs2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1309,7 +1318,7 @@ dependencies = [
 
 [[package]]
 name = "rs-calibre"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1321,7 +1330,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cans"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1333,7 +1342,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cans-aw"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1345,7 +1354,7 @@ dependencies = [
 
 [[package]]
 name = "rs-capacitor"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1357,7 +1366,7 @@ dependencies = [
 
 [[package]]
 name = "rs-capacitor2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1369,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chamber"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1381,7 +1390,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chamber2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1393,7 +1402,7 @@ dependencies = [
 
 [[package]]
 name = "rs-channel-x"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1405,7 +1414,7 @@ dependencies = [
 
 [[package]]
 name = "rs-channel4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1417,7 +1426,7 @@ dependencies = [
 
 [[package]]
 name = "rs-channel5"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1429,7 +1438,7 @@ dependencies = [
 
 [[package]]
 name = "rs-channel6"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1441,7 +1450,7 @@ dependencies = [
 
 [[package]]
 name = "rs-channel7"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1453,7 +1462,7 @@ dependencies = [
 
 [[package]]
 name = "rs-channel8"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1465,7 +1474,7 @@ dependencies = [
 
 [[package]]
 name = "rs-channel9"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1477,7 +1486,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chimey-deluxe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1489,7 +1498,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chimey-guitar"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1501,7 +1510,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chimey-guitar2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1513,7 +1522,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chorus"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1525,7 +1534,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chorus-ensemble"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1537,7 +1546,7 @@ dependencies = [
 
 [[package]]
 name = "rs-chrome-oxide"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1549,7 +1558,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cider"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1561,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "rs-clear-coat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1573,7 +1582,7 @@ dependencies = [
 
 [[package]]
 name = "rs-clip-only"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1585,7 +1594,7 @@ dependencies = [
 
 [[package]]
 name = "rs-clip-only2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1597,7 +1606,7 @@ dependencies = [
 
 [[package]]
 name = "rs-clip-only3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1609,7 +1618,7 @@ dependencies = [
 
 [[package]]
 name = "rs-clip-only3-mod"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1621,7 +1630,7 @@ dependencies = [
 
 [[package]]
 name = "rs-clip-softly"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1633,7 +1642,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cloud-coat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1645,7 +1654,7 @@ dependencies = [
 
 [[package]]
 name = "rs-coils"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1657,7 +1666,7 @@ dependencies = [
 
 [[package]]
 name = "rs-coils2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1669,7 +1678,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cojones"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1681,7 +1690,7 @@ dependencies = [
 
 [[package]]
 name = "rs-compresaturator"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1693,7 +1702,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-h-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1705,7 +1714,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-h-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1717,7 +1726,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-h-pre"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1729,7 +1738,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-la-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1741,7 +1750,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-la-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1753,7 +1762,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-mc-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1765,7 +1774,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-mc-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1777,7 +1786,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-md-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1789,7 +1798,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-md-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1801,7 +1810,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-r"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1813,7 +1822,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-r-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1825,7 +1834,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1837,7 +1846,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1849,7 +1858,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x-pre"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1861,7 +1870,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x2-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1873,7 +1882,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x2-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1885,7 +1894,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x2-pre"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1897,7 +1906,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1909,7 +1918,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console-x3-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1921,7 +1930,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console0-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1933,7 +1942,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console0-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1945,7 +1954,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console4-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1957,7 +1966,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console4-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1969,7 +1978,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console5-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1981,7 +1990,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console5-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -1993,7 +2002,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console5-dark-ch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2005,7 +2014,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console6-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2017,7 +2026,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console6-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2029,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console7-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2041,7 +2050,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console7-cascade"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2053,7 +2062,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console7-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2065,7 +2074,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console7-crunch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2077,7 +2086,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-buss-hype"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2089,7 +2098,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-buss-in"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2101,7 +2110,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-buss-out"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2113,7 +2122,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-channel-hype"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2125,7 +2134,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-channel-in"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2137,7 +2146,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-channel-out"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2149,7 +2158,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-lite-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2161,7 +2170,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-lite-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2173,7 +2182,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-sub-hype"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2185,7 +2194,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-sub-in"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2197,7 +2206,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console8-sub-out"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2209,7 +2218,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console9-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2221,7 +2230,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console9-buss-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2233,7 +2242,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console9-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2245,7 +2254,7 @@ dependencies = [
 
 [[package]]
 name = "rs-console9-channel-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2257,7 +2266,7 @@ dependencies = [
 
 [[package]]
 name = "rs-content-hide-d"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2269,7 +2278,7 @@ dependencies = [
 
 [[package]]
 name = "rs-cream-coat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2281,7 +2290,7 @@ dependencies = [
 
 [[package]]
 name = "rs-creature"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2293,7 +2302,7 @@ dependencies = [
 
 [[package]]
 name = "rs-crick-bass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2305,7 +2314,7 @@ dependencies = [
 
 [[package]]
 name = "rs-crunch-coat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2317,7 +2326,7 @@ dependencies = [
 
 [[package]]
 name = "rs-crunchy-groove-wear"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2329,7 +2338,7 @@ dependencies = [
 
 [[package]]
 name = "rs-crystal"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2341,7 +2350,7 @@ dependencies = [
 
 [[package]]
 name = "rs-curve"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2353,7 +2362,7 @@ dependencies = [
 
 [[package]]
 name = "rs-curvemono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2365,7 +2374,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dark"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2377,7 +2386,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dark-noise"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2389,7 +2398,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dattorro"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2401,7 +2410,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dc-voltage"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2413,7 +2422,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-bess"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2425,7 +2434,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-bez"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2437,7 +2446,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-crackle"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2449,7 +2458,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-ess"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2461,7 +2470,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-hiss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2473,7 +2482,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-noise"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2485,7 +2494,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-rez"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2497,7 +2506,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-rez2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2509,7 +2518,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-rez3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2521,7 +2530,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-rez4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2533,7 +2542,7 @@ dependencies = [
 
 [[package]]
 name = "rs-de-rez5"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2545,7 +2554,7 @@ dependencies = [
 
 [[package]]
 name = "rs-deckwrecka"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2557,7 +2566,7 @@ dependencies = [
 
 [[package]]
 name = "rs-density"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2569,7 +2578,7 @@ dependencies = [
 
 [[package]]
 name = "rs-density2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2581,7 +2590,7 @@ dependencies = [
 
 [[package]]
 name = "rs-density3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2593,7 +2602,7 @@ dependencies = [
 
 [[package]]
 name = "rs-desk"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2605,7 +2614,7 @@ dependencies = [
 
 [[package]]
 name = "rs-desk4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2617,7 +2626,7 @@ dependencies = [
 
 [[package]]
 name = "rs-digital-black"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2629,7 +2638,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dirt"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2641,7 +2650,7 @@ dependencies = [
 
 [[package]]
 name = "rs-discontapeity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2653,7 +2662,7 @@ dependencies = [
 
 [[package]]
 name = "rs-discontinuity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2665,7 +2674,7 @@ dependencies = [
 
 [[package]]
 name = "rs-disintegrate"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2677,7 +2686,7 @@ dependencies = [
 
 [[package]]
 name = "rs-distance"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2689,7 +2698,7 @@ dependencies = [
 
 [[package]]
 name = "rs-distance2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2701,7 +2710,7 @@ dependencies = [
 
 [[package]]
 name = "rs-distance3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2713,7 +2722,7 @@ dependencies = [
 
 [[package]]
 name = "rs-distortion"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2725,7 +2734,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dither-float"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2737,7 +2746,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dither-me-diskers"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2749,7 +2758,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dither-me-timbers"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2761,7 +2770,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ditherbox"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2773,7 +2782,7 @@ dependencies = [
 
 [[package]]
 name = "rs-donut"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2785,7 +2794,7 @@ dependencies = [
 
 [[package]]
 name = "rs-double-paul"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2797,7 +2806,7 @@ dependencies = [
 
 [[package]]
 name = "rs-doublelay"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2809,7 +2818,7 @@ dependencies = [
 
 [[package]]
 name = "rs-drive"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2821,7 +2830,7 @@ dependencies = [
 
 [[package]]
 name = "rs-drum-slam"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2833,7 +2842,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dub-center"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2845,7 +2854,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dub-plate"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2857,7 +2866,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dub-plate2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2869,7 +2878,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dub-sub"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2881,7 +2890,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dub-sub2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2893,7 +2902,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dubly"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2905,7 +2914,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dubly2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2917,7 +2926,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dubly3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2929,7 +2938,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dust-bunny"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2941,7 +2950,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2953,7 +2962,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2965,7 +2974,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2977,7 +2986,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics2-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -2989,7 +2998,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3001,7 +3010,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics3-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3013,7 +3022,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3025,7 +3034,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dynamics4-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3037,7 +3046,7 @@ dependencies = [
 
 [[package]]
 name = "rs-dyno"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3049,7 +3058,7 @@ dependencies = [
 
 [[package]]
 name = "rs-echojam"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3061,7 +3070,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ed-is-dim"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3073,7 +3082,7 @@ dependencies = [
 
 [[package]]
 name = "rs-edge"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3085,7 +3094,7 @@ dependencies = [
 
 [[package]]
 name = "rs-elation"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3097,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "rs-electro-hat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3109,7 +3118,7 @@ dependencies = [
 
 [[package]]
 name = "rs-elliptical"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3121,7 +3130,7 @@ dependencies = [
 
 [[package]]
 name = "rs-energy"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3133,7 +3142,7 @@ dependencies = [
 
 [[package]]
 name = "rs-energy2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3145,7 +3154,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ensemble"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3157,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "rs-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3169,7 +3178,7 @@ dependencies = [
 
 [[package]]
 name = "rs-every-console"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3181,7 +3190,7 @@ dependencies = [
 
 [[package]]
 name = "rs-every-slew"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3193,7 +3202,7 @@ dependencies = [
 
 [[package]]
 name = "rs-every-trim"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3205,7 +3214,7 @@ dependencies = [
 
 [[package]]
 name = "rs-exciter"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3217,7 +3226,7 @@ dependencies = [
 
 [[package]]
 name = "rs-facet"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3229,7 +3238,7 @@ dependencies = [
 
 [[package]]
 name = "rs-fast-distance"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3241,7 +3250,7 @@ dependencies = [
 
 [[package]]
 name = "rs-fast-distance2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3253,7 +3262,7 @@ dependencies = [
 
 [[package]]
 name = "rs-fat-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3265,7 +3274,7 @@ dependencies = [
 
 [[package]]
 name = "rs-fathom-five"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3277,7 +3286,7 @@ dependencies = [
 
 [[package]]
 name = "rs-final-clip"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3289,7 +3298,7 @@ dependencies = [
 
 [[package]]
 name = "rs-fire-amp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3301,7 +3310,7 @@ dependencies = [
 
 [[package]]
 name = "rs-flipity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3313,7 +3322,7 @@ dependencies = [
 
 [[package]]
 name = "rs-floor"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3325,7 +3334,7 @@ dependencies = [
 
 [[package]]
 name = "rs-flutter"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3337,7 +3346,7 @@ dependencies = [
 
 [[package]]
 name = "rs-flutter2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3349,7 +3358,7 @@ dependencies = [
 
 [[package]]
 name = "rs-focus"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3361,7 +3370,7 @@ dependencies = [
 
 [[package]]
 name = "rs-fracture"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3373,7 +3382,7 @@ dependencies = [
 
 [[package]]
 name = "rs-fracture2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3385,7 +3394,7 @@ dependencies = [
 
 [[package]]
 name = "rs-from-tape"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3397,7 +3406,7 @@ dependencies = [
 
 [[package]]
 name = "rs-galactic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3409,7 +3418,7 @@ dependencies = [
 
 [[package]]
 name = "rs-galactic-vibe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3421,7 +3430,7 @@ dependencies = [
 
 [[package]]
 name = "rs-galactic2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3433,7 +3442,7 @@ dependencies = [
 
 [[package]]
 name = "rs-galactic3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3445,7 +3454,7 @@ dependencies = [
 
 [[package]]
 name = "rs-gatelinked"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3457,7 +3466,7 @@ dependencies = [
 
 [[package]]
 name = "rs-gatelope"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3469,7 +3478,7 @@ dependencies = [
 
 [[package]]
 name = "rs-glitch-shifter"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3481,7 +3490,7 @@ dependencies = [
 
 [[package]]
 name = "rs-golden-slew"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3493,7 +3502,7 @@ dependencies = [
 
 [[package]]
 name = "rs-golem"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3505,7 +3514,7 @@ dependencies = [
 
 [[package]]
 name = "rs-grind-amp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3517,7 +3526,7 @@ dependencies = [
 
 [[package]]
 name = "rs-gringer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3529,7 +3538,7 @@ dependencies = [
 
 [[package]]
 name = "rs-groove-wear"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3541,7 +3550,7 @@ dependencies = [
 
 [[package]]
 name = "rs-guitar-conditioner"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3553,7 +3562,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hard-vacuum"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3565,7 +3574,7 @@ dependencies = [
 
 [[package]]
 name = "rs-herme-trim"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3577,7 +3586,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hermepass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3589,7 +3598,7 @@ dependencies = [
 
 [[package]]
 name = "rs-high-gloss-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3601,7 +3610,7 @@ dependencies = [
 
 [[package]]
 name = "rs-high-impact"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3613,7 +3622,7 @@ dependencies = [
 
 [[package]]
 name = "rs-highpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3625,7 +3634,7 @@ dependencies = [
 
 [[package]]
 name = "rs-highpass2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3637,7 +3646,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hip-crush"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3649,7 +3658,7 @@ dependencies = [
 
 [[package]]
 name = "rs-holt"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3661,7 +3670,7 @@ dependencies = [
 
 [[package]]
 name = "rs-holt2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3673,7 +3682,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hombre"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3685,7 +3694,7 @@ dependencies = [
 
 [[package]]
 name = "rs-huge"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3697,7 +3706,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hull"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3709,7 +3718,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hull2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3721,7 +3730,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hype"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3733,7 +3742,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hypersoft"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3745,7 +3754,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hyperson-x"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3757,7 +3766,7 @@ dependencies = [
 
 [[package]]
 name = "rs-hypersonic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3769,7 +3778,7 @@ dependencies = [
 
 [[package]]
 name = "rs-infinity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3781,7 +3790,7 @@ dependencies = [
 
 [[package]]
 name = "rs-infinity2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3793,7 +3802,7 @@ dependencies = [
 
 [[package]]
 name = "rs-inflamer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3805,7 +3814,7 @@ dependencies = [
 
 [[package]]
 name = "rs-infrasonic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3817,7 +3826,7 @@ dependencies = [
 
 [[package]]
 name = "rs-interstage"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3829,7 +3838,7 @@ dependencies = [
 
 [[package]]
 name = "rs-iron-oxide-classic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3841,7 +3850,7 @@ dependencies = [
 
 [[package]]
 name = "rs-iron-oxide-classic2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3853,7 +3862,7 @@ dependencies = [
 
 [[package]]
 name = "rs-iron-oxide5"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3865,7 +3874,7 @@ dependencies = [
 
 [[package]]
 name = "rs-isolator"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3877,7 +3886,7 @@ dependencies = [
 
 [[package]]
 name = "rs-isolator2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3889,7 +3898,7 @@ dependencies = [
 
 [[package]]
 name = "rs-isolator3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3901,7 +3910,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-alien-spaceship"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3913,7 +3922,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-beyond"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3925,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-cathedral"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3937,7 +3946,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-cathedral2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3949,7 +3958,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-cathedral3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3961,7 +3970,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-cathedral4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3973,7 +3982,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-cathedral5"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3985,7 +3994,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-chamber-ar"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -3997,7 +4006,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-cosmos"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4009,7 +4018,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-cyber-city"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4021,7 +4030,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-guitar-hall"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4033,7 +4042,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-guitar-hall2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4045,7 +4054,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-plate-a"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4057,7 +4066,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-plate-b"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4069,7 +4078,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-plate-c"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4081,7 +4090,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-plate-d"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4093,7 +4102,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-plate140"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4105,7 +4114,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-plate240"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4117,7 +4126,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-rockstar"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4129,7 +4138,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-rockstar2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4141,7 +4150,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-station"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4153,7 +4162,7 @@ dependencies = [
 
 [[package]]
 name = "rs-k-wood-room"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4165,7 +4174,7 @@ dependencies = [
 
 [[package]]
 name = "rs-kalman"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4177,7 +4186,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lead-amp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4189,7 +4198,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lefto-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4201,7 +4210,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lil-amp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4213,7 +4222,7 @@ dependencies = [
 
 [[package]]
 name = "rs-logical4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4225,7 +4234,7 @@ dependencies = [
 
 [[package]]
 name = "rs-longhand"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4237,7 +4246,7 @@ dependencies = [
 
 [[package]]
 name = "rs-loud"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4249,7 +4258,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lowpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4261,7 +4270,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lowpass2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4273,7 +4282,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lr-convolve"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4285,7 +4294,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lr-convolve2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4297,7 +4306,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lr-convolve3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4309,7 +4318,7 @@ dependencies = [
 
 [[package]]
 name = "rs-lr-flip-timer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4321,7 +4330,7 @@ dependencies = [
 
 [[package]]
 name = "rs-luxor"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4333,7 +4342,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mack-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4345,7 +4354,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mackity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4357,7 +4366,7 @@ dependencies = [
 
 [[package]]
 name = "rs-madoggy"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4369,7 +4378,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mastering"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4381,7 +4390,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mastering-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4393,7 +4402,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mastering2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4405,7 +4414,7 @@ dependencies = [
 
 [[package]]
 name = "rs-matrix-verb"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4417,7 +4426,7 @@ dependencies = [
 
 [[package]]
 name = "rs-melt"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4429,7 +4438,7 @@ dependencies = [
 
 [[package]]
 name = "rs-meltdown"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4441,7 +4450,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mid-amp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4453,7 +4462,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mid-bump"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4465,7 +4474,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mid-side"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4477,7 +4486,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mo-noam"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4489,7 +4498,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mojo"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4501,7 +4510,7 @@ dependencies = [
 
 [[package]]
 name = "rs-monitoring"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4513,7 +4522,7 @@ dependencies = [
 
 [[package]]
 name = "rs-monitoring2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4525,7 +4534,7 @@ dependencies = [
 
 [[package]]
 name = "rs-monitoring3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4537,7 +4546,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ms-flip-timer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4549,7 +4558,7 @@ dependencies = [
 
 [[package]]
 name = "rs-multi-band-distortion"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4561,7 +4570,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mv"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4573,7 +4582,7 @@ dependencies = [
 
 [[package]]
 name = "rs-mv2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4585,7 +4594,7 @@ dependencies = [
 
 [[package]]
 name = "rs-naturalize-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4597,7 +4606,7 @@ dependencies = [
 
 [[package]]
 name = "rs-nc-seventeen"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4609,7 +4618,7 @@ dependencies = [
 
 [[package]]
 name = "rs-neverland"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4621,7 +4630,7 @@ dependencies = [
 
 [[package]]
 name = "rs-nikola"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4633,7 +4642,7 @@ dependencies = [
 
 [[package]]
 name = "rs-node-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4645,7 +4654,7 @@ dependencies = [
 
 [[package]]
 name = "rs-noise"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4657,7 +4666,7 @@ dependencies = [
 
 [[package]]
 name = "rs-nonlinear-space"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4669,7 +4678,7 @@ dependencies = [
 
 [[package]]
 name = "rs-not-just-another-cd"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4681,7 +4690,7 @@ dependencies = [
 
 [[package]]
 name = "rs-not-just-another-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4693,7 +4702,7 @@ dependencies = [
 
 [[package]]
 name = "rs-one-corner-clip"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4705,7 +4714,7 @@ dependencies = [
 
 [[package]]
 name = "rs-orbit-kick"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4717,7 +4726,7 @@ dependencies = [
 
 [[package]]
 name = "rs-orbit-kick-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4729,7 +4738,7 @@ dependencies = [
 
 [[package]]
 name = "rs-overheads"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4741,7 +4750,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pafnuty"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4753,7 +4762,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pafnuty2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4765,7 +4774,7 @@ dependencies = [
 
 [[package]]
 name = "rs-parametric"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4777,7 +4786,7 @@ dependencies = [
 
 [[package]]
 name = "rs-paul-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4789,7 +4798,7 @@ dependencies = [
 
 [[package]]
 name = "rs-paul-wide"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4801,7 +4810,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pd-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4813,7 +4822,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pd-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4825,7 +4834,7 @@ dependencies = [
 
 [[package]]
 name = "rs-peaks-only"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4837,7 +4846,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pear"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4849,7 +4858,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pear-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4861,7 +4870,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pear-lite-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4873,7 +4882,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pear2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4885,7 +4894,7 @@ dependencies = [
 
 [[package]]
 name = "rs-phase-nudge"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4897,7 +4906,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pitch-delay"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4909,7 +4918,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pitch-nasty"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4921,7 +4930,7 @@ dependencies = [
 
 [[package]]
 name = "rs-platinum-slew"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4933,7 +4942,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pocket-verbs"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4945,7 +4954,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pockey"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4957,7 +4966,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pockey2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4969,7 +4978,7 @@ dependencies = [
 
 [[package]]
 name = "rs-podcast"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4981,7 +4990,7 @@ dependencies = [
 
 [[package]]
 name = "rs-podcast-deluxe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -4993,7 +5002,7 @@ dependencies = [
 
 [[package]]
 name = "rs-point"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5005,7 +5014,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pointy-deluxe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5017,7 +5026,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pointy-deluxe2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5029,7 +5038,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pointy-guitar"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5041,7 +5050,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pop"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5053,7 +5062,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pop2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5065,7 +5074,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pop3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5077,7 +5086,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pop3-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5089,7 +5098,7 @@ dependencies = [
 
 [[package]]
 name = "rs-power-sag"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5101,7 +5110,7 @@ dependencies = [
 
 [[package]]
 name = "rs-power-sag2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5113,7 +5122,7 @@ dependencies = [
 
 [[package]]
 name = "rs-precious"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5125,7 +5134,7 @@ dependencies = [
 
 [[package]]
 name = "rs-preponderant"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5137,7 +5146,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pressure4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5149,7 +5158,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pressure4-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5161,7 +5170,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pressure5"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5173,7 +5182,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pressure6"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5185,7 +5194,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pressure6-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5197,7 +5206,7 @@ dependencies = [
 
 [[package]]
 name = "rs-prime-fir"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5209,7 +5218,7 @@ dependencies = [
 
 [[package]]
 name = "rs-punchy-deluxe"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5221,7 +5230,7 @@ dependencies = [
 
 [[package]]
 name = "rs-punchy-deluxe2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5233,7 +5242,7 @@ dependencies = [
 
 [[package]]
 name = "rs-punchy-guitar"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5245,7 +5254,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-air"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5257,7 +5266,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5269,7 +5278,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5281,7 +5290,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console2-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5293,7 +5302,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console2-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5305,7 +5314,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console3-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5317,7 +5326,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console3-channel"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5329,7 +5338,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5341,7 +5350,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-console4-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5353,7 +5362,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-drive"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5365,7 +5374,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-dual-pan"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5377,7 +5386,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-echo"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5389,7 +5398,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-fade"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5401,7 +5410,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-gain"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5413,7 +5422,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-saturation"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5425,7 +5434,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-squish"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5437,7 +5446,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-warm"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5449,7 +5458,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-warm2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5461,7 +5470,7 @@ dependencies = [
 
 [[package]]
 name = "rs-purest-warm3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5473,7 +5482,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pyewacket"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5485,7 +5494,7 @@ dependencies = [
 
 [[package]]
 name = "rs-pyewacket-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5497,7 +5506,7 @@ dependencies = [
 
 [[package]]
 name = "rs-raw-glitters"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5509,7 +5518,7 @@ dependencies = [
 
 [[package]]
 name = "rs-raw-timbers"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5521,7 +5530,7 @@ dependencies = [
 
 [[package]]
 name = "rs-recurve"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5533,7 +5542,7 @@ dependencies = [
 
 [[package]]
 name = "rs-remap"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5545,7 +5554,7 @@ dependencies = [
 
 [[package]]
 name = "rs-res-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5557,7 +5566,7 @@ dependencies = [
 
 [[package]]
 name = "rs-res-eq2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5569,7 +5578,7 @@ dependencies = [
 
 [[package]]
 name = "rs-retro-bass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5581,7 +5590,7 @@ dependencies = [
 
 [[package]]
 name = "rs-reverb"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5593,7 +5602,7 @@ dependencies = [
 
 [[package]]
 name = "rs-righteous4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5605,7 +5614,7 @@ dependencies = [
 
 [[package]]
 name = "rs-righto-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5617,7 +5626,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ring-modulator"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5629,7 +5638,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ring-modulator-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5641,7 +5650,7 @@ dependencies = [
 
 [[package]]
 name = "rs-sample-delay"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5653,7 +5662,7 @@ dependencies = [
 
 [[package]]
 name = "rs-sample-undelay"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5665,7 +5674,7 @@ dependencies = [
 
 [[package]]
 name = "rs-shape"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5677,7 +5686,7 @@ dependencies = [
 
 [[package]]
 name = "rs-short-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5689,7 +5698,7 @@ dependencies = [
 
 [[package]]
 name = "rs-side-dull"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5701,7 +5710,7 @@ dependencies = [
 
 [[package]]
 name = "rs-sidepass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5713,7 +5722,7 @@ dependencies = [
 
 [[package]]
 name = "rs-silhouette"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5725,7 +5734,7 @@ dependencies = [
 
 [[package]]
 name = "rs-silken"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5737,7 +5746,7 @@ dependencies = [
 
 [[package]]
 name = "rs-sinew"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5749,7 +5758,7 @@ dependencies = [
 
 [[package]]
 name = "rs-single-ended-triode"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5761,7 +5770,7 @@ dependencies = [
 
 [[package]]
 name = "rs-slew"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5773,7 +5782,7 @@ dependencies = [
 
 [[package]]
 name = "rs-slew-only"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5785,7 +5794,7 @@ dependencies = [
 
 [[package]]
 name = "rs-slew-sonic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5797,7 +5806,7 @@ dependencies = [
 
 [[package]]
 name = "rs-slew2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5809,7 +5818,7 @@ dependencies = [
 
 [[package]]
 name = "rs-slew3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5821,7 +5830,7 @@ dependencies = [
 
 [[package]]
 name = "rs-slew4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5833,7 +5842,7 @@ dependencies = [
 
 [[package]]
 name = "rs-slew4-mod"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5845,7 +5854,7 @@ dependencies = [
 
 [[package]]
 name = "rs-smooth"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5857,7 +5866,7 @@ dependencies = [
 
 [[package]]
 name = "rs-smooth-eq"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5869,7 +5878,7 @@ dependencies = [
 
 [[package]]
 name = "rs-smooth-eq2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5881,7 +5890,7 @@ dependencies = [
 
 [[package]]
 name = "rs-smooth-eq3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5893,7 +5902,7 @@ dependencies = [
 
 [[package]]
 name = "rs-soft-clock"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5905,7 +5914,7 @@ dependencies = [
 
 [[package]]
 name = "rs-soft-clock2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5917,7 +5926,7 @@ dependencies = [
 
 [[package]]
 name = "rs-soft-clock3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5929,7 +5938,7 @@ dependencies = [
 
 [[package]]
 name = "rs-soft-gate"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5941,7 +5950,7 @@ dependencies = [
 
 [[package]]
 name = "rs-soft-gate-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5953,7 +5962,7 @@ dependencies = [
 
 [[package]]
 name = "rs-spatialize-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5965,7 +5974,7 @@ dependencies = [
 
 [[package]]
 name = "rs-spiral"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5977,7 +5986,7 @@ dependencies = [
 
 [[package]]
 name = "rs-spiral2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -5989,7 +5998,7 @@ dependencies = [
 
 [[package]]
 name = "rs-spiral3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6001,7 +6010,7 @@ dependencies = [
 
 [[package]]
 name = "rs-square-root"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6013,7 +6022,7 @@ dependencies = [
 
 [[package]]
 name = "rs-srsly"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6025,7 +6034,7 @@ dependencies = [
 
 [[package]]
 name = "rs-srsly2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6037,7 +6046,7 @@ dependencies = [
 
 [[package]]
 name = "rs-srsly3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6049,7 +6058,7 @@ dependencies = [
 
 [[package]]
 name = "rs-star-child"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6061,7 +6070,7 @@ dependencies = [
 
 [[package]]
 name = "rs-star-child2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6073,7 +6082,7 @@ dependencies = [
 
 [[package]]
 name = "rs-stereo-chorus"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6085,7 +6094,7 @@ dependencies = [
 
 [[package]]
 name = "rs-stereo-doubler"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6097,7 +6106,7 @@ dependencies = [
 
 [[package]]
 name = "rs-stereo-ensemble"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6109,7 +6118,7 @@ dependencies = [
 
 [[package]]
 name = "rs-stereo-fx"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6121,7 +6130,7 @@ dependencies = [
 
 [[package]]
 name = "rs-stone-fire-comp"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6133,7 +6142,7 @@ dependencies = [
 
 [[package]]
 name = "rs-stonefire"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6145,7 +6154,7 @@ dependencies = [
 
 [[package]]
 name = "rs-studio-tan"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6157,7 +6166,7 @@ dependencies = [
 
 [[package]]
 name = "rs-sub-tight"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6169,7 +6178,7 @@ dependencies = [
 
 [[package]]
 name = "rs-subs-only"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6181,7 +6190,7 @@ dependencies = [
 
 [[package]]
 name = "rs-surge"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6193,7 +6202,7 @@ dependencies = [
 
 [[package]]
 name = "rs-surge-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6205,7 +6214,7 @@ dependencies = [
 
 [[package]]
 name = "rs-surge-tide"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6217,7 +6226,7 @@ dependencies = [
 
 [[package]]
 name = "rs-surge-tide-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6229,7 +6238,7 @@ dependencies = [
 
 [[package]]
 name = "rs-suzan"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6241,7 +6250,7 @@ dependencies = [
 
 [[package]]
 name = "rs-sweet-wide"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6253,7 +6262,7 @@ dependencies = [
 
 [[package]]
 name = "rs-sweeten"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6265,7 +6274,7 @@ dependencies = [
 
 [[package]]
 name = "rs-swell"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6277,7 +6286,7 @@ dependencies = [
 
 [[package]]
 name = "rs-take-care"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6289,7 +6298,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6301,7 +6310,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-bias"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6313,7 +6322,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-delay"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6325,7 +6334,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-delay2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6337,7 +6346,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6349,7 +6358,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-dust"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6361,7 +6370,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-dust-fix"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6373,7 +6382,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-fat"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6385,7 +6394,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-hack"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6397,7 +6406,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-hack2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6409,7 +6418,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tape-hack3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6421,7 +6430,7 @@ dependencies = [
 
 [[package]]
 name = "rs-texturize"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6433,7 +6442,7 @@ dependencies = [
 
 [[package]]
 name = "rs-texturize-ms"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6445,7 +6454,7 @@ dependencies = [
 
 [[package]]
 name = "rs-thunder"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6457,7 +6466,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape5"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6469,7 +6478,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape6"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6481,7 +6490,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape7"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6493,7 +6502,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape7-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6505,7 +6514,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape8"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6517,7 +6526,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape8-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6529,7 +6538,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape9"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6541,7 +6550,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-tape9-mono"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6553,7 +6562,7 @@ dependencies = [
 
 [[package]]
 name = "rs-to-vinyl4"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6565,7 +6574,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tone-slant"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6577,7 +6586,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tpdf-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6589,7 +6598,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tpdf-wide"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6601,7 +6610,7 @@ dependencies = [
 
 [[package]]
 name = "rs-trans-desk"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6613,7 +6622,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tremo-square"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6625,7 +6634,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tremolo"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6637,7 +6646,7 @@ dependencies = [
 
 [[package]]
 name = "rs-trianglizer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6649,7 +6658,7 @@ dependencies = [
 
 [[package]]
 name = "rs-triple-spread"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6661,7 +6670,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tube"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6673,7 +6682,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tube-desk"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6685,7 +6694,7 @@ dependencies = [
 
 [[package]]
 name = "rs-tube2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6697,7 +6706,7 @@ dependencies = [
 
 [[package]]
 name = "rs-u-law-decode"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6709,7 +6718,7 @@ dependencies = [
 
 [[package]]
 name = "rs-u-law-encode"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6721,7 +6730,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ultralight"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6733,7 +6742,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ultralight2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6745,7 +6754,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ultralight3"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6757,7 +6766,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ultrason-x"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6769,7 +6778,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ultrasonic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6781,7 +6790,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ultrasonic-lite"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6793,7 +6802,7 @@ dependencies = [
 
 [[package]]
 name = "rs-ultrasonic-med"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6805,7 +6814,7 @@ dependencies = [
 
 [[package]]
 name = "rs-un-box"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6817,7 +6826,7 @@ dependencies = [
 
 [[package]]
 name = "rs-vari-mu"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6829,7 +6838,7 @@ dependencies = [
 
 [[package]]
 name = "rs-verb-sevens"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6841,7 +6850,7 @@ dependencies = [
 
 [[package]]
 name = "rs-verb-sixes"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6853,7 +6862,7 @@ dependencies = [
 
 [[package]]
 name = "rs-verb-thic"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6865,7 +6874,7 @@ dependencies = [
 
 [[package]]
 name = "rs-verb-tiny"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6877,7 +6886,7 @@ dependencies = [
 
 [[package]]
 name = "rs-verbity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6889,7 +6898,7 @@ dependencies = [
 
 [[package]]
 name = "rs-verbity2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6901,7 +6910,7 @@ dependencies = [
 
 [[package]]
 name = "rs-vibrato"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6913,7 +6922,7 @@ dependencies = [
 
 [[package]]
 name = "rs-vinyl-dither"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6925,7 +6934,7 @@ dependencies = [
 
 [[package]]
 name = "rs-voice-of-the-starship"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6937,7 +6946,7 @@ dependencies = [
 
 [[package]]
 name = "rs-voice-trick"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6949,7 +6958,7 @@ dependencies = [
 
 [[package]]
 name = "rs-weave"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6961,7 +6970,7 @@ dependencies = [
 
 [[package]]
 name = "rs-weight"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6973,7 +6982,7 @@ dependencies = [
 
 [[package]]
 name = "rs-wider"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6985,7 +6994,7 @@ dependencies = [
 
 [[package]]
 name = "rs-wolfbot"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -6997,7 +7006,7 @@ dependencies = [
 
 [[package]]
 name = "rs-wooden-box"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7009,7 +7018,7 @@ dependencies = [
 
 [[package]]
 name = "rs-wooden-chest"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7021,7 +7030,7 @@ dependencies = [
 
 [[package]]
 name = "rs-x-bandpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7033,7 +7042,7 @@ dependencies = [
 
 [[package]]
 name = "rs-x-highpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7045,7 +7054,7 @@ dependencies = [
 
 [[package]]
 name = "rs-x-lowpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7057,7 +7066,7 @@ dependencies = [
 
 [[package]]
 name = "rs-x-notch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7069,7 +7078,7 @@ dependencies = [
 
 [[package]]
 name = "rs-x-region"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7081,7 +7090,7 @@ dependencies = [
 
 [[package]]
 name = "rs-x2-buss"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7093,7 +7102,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-bandpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7105,7 +7114,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-highpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7117,7 +7126,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-lowpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7129,7 +7138,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-not-bandpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7141,7 +7150,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-not-highpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7153,7 +7162,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-not-lowpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7165,7 +7174,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-not-notch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7177,7 +7186,7 @@ dependencies = [
 
 [[package]]
 name = "rs-y-notch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7189,7 +7198,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-acid-lowpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7201,7 +7210,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-bandpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7213,7 +7222,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-bandpass2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7225,7 +7234,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-highpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7237,7 +7246,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-highpass2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7249,7 +7258,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-lowpass"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7261,7 +7270,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-lowpass2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7273,7 +7282,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-notch"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7285,7 +7294,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-notch2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7297,7 +7306,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-output-stage"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7309,7 +7318,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-region"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7321,7 +7330,7 @@ dependencies = [
 
 [[package]]
 name = "rs-z-region2"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7333,7 +7342,7 @@ dependencies = [
 
 [[package]]
 name = "rs-zoom"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "airwindows-au",
  "airwindows-clap",
@@ -7471,7 +7480,7 @@ dependencies = [
 
 [[package]]
 name = "xtask"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "clap",
 ]

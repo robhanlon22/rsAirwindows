@@ -945,6 +945,13 @@ impl<const N: usize, const HZ: usize> Analysis<N, HZ> {
             self.wait -= 1;
             return false;
         }
+        // On the extended graph clock (e.g. 8000.1 Hz), subtracting
+        // and adding 44100 can round below the first boundary. The
+        // negative pre-roll represents exactly one tick at time zero.
+        if HZ == 44100 && self.phase < 0. {
+            self.phase = 0.;
+            return true;
+        }
         self.phase += HZ as f64;
         self.next_tick()
     }

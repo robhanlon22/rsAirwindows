@@ -10,7 +10,7 @@ pub struct HighGloss(i32);
 
 impl Default for HighGloss {
     fn default() -> Self {
-        Self(99_999_999)
+        Self(noise::sequence_start(99_999_999))
     }
 }
 

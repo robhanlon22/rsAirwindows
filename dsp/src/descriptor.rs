@@ -53,12 +53,18 @@ pub struct Descriptor {
 /// the channel layout and parameter count at compile time. Each host feature
 /// selects its own adapter. A mono AU processes one channel. VST3, CLAP and
 /// the direct processor used by tests keep two independent channel histories.
+/// The generated `DIRECT` entry binds the same kernel for direct processing.
+/// Append `; clean = MyKernel` to specialize [direct::CleanKernel](crate::direct::CleanKernel).
 #[macro_export]
 macro_rules! plugin {
-    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(,)?) => {
+    ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(; clean = $clean:ty)? $(,)?) => {
         /// Host metadata and constructor for this processor.
         pub const DESCRIPTOR: $crate::Descriptor =
             $crate::Descriptor::$layout::<$kernel, $($pair,)? _>($metadata);
+
+        /// Direct Rust entry with the same metadata and processing kernel.
+        pub const DIRECT: $crate::direct::Entry =
+            $crate::plugin!(@entry $layout, $kernel $(, $clean)?);
 
         #[cfg(all(not(test), feature = "au", target_os = "macos"))]
         $crate::plugin!(@au $layout, $kernel, $metadata);
@@ -71,6 +77,17 @@ macro_rules! plugin {
 
         #[cfg(test)]
         ::airwindows_validation::processor_tests!(DESCRIPTOR);
+    };
+    (@entry $layout:ident, $kernel:ty, $clean:ty) => {
+        $crate::direct::Entry::new(&DESCRIPTOR).with_clean::<$clean, _>()
+    };
+    (@entry stereo, $kernel:ty) => {
+        $crate::direct::Entry::standard::<$kernel, _>(&DESCRIPTOR)
+    };
+    // The paired fast path shares one control clock. Bind the underlying
+    // mono kernel twice so the two control streams can move independently.
+    (@entry $layout:ident, $kernel:ty) => {
+        $crate::direct::Entry::standard::<$crate::Dual<$kernel>, _>(&DESCRIPTOR)
     };
     (@au stereo, $kernel:ty, $metadata:expr) => {
         ::airwindows_au::export!(DESCRIPTOR);

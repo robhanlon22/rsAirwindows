@@ -14,6 +14,17 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 
 The audit attributes **797 defect families**. The 344 port findings span 223 processor changes, 36 shared API issues, 47 host integration issues and 38 build or validation issues. The upstream and fork counts cover different kinds of work.
 
+## Direct processing in 0.8.0
+
+All 568 processors have a [direct Rust path](../processors/README.md). Plug-in mode calls the original descriptor. Clean mode removes the input guards, residue and host dither at their source. It retains random draws in the signal path, including intentional dither, the three room-tone sources in P187 and linked tape motion. The [capability list](../processors/profiles.rs) records which streams take a seed. Reset restores the original starting point. The standard clean adapter advances one frame per callback, retaining the kernel’s own time-based smoothing.
+
+The [registered design rates](design-rates.csv) still apply. At graph rates below 44.1 kHz the 53 independent designs run directly, including native word decisions in DitherFloat, NaturalizeDither, TPDFDither and TPDFWide. Another 486 processors use a [band-limited converter](../dsp/src/resample/frame.rs) around a 44.1 kHz activation. That activation preserves the internal 48 or 96 kHz clock wherever the plug-in already uses one. Controls travel with the center of the input window. The graph delay is 47 frames plus the inner latency scaled to graph time and rounded up. The return filter accounts for the fractional remainder. A different output grid would invalidate 26 word-length or monitoring processors, and Madoggy can change the setup delay, so these retain the checked 44.1 kHz minimum.
+
+Two kernels have specialized frame paths.
+
+- **ToTape6** keeps the coupled transport and alternating banks at 44.1 kHz (RATE-48). The [frame converter](../dsp/src/resample/frame.rs) runs every design tick and retains the complete synthesis window, including 267 taps at 8 kHz. Both mix gains refer to the same delayed graph frame (RATE-114). A single seeded draw advances per design tick even during silence.
+- **PurestDrive** compares the shaped input with its value one 44.1 kHz period earlier (RATE-111). Below 44.1 kHz the causal four-point read interpolates between the current and previous samples. This preserves the physical lag without adding output delay. The [ramp test](../processors/tests/clean.rs) checks both channel histories at integer and fractional rates.
+
 ## Sound restoration in 0.7.0
 
 [PR #128](https://github.com/robhanlon22/rsAirwindows/pull/128) compared the remaining 502 upstream equivalents with [Airwindows at 2b01569](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89). Six choices made in the port changed the sound of 14 processors. The links in the first column identify the 0.6.0 code that produced each difference. The [render notes](../VALIDATION.md#070) cover matched levels, the eleven other discrepancies, the eight optional AU settings and the separate corrected-reference check. The [rate register](design-rates.csv) updates all 14 rationales and preserves the earlier measurement columns.
