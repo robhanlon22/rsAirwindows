@@ -9,6 +9,8 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, ExitCode};
 use xtask::Package;
 
+mod release;
+
 /// Check, test and package rsAirwindows.
 #[derive(Debug, Parser)]
 #[command(bin_name = "cargo xtask")]
@@ -27,6 +29,15 @@ enum Task {
         /// Skip a package's unit and integration tests when another job runs them.
         #[arg(long, value_name = "PACKAGE")]
         exclude: Vec<String>,
+    },
+    /// Prepare and validate a numbered source release from HEAD.
+    Release {
+        /// Stamp the current disposable checkout for native builds instead.
+        #[arg(long, conflicts_with = "publish")]
+        stamp: bool,
+        /// Publish from a verified GitHub Actions push to main.
+        #[arg(long)]
+        publish: bool,
     },
     /// Build standalone plug-ins, audit their contents, and sign Mac bundles.
     #[command(after_help = "Example: cargo xtask package all rsPurestGain")]
@@ -54,6 +65,7 @@ fn dispatch() -> io::Result<()> {
     match Task::parse() {
         Task::Check { format } => check(format),
         Task::Test { prebuilt, exclude } => test(prebuilt.as_deref(), &exclude),
+        Task::Release { stamp, publish } => release::run(stamp, publish),
         Task::Package(_) => package("airwindows-package"),
         Task::Verify(_) => package("verify"),
     }
@@ -225,6 +237,7 @@ mod tests {
 
     #[test]
     fn invalid_arguments_cannot_start_a_package_build() {
+        assert!(Task::try_parse_from(["xtask", "release", "--stamp", "--publish"]).is_err());
         for args in [
             &["both", "--out"][..],
             &["au", "--out", "--help"],
@@ -240,7 +253,7 @@ mod tests {
 
     #[test]
     fn each_task_has_help_and_only_check_accepts_format() {
-        for task in ["check", "test", "package", "verify"] {
+        for task in ["check", "test", "package", "verify", "release"] {
             let err = Task::try_parse_from(["xtask", task, "--help"]).unwrap_err();
             assert_eq!(err.kind(), ErrorKind::DisplayHelp);
             if matches!(task, "package" | "verify") {

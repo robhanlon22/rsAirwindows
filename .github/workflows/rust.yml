@@ -35,7 +35,7 @@ jobs:
       - name: Rehearse the source release without publishing
         env:
           BEFORE: ${{ github.event.pull_request.base.sha || github.event.before }}
-        run: bash packaging/release.sh
+        run: cargo xtask release
 
   docs:
     if: github.event_name != 'workflow_dispatch'
@@ -270,7 +270,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Stamp the native packages before computing cache keys
-        run: ${{ runner.os == 'Windows' && 'python' || 'python3' }} packaging/version.py
+        run: cargo xtask release --stamp
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: ${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}
@@ -367,7 +367,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           BEFORE: ${{ github.event.before }}
-        run: bash packaging/release.sh --publish
+        run: cargo xtask release --publish
 
   deploy:
     needs: verify-linux
