@@ -48,6 +48,10 @@ llvmpipe software driver it uses EGL/OpenGL, since software Vulkan can
 report a successful draw while leaving the child black. This fallback
 needs a working EGL driver. It does not change the host’s environment.
 
+On Windows, if GPUI cannot initialize its default Vulkan or OpenGL
+renderer, the bridge retries with Direct3D 12 for this child only.
+The fallback uses the existing wgpu dependency and permits software adapters.
+
 ## Ownership
 
 - Create, resize, show, hide and drop the editor on the host UI thread. Keep

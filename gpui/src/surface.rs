@@ -54,7 +54,20 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
     };
     let window = ctx.platform_handle();
     let gpu = gpui_renderer_wgpu::GpuContext::default();
-    let renderer = Renderer::new(Rc::clone(&gpu), &window, config(), None)?;
+    let renderer = Renderer::new(Rc::clone(&gpu), &window, config(), None);
+    // GPUI 0.3 starts with Vulkan and OpenGL. A Windows host may instead
+    // expose only Direct3D, including the system's software adapter.
+    #[cfg(windows)]
+    let renderer = renderer.or_else(|first| {
+        drop(gpu);
+        renderer_for(ctx, config(), gpui_renderer_wgpu::wgpu::Backends::DX12).map_err(|second| {
+            anyhow::anyhow!(
+                "GPUI initialization failed ({first:#}), Direct3D 12 retry failed ({second:#})"
+            )
+        })
+    })?;
+    #[cfg(not(windows))]
+    let renderer = renderer?;
     // Mesa's software Vulkan path can report successful presentation to
     // a black X11 child. Keep GPUI's normal hardware choice. On llvmpipe,
     // select EGL locally without altering the DAW's loader environment.
@@ -68,17 +81,21 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
     }) {
         drop(renderer);
         drop(gpu);
-        return software_gl(ctx, config());
+        return renderer_for(ctx, config(), gpui_renderer_wgpu::wgpu::Backends::GL);
     }
     Ok(renderer)
 }
 
-#[cfg(target_os = "linux")]
-fn software_gl(ctx: &WindowContext, config: WgpuSurfaceConfig) -> Result<Renderer> {
+#[cfg(any(target_os = "linux", windows))]
+fn renderer_for(
+    ctx: &WindowContext,
+    config: WgpuSurfaceConfig,
+    backends: gpui_renderer_wgpu::wgpu::Backends,
+) -> Result<Renderer> {
     use gpui_renderer_wgpu::{WgpuContext, wgpu};
     let window = ctx.platform_handle();
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
-        backends: wgpu::Backends::GL,
+        backends,
         ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))
     });
     let surface = instance.create_surface(window.clone())?;

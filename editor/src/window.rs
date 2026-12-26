@@ -201,6 +201,13 @@ fn create(
             Ok(Handler::new(context, panel, notify)?)
         },
     )
+    .inspect_err(|error| {
+        use io::Write;
+        let _ = writeln!(
+            io::stderr(),
+            "rsAirwindows editor could not open ({error:#})"
+        );
+    })
     .ok()?;
     Some(Child {
         window: Some(window),
