@@ -1,7 +1,7 @@
 //! Deterministic selection of release files, with a readback before publication.
-use crate::{NOTICES, component, reject_link, vst3_path};
+use crate::{NOTICES, Target, component, reject_link};
 use std::{
-    env::consts::{ARCH, OS},
+    env::consts::OS,
     fs::{self, File},
     io::{self, BufReader, BufWriter, Error, Write},
     path::{Path, PathBuf},
@@ -96,20 +96,23 @@ fn append(
     Ok(())
 }
 
-/// Archive a verified standalone app and its plug-ins. Pass the product's own
-/// release number. Only the Linux build of a product with LV2 sets the last flag.
+/// Archive the product's plug-ins and, for a 64-bit build, the standalone app.
+/// Linux always includes LV2. Set `lv2_presets` to require a separate presets file.
 ///
 /// # Errors
-/// Fails on an incomplete product (including the nested AUv3), missing notices,
-/// stale installation notes, invalid layout, link, non-executable app or archive error.
-pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<PathBuf> {
+/// Fails on incomplete products, mismatched builds, links or archive errors.
+pub fn desktop(
+    dist: &Path,
+    name: &str,
+    version: &str,
+    target: Target,
+    lv2_presets: bool,
+) -> io::Result<PathBuf> {
     component(name)?;
     if version.is_empty() || !version.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Error::other("expected a numeric release number"));
     }
-    if lv2 && OS != "linux" {
-        return Err(Error::other("LV2 is a Linux bundle"));
-    }
+    target.triple()?;
     reject_link(dist)?;
     let install = dist.join("INSTALL.txt");
     let heading = format!("{name} {version}");
@@ -133,30 +136,38 @@ pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<
     let vst = format!("{name}.vst3");
     let au = format!("{name}.component");
     let bundle = format!("{name}.lv2");
-    let mut entries = vec![app.as_str(), &clap, &vst, "INSTALL.txt"];
+    let mut entries = vec![clap.as_str(), &vst, "INSTALL.txt"];
     entries.extend(NOTICES);
-    let mut required = vec![];
+    let mut binaries = Vec::new();
+    let mut documents = Vec::new();
+    if !target.is_i686() {
+        entries.push(&app);
+    }
     if OS == "macos" {
         entries.push(&au);
         for item in [&app, &clap, &vst, &au] {
-            required.push(PathBuf::from(item).join("Contents/MacOS").join(name));
+            binaries.push(PathBuf::from(item).join("Contents/MacOS").join(name));
         }
         let extension =
             PathBuf::from(&app).join(format!("Contents/PlugIns/{name}AUv3.appex/Contents"));
-        required.push(extension.join("Info.plist"));
-        required.push(extension.join(format!("MacOS/{name}AUv3")));
+        documents.push(extension.join("Info.plist"));
+        binaries.push(extension.join(format!("MacOS/{name}AUv3")));
     } else {
-        required.extend([PathBuf::from(&app), PathBuf::from(&clap), vst3_path(name)?]);
+        if !target.is_i686() {
+            binaries.push(PathBuf::from(&app));
+        }
+        binaries.extend([PathBuf::from(&clap), target.vst3_path(name)?]);
     }
-    if lv2 {
+    if OS == "linux" {
         entries.push(&bundle);
         let dir = Path::new(&bundle);
-        required.push(dir.join(format!("{name}.so")));
-        for file in ["manifest.ttl", "plugin.ttl", "presets.ttl"] {
-            required.push(dir.join(file));
+        binaries.push(dir.join(format!("{name}.so")));
+        documents.extend([dir.join("manifest.ttl"), dir.join("plugin.ttl")]);
+        if lv2_presets {
+            documents.push(dir.join("presets.ttl"));
         }
     }
-    for file in &required {
+    for file in binaries.iter().chain(&documents) {
         let path = dist.join(file);
         let metadata = fs::symlink_metadata(&path)
             .map_err(|e| Error::new(e.kind(), format!("{}: {e}", path.display())))?;
@@ -167,26 +178,20 @@ pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<
             )));
         }
         #[cfg(unix)]
-        if required.first() == Some(file) {
+        if !target.is_i686() && binaries.first() == Some(file) {
             use std::os::unix::fs::PermissionsExt;
             if metadata.permissions().mode() & 0o111 == 0 {
                 return Err(Error::other("standalone app is not executable"));
             }
         }
     }
-    let arch = if ARCH == "aarch64" && OS != "linux" {
-        "arm64"
-    } else {
-        ARCH
-    };
-    let label = format!("{name}-{version}-{OS}-{arch}");
+    for file in &binaries {
+        target.verify_binary(&dist.join(file))?;
+    }
+    let label = format!("{name}-{version}-{OS}-{}", target.arch());
     let path = dist.join(format!("{label}.zip"));
     write(dist, &path, &label, &entries, |p| {
-        required.iter().any(|binary| binary == p)
-            && !matches!(
-                p.extension().and_then(|ext| ext.to_str()),
-                Some("plist" | "ttl")
-            )
+        binaries.iter().any(|binary| binary == p)
     })?;
     Ok(path)
 }

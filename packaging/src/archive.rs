@@ -45,9 +45,10 @@ pub(super) fn check(path: &Path, format: &str, extension: &str) -> io::Result<()
             let file = if cfg!(target_os = "macos") {
                 format!("{name}.{extension}/Contents/Info.plist")
             } else if format == "vst3" {
-                airwindows_catalog::vst3_binary(&name)
-                    .to_string_lossy()
-                    .replace('\\', "/")
+                let Ok(binary) = airwindows_packaging::Target::Native.vst3_path(&name) else {
+                    return false;
+                };
+                binary.to_string_lossy().replace('\\', "/")
             } else {
                 format!("{name}.{extension}")
             };

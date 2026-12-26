@@ -2,7 +2,7 @@
 //! Only replace the native binary, leaving other architectures untouched.
 use crate::{check_directory, conflict, existing};
 use airwindows_dsp::Metadata;
-use airwindows_packaging::vst3_path;
+use airwindows_packaging::Target;
 use std::{
     fs::{self, File},
     io::{self, Error},
@@ -11,7 +11,7 @@ use std::{
 
 fn relative(format: &str, name: &str) -> io::Result<PathBuf> {
     if format == "vst3" {
-        vst3_path(name)
+        Target::Native.vst3_path(name)
     } else {
         Ok(format!("{name}.clap").into())
     }

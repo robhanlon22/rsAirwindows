@@ -118,7 +118,7 @@ impl<'a> Vst3<'a> {
         capacity: usize,
     ) -> io::Result<Self> {
         let name = desc.plugin_name();
-        let path = root.join(airwindows_catalog::vst3_binary(&name));
+        let path = root.join(airwindows_packaging::Target::Native.vst3_path(&name)?);
         Self::open_path(&path, desc, capacity)
     }
 

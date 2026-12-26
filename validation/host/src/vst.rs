@@ -558,7 +558,7 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
 /// Panics if a host contract, latency or rendered sample check fails.
 pub fn check_bundle(root: &Path, desc: &Descriptor, rates: &[u32]) -> Result<(), Box<dyn Error>> {
     let name = desc.plugin_name();
-    let path = root.join(airwindows_catalog::vst3_binary(&name));
+    let path = root.join(airwindows_packaging::Target::Native.vst3_path(&name)?);
     // SAFETY: Only trusted suite binaries are loaded. All derived interfaces
     // are dropped before this module, including on early return.
     let loaded = unsafe { Module::load(&path) }?;

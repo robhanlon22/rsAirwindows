@@ -24,6 +24,7 @@ debug = 0
 strip = "none"
 
 [workspace.dependencies]
+object = { version = "0.40", default-features = false, features = ["read_core", "std", "elf", "pe", "macho", "unaligned"] }
 airwindows-build = { path = "build" }
 airwindows-packaging = { path = "packaging/core" }
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }

@@ -71,7 +71,7 @@ fn binary(desc: &Metadata, format: &str, extension: &str) -> io::Result<PathBuf>
     let relative = if format == "clap" {
         format!("{name}.clap").into()
     } else if format == "vst3" {
-        airwindows_catalog::vst3_binary(&name)
+        airwindows_packaging::Target::Native.vst3_path(&name)?
     } else {
         format!("{name}.{extension}/Contents/MacOS/{name}").into()
     };

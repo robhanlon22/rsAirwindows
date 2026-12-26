@@ -72,21 +72,6 @@ impl Entry {
     }
 }
 
-/// Binary within a native VST3 installation, relative to the VST3 directory.
-#[must_use]
-pub fn vst3_binary(name: &str) -> std::path::PathBuf {
-    use std::env::consts::ARCH;
-    let contents = std::path::PathBuf::from(format!("{name}.vst3/Contents"));
-    if cfg!(target_os = "macos") {
-        contents.join("MacOS").join(name)
-    } else if cfg!(windows) {
-        let arch = if ARCH == "aarch64" { "arm64" } else { ARCH };
-        contents.join(format!("{arch}-win/{name}.vst3"))
-    } else {
-        contents.join(format!("{ARCH}-linux/{name}.so"))
-    }
-}
-
 /// Iterate over the effect crates in stable catalog order.
 pub fn entries() -> impl ExactSizeIterator<Item = Entry> {
     CATALOG

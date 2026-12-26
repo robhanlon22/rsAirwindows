@@ -13,6 +13,7 @@ name = "console-views"
 required-features = ["editor-checks"]
 
 [dependencies]
+airwindows-packaging.workspace = true
 airwindows-host-kit.workspace = true
 airwindows-dsp.workspace = true
 airwindows-catalog.workspace = true
