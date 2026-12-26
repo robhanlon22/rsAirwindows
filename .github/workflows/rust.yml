@@ -430,18 +430,76 @@ jobs:
     timeout-minutes: 240
     steps: *native-steps
 
+  rack-linux:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    env:
+      SDK: lin-x64
+      CHECKSUM: 420da2452def7b195f98e3a0650c35f1e0f058a98a71840b4347d3d203618532
+    steps: &rack-steps
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Install the Linux SDK host and display dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends jq rsync zstd libgl-dev libasound2-dev \
+            libjack-jackd2-0 libpulse0 libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev \
+            xvfb xauth fonts-dejavu-core libgl1-mesa-dri
+      - name: Fetch and verify Rack SDK 2.6.6
+        working-directory: ${{ runner.temp }}
+        run: |
+          curl --fail --location --proto '=https' --retry 2 \
+            "https://vcvrack.com/downloads/Rack-SDK-2.6.6-$SDK.zip" -o rack.zip
+          echo "$CHECKSUM  rack.zip" | shasum -a 256 --check
+          unzip -q rack.zip
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: rack
+          cache-workspace-crates: "true"
+      - name: Load every model in the Rack SDK and render the panels
+        run: |
+          export RACK_DIR="$RUNNER_TEMP/Rack-SDK"
+          cargo xtask release --stamp
+          cargo xtask package rack
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            export RACK_DISPLAY_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
+            xvfb-run -a cargo xtask verify rack
+          else
+            export RACK_DISPLAY_FONT=/System/Library/Fonts/Supplemental/Arial.ttf
+            cargo xtask verify rack
+          fi
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          path: dist/rsAirwindows-*.vcvplugin
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  rack-macos:
+    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      SDK: mac-arm64
+      CHECKSUM: 29414e52417992cbafa47e30f947c3c0c7a34e5c424bb83c5a0af8c24840481f
+    steps: *rack-steps
+
   verify-linux:
     if: always()
-    needs: [checks, docs, kernels, libraries, tests, references, build]
+    needs: [checks, docs, kernels, libraries, tests, references, build, rack-linux]
     runs-on: ubuntu-latest
     steps:
       - name: Require every Linux job scheduled for this event
         env:
-          BUILD: ${{ needs.build.result }}
+          BUILDS: ${{ needs.build.result }} ${{ needs.rack-linux.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            RESULTS="$BUILD"
+            RESULTS="$BUILDS"
           fi
           [[ -n "$RESULTS" ]] || exit 1
           for result in $RESULTS; do
