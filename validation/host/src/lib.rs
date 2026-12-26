@@ -12,6 +12,19 @@ mod editor;
 pub use editor::check_console_views;
 mod vst;
 
+#[cfg(all(feature = "editor-checks", target_os = "macos"))]
+fn gesture_id(desc: &Metadata, pass: usize) -> Option<u32> {
+    (pass == 0).then(|| desc.params.len() as u32 - 1)
+}
+
+#[cfg(all(feature = "editor-checks", target_os = "linux"))]
+fn gesture_id(desc: &Metadata, _: usize) -> Option<u32> {
+    // Never synthesize input on a regular desktop. The dedicated Xvfb test
+    // opts in explicitly and always uses the 815 x 736 ConsoleX2Pre layout.
+    (desc.name == "ConsoleX2Pre" && std::env::var("RSAIRWINDOWS_XVFB_DRAG").as_deref() == Ok("1"))
+        .then_some(2)
+}
+
 /// Exercise a packaged console in a real X11 or Win32 host.
 ///
 /// # Errors

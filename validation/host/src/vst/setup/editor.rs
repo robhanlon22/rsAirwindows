@@ -1,5 +1,5 @@
 //! Run a processor and a separately constructed VST3 controller with a real view.
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use super::Edit;
 use super::{
     ComPtr, ComWrapper, Host, IAudioProcessorTrait, IComponent, IComponentHandler,
@@ -110,11 +110,19 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
                 std::thread::sleep(std::time::Duration::from_millis(25));
             }
             assert_eq!(host.readings.get() > previous, metered, "meter link");
-            #[cfg(target_os = "macos")]
-            if _pass == 0 {
-                let id = desc.params.len() as u32 - 1;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Some(id) = crate::gesture_id(desc, _pass) {
                 let before = controller.getParamNormalized(id);
+                #[cfg(target_os = "macos")]
                 crate::editor::fader(parent.parent());
+                #[cfg(target_os = "linux")]
+                parent
+                    .drag((301, 319), (301, 278), _pass, || {
+                        frame.check(true).expect("poll gesture");
+                        let edits = host.edits.borrow();
+                        (edits.len(), matches!(edits.last(), Some(Edit::End(_))))
+                    })
+                    .expect("X11 knob drag");
                 let current = controller.getParamNormalized(id);
                 assert_ne!(before, current);
                 let edits = host.edits.take();

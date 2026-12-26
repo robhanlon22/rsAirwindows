@@ -1,4 +1,6 @@
 //! A plain X11 parent. This also runs under Xvfb with a software Vulkan device.
+#[path = "gesture.rs"]
+mod gesture;
 use anyhow::{Result, ensure};
 use std::{
     ffi::c_void,

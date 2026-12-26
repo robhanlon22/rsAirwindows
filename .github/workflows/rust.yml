@@ -353,6 +353,7 @@ jobs:
           screen=()
           if [[ "$RUNNER_OS" == Linux ]]; then
             screen=(xvfb-run -a -s "-screen 0 1600x1000x24")
+            export RSAIRWINDOWS_XVFB_DRAG=1
             if [[ "$FORMAT" == clap ]]; then
               "${screen[@]}" cargo test --locked "${target[@]}" --all-features \
                 -p airwindows-packaging -p airwindows-lv2-core -- --include-ignored

@@ -1,12 +1,12 @@
 use airwindows_dsp::Metadata;
 use airwindows_host_kit::Window;
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use clack_extensions::params::PluginParams;
 use clack_extensions::{
     gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui},
     timer::PluginTimer,
 };
-#[cfg(target_os = "macos")]
+#[cfg(any(target_os = "macos", target_os = "linux"))]
 use clack_host::{
     events::{
         event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent},
@@ -22,7 +22,7 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Erro
     let gui = handle
         .get_extension::<PluginGui>()
         .ok_or("missing CLAP GUI")?;
-    #[cfg(target_os = "macos")]
+    #[cfg(any(target_os = "macos", target_os = "linux"))]
     let params = handle
         .get_extension::<PluginParams>()
         .ok_or("missing CLAP params")?;
@@ -62,17 +62,41 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Erro
                 .ok_or("missing CLAP timer")?
                 .on_timer(&handle, id);
         }
-        #[cfg(target_os = "macos")]
-        if _pass == 0 {
-            let id = ClapId::new(desc.params.len() as u32 - 1);
+        #[cfg(any(target_os = "macos", target_os = "linux"))]
+        if let Some(parameter) = crate::gesture_id(desc, _pass) {
+            let id = ClapId::new(parameter);
             let before = params.get_value(&handle, id);
-            crate::editor::fader(parent.parent());
             let mut buffer = EventBuffer::new();
-            params.flush(
-                &mut instance.inactive_plugin_handle().expect("inactive"),
-                &InputEvents::empty(),
-                &mut buffer.as_output(),
-            );
+            #[cfg(target_os = "linux")]
+            let timer = handle.get_extension::<PluginTimer>().expect("editor timer");
+            let mut flush = || {
+                #[cfg(target_os = "linux")]
+                timer.on_timer(
+                    &instance.plugin_handle(),
+                    timers.active().expect("active timer"),
+                );
+                params.flush(
+                    &mut instance.inactive_plugin_handle().expect("inactive"),
+                    &InputEvents::empty(),
+                    &mut buffer.as_output(),
+                );
+                (
+                    buffer.len() as usize,
+                    !buffer.is_empty()
+                        && buffer[buffer.len() as usize - 1]
+                            .as_event::<ParamGestureEndEvent>()
+                            .is_some(),
+                )
+            };
+            #[cfg(target_os = "macos")]
+            {
+                crate::editor::fader(parent.parent());
+                flush();
+            }
+            #[cfg(target_os = "linux")]
+            {
+                parent.drag((301, 319), (301, 278), _pass, &mut flush)?;
+            }
             let handle = instance.plugin_handle();
             assert_eq!(buffer.len(), 3);
             assert!(buffer[0].as_event::<ParamGestureBeginEvent>().is_some());
