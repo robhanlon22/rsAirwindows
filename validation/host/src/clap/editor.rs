@@ -16,7 +16,10 @@ use clack_host::{
 };
 
 pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Error>> {
-    let mut instance = super::open(&crate::binary(desc, "clap", "clap")?, desc)?;
+    let path = crate::binary(desc, "clap", "clap")?;
+    let mut instance = super::open(&path, desc)?;
+    #[cfg(windows)]
+    airwindows_host_kit::verify_mapping(&path, true)?;
     let timers = instance.access_handler(Clone::clone);
     let handle = instance.plugin_handle();
     let gui = handle

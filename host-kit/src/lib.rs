@@ -22,6 +22,8 @@ mod parent;
 
 #[cfg(feature = "native")]
 pub use parent::Window;
+#[cfg(all(feature = "native", windows))]
+pub use parent::verify_mapping;
 
 #[cfg(feature = "native")]
 mod timers;

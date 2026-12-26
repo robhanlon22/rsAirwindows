@@ -362,6 +362,23 @@ jobs:
           export RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist"
           "${screen[@]}" cargo test --locked "${target[@]}" -p airwindows-host \
             --features editor-checks --test packaged -- --ignored --exact "$FORMAT"
+      - name: Swap Windows editor DLLs in one process
+        if: runner.os == 'Windows' && matrix.format == 'clap'
+        shell: bash
+        run: |
+          flags=()
+          target=()
+          if [[ -n "$I686_TARGET" ]]; then
+            flags=(--i686)
+            target=(--target "$I686_TARGET")
+          fi
+          cargo xtask package vst3 "${flags[@]}" --out ci-reload rsConsoleX2Pre
+          mkdir -p ci-reload/clap
+          cp ci-dist/clap/rsConsoleX2Pre.clap ci-reload/clap/
+          export RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-reload"
+          cargo test --locked "${target[@]}" -p airwindows-host-kit --features native --lib
+          cargo test --locked "${target[@]}" -p airwindows-host --features editor-checks \
+            --test packaged -- --ignored --exact reload_windows_editors --nocapture
       - name: Upload the platform and format ZIP
         uses: actions/upload-artifact@v7.0.2
         with:
