@@ -4,8 +4,10 @@ import assert from 'node:assert/strict';
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join } from 'node:path';
 
-const root = process.argv[2];
-assert(root, 'Usage: node .github/scripts/check-pages.mjs PUBLIC_DIRECTORY');
+const [root, tag, commit] = process.argv.slice(2);
+assert(root && tag && commit, 'Usage: node .github/scripts/check-pages.mjs PUBLIC_DIRECTORY TAG COMMIT');
+const marker = JSON.parse(readFileSync(join(root, 'manual.json'), 'utf8'));
+assert.deepEqual(marker, { tag, commit }, 'Archive does not match the selected manual release');
 const entries = readdirSync(root, { recursive: true, withFileTypes: true });
 for (const entry of entries) {
   const path = join(entry.parentPath, entry.name);
