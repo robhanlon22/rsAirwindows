@@ -31,6 +31,14 @@ impl Rack<'_> {
     /// Rejects the wrong platform, missing tools, invalid metadata, mismatched
     /// staged and archived files, and failures during build or verification.
     pub fn run(self, root: &Path, verify: bool) -> io::Result<()> {
+        self.run_in(root, &root.join("dist"), verify)
+    }
+
+    /// Like [Self::run], using the caller's output directory for the package.
+    ///
+    /// # Errors
+    /// Propagates platform, SDK and archive checks as in [Self::run].
+    pub fn run_in(self, root: &Path, out: &Path, verify: bool) -> io::Result<()> {
         let (platform, binary) = match (env::consts::OS, env::consts::ARCH) {
             ("macos", "aarch64") => ("mac-arm64", "plugin.dylib"),
             ("linux", "x86_64") => ("lin-x64", "plugin.so"),
@@ -50,8 +58,8 @@ impl Rack<'_> {
         let manifest = dir.join("plugin.json");
         let file = format!("{}-{release}-{platform}.vcvplugin", self.name);
         let packed = staged.join(&file);
-        let published = root.join("dist").join(file);
-        for path in [&dir, &staged, &manifest, &root.join("dist"), &published] {
+        let published = out.join(file);
+        for path in [&dir, &staged, &manifest, out, &published] {
             reject_link(path)?;
         }
         // Each product runs this from its native xtask in target/{debug,release}.

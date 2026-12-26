@@ -262,6 +262,9 @@ fn main() -> io::Result<()> {
     let work = root.join("target/standalone");
     fs::create_dir_all(&work)?;
     let _lock = lock_build(&work)?;
+    if selection.formats == ["rack"] {
+        return airwindows_package::rack::run(&root, &selection.out, false);
+    }
     fs::create_dir_all(&selection.out)?;
     with_staging(&selection.out, |staging| {
         selection.stage(&root, &work, staging)?;
@@ -568,6 +571,20 @@ mod tests {
         assert_eq!(choice.effects[0].module, "purest_gain");
         let args = Package::parse_from(["package", "clap", "--i686", "--out", "other"]);
         assert_eq!(args.out, Path::new("other"));
+        Ok(())
+    }
+
+    #[test]
+    fn rack_is_one_64_bit_catalog_package() -> io::Result<()> {
+        let args = Package::parse_from(["package", "rack", "--out", "out"]);
+        let selection = Selection::resolve(&args)?;
+        assert_eq!(selection.out, Path::new("out"));
+        assert_eq!(selection.formats, ["rack"]);
+        assert_eq!(selection.effects.len(), airwindows_catalog::CATALOG.len());
+        for flag in ["PurestGain", "--i686"] {
+            let request = Package::parse_from(["package", "rack", flag]);
+            assert!(Selection::resolve(&request).is_err());
+        }
         Ok(())
     }
 

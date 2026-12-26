@@ -272,9 +272,11 @@ version = "0.0.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
+ "airwindows-manual",
  "airwindows-packaging",
  "clap",
  "object",
+ "serde_json",
  "xtask",
  "zip",
 ]
@@ -304,6 +306,17 @@ version = "0.0.0"
 dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
+ "allocation-counter",
+]
+
+[[package]]
+name = "airwindows-rack"
+version = "0.0.0"
+dependencies = [
+ "airwindows-catalog",
+ "airwindows-dsp",
+ "airwindows-processors",
+ "airwindows-rack-core",
  "allocation-counter",
 ]
 

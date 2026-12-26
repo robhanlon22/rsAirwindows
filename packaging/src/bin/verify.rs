@@ -94,6 +94,9 @@ impl Verification {
 fn main() -> io::Result<()> {
     let args = Package::parse();
     args.validate()?;
+    if args.formats() == ["rack"] {
+        return airwindows_package::rack::run(&std::env::current_dir()?, &args.out, true);
+    }
     #[cfg(target_os = "macos")]
     if args.formats() == ["auv3"] {
         let root = std::env::current_dir()?;

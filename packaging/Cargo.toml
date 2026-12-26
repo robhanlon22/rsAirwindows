@@ -13,6 +13,8 @@ airwindows-packaging = { workspace = true, features = ["desktop"] }
 xtask = { path = "../xtask" }
 airwindows-dsp.workspace = true
 airwindows-catalog.workspace = true
+airwindows-manual = { path = "../manual" }
+serde_json = "1"
 
 object.workspace = true
 
