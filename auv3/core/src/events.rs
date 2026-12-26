@@ -3,6 +3,7 @@
 use objc2_audio_toolbox::{self as au, AURenderEventType as Kind};
 use std::ffi::c_void;
 use std::marker::PhantomData;
+use std::ptr::NonNull;
 
 const LIMIT: usize = 8192;
 
@@ -144,14 +145,16 @@ impl<const COUNT: usize> Automation<COUNT> {
         self.queue.clear();
         let mut cursor = head.cast::<Header>();
         let mut count = 0;
-        while !cursor.is_null() {
+        while let Some(node) = NonNull::new(cursor.cast_mut()) {
+            let current = node.as_ptr();
             count += 1;
-            if count > LIMIT || !cursor.is_aligned() {
+            if count > LIMIT || !current.is_aligned() {
                 return Err(au::kAudioUnitErr_InvalidParameterValue);
             }
             // SAFETY: Every event begins with a pointer, sample time and tag.
-            let (next, sample, kind) = unsafe { ((*cursor).next, (*cursor).time, (*cursor).kind) };
-            let parameter = cursor.cast::<Parameter>();
+            let (next, sample, kind) =
+                unsafe { ((*current).next, (*current).time, (*current).kind) };
+            let parameter = current.cast::<Parameter>();
             cursor = next;
             if !matches!(kind, Kind::Parameter | Kind::ParameterRamp) {
                 continue;
