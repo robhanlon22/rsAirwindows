@@ -1,5 +1,36 @@
 # Local verification
 
+## LV2 on Linux
+
+Install the Lilv command-line tools (`lilv-utils` on Debian and Ubuntu).
+Verification needs an X11 display for the console editors. Run from the
+repository root, before copying the bundle to a host scan path.
+
+```sh
+cargo xtask package lv2
+cargo xtask verify lv2
+```
+
+On a headless machine with Xvfb and xauth, run the second command as
+`xvfb-run -a -s "-noreset -screen 0 1600x1000x24" cargo xtask verify lv2`.
+For a [32-bit x86 host](README.md#build-for-a-32-bit-x86-host), add
+`--i686` to both commands.
+
+The verifier limits Lilv's search to the local bundle. It checks all 568
+URIs with `lv2ls` and inspects rsConsoleX2Pre with `lv2info`. A separate
+[test host](lv2/examples/host/check.rs) built for the plug-in architecture
+loads the library. It compares in-place stereo output with each Rust
+kernel at defaults and after control changes, checks latency on a zero-frame
+call and tests delayed bypass. Five processors also run 16,387-frame blocks
+at 44,100, 47,999.5, 88,200, 96,000 and 192,000 Hz to cross the adapter's
+8,192-frame scratch boundary.
+
+The [X11 checks](lv2/examples/host/window.rs) exercise all 13 editors
+through two attach, resize and detach cycles and verify a host change
+while the engine is stopped. CI also sets `RSAIRWINDOWS_XVFB_DRAG=1` on
+a private virtual display to check knob gestures. This option moves the
+pointer and changes focus. Leave it off on a shared desktop.
+
 ## VCV Rack 2
 
 Use [the Rack build instructions](rack/README.md#build-and-verify) on

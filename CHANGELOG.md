@@ -2,6 +2,8 @@
 
 ## Numbered releases
 
+- [LV2 on Linux](README.md#install-the-lv2-catalog) provides all 568 effects in one bundle. Both x86-64 and i686 builds include the 13 X11 console editors.
+
 - [VCV Rack 2](rack/README.md) on Apple silicon and x86-64 Linux now offers one module per effect, with a CV input per parameter, up to 16 stereo voices and six routing modes.
 - Windows editors now use Vulkan or Direct3D 12. Windows and Linux editors release GPU resources without starting detached cleanup threads. On X11, closing a window or failing to open one waits for its thread to finish before the host can unload the plug-in.
 - On macOS 14 or later, [one AUv3 extension](README.md#install-the-auv3-catalog) registers all 568 effects separately. Each has its own subtype and uses the same processor as its AUv2 counterpart. The manual offers separate presets for each format.

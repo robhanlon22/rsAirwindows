@@ -47,6 +47,7 @@ for (const {
     html.includes(id) && html.includes('rsAirwindows.Consolidated'),
     'Check both plug-in identities for ' + name
   );
+  assert(html.includes('href="/rsAirwindows/start/#lv2">LV2</a>'), slug);
   assert(html.includes('href="/rsAirwindows/rack/">Patch ' + plugin + ' in VCV Rack</a>'), slug);
   assert(html.includes('cargo run --locked --release -p rs-consolidated-app -- --effect ' + name));
   assert.equal(

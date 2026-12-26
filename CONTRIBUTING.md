@@ -27,6 +27,8 @@ audio processing and independent host checks.
   [AUv3](auv3/core) shares bus setup, scheduled parameter events and state
   dictionaries. The [suite extension](auv3/src) selects one processor by subtype.
   [LV2](lv2/core) shares feature lookup, stereo scratch buffers and X11 UI support.
+  The [suite bundle](lv2/src) pairs one descriptor per effect with its
+  [control ports and discovery data](lv2/src/manifest.rs).
 - [airwindows-host-kit](host-kit) loads trusted VST3 modules. The optional
   `native` feature checks editor attachment, resizing and host timers in a real parent window.
 - [airwindows-packaging](packaging/core) stages bundles and checks archives.
@@ -76,7 +78,7 @@ Use [PurestGain](plugins/purest_gain/) as a template. The effect owns its signal
 
 1. Create `plugins/<stem>/` using snake case for the directory (`purest_gain`) and hyphens for the package name (`rs-purest-gain`). Copy the [manifest](plugins/purest_gain/Cargo.toml) and set the package name. The library is a `cdylib` with optional `au`, `clap` and `vst3` features.
 2. In [src/metadata.rs](plugins/purest_gain/src/metadata.rs), define `METADATA` with the canonical upstream name, ordered controls and latency. Keep any display and menu selectors here so the kernel and every adapter use the same mappings. `Metadata::plugin_name()` adds the `rs` prefix.
-3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. A mono AU runs one kernel. Its CLAP, VST3 and direct reference each run two independent kernels, one per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
+3. In [src/lib.rs](plugins/purest_gain/src/lib.rs), declare the plug-in once with [`airwindows_dsp::plugin!`](dsp/src/descriptor.rs). Pass `stereo` for `Kernel<N>` or `mono` for `MonoKernel<N>`, the kernel type and the metadata. A mono AU runs one kernel. Its CLAP, VST3, LV2 and direct reference each run two independent kernels, one per channel. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shows how to use `Dual` for a stereo host with a one-channel kernel.
 4. Register the metadata module by path in the [catalog](catalog/src/lib.rs). Add the module name once in `catalog!(...)`. Each entry uses that name for the crate directory and reads `METADATA` from the same module. Preserve the existing order. The catalog depends only on `airwindows-dsp`. Add the same module name as an empty feature in [processors/Cargo.toml](processors/Cargo.toml) so Rust callers can select it individually.
 5. Update the [catalog completeness test](catalog/tests/catalog.rs) and [document the effect](#update-the-plug-in-manual). For a port whose only reference is MacAU, add its upstream name to [the AU reference list](validation/au-only.txt). A stereo port may also need a MacAU reference. Run `cargo check -p rs-purest-gain --lib` with the new package name to update `Cargo.lock` before the locked checks.
 
@@ -113,6 +115,12 @@ manufacturer `rsAw` and type `aufx`. Each individual macOS bundle appends
 `.au`, `.clap` or `.vst3` to the qualified ID. All AUv3 entries share
 the extension `rsAirwindows.Suite.app.auv3`.
 
+The LV2 URI uses the effect's source name, as in
+`https://github.com/robhanlon22/rsAirwindows#PurestGain`. Ports 0–3 are
+stereo input and output. Processor controls follow in declaration order
+with symbols `p1`, `p2`, and so on. The last two ports are `enabled` and
+`latency`. A console editor adds `-ui` to the plug-in URI.
+
 Run [catalog tests](catalog/tests/catalog.rs) to catch duplicate names, keys
 and subtypes. Changing a canonical name changes every format’s identity.
 Changing a control label leaves identity and automation order alone.
@@ -125,7 +133,7 @@ Keep each label, normalized default, unit and scale in the effect’s metadata. 
 - Use `Parameter::percent("Drive", 0.5)` for 0–100% of knob travel and `.bipolar_percent()` for −100% to 100%. Prefer calibrated units when the DSP supports them. A cutoff that depends on sample rate may call for a percentage of Nyquist. Leave a ratio or Q unitless when appropriate.
 - Use `.linear(min, max)` for an increasing range. [PurestGain](plugins/purest_gain/src/lib.rs) uses `GAIN.plain(x)` in the kernel to reuse its declared dB range. Use `.decibels()` when the normalized value is an amplitude and zero means silence. Use `.gain_db(maximum, exponent)` for gain equal to `maximum * x.powf(exponent)`.
 - Use `.curve(function)` for a monotone nonlinear or stepped readout. The text parser inverts the curve, choosing the center of a step when several values have the same label. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shares its rounding functions between readouts and DSP. Preserve the original arithmetic order and precision when a processor uses a different intermediate representation.
-- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Metadata::menu_value` for the reverse mapping. Verify each evenly spaced VST3 step selects the intended choice. AUv2 and CLAP pass whole-number indices. AUv3 uses normalized values with a string conversion for each menu. Keep normalized values inside processors and presets.
+- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Metadata::menu_value` for the reverse mapping. Verify each evenly spaced VST3 step selects the intended choice. AUv2, CLAP and LV2 pass whole-number indices. AUv3 uses normalized values with a string conversion for each menu. Keep normalized values inside processors and presets.
 
 Run `cargo test --locked -p airwindows-catalog --test display` for catalog round trips. Cover unusual transitions at adjacent Float32 values and check that typing the displayed value preserves the audible setting.
 
@@ -183,10 +191,11 @@ individual format. These checks also run on a package cache hit. See
 [32-bit verification](VALIDATION.md#32-bit-hosts). The Mac AU job also
 checks the complete [AUv3 catalog](VALIDATION.md#auv3-on-macos). Separate
 [Rack host checks](VALIDATION.md#vcv-rack-2) run on Linux x64 and Mac arm64.
+Both [Linux LV2 jobs](VALIDATION.md#lv2-on-linux) load all 568 entries.
 
 The `main` ruleset requires code scanning and `verify-linux`. The latter waits for the Linux checks,
 including the action lockfile, documentation, tests, C++ comparisons and
-CLAP and VST3 at both widths, and the 64-bit Rack package. Windows and macOS run in a separate optional
+CLAP, VST3 and LV2 at both widths, and the 64-bit Rack package. Windows and macOS run in a separate optional
 matrix. Their queues and failures never delay merging or publishing the
 manual. A manual full-catalog run still reports failures on every platform.
 

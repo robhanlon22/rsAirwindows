@@ -20,8 +20,8 @@ rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com
 with **568 audio effects** for macOS, Windows and Linux. It includes the full 565-effect Mac
 catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
 
-Build **CLAP** and **VST3** on all three platforms, plus **AUv2** and
-**AUv3** on macOS. The [VCV Rack 2 package](rack/README.md) supports
+Build **CLAP** and **VST3** on all three platforms, plus **LV2** on Linux and
+**AUv2** and **AUv3** on macOS. The [VCV Rack 2 package](rack/README.md) supports
 Apple silicon and x86-64 Linux. Each effect has its own host entry.
 The `rs` prefix and
 separate plug-in IDs let you compare the Rust and original versions side by
@@ -105,6 +105,7 @@ Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 | One CLAP | `cargo xtask package clap rsSlew4` |
 | One AUv2 component (Mac) | `cargo xtask package au rsSlew4` |
 | AUv3 app with all 568 entries (Mac) | `cargo xtask package auv3` |
+| All 568 LV2 effects (Linux) | `cargo xtask package lv2` |
 | All 568 VCV Rack modules | `cargo xtask package rack` |
 | One VST3 | `cargo xtask package vst3 rsPocketVerbs` |
 | All three variants | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
@@ -116,6 +117,18 @@ selects AUv2 and VST3. Each of those builds creates a ZIP per format in
 Use `--out DIR` after the format to choose a different output
 directory. For ideas on what to try, browse Chris Johnson’s
 [effect notes](what.txt) or read the [Airwindopedia](Airwindopedia.txt).
+
+### Install the LV2 catalog
+
+Run `cargo xtask package lv2` on Linux. Copy the entire
+`dist/lv2/rsAirwindows.lv2` folder into `~/.lv2/` and rescan. Your host
+lists each effect separately. The 13 console editors need an X11 parent
+and access to the running instance. Hosts can also show the control ports.
+
+For a 32-bit host, [set up the i686 target](#build-for-a-32-bit-x86-host)
+and run `cargo xtask package lv2 --i686`. Use the bundle under
+`dist/i686/lv2/`. See [LV2 verification](VALIDATION.md#lv2-on-linux)
+for discovery and host tests.
 
 ### Install the AUv3 catalog
 
@@ -136,8 +149,8 @@ to control each parameter with CV.
 
 ### Build for a 32-bit x86 host
 
-Use `--i686` for a 32-bit Windows or Linux **host process**. The plug-ins
-still accept both single and double precision audio. On Windows, install
+Use `--i686` for a 32-bit Windows or Linux **host process**. CLAP and VST3
+accept both single and double precision audio. LV2 uses single precision. On Windows, install
 the Visual Studio x86 C++ tools and run `rustup target add i686-pc-windows-msvc`.
 On x86-64 Linux, install a multilib linker (Ubuntu uses `gcc-multilib`)
 and run `rustup target add i686-unknown-linux-gnu`. Linux console editors
