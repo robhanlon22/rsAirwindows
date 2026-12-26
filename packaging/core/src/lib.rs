@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+#[cfg(target_os = "linux")]
+pub mod lv2;
 pub mod rack;
 mod target;
 pub use target::Target;
