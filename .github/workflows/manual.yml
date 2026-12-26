@@ -2,19 +2,28 @@ name: Publish manual
 
 # Keep the existing project URL. Product CI never needs the website or its sources.
 on:
+  schedule:
+    - cron: '8,18,28,38,48,58 * * * *'
   workflow_dispatch:
+  pull_request:
+    branches: [main]
+    paths:
+      - .github/scripts/**
+      - .github/workflows/manual.yml
 
 permissions:
   contents: read
 
 concurrency:
-  group: github-pages
-  cancel-in-progress: false
+  group: github-pages-${{ github.event.pull_request.number || 'publication' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   stage:
-    if: github.ref == 'refs/heads/main'
+    if: github.event_name == 'pull_request' || (github.repository == 'robhanlon22/rsAirwindows' && github.ref == 'refs/heads/main')
     runs-on: ubuntu-24.04
+    outputs:
+      tag: ${{ steps.latest.outputs.tag }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -24,18 +33,28 @@ jobs:
         with:
           node-version: 26
           package-manager-cache: false
-      - name: Verify the latest immutable manual release
+      - name: Test manual version selection
+        if: github.event_name == 'pull_request'
+        run: node --test .github/scripts/*.test.mjs
+      - name: Compare the latest release with the live site
+        id: latest
+        if: github.event_name != 'pull_request'
         env:
+          GH_TOKEN: ${{ github.token }}
+        run: node .github/scripts/manual-update.mjs
+      - name: Verify the new immutable manual release
+        if: steps.latest.outputs.tag != ''
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
           GH_TOKEN: ${{ github.token }}
           GH_REPO: robhanlon22/rsAirwindowsDocs
         run: |
-          tag=$(gh release view --json tagName --jq .tagName)
-          [[ "$tag" =~ ^v[1-9][0-9]*$ ]]
-          gh release verify "$tag"
-          gh release download "$tag" --pattern manual.tar.gz
-          gh release verify-asset "$tag" manual.tar.gz
+          gh release verify "$TAG"
+          gh release download "$TAG" --pattern manual.tar.gz
+          gh release verify-asset "$TAG" manual.tar.gz
 
       - name: Stage static files only
+        if: steps.latest.outputs.tag != ''
         run: |
           python3 - <<'PY'
           import tarfile
@@ -47,14 +66,20 @@ jobs:
           PY
 
       - name: Check the public tree and release pins
-        run: node .github/scripts/check-pages.mjs public
+        if: steps.latest.outputs.tag != ''
+        env:
+          TAG: ${{ steps.latest.outputs.tag }}
+          COMMIT: ${{ steps.latest.outputs.commit }}
+        run: node .github/scripts/check-pages.mjs public "$TAG" "$COMMIT"
 
       - uses: actions/upload-pages-artifact@v5.0.1
+        if: steps.latest.outputs.tag != ''
         with:
           path: public
 
   deploy:
     needs: stage
+    if: github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && needs.stage.outputs.tag != ''
     runs-on: ubuntu-latest
     permissions:
       pages: write

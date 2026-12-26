@@ -529,14 +529,18 @@ source archive, and publishes the draft. Published releases are immutable.
 ### Publish the shared manual
 
 The [manual repository](https://github.com/robhanlon22/rsAirwindowsDocs)
-builds and checks a static site with the Rust reference from its selected
-rsAirwindows release. The [Pages workflow](.github/workflows/manual.yml)
-here keeps the existing public URL. It runs separately from product CI.
+checks all three projects for new source releases every ten minutes.
+It builds the site and Rust reference from verified source archives.
+The [Pages workflow](.github/workflows/manual.yml) here checks for a new
+manual on a separate ten-minute schedule. It verifies the release,
+archive and site before deploying to the existing public URL.
 
-After the new manual release is public, follow the
-[publication checks](https://github.com/robhanlon22/rsAirwindowsDocs#publish)
-and run this command. It publishes the latest verified manual without a
-new commit or plug-in build.
+Compare the [live manual version](https://robhanlon22.github.io/rsAirwindows/manual.json)
+and [source builds](https://robhanlon22.github.io/rsAirwindows/sources.json)
+with the [latest manual release](https://github.com/robhanlon22/rsAirwindowsDocs/releases/latest).
+If a scheduled run is delayed, follow the
+[publication checks](https://github.com/robhanlon22/rsAirwindowsDocs#publish).
+To retry just the Pages check, run this command.
 
 ```sh
 gh workflow run manual.yml --repo robhanlon22/rsAirwindows --ref main

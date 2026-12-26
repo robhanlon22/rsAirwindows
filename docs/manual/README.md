@@ -96,6 +96,8 @@ and [its Consolidated view](https://robhanlon22.github.io/rsAirwindows/plugins/p
 Both should show the same controls. Check that build commands, identities,
 and preset links match the selected product.
 
-After the source release, update the suite pin in rsAirwindowsDocs to
-publish the changes. Consolidated’s offline text changes when it updates
+The [manual workflow](https://github.com/robhanlon22/rsAirwindowsDocs#publish)
+picks up new source releases automatically. Check the
+[live source builds](https://robhanlon22.github.io/rsAirwindows/sources.json)
+after deployment. Consolidated’s offline text changes when it updates
 its own rsAirwindows dependency.
