@@ -308,6 +308,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "airwindows-rack-core"
+version = "0.0.0"
+dependencies = [
+ "airwindows-catalog",
+ "airwindows-dsp",
+ "airwindows-processors",
+ "allocation-counter",
+ "atomic_refcell",
+ "crossbeam-utils",
+]
+
+[[package]]
 name = "airwindows-tables"
 version = "0.0.0"
 dependencies = [
