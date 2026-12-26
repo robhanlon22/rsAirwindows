@@ -1,6 +1,8 @@
 //! Cargo invocations for suite native modules and their validation hosts.
 #![forbid(unsafe_code)]
 
+pub mod rack;
+
 use airwindows_packaging::Target;
 use std::{
     env, io,

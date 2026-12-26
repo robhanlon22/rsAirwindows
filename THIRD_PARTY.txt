@@ -2549,11 +2549,18 @@ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 
+Rack 2
+
+The Rack adapter uses the VCV Rack 2 SDK, copyright VCV.
+The SDK and host library are separate from the plug-in.
+https://vcvrack.com/manual/Building
+https://github.com/VCVRack/Rack/blob/v2/LICENSE.md
+
 Consolidated and its browser registry
 
 The offline browser, registry, Consolidated guides, screenshots, presets,
 CLAP and VST3 timer checks, AUv3 control and render support,
-LV2 host support and Rack build tools
+LV2 host support, Rack polyphony, CV processing and Rack build tools
 include work adapted from
 rsAirwindowsConsolidated and Airwindows Consolidated.
 https://github.com/robhanlon22/rsAirwindowsConsolidated

@@ -1,40 +1,22 @@
-The first ten parameters, depth controls, trims,
-CV ports and effect names retain their original positions and patch keys.
+## Modulation
 
-## First patch
-
-Insert **rsAirwindows → Consolidated**. Patch the left input for mono or
-connect both inputs for stereo. A 5 V signal corresponds to digital full
-scale. Begin at low monitoring levels. Switching to a generator or an
-extreme gain setting can produce a loud signal.
-
-Click **Galactic** to browse by category. Type a name or control and open
-**Search results** to choose among matches. Enter loads the first match.
-The arrows step through the current collection. Right-click the face to
-change collections or use Chris’s order within each category. **Lock
-effect** protects the choice while you randomize controls.
-
-Click **Guide** in the upper right to read the listening notes, signal
-path and Chris’s Airwindopedia article. Scroll inside the guide. Click
-outside to return to the patch. The same text is available offline in the
-standalone app and DAW plug-ins.
-
-The ten orange knobs follow the first ten controls of the effect. Set each
-blue depth knob to the center for no modulation. At full depth, +5 V adds
-one full turn. Turn left of center to invert. CV is sampled at the end of
-each block. A mono CV cable affects all voices. A polyphonic cable sends a
-separate value to each. Click **+ more** for longer control banks, including
-the ConsoleX desks. Rack uses its native controls and ports on every effect.
-The custom GPUI desks appear in the standalone app and DAW plug-ins.
+Center the blue depth knob for no modulation. At full clockwise depth, +5 V
+adds one full turn and −5 V subtracts one. The control stops at either end
+of its range. Turn left of center to invert. A mono CV cable affects every
+voice. A polyphonic cable sends a separate value to each voice.
 
 ## Routing
+
+Right-click the panel and choose **Routing**. Start with **Sum to stereo**
+for a mono or stereo signal. Summing many voices can raise the level.
+Turn down the input trim before switching from polyphonic to summed audio.
 
 | Mode | Inputs | Outputs |
 | --- | --- | --- |
 | Sum to stereo | Sum each cable. An empty right jack follows the left. | One stereo voice |
 | Polyphonic | One voice per channel, left and right cables | Up to 16 stereo voices |
 | MixMaster | Interleaved L/R pairs on each cable | Interleaved pairs |
-| MixMaster to stereo sum | Sum all left and all right channels separately | One stereo voice |
+| MixMaster to stereo sum | Sum left and right separately across both cables | One stereo voice |
 | MixMaster to polyphonic | Interleaved pairs | Separate left and right cables |
 | Polyphonic to MixMaster | Separate left and right cables | Interleaved pairs |
 
@@ -42,9 +24,23 @@ MixMaster places pairs 1–8 on the first cable and 9–16 on the second. Each
 voice has its own processor and history. Polyphonic modes prepare all 16
 voices. Large delays and reverbs can use substantial memory.
 
-Choose a Rack rate from 44.1 through 192 kHz. Unsupported clocks mute the
-module. A block of 4, 8, 16, 32 or 64 samples adds 3, 7, 15, 31 or 63
-samples to the effect’s own delay. Start at 4. Larger blocks reduce
-callback overhead. **Clear effect history** silences tails without changing
-the controls. A new routing mode, effect, rate or block size starts with a
-fresh history.
+## Timing
+
+Choose a Rack rate from 44.1 through 192 kHz. Unsupported rates mute the
+module. Right-click and choose **Block size** to set how often the module
+reads the knobs and CV inputs. It reads them at the end of each block.
+
+| Block size | Added delay |
+| --- | --- |
+| 4 samples | 3 samples |
+| 8 samples | 7 samples |
+| 16 samples | 15 samples |
+| 32 samples | 31 samples |
+| 64 samples | 63 samples |
+
+Start at 4. Larger blocks reduce callback overhead and slow the response to
+modulation. When aligning a parallel path, include the effect’s own latency.
+[Rack delays each cable by one sample](https://vcvrack.com/manual/VoltageStandards).
+
+**Clear effect history** silences tails without changing the controls.
+Changing the routing, effect, sample rate or block size starts a fresh history.

@@ -1,5 +1,11 @@
 /target/
 /dist/
+/rack/build/
+/rack/dep/
+/rack/dist/
+/rack/plugin.json
+/rack/plugin.dylib
+/rack/plugin.so
 .DS_Store
 __pycache__/
 /site/node_modules/

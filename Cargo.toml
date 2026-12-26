@@ -1,5 +1,5 @@
 [workspace]
-members = ["build", "host-kit", "dsp", "gpui", "gpui/baseview", "editor", "editor/bridge", "plugins/*", "catalog", "manual", "processors", "lv2/core", "vst3", "vst3/core", "au", "au/core", "auv3", "auv3/core", "validation", "validation/host", "packaging", "packaging/core", "clap", "clap/core", "xtask"]
+members = ["build", "host-kit", "dsp", "gpui", "gpui/baseview", "editor", "editor/bridge", "plugins/*", "catalog", "manual", "processors", "rack", "rack/core", "lv2/core", "vst3", "vst3/core", "au", "au/core", "auv3", "auv3/core", "validation", "validation/host", "packaging", "packaging/core", "clap", "clap/core", "xtask"]
 resolver = "3"
 
 [workspace.package]
@@ -27,6 +27,7 @@ strip = "none"
 object = { version = "0.40", default-features = false, features = ["read_core", "std", "elf", "pe", "macho", "unaligned"] }
 airwindows-build = { path = "build" }
 airwindows-packaging = { path = "packaging/core" }
+airwindows-rack-core = { path = "rack/core" }
 zip = { version = "9.10", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 airwindows-editor = { path = "editor" }
 airwindows-panel = { path = "editor/bridge" }

@@ -1,21 +1,25 @@
 ---
 import Copy from './Copy.astro';
 import Manual from '../layouts/Manual.astro';
-import { product } from '../lib/products';
+import { product, type Product } from '../lib/products';
+import { renderMarkdown } from '../lib/markdown';
 
 interface Props {
-  edition: 'consolidated' | 'meter';
+  edition: Product;
   title: string;
   description: string;
 }
 const { edition, title, description } = Astro.props;
 const { repo, url, name } = product(edition);
+const routing =
+  edition !== 'meter' &&
+  renderMarkdown('src/content/rack.md', product('suite').source('rack/README.md'));
 ---
 
 <Manual
   title="VCV Rack"
   edition={edition}
-  guide={`${edition}/rack/`}
+  guide={edition === 'suite' ? 'rack/' : `${edition}/rack/`}
   section="Get started"
   description={description}
 >
@@ -47,6 +51,7 @@ const { repo, url, name } = product(edition);
       <a href="https://vcvrack.com/manual/FAQ">user folder reference</a> for VCV Rack.
     </p>
     <slot />
+    {routing && <Fragment set:html={routing} />}
     <h2 id="build">Build</h2>
     <p>
       In the <a href={repo}>{name}</a> workspace, use a matching{' '}
@@ -64,6 +69,14 @@ const { repo, url, name } = product(edition);
       archive use version <code>2.N.0</code> for build <code>N</code>. Verification loads the staged
       module directly and leaves your Rack user folder alone.
     </p>
-    <slot name="credits" />
+    {edition === 'meter' ? (
+      <slot name="credits" />
+    ) : (
+      <p>
+        Chris Johnson created <a href="https://www.airwindows.com/">Airwindows</a>. Paul Walker
+        designed <a href="https://github.com/baconpaul/airwin2rack">Airwin2Rack</a>.{' '}
+        <a href="https://www.patreon.com/airwindows">Support Chris on Patreon</a>.
+      </p>
+    )}
   </article>
 </Manual>

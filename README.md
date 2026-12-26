@@ -21,7 +21,9 @@ with **568 audio effects** for macOS, Windows and Linux. It includes the full 56
 catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
 
 Build **CLAP** and **VST3** on all three platforms, plus **AUv2** and
-**AUv3** on macOS. Each effect has its own host entry. The `rs` prefix and
+**AUv3** on macOS. The [VCV Rack 2 package](rack/README.md) supports
+Apple silicon and x86-64 Linux. Each effect has its own host entry.
+The `rs` prefix and
 separate plug-in IDs let you compare the Rust and original versions side by
 side in the same session.
 
@@ -103,12 +105,13 @@ Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 | One CLAP | `cargo xtask package clap rsSlew4` |
 | One AUv2 component (Mac) | `cargo xtask package au rsSlew4` |
 | AUv3 app with all 568 entries (Mac) | `cargo xtask package auv3` |
+| All 568 VCV Rack modules | `cargo xtask package rack` |
 | One VST3 | `cargo xtask package vst3 rsPocketVerbs` |
 | All three variants | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
 | All 568 effects | `cargo xtask package` |
 
 The last two commands select the per-effect formats. On macOS, `both`
-selects AUv2 and VST3. Each build creates a ZIP per format in
+selects AUv2 and VST3. Each of those builds creates a ZIP per format in
 `dist/` with the plug-ins, [installation notes](INSTALL.txt) and licenses.
 Use `--out DIR` after the format to choose a different output
 directory. For ideas on what to try, browse Chris Johnson’s
@@ -121,6 +124,15 @@ On macOS 14 or later, run `cargo xtask package auv3`. Move
 there and rescan Audio Units in your host. It registers all 568 effects
 separately. AUv2 and AUv3 have different IDs. Use the preset for the
 format you loaded.
+
+### Build the Rack modules
+
+Use a matching [Rack 2 SDK](https://vcvrack.com/manual/Building) on
+macOS arm64 or Linux x64. Set `RACK_DIR` to the unpacked SDK and run
+`cargo xtask package rack`, then `cargo xtask verify rack`. The
+[Rack guide](https://robhanlon22.github.io/rsAirwindows/rack/) shows where
+to put the `.vcvplugin` from `dist/`, how to patch a first module and how
+to control each parameter with CV.
 
 ### Build for a 32-bit x86 host
 
