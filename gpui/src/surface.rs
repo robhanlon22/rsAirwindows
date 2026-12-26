@@ -18,13 +18,16 @@ use std::{
     sync::Arc,
 };
 
+#[cfg(not(target_os = "macos"))]
+mod atlas;
+
 #[cfg(target_os = "macos")]
 use gpui_platform_apple::metal_renderer::MetalRenderer as Renderer;
 #[cfg(not(target_os = "macos"))]
 use gpui_renderer_wgpu::{WgpuRenderer as Renderer, WgpuSurfaceConfig};
 
 #[cfg(target_os = "macos")]
-fn renderer(ctx: &WindowContext) -> Result<Renderer> {
+fn renderer(ctx: &WindowContext) -> Result<(Renderer, Arc<dyn PlatformAtlas>)> {
     let raw_window_handle::RawWindowHandle::AppKit(handle) = ctx.window_handle()?.as_raw() else {
         anyhow::bail!("expected a macOS view");
     };
@@ -42,7 +45,8 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
         anyhow::bail!("Metal did not create a backing layer");
     }
     view.setHidden(true);
-    Ok(renderer)
+    let atlas = Arc::clone(renderer.sprite_atlas());
+    Ok((renderer, atlas))
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -55,7 +59,7 @@ fn config(ctx: &WindowContext) -> WgpuSurfaceConfig {
 }
 
 #[cfg(windows)]
-fn renderer(ctx: &WindowContext) -> Result<Renderer> {
+fn renderer(ctx: &WindowContext) -> Result<(Renderer, Arc<dyn PlatformAtlas>)> {
     use gpui_renderer_wgpu::wgpu::Backends;
 
     // Never create a WGL instance, even when probing adapters. wgpu-hal
@@ -69,7 +73,7 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
 }
 
 #[cfg(not(any(windows, target_os = "macos")))]
-fn renderer(ctx: &WindowContext) -> Result<Renderer> {
+fn renderer(ctx: &WindowContext) -> Result<(Renderer, Arc<dyn PlatformAtlas>)> {
     let window = ctx.platform_handle();
     let gpu = gpui_renderer_wgpu::GpuContext::default();
     let renderer = Renderer::new(Rc::clone(&gpu), &window, config(ctx), None)?;
@@ -88,14 +92,19 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
         drop(gpu);
         return renderer_for(ctx, gpui_renderer_wgpu::wgpu::Backends::GL);
     }
-    Ok(renderer)
+    let gpu = gpu.borrow();
+    let context = gpu
+        .as_ref()
+        .ok_or_else(|| anyhow::anyhow!("GPUI did not create a device"))?;
+    let atlas = atlas::Atlas::new(&renderer, Arc::clone(&context.device));
+    Ok((renderer, Arc::new(atlas)))
 }
 
 #[cfg(any(target_os = "linux", windows))]
 fn renderer_for(
     ctx: &WindowContext,
     backends: gpui_renderer_wgpu::wgpu::Backends,
-) -> Result<Renderer> {
+) -> Result<(Renderer, Arc<dyn PlatformAtlas>)> {
     use gpui_renderer_wgpu::{WgpuContext, wgpu};
     let window = ctx.platform_handle();
     let config = config(ctx);
@@ -106,7 +115,10 @@ fn renderer_for(
     let surface = instance.create_surface(window.clone())?;
     let context = WgpuContext::new(instance, &surface, &config, None)?;
     drop(surface);
-    Renderer::new(Rc::new(RefCell::new(Some(context))), &window, config, None)
+    let device = Arc::clone(&context.device);
+    let renderer = Renderer::new(Rc::new(RefCell::new(Some(context))), &window, config, None)?;
+    let atlas = atlas::Atlas::new(&renderer, device);
+    Ok((renderer, Arc::new(atlas)))
 }
 
 fn device_size(s: WindowSize) -> Size<DevicePixels> {
@@ -123,6 +135,7 @@ type InputCallback = Box<dyn FnMut(PlatformInput) -> DispatchEventResult>;
 struct State {
     ctx: WindowContext,
     renderer: RefCell<Renderer>,
+    atlas: Arc<dyn PlatformAtlas>,
     dimensions: Cell<WindowSize>,
     mouse: Cell<Point<Pixels>>,
     #[cfg(not(target_os = "macos"))]
@@ -164,8 +177,10 @@ impl Surface {
 
     pub(super) fn new(ctx: WindowContext) -> Result<Self> {
         let dimensions = ctx.size();
+        let (renderer, atlas) = renderer(&ctx)?;
         let surface = Self(Rc::new(State {
-            renderer: RefCell::new(renderer(&ctx)?),
+            renderer: RefCell::new(renderer),
+            atlas,
             ctx,
             dimensions: Cell::new(dimensions),
             mouse: Cell::default(),
@@ -324,6 +339,9 @@ impl PlatformWindow for Surface {
         renderer.draw(scene);
         #[cfg(not(target_os = "macos"))]
         {
+            // Consume GPUI's second reclaim trigger, including after
+            // its own error recovery clears the atlas between draws.
+            renderer.sprite_atlas().take_dropped_textures();
             let drawn = renderer.draw(scene);
             self.0.retry_draw.set(renderer.needs_redraw() || !drawn);
         }
@@ -336,7 +354,7 @@ impl PlatformWindow for Surface {
         Some(Rc::new(move || context.request_redraw()))
     }
     fn sprite_atlas(&self) -> Arc<dyn PlatformAtlas> {
-        Arc::clone(self.0.renderer.borrow().sprite_atlas()) as _
+        Arc::clone(&self.0.atlas)
     }
     fn is_subpixel_rendering_supported(&self) -> bool {
         false
