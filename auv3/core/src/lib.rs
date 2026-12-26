@@ -60,12 +60,12 @@ pub unsafe fn fail(slot: *mut *mut NSError, code: i32) {
     }
 }
 
-/// Create a named, zero-indexed default program.
-pub fn preset(name: &str) -> Retained<AUAudioUnitPreset> {
+/// Create a named factory preset with the product’s stable program number.
+pub fn preset(number: isize, name: &str) -> Retained<AUAudioUnitPreset> {
     // SAFETY: Set both properties on a fresh preset before publishing it.
     unsafe {
         let preset = AUAudioUnitPreset::new();
-        preset.setNumber(0);
+        preset.setNumber(number);
         preset.setName(&NSString::from_str(name));
         preset
     }
