@@ -8,7 +8,9 @@ use std::{
 use x11rb::{
     COPY_DEPTH_FROM_PARENT,
     connection::Connection,
-    protocol::xproto::{ConnectionExt, CreateWindowAux, ImageFormat, MapState, WindowClass},
+    protocol::xproto::{
+        ConfigureWindowAux, ConnectionExt, CreateWindowAux, ImageFormat, MapState, WindowClass,
+    },
     rust_connection::RustConnection,
 };
 
@@ -68,6 +70,24 @@ impl Window {
         clack_extensions::gui::Window::from_x11_handle(id)
     }
 
+    /// Match a child size change and wait for the new content to paint.
+    ///
+    /// # Errors
+    /// Fails if the requested size is invalid or the child does not follow it.
+    pub fn resize_and_verify(&mut self, width: u16, height: u16) -> Result<()> {
+        ensure!(width > 0 && height > 0, "empty test window");
+        self.connection
+            .configure_window(
+                self.id,
+                &ConfigureWindowAux::new()
+                    .width(u32::from(width))
+                    .height(u32::from(height)),
+            )?
+            .check()?;
+        self.size = (width, height);
+        self.verify_child()
+    }
+
     /// Check that a visible editor fills the parent.
     ///
     /// # Errors
@@ -81,11 +101,17 @@ impl Window {
             if let [child] = children[..]
                 && c.get_window_attributes(child)?.reply()?.map_state == MapState::VIEWABLE
             {
+                // The child runs on a dedicated X11 thread. A ConfigureNotify
+                // from another connection may arrive after the parent resize.
                 let geo = c.get_geometry(child)?.reply()?;
-                ensure!(
-                    (geo.width, geo.height) == self.size,
-                    "unexpected child geometry {geo:?}"
-                );
+                if (geo.width, geo.height) != self.size {
+                    ensure!(
+                        Instant::now() < deadline,
+                        "unexpected child geometry {geo:?}"
+                    );
+                    thread::sleep(Duration::from_millis(16));
+                    continue;
+                }
                 // Wait for actual GPUI painting on the X11 event thread. A mapped
                 // window with no scan lines or header text is not sufficient.
                 let image = c

@@ -1,9 +1,12 @@
-use crate::editor::{HostWindow, Result};
 use airwindows_dsp::Metadata;
+use airwindows_host_kit::Window;
+#[cfg(target_os = "macos")]
+use clack_extensions::params::PluginParams;
 use clack_extensions::{
-    gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui, Window},
-    params::PluginParams,
+    gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui},
+    timer::PluginTimer,
 };
+#[cfg(target_os = "macos")]
 use clack_host::{
     events::{
         event_types::{ParamGestureBeginEvent, ParamGestureEndEvent, ParamValueEvent},
@@ -11,21 +14,24 @@ use clack_host::{
     },
     prelude::*,
 };
-use objc2_foundation::NSSize;
 
-pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
+pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Error>> {
     let mut instance = super::open(&crate::binary(desc, "clap", "clap")?, desc)?;
+    let timers = instance.access_handler(Clone::clone);
     let handle = instance.plugin_handle();
     let gui = handle
         .get_extension::<PluginGui>()
         .ok_or("missing CLAP GUI")?;
+    #[cfg(target_os = "macos")]
     let params = handle
         .get_extension::<PluginParams>()
         .ok_or("missing CLAP params")?;
-    let api = GuiConfiguration {
-        api_type: GuiApiType::COCOA,
-        is_floating: false,
-    };
+    let api = gui.get_preferred_api(&handle).ok_or("no platform GUI")?;
+    assert_eq!(
+        Some(api.api_type),
+        GuiApiType::default_for_current_platform()
+    );
+    assert!(!api.is_floating);
     assert!(gui.is_api_supported(&handle, api));
     assert!(!gui.is_api_supported(
         &handle,
@@ -34,27 +40,33 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
             ..api
         }
     ));
-    for pass in 0..2 {
+    for _pass in 0..2 {
         let handle = instance.plugin_handle();
         gui.create(&handle, api)?;
+        timers.verify(true)?;
         let natural = gui.get_size(&handle).ok_or("CLAP editor size")?;
-        let parent = HostWindow::new(
-            NSSize::new(f64::from(natural.width), f64::from(natural.height)),
-            None,
-        );
-        // SAFETY: The retained NSView lives through gui.destroy.
+        let mut parent = Window::new(natural.width.try_into()?, natural.height.try_into()?)?;
+        // SAFETY: The native parent lives through gui.destroy.
         unsafe {
-            gui.set_parent(&handle, Window::from_cocoa_nsview(parent.handle()))?;
+            gui.set_parent(&handle, parent.clap())?;
         }
-        parent.child(false);
+        #[cfg(target_os = "macos")]
+        crate::editor::hidden(parent.parent());
         gui.show(&handle)?;
-        parent.child(true);
+        parent.verify_child()?;
         super::render::probe_blocks(&mut instance, 16)?;
         let handle = instance.plugin_handle();
-        if pass == 0 {
+        if let Some(id) = timers.active() {
+            handle
+                .get_extension::<PluginTimer>()
+                .ok_or("missing CLAP timer")?
+                .on_timer(&handle, id);
+        }
+        #[cfg(target_os = "macos")]
+        if _pass == 0 {
             let id = ClapId::new(desc.params.len() as u32 - 1);
             let before = params.get_value(&handle, id);
-            parent.fader();
+            crate::editor::fader(parent.parent());
             let mut buffer = EventBuffer::new();
             params.flush(
                 &mut instance.inactive_plugin_handle().expect("inactive"),
@@ -83,12 +95,13 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
             )
             .expect("adjust");
         gui.set_size(&handle, size)?;
-        parent.resize(size.width, size.height);
-        parent.child(true);
+        parent.resize_and_verify(size.width.try_into()?, size.height.try_into()?)?;
         gui.hide(&handle)?;
-        parent.child(false);
+        #[cfg(target_os = "macos")]
+        crate::editor::hidden(parent.parent());
         gui.destroy(&handle);
-        parent.detached();
+        timers.verify(false)?;
+        parent.detached()?;
     }
     Ok(())
 }

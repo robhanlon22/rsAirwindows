@@ -20,7 +20,7 @@ use vst3::Steinberg::{
 };
 use vst3::{Class, ComPtr, ComWrapper};
 
-#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+#[cfg(feature = "editor-checks")]
 pub(crate) mod editor;
 
 use super::{class_ids, create};

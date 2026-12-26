@@ -42,7 +42,9 @@ impl<'a> ClapStream<'a> {
             min_frames_count: 1,
             max_frames_count: N as u32,
         };
-        let processor = instance.activate(|_, ()| (), config)?.start_processing()?;
+        let processor = instance
+            .activate(|_, _main| (), config)?
+            .start_processing()?;
         Ok(Self {
             desc,
             processor,
@@ -104,7 +106,9 @@ pub(super) fn probe_blocks(instance: &mut Instance, blocks: usize) -> Result<(),
         min_frames_count: 1,
         max_frames_count: N as u32,
     };
-    let mut processor = instance.activate(|_, ()| (), config)?.start_processing()?;
+    let mut processor = instance
+        .activate(|_, _main| (), config)?
+        .start_processing()?;
     for _ in 0..blocks {
         let output = process(
             &mut processor,
@@ -143,7 +147,7 @@ pub(super) fn check(
             min_frames_count: 1,
             max_frames_count: N as u32,
         };
-        let processor = instance.activate(|_, ()| (), config)?;
+        let processor = instance.activate(|_, _main| (), config)?;
         let delay = desc.latency_at(rate);
         assert_eq!(latency.get(&instance.plugin_handle()), delay);
         let mut processor = processor.start_processing()?;
@@ -191,7 +195,7 @@ pub(super) fn check(
             instance.deactivate(processor.stop_processing());
             updated[i] = desc.menu_value(i, next).expect("setup menu choice") as f32;
             let new_delay = desc.configured_latency(rate, |index| updated[index]);
-            let processor = instance.activate(|_, ()| (), config)?;
+            let processor = instance.activate(|_, _main| (), config)?;
             assert_eq!(latency.get(&instance.plugin_handle()), new_delay);
             let mut processor = processor.start_processing()?;
             compare(

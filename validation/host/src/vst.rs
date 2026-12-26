@@ -4,7 +4,7 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod setup;
-#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+#[cfg(feature = "editor-checks")]
 pub(crate) use setup::editor::check_view;
 mod stream;
 use std::cell::Cell;

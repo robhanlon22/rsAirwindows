@@ -11,8 +11,8 @@ use windows_sys::{
         Foundation::{HWND, RECT},
         UI::WindowsAndMessaging::{
             CreateWindowExW, DestroyWindow, DispatchMessageW, GW_CHILD, GetClientRect, GetWindow,
-            IsWindowVisible, MSG, PM_REMOVE, PeekMessageW, TranslateMessage, WS_CLIPCHILDREN,
-            WS_POPUP, WS_VISIBLE,
+            IsWindowVisible, MSG, MoveWindow, PM_REMOVE, PeekMessageW, TranslateMessage,
+            WS_CLIPCHILDREN, WS_POPUP, WS_VISIBLE,
         },
     },
     core::w,
@@ -66,6 +66,23 @@ impl Window {
     pub fn clap(&self) -> clack_extensions::gui::Window<'static, '_> {
         // SAFETY: The test owns the HWND until after CLAP editor destruction.
         unsafe { clack_extensions::gui::Window::from_win32_hwnd(self.0) }
+    }
+
+    /// Match a child size change and wait for the resized client.
+    ///
+    /// # Errors
+    /// Fails for empty bounds, a Win32 error or incorrect child dimensions.
+    pub fn resize_and_verify(&mut self, width: u16, height: u16) -> Result<()> {
+        ensure!(width > 0 && height > 0, "empty test window");
+        let size = (i32::from(width), i32::from(height));
+        ensure!(
+            // SAFETY: This test owns the live borderless window on this thread.
+            unsafe { MoveWindow(self.0, 0, 0, size.0, size.1, 1) } != 0,
+            "resizing host window: {}",
+            std::io::Error::last_os_error()
+        );
+        self.1 = size;
+        self.verify_child()
     }
 
     /// Check that a visible editor fills the parent.

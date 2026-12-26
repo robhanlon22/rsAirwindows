@@ -19,6 +19,10 @@ fn examples() -> [&'static Metadata; 4] {
 fn clap() {
     for desc in examples() {
         check_clap_controls(desc).unwrap();
+        #[cfg(all(feature = "editor-checks", not(target_os = "macos")))]
+        if desc.name == "ConsoleX2Pre" {
+            airwindows_host::check_console_view(desc, "clap").unwrap();
+        }
     }
 }
 
@@ -31,6 +35,11 @@ fn vst3() {
         let (mut left, mut right) = ([0.125; 257], [-0.25; 257]);
         stream.process(48_000., &params, &mut left, &mut right);
         check_output(&left, &right);
+        #[cfg(all(feature = "editor-checks", not(target_os = "macos")))]
+        if desc.name == "ConsoleX2Pre" {
+            drop(stream);
+            airwindows_host::check_console_view(desc, "vst3").unwrap();
+        }
     }
 }
 

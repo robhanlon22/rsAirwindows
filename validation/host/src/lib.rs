@@ -12,6 +12,22 @@ mod editor;
 pub use editor::check_console_views;
 mod vst;
 
+/// Exercise a packaged console in a real X11 or Win32 host.
+///
+/// # Errors
+/// Returns an error on a missing GUI, an unsupported format or a native fault.
+///
+/// # Panics
+/// Panics on an unexpected host interface, meter reading or child lifetime.
+#[cfg(all(feature = "editor-checks", not(target_os = "macos")))]
+pub fn check_console_view(desc: &Metadata, format: &str) -> Result<(), Box<dyn std::error::Error>> {
+    match format {
+        "clap" => clap::check_view(desc),
+        "vst3" => vst::check_view(desc),
+        _ => Err("expected clap or vst3".into()),
+    }
+}
+
 pub use clap::{ClapStream, check_bundle as check_clap, check_controls as check_clap_controls};
 
 #[cfg(target_os = "macos")]

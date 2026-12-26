@@ -1,7 +1,8 @@
 //! The AU publishes a factory class and a retained bundle URL to the host.
 use super::{Component, Output};
-use crate::editor::{HostWindow, Result};
+use crate::editor::Result;
 use airwindows_dsp::Metadata;
+use airwindows_host_kit::Window;
 use objc2::{
     msg_send,
     rc::{Retained, autoreleasepool},
@@ -47,8 +48,9 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
                 msg_send![&*factory,uiViewForAudioUnit:unit.handle,withSize:NSSize::new(0.,0.)]
             };
             let size = view.bounds().size;
-            let parent = HostWindow::new(size, Some(&view));
-            parent.child(true);
+            let parent = Window::new(size.width as u16, size.height as u16)?;
+            parent.parent().addSubview(&view);
+            parent.verify(&view)?;
             for block in 0..16 {
                 let offset = (16 * pass + block) * 257;
                 unit.supply(offset, [&[0.125; 257], &[-0.25; 257]]);
@@ -58,11 +60,14 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
             if pass == 0 {
                 let id = desc.params.len() as u32 - 1;
                 let before = unit.parameter(id)?;
-                parent.fader();
+                crate::editor::fader(&view);
                 assert_ne!(unit.parameter(id)?, before);
             }
-            parent.resize(size.width as u32 * 2, size.height as u32 * 2);
-            parent.child(true);
+            parent.resize(size.width * 2., size.height * 2.);
+            view.setFrameSize(parent.parent().bounds().size);
+            parent.verify(&view)?;
+            view.removeFromSuperview();
+            parent.detached()?;
             Ok(())
         })?;
     }

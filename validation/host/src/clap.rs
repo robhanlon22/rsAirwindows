@@ -1,8 +1,8 @@
 //! Offline tests of the packaged CLAP entry, independently of its adapter.
-#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+#[cfg(feature = "editor-checks")]
 mod editor;
 mod render;
-#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+#[cfg(feature = "editor-checks")]
 pub(crate) use editor::check_view;
 pub use render::ClapStream;
 
@@ -38,7 +38,14 @@ impl SharedHandler<'_> for Requests {
 
 impl HostHandlers for Host {
     type Shared<'a> = Requests;
+    #[cfg(not(feature = "editor-checks"))]
     type MainThread<'a> = ();
+    #[cfg(feature = "editor-checks")]
+    type MainThread<'a> = airwindows_host_kit::ClapTimers;
+    #[cfg(feature = "editor-checks")]
+    fn declare_extensions(builder: &mut HostExtensions<'_, Self>, _: &Requests) {
+        builder.register::<clack_extensions::timer::HostTimer>();
+    }
     type AudioProcessor<'a> = ();
 }
 
@@ -77,7 +84,7 @@ fn open(path: &Path, desc: &Metadata) -> Result<Instance, Box<dyn Error>> {
     )?;
     Ok(Instance::new(
         |()| Requests::default(),
-        |_| (),
+        |_| Default::default(),
         &entry,
         id,
         &info,

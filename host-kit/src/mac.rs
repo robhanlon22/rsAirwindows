@@ -54,6 +54,16 @@ impl Window {
         unsafe { clack_extensions::gui::Window::from_cocoa_nsview(self.ptr()) }
     }
 
+    /// Match a child size change and wait for the resized Metal surface.
+    ///
+    /// # Errors
+    /// Fails for empty bounds or an incorrectly sized child or layer.
+    pub fn resize_and_verify(&mut self, width: u16, height: u16) -> Result<()> {
+        ensure!(width > 0 && height > 0, "empty test window");
+        self.resize(f64::from(width), f64::from(height));
+        self.verify_child()
+    }
+
     /// Check that a visible editor fills the parent.
     ///
     /// # Errors
