@@ -125,17 +125,40 @@ const files = [
 // Inspect actual elements, including external script sources. Text embedded
 // in a script or style is not part of the page's links or visible prose.
 const pages = new Map();
+// In the response HTML, the links must work before any script runs. The
+// disclosure precedes its links so Tab enters the expanded list.
+function checkNavigation(path, controls) {
+  const { menu, nav, theme } = controls;
+  assert(menu && nav && theme, 'Missing manual header in ' + path);
+  assert('hidden' in menu.attributes && 'hidden' in theme.attributes, 'Inert button in ' + path);
+  assert.equal(menu.attributes['aria-controls'], nav.attributes.id);
+  assert(menu.loc[0].start < nav.loc[0].start, 'Menu follows its links in ' + path);
+  assert(!('hidden' in nav.attributes), 'Navigation needs scripts in ' + path);
+  const links = nav.children.filter((node) => node.name === 'a');
+  const product = path.match(/^dist\/(meter\/|consolidated\/)/)?.[1] ?? '';
+  const base = root.pathname + product;
+  assert.equal(links.length, 5, 'Incomplete navigation in ' + path);
+  for (const suffix of ['', 'start/', 'developers/']) {
+    assert(
+      links.some((a) => a.attributes.href === base + suffix),
+      'Missing ' + suffix + ' in ' + path
+    );
+  }
+}
+
 function inspect(path) {
   if (pages.has(path)) return pages.get(path);
   const html = readFileSync(path, 'utf8');
   const links = [];
   const anchors = new Set();
+  const controls = {};
   walkSync(parse(html), (node) => {
     if (node.type !== ELEMENT_NODE) return;
     const { id, src, href } = node.attributes;
     if (id) {
       assert(!anchors.has(id), 'Repeated ID ' + id + ' in ' + path);
       anchors.add(id);
+      if (id === 'nav' || id === 'menu' || id === 'theme') controls[id] = node;
     }
     if (node.attributes['data-alternate']) links.push(node.attributes['data-alternate']);
     if (src) links.push(src);
@@ -148,6 +171,7 @@ function inspect(path) {
     );
     assert(!glued, 'Check spacing in ' + path + ' near ' + glued?.[0]);
   });
+  if (!path.startsWith('dist/api/')) checkNavigation(path, controls);
   const info = { anchors, links };
   pages.set(path, info);
   return info;
