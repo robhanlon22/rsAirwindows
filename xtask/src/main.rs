@@ -38,10 +38,10 @@ enum Task {
         #[arg(long)]
         publish: bool,
     },
-    /// Build standalone plug-ins, audit their contents, and sign Mac bundles.
+    /// Build plug-ins, audit their contents, and sign Mac bundles.
     #[command(after_help = "Example: cargo xtask package all rsPurestGain")]
     Package(Package),
-    /// Compare existing local bundles with each effect’s Rust kernel.
+    /// Check local plug-ins with the selected format’s test host.
     #[command(after_help = "Example: cargo xtask verify all rsPurestGain")]
     Verify(Package),
 }

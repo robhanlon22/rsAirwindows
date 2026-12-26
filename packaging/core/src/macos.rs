@@ -7,7 +7,7 @@ use std::{
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(feature = "desktop")]
-pub use desktop::Desktop;
+pub use desktop::{App, Desktop};
 
 fn xml(value: &str) -> String {
     value
@@ -47,20 +47,24 @@ pub fn manifest(
     )
 }
 
-/// AudioComponents declaration for an effect or its app extension.
-pub fn audio_component(
-    name: &str,
+/// Describe one or more effects provided by the same bundle. Each pair
+/// supplies the displayed product name and its four-character subtype.
+pub fn audio_components<N: AsRef<str>, S: AsRef<str>>(
+    entries: impl IntoIterator<Item = (N, S)>,
     vendor: &str,
     manufacturer: &str,
-    subtype: &str,
     version: u32,
     factory: &str,
 ) -> String {
-    let [name, vendor, manufacturer, subtype, factory] =
-        [name, vendor, manufacturer, subtype, factory].map(xml);
-    format!(
-        r"    <key>AudioComponents</key>
-    <array><dict>
+    use std::fmt::Write;
+    let [vendor, manufacturer, factory] = [vendor, manufacturer, factory].map(xml);
+    let mut result = String::from("    <key>AudioComponents</key>\n    <array>\n");
+    for (name, subtype) in entries {
+        let name = xml(name.as_ref());
+        let subtype = xml(subtype.as_ref());
+        let _ = writeln!(
+            result,
+            r"    <dict>
         <key>type</key><string>aufx</string>
         <key>manufacturer</key><string>{manufacturer}</string>
         <key>subtype</key><string>{subtype}</string>
@@ -70,9 +74,11 @@ pub fn audio_component(
         <key>factoryFunction</key><string>{factory}</string>
         <key>sandboxSafe</key><true/>
         <key>tags</key><array><string>Effects</string></array>
-    </dict></array>
-"
-    )
+    </dict>"
+        );
+    }
+    result.push_str("    </array>\n");
+    result
 }
 
 /// Ad-hoc sign one staged bundle after its children and verify the result.

@@ -1,0 +1,21 @@
+[package]
+name = "airwindows-auv3-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[target.'cfg(target_os = "macos")'.dependencies]
+block2 = "0.6"
+objc2.workspace = true
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSString", "NSValue"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioFormat", "AVAudioTypes", "objc2-core-audio-types"] }
+objc2-audio-toolbox = { workspace = true, features = ["AUAudioUnit", "AUAudioUnitImplementation", "block2"] }
+objc2-core-audio-types.workspace = true
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+allocation-counter.workspace = true
+
+[lints]
+workspace = true

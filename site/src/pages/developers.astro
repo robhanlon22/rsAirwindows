@@ -65,15 +65,22 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
     </p>
     <Copy command={checks.join('\n')} />
     <p>
-      Build just rsPurestGain and load each format in the native test hosts. They read directly from{' '}
-      <code>dist/</code>, so your installed plug-ins stay untouched.
+      Build rsPurestGain in the per-effect formats and load it in the native test hosts. They read
+      directly from <code>dist/</code>, so your installed plug-ins stay untouched.
     </p>
     <Copy command={bundles.join('\n')} />
     <p>
+      On macOS 14 or later, build the complete AUv3 extension separately. The{' '}
+      <a href={source('auv3/examples/host/check.rs')}>AUv3 test host</a> checks every factory entry,
+      compares the render blocks with their kernels and opens the console editors without
+      registering the app.
+    </p>
+    <Copy command={'cargo xtask package auv3\ncargo xtask verify auv3'} />
+    <p>
       When refactoring, record a VST3 baseline before editing the processor. Rebuild the bundles and
-      compare both processing precisions. The AU processes 32-bit float audio. CLAP and VST3 support
-      both 32-bit and 64-bit float audio. For audio fixes, add a regression test and compare with
-      the original Airwindows code. The{' '}
+      compare both processing precisions. AUv2 and AUv3 process 32-bit float audio. CLAP and VST3
+      support both 32-bit and 64-bit float audio. For audio fixes, add a regression test and compare
+      with the original Airwindows code. The{' '}
       <a href={source('validation/README.md')}>comparison guide</a> covers both workflows. The{' '}
       <a href={source('VALIDATION.md')}>validation record</a> lists the signals, sample rates, known
       differences and limits of each comparison.

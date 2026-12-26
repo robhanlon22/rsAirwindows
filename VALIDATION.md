@@ -1,5 +1,42 @@
 # Local verification
 
+## AUv3 on macOS
+
+On macOS 14 or later, build and check the complete catalog before moving
+the app. The GUI checks need a logged-in desktop.
+
+```sh
+cargo xtask package auv3
+cargo xtask verify auv3
+```
+
+The [test host](auv3/examples/host/check.rs) checks the staged app and
+extension signatures, identifiers, build numbers and all 568 component
+records. It creates each Audio Unit in process from the same factory,
+round-trips its state and compares the public render block with the Rust
+kernel at 48 kHz stereo. Mono processors also run at 44.1 kHz mono.
+The checks cover setup latency, bypass and a ramp across blocks.
+During a ramp the parameter tree reports the scheduled destination.
+The saved state follows the last rendered value. A reset cancels the
+remaining interpolation and keeps the destination. Menu controls accept
+steps and ignore ramps with nonzero duration. The test checks the audio and
+state immediately, then allows AudioToolbox to refresh its cached readout.
+The host opens, resizes and reopens all 13 console editors plus one
+generic parameter view and one effect without controls.
+
+To test the eight generated presets after [building the manual](site/README.md),
+run the following from the workspace root. Each factory must restore its
+AUv3 file and reject its AUv2 counterpart.
+
+```sh
+cargo run --locked -p airwindows-auv3 --example auv3_host -- --presets site/dist/presets
+```
+
+The [registration check](auv3/examples/host/registry.rs) runs separately
+on a disposable Mac runner. It asks AudioToolbox to find every registered
+component and instantiate representative effects out of process. Local
+verification leaves the system registry untouched.
+
 ## 32-bit hosts
 
 Set up the [i686 target and native tools](README.md#build-for-a-32-bit-x86-host).

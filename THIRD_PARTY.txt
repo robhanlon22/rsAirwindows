@@ -88,6 +88,8 @@ objc2 0.6.5
 objc2-encode 4.1.0
 objc2-foundation 0.3.2
 objc2-audio-toolbox 0.3.2
+objc2-avf-audio 0.3.2
+objc2-core-audio-kit 0.3.2
 objc2-core-audio-types 0.3.2
 objc2-core-foundation 0.3.2
 https://github.com/madsmtm/objc2
@@ -183,8 +185,8 @@ The following notices cover the native window bridge, drawing and text
 backends and their Rust dependencies across macOS, Windows and Linux.
 Only the relevant platform and renderer are linked in each build.
 Versions identify the sources at https://crates.io/crates/<name>/<version>.
-The embedded GPUI platform, native test windows and parts of the manual
-were adapted from rsMeter under the MIT license.
+The embedded GPUI platform, native test windows, AUv3 render support
+and parts of the manual were adapted from rsMeter under the MIT license.
 https://github.com/robhanlon22/rsMeter
 
 MIT License
@@ -2550,7 +2552,8 @@ SOFTWARE.
 Consolidated and its browser registry
 
 The offline browser, registry, Consolidated guides, screenshots, presets,
-CLAP and VST3 timer checks, LV2 host support and Rack build tools
+CLAP and VST3 timer checks, AUv3 control and render support,
+LV2 host support and Rack build tools
 include work adapted from
 rsAirwindowsConsolidated and Airwindows Consolidated.
 https://github.com/robhanlon22/rsAirwindowsConsolidated

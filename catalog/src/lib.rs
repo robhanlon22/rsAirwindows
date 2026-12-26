@@ -72,6 +72,20 @@ impl Entry {
     }
 }
 
+/// Largest control bank required by a catalog entry. Multi-component hosts
+/// can reserve their automation storage before selecting a processor.
+pub const MAX_PARAMETERS: usize = {
+    let mut max = 0;
+    let mut i = 0;
+    while i < CATALOG.len() {
+        if CATALOG[i].params.len() > max {
+            max = CATALOG[i].params.len();
+        }
+        i += 1;
+    }
+    max
+};
+
 /// Iterate over the effect crates in stable catalog order.
 pub fn entries() -> impl ExactSizeIterator<Item = Entry> {
     CATALOG

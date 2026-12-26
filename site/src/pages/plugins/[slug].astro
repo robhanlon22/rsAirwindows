@@ -172,6 +172,14 @@ function value(text: string, p: Entry['params'][number]) {
                   download
                 >
                   AUv2
+                </a>{' '}
+                or{' '}
+                <a
+                  href={url('presets/auv3/' + e.plugin + '-AUv3.aupreset')}
+                  aria-label={e.plugin + ' AUv3 preset'}
+                  download
+                >
+                  AUv3
                 </a>
               </li>
               <li>
@@ -225,8 +233,14 @@ function value(text: string, p: Entry['params'][number]) {
               <dd>{e.compatible ? 'Included' : 'Excluded'}</dd>
             </div>
             <div data-context="suite">
-              <dt>Audio Unit</dt>
+              <dt>AUv2</dt>
               <dd>{e.mono ? 'Mono' : 'Stereo'}</dd>
+            </div>
+            <div data-context="suite">
+              <dt>
+                <a href={url('start/#auv3')}>AUv3</a>
+              </dt>
+              <dd>{e.mono ? 'Mono or independent L/R' : 'Stereo'}</dd>
             </div>
             <div data-context="suite">
               <dt>CLAP / VST3</dt>

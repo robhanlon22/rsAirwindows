@@ -1,4 +1,4 @@
-//! Package one standalone macOS plug-in into a fresh staging directory.
+//! Package macOS plug-ins in a fresh staging directory.
 #![forbid(unsafe_code)]
 
 use crate::{check_directory, conflict, existing};
@@ -43,6 +43,68 @@ fn check_bundle(path: &Path, identifier: &str) -> io::Result<()> {
     {
         return Err(conflict(path));
     }
+    Ok(())
+}
+
+const APPLICATION: &str = "rsAirwindows.Suite";
+const CONTROLLER: &str = "RSAirwindowsSuiteViewController";
+
+pub(super) fn preflight_app(directory: &Path) -> io::Result<PathBuf> {
+    let name = PathBuf::from("rsAirwindows.app");
+    let app = directory.join(&name);
+    if check_directory(&app)? {
+        check_bundle(&app, &format!("{APPLICATION}.app"))?;
+        let extensions = app.join("Contents/PlugIns");
+        let extension = extensions.join("rsAirwindowsAUv3.appex");
+        if !check_directory(&extensions)? || !check_directory(&extension)? {
+            return Err(conflict(&app));
+        }
+        check_bundle(&extension, &format!("{APPLICATION}.app.auv3"))?;
+    }
+    Ok(name)
+}
+
+fn components() -> String {
+    let effects = airwindows_catalog::entries().map(|entry| {
+        let desc = entry.metadata;
+        let code = desc
+            .auv3_subtype()
+            .map(char::from)
+            .into_iter()
+            .collect::<String>();
+        (desc.plugin_name(), code)
+    });
+    macos::audio_components(effects, VENDOR, "rsAw", Metadata::AU_VERSION, CONTROLLER)
+}
+
+/// Package the whole catalog as one extension with a separate registered
+/// Audio Component for each effect. The app itself has no audio input.
+pub(super) fn auv3(root: &Path, out: &Path) -> io::Result<()> {
+    let target = airwindows_packaging::Target::Native;
+    let (mut build, dir) = airwindows_package::catalog(root, target, "auv3", "build")?;
+    if !build.arg("--bins").status()?.success() {
+        return Err(Error::other("AUv3 compilation failed"));
+    }
+    for name in ["rsAirwindows", "rsAirwindowsAUv3"] {
+        let data = fs::read(dir.join(name))?;
+        target.verify_image(&data)?;
+        check_string_table(&MachOFile64::parse(&*data).map_err(Error::other)?)?;
+    }
+    macos::App {
+        name: VENDOR,
+        identifier: APPLICATION,
+        controller: CONTROLLER,
+        build: env!("CARGO_PKG_VERSION_MAJOR"),
+        version: env!("CARGO_PKG_VERSION"),
+        microphone: None,
+    }
+    .bundle(
+        root,
+        &dir.join(VENDOR),
+        out,
+        &components(),
+        &crate::archive::DOCUMENTS,
+    )?;
     Ok(())
 }
 
@@ -164,27 +226,17 @@ fn expected_exports(names: &[String], format: &str) -> bool {
 }
 
 fn au_entry(desc: &Metadata, name: &str) -> String {
-    let version = Metadata::AU_VERSION;
     let subtype = desc
         .au_subtype()
         .map(char::from)
         .into_iter()
         .collect::<String>();
-    format!(
-        r"    <key>AudioComponents</key>
-    <array>
-        <dict>
-            <key>type</key><string>aufx</string>
-            <key>manufacturer</key><string>rsAw</string>
-            <key>subtype</key><string>{subtype}</string>
-            <key>name</key><string>{VENDOR}: {name}</string>
-            <key>version</key><integer>{version}</integer>
-            <key>factoryFunction</key><string>rsAirwindowsFactory</string>
-            <key>sandboxSafe</key><true/>
-            <key>tags</key><array><string>Effects</string></array>
-        </dict>
-    </array>
-"
+    macos::audio_components(
+        [(name, subtype)],
+        VENDOR,
+        "rsAw",
+        Metadata::AU_VERSION,
+        "rsAirwindowsFactory",
     )
 }
 
