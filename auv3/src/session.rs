@@ -2,6 +2,7 @@
 //! console feed. State recall publishes one complete bank per block.
 #![forbid(unsafe_code)]
 use crate::COUNT;
+use airwindows_auv3_core::Automation;
 use airwindows_dsp::{
     Descriptor,
     presets::{PresetSlots, PresetWriter, Revision},
@@ -10,11 +11,17 @@ use airwindows_panel::{Factory, Feed};
 use atomic_refcell::AtomicRefCell;
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, AtomicU32, AtomicU64, Ordering::Relaxed},
+    atomic::{AtomicBool, AtomicU64, Ordering::Relaxed},
 };
 
+// A single publication keeps the sample used for session recall and the
+// event target used by AudioToolbox together. A normal edit sets both.
+fn control(rendered: f32, target: f32) -> u64 {
+    u64::from(rendered.to_bits()) | (u64::from(target.to_bits()) << 32)
+}
+
 pub(super) struct Bank {
-    params: Box<[AtomicU32]>,
+    params: Box<[AtomicU64]>,
     pub bypass: AtomicBool,
     revision: Revision,
 }
@@ -25,7 +32,7 @@ impl Bank {
             params: desc
                 .params
                 .iter()
-                .map(|p| AtomicU32::new(p.default.to_bits()))
+                .map(|p| AtomicU64::new(control(p.default, p.default)))
                 .collect(),
             bypass: AtomicBool::new(false),
             revision: Revision::default(),
@@ -35,18 +42,54 @@ impl Bank {
     pub(super) fn value(&self, i: usize) -> f32 {
         self.params
             .get(i)
-            .map_or(0., |p| f32::from_bits(p.load(Relaxed)))
+            .map_or(0., |p| f32::from_bits(p.load(Relaxed) as u32))
+    }
+
+    pub(super) fn target(&self, i: usize) -> f32 {
+        self.params
+            .get(i)
+            .map_or(0., |p| f32::from_bits((p.load(Relaxed) >> 32) as u32))
     }
 
     pub(super) fn set(&self, i: usize, value: f32) {
         if value.is_finite()
             && let Some(p) = self.params.get(i)
         {
-            p.store(value.clamp(0., 1.).to_bits(), Relaxed);
+            let value = value.clamp(0., 1.);
+            p.store(control(value, value), Relaxed);
         }
     }
 
-    pub(super) fn publish(&self, mut mask: u64, values: &[f32; COUNT]) {
+    // Reset and resource deallocation cancel interpolation. Retain the
+    // target the host was given, without clobbering a concurrent control edit.
+    pub(super) fn finish(&self, automation: &Automation<COUNT>) {
+        let mut active = automation.ramp_targets().peekable();
+        if active.peek().is_none() {
+            return;
+        }
+        self.revision.publish(|| {
+            for (i, target) in active {
+                let word = &self.params[i];
+                let before = word.load(Relaxed);
+                if (before >> 32) as u32 == target.to_bits() {
+                    let _ =
+                        word.compare_exchange(before, control(target, target), Relaxed, Relaxed);
+                }
+            }
+        });
+    }
+
+    pub(super) fn publish(
+        &self,
+        mut mask: u64,
+        values: &[f32; COUNT],
+        automation: &Automation<COUNT>,
+    ) {
+        let mut targets = *values;
+        for (i, to) in automation.ramp_targets() {
+            targets[i] = to;
+            mask |= 1 << i;
+        }
         if mask == 0 {
             return;
         }
@@ -54,7 +97,7 @@ impl Bank {
             while mask != 0 {
                 let i = mask.trailing_zeros() as usize;
                 mask &= mask - 1;
-                self.set(i, values[i]);
+                self.params[i].store(control(values[i], targets[i]), Relaxed);
             }
         });
     }
@@ -90,7 +133,7 @@ impl Session {
     }
 
     pub(super) fn value(&self, i: usize) -> f32 {
-        self.banks.latest().value(i)
+        self.banks.latest().target(i)
     }
 
     pub(super) fn latency(&self) -> u32 {
@@ -109,7 +152,7 @@ impl Session {
             bytes.truncate(4);
             bytes.push(u8::from(bank.bypass.load(Relaxed)));
             for value in &bank.params {
-                bytes.extend(value.load(Relaxed).to_le_bytes());
+                bytes.extend((value.load(Relaxed) as u32).to_le_bytes());
             }
         });
         bytes

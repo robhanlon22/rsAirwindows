@@ -63,7 +63,7 @@ define_class!(
             let s = &self.ivars().session;
             let bank = s.banks.latest();
             (!bank.bypass.load(Relaxed)
-                && s.desc.params.iter().enumerate().all(|(i, p)| bank.value(i) == p.default))
+                && s.desc.params.iter().enumerate().all(|(i, p)| bank.target(i) == p.default))
                 .then(|| preset(0, s.desc.name))
         }
 
@@ -141,14 +141,16 @@ define_class!(
 
         #[unsafe(method(deallocateRenderResources))]
         fn release_resources(&self) {
-            self.ivars().render.release();
+            let unit = self.ivars();
+            unit.render.release(&unit.session);
             // SAFETY: AUAudioUnit pairs this with the successful allocation.
             let () = unsafe { msg_send![super(self), deallocateRenderResources] };
         }
 
         #[unsafe(method(reset))]
         fn clear(&self) {
-            self.ivars().render.reset();
+            let unit = self.ivars();
+            unit.render.reset(&unit.session);
         }
 
         #[unsafe(method(shouldBypassEffect))]

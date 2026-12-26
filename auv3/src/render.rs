@@ -64,16 +64,19 @@ impl Render {
         true
     }
 
-    pub(super) fn release(&self) {
-        if let Ok(mut resources) = self.resources.try_borrow_mut() {
-            resources.as_mut().current = None;
+    pub(super) fn release(&self, session: &Session) {
+        if let Ok(mut resources) = self.resources.try_borrow_mut()
+            && let Some((_, e)) = resources.as_mut().current.take()
+        {
+            session.banks.latest().finish(&e.automation);
         }
     }
 
-    pub(super) fn reset(&self) {
+    pub(super) fn reset(&self, session: &Session) {
         if let Ok(mut resources) = self.resources.try_borrow_mut()
             && let Some((_, e)) = resources.as_mut().current.as_mut()
         {
+            session.banks.latest().finish(&e.automation);
             e.automation.reset();
             e.delay.reset();
             e.effect.reset();
@@ -128,6 +131,8 @@ impl Engine {
         let mut changed = 0u64;
         let mut start = 0;
         for (at, i, value) in self.automation.changes(params, n) {
+            // A step can cancel a ramp at its current value.
+            changed |= 1 << i;
             if params[i] == value {
                 continue;
             }
@@ -141,7 +146,6 @@ impl Engine {
                 );
                 start = at;
             }
-            changed |= 1 << i;
             params[i] = value;
         }
         if start < n {
@@ -153,7 +157,7 @@ impl Engine {
                 &mut b[start..],
             );
         }
-        bank.publish(changed, &params);
+        bank.publish(changed, &params, &self.automation);
         if !bypass {
             for i in 0..n {
                 l[i] = normal(a[i] as f32);

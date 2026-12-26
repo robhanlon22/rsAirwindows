@@ -269,12 +269,29 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
             }
         }
         let ramp = desc.name == "PurestGain";
-        if ramp {
+        let menus = || {
+            (0..desc.params.len())
+                .filter(|&i| desc.menu(i).is_some() && Some(i) != desc.setup_parameter())
+        };
+        let destination = |i: usize| if desc.params[i].default < 0.5 { 1. } else { 0. };
+        if ramp || menus().next().is_some() {
             let schedule = unit
                 .scheduleParameterBlock()
                 .as_ref()
                 .context("parameter scheduling")?;
-            schedule.call((N as i64 - 4, 8, 0, 0.75));
+            if ramp {
+                schedule.call((N as i64 - 4, 8, 0, 0.75));
+                // Start a second ramp on the final frame. Its destination
+                // must be available before the first interpolated sample.
+                schedule.call(((3 * N - 1) as i64, 64, 0, 0.25));
+            }
+            // A menu ignores the ramp, but the subsequent step is legal.
+            for i in menus() {
+                schedule.call((2, 16, i as u64, destination(i)));
+            }
+            for i in menus() {
+                schedule.call(((2 * N) as i64, 0, i as u64, destination(i)));
+            }
         }
         let render = unit.renderBlock().as_ref().context("public render block")?;
         let mut flags = Flags::empty();
@@ -335,6 +352,19 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
                     }
                 }
             }
+            if turn == 2 {
+                for i in menus() {
+                    params[i] = destination(i);
+                }
+            }
+            for i in menus() {
+                check_parameter(unit, desc, i, params[i], params[i])
+                    .with_context(|| format!("menu {i} at block {turn}"))?;
+            }
+            if ramp {
+                let target = if turn == 2 { 0.25 } else { 0.75 };
+                check_parameter(unit, desc, 0, target, params[0])?;
+            }
             expected.set_block_tail(0);
             expected.process_f32(rate, &params, &mut l[start..], &mut r[start..]);
             let reference = if bypass { dry } else { [l, r] };
@@ -350,7 +380,58 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
                 }
             }
         }
+        if ramp {
+            unit.reset();
+            check_parameter(unit, desc, 0, 0.25, 0.25)?;
+        }
         unit.deallocateRenderResources();
+        if ramp || menus().next().is_some() {
+            let default = unit
+                .factoryPresets()
+                .and_then(|p| p.firstObject())
+                .context("preset")?;
+            unit.setCurrentPreset(Some(&default));
+        }
     }
     Ok(())
+}
+
+fn check_parameter(
+    unit: &AUAudioUnit,
+    desc: &Descriptor,
+    i: usize,
+    target: f32,
+    rendered: f32,
+) -> Result<()> {
+    use std::time::{Duration, Instant};
+    // SAFETY: The host reads the live parameter and property list between calls.
+    let (parameter, state) = unsafe {
+        let p = unit
+            .parameterTree()
+            .and_then(|t| t.parameterWithAddress(i as u64))
+            .context("parameter")?;
+        (p, unit.fullState().context("render state")?)
+    };
+    let data = airwindows_auv3_core::state::load(&id(desc), &state, 5 + desc.params.len() * 4)
+        .context("parameter state")?;
+    let start = 5 + 4 * i;
+    ensure!(
+        data[start..start + 4] == rendered.to_le_bytes(),
+        "state lost the rendered value of parameter {i}"
+    );
+    // AudioToolbox can refresh the cached parameter on a later tick.
+    // Never advance the renderer to make a stale destination visible.
+    let deadline = Instant::now() + Duration::from_secs(1);
+    loop {
+        // SAFETY: Retained parameter of the live unit.
+        let cached = unsafe { parameter.value() };
+        if cached == target {
+            return Ok(());
+        }
+        ensure!(
+            Instant::now() < deadline,
+            "AU parameter cached {cached} instead of {target}"
+        );
+        std::thread::sleep(Duration::from_millis(1));
+    }
 }

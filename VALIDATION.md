@@ -15,7 +15,12 @@ extension signatures, identifiers, build numbers and all 568 component
 records. It creates each Audio Unit in process from the same factory,
 round-trips its state and compares the public render block with the Rust
 kernel at 48 kHz stereo. Mono processors also run at 44.1 kHz mono.
-The checks cover a ramp across blocks, setup latency and bypass.
+The checks cover setup latency, bypass and a ramp across blocks.
+During a ramp the parameter tree reports the scheduled destination.
+The saved state follows the last rendered value. A reset cancels the
+remaining interpolation and keeps the destination. Menu controls accept
+steps and ignore ramps with nonzero duration. The test checks the audio and
+state immediately, then allows AudioToolbox to refresh its cached readout.
 The host opens, resizes and reopens all 13 console editors plus one
 generic parameter view and one effect without controls.
 
