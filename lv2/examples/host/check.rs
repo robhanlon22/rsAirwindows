@@ -18,8 +18,11 @@ type Editor = unsafe extern "C" fn(u32) -> *const LV2UI_Descriptor;
 pub(super) fn run() -> Result<()> {
     let mut args = env::args_os().skip(1);
     let bundle = PathBuf::from(args.next().context("LV2 bundle path")?).canonicalize()?;
-    let gui = args.next().is_some_and(|arg| arg == "--gui");
-    ensure!(args.next().is_none(), "unexpected host arguments");
+    let gui = match args.next() {
+        Some(arg) if arg == "--gui" && args.next().is_none() => true,
+        None => false,
+        Some(_) => anyhow::bail!("expected LV2 bundle path and optional --gui"),
+    };
     let mut parent = gui
         .then(|| airwindows_host_kit::Window::new(1024, 768))
         .transpose()?;
@@ -153,19 +156,44 @@ fn render(api: &LV2_Descriptor, path: &CStr, d: &Descriptor, rate: f64, n: usize
     }
     let delay = || d.configured_latency(rate, |i| params[i]);
     ensure!(controls[latency] == delay() as f32, "zero-frame latency");
-    // SAFETY: The original connected data is still live.
-    unsafe { process(p.handle, n as u32) };
-    let [mut l, mut r] = input
-        .each_ref()
-        .map(|plane| plane.iter().copied().map(f64::from).collect::<Vec<_>>());
     let mut kernel = (d.activate)(rate);
     kernel.reset();
-    kernel.process_f32(rate, &params, &mut l, &mut r);
-    for (got, expected) in signal.iter().zip([l, r]) {
-        for (i, (&a, b)) in got.iter().zip(expected).enumerate() {
-            let b = b as f32;
-            let b = if b.is_normal() { b } else { 0. };
-            ensure!(a == b, "sample {i}: {a} vs {b}");
+    for edited in [false, true] {
+        if edited {
+            // Drive a second block through the same handles. Change controls in
+            // host units, including a different choice on each ordinary menu.
+            // Keep setup changes for the next activation.
+            for (i, param) in d.params.iter().enumerate() {
+                if d.setup_parameter() == Some(i) {
+                    continue;
+                }
+                let value = if let Some(menu) = d.menu(i) {
+                    ((controls[i] as usize + 1) % menu.labels.len()) as f32
+                } else {
+                    let x = if param.default >= 0.5 { 0.25 } else { 0.75 };
+                    param.host_value(x + (i % 8) as f64 / 64.) as f32
+                };
+                controls[i] = value;
+                params[i] = param
+                    .normalize_host_value(f64::from(value))
+                    .context("host value")? as f32;
+            }
+            for (out, source) in signal.iter_mut().zip(&input) {
+                out.copy_from_slice(source);
+            }
+        }
+        // SAFETY: The original connected data is still live.
+        unsafe { process(p.handle, n as u32) };
+        let [mut l, mut r] = input
+            .each_ref()
+            .map(|plane| plane.iter().copied().map(f64::from).collect::<Vec<_>>());
+        kernel.process_f32(rate, &params, &mut l, &mut r);
+        for (got, expected) in signal.iter().zip([l, r]) {
+            for (i, (&a, b)) in got.iter().zip(expected).enumerate() {
+                let b = b as f32;
+                let b = if b.is_normal() { b } else { 0. };
+                ensure!(a == b, "edited={edited} sample {i}: {a} vs {b}");
+            }
         }
     }
     // Initial bypass is fully dry. Exercise every setup latency and a fresh
