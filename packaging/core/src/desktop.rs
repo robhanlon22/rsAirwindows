@@ -60,6 +60,81 @@ impl Format {
     }
 }
 
+fn cargo() -> Command {
+    Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()))
+}
+
+/// Consume the architecture switch for desktop tasks only. A repeated
+/// switch stays in the arguments so the task can reject it.
+pub fn target(task: Option<&str>, args: &mut Vec<String>) -> Target {
+    if matches!(task, Some("package" | "verify" | "archive"))
+        && let Some(i) = args.iter().position(|arg| arg == "--i686")
+    {
+        args.remove(i);
+        Target::I686
+    } else {
+        Target::Native
+    }
+}
+
+/// A product may check its own metadata with native Lilv before invoking
+/// a test host compiled for the same architecture as the plug-ins.
+#[derive(Debug)]
+pub struct Verification {
+    /// Cargo invocation, ready to run from the workspace root.
+    pub host: Command,
+    /// Directory to inspect when the user requested LV2 discovery.
+    #[cfg(target_os = "linux")]
+    pub lv2: Option<PathBuf>,
+}
+
+/// Validate the verify options and prepare a product's desktop test host.
+///
+/// # Errors
+/// Rejects unsupported targets, unavailable LV2 checks and unknown options.
+pub fn verification(
+    root: &Path,
+    target: Target,
+    package: &str,
+    args: &[String],
+) -> io::Result<Verification> {
+    let mut host = cargo();
+    host.current_dir(root)
+        .args(["run", "--locked", "-p", package]);
+    if let Some(triple) = target.triple()? {
+        host.args(["--target", triple]);
+    }
+    host.arg("--");
+    #[cfg(target_os = "linux")]
+    let mut lv2 = None;
+    for arg in args {
+        match arg.as_str() {
+            "--gui" | "--debug" => {
+                host.arg(arg);
+            }
+            #[cfg(target_os = "linux")]
+            "--lv2-info" if lv2.is_none() => {
+                lv2 = Some(distribution(
+                    root,
+                    target,
+                    args.iter().any(|a| a == "--debug"),
+                ));
+            }
+            #[cfg(not(target_os = "linux"))]
+            "--lv2-info" => return Err(Error::other("LV2 discovery requires Linux")),
+            _ => return Err(Error::other(format!("invalid verify option {arg}"))),
+        }
+    }
+    if target.is_i686() {
+        host.arg("--i686");
+    }
+    Ok(Verification {
+        host,
+        #[cfg(target_os = "linux")]
+        lv2,
+    })
+}
+
 /// Resolve an ordered, deduplicated selection after the caller handles --i686.
 /// An empty list or "all" selects every applicable desktop component.
 ///
@@ -137,7 +212,7 @@ pub fn package(
         .ok_or_else(|| Error::other("missing xtask target directory"))?
         .to_owned();
     let dist = distribution(root, target, debug);
-    let mut build = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    let mut build = cargo();
     build.current_dir(root).args(["build", "--locked"]);
     if let Some(triple) = target.triple()? {
         build.args(["--target", triple]);
@@ -197,6 +272,43 @@ fn portable(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn verification_keeps_the_host_and_plugins_on_the_same_target() -> io::Result<()> {
+        let mut args = vec!["--gui".into(), "--i686".into(), "--debug".into()];
+        let root = Path::new("root");
+        assert_eq!(target(Some("test"), &mut args), Target::Native);
+        assert!(verification(root, Target::Native, "probe", &args).is_err());
+        let selected = target(Some("verify"), &mut args);
+        assert_eq!(selected, Target::I686);
+        let check = verification(root, Target::Native, "probe", &args)?;
+        assert_eq!(check.host.get_current_dir(), Some(root));
+        let mut native = vec!["run", "--locked", "-p", "probe", "--", "--gui", "--debug"];
+        if cfg!(target_arch = "x86") {
+            native.push("--i686");
+        }
+        assert!(check.host.get_args().eq(native));
+        if let Ok(Some(triple)) = selected.triple() {
+            let check = verification(root, selected, "probe", &args)?;
+            assert!(check.host.get_args().eq([
+                "run", "--locked", "-p", "probe", "--target", triple, "--", "--gui", "--debug",
+                "--i686"
+            ]));
+        }
+        args.insert(0, "--lv2-info".into());
+        let check = verification(root, Target::Native, "probe", &args);
+        #[cfg(target_os = "linux")]
+        {
+            let check = check?;
+            assert_eq!(check.lv2, Some(distribution(root, Target::Native, true)));
+            assert!(!check.host.get_args().any(|arg| arg == "--lv2-info"));
+        }
+        #[cfg(not(target_os = "linux"))]
+        assert!(check.is_err());
+        args.push("--lv2-info".into());
+        assert!(verification(root, Target::Native, "probe", &args).is_err());
+        Ok(())
+    }
 
     #[test]
     fn availability_and_order() -> io::Result<()> {
