@@ -46,28 +46,33 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
 }
 
 #[cfg(not(target_os = "macos"))]
-fn renderer(ctx: &WindowContext) -> Result<Renderer> {
-    let config = || WgpuSurfaceConfig {
+fn config(ctx: &WindowContext) -> WgpuSurfaceConfig {
+    WgpuSurfaceConfig {
         size: device_size(ctx.size()),
         transparent: false,
         preferred_present_mode: None,
-    };
+    }
+}
+
+#[cfg(windows)]
+fn renderer(ctx: &WindowContext) -> Result<Renderer> {
+    use gpui_renderer_wgpu::wgpu::Backends;
+
+    // Never create a WGL instance, even when probing adapters. wgpu-hal
+    // retains a window procedure and posts shutdown to a detached thread.
+    // Either can execute after a host unloads the plug-in DLL.
+    renderer_for(ctx, Backends::VULKAN).or_else(|first| {
+        renderer_for(ctx, Backends::DX12).map_err(|second| {
+            anyhow::anyhow!("Vulkan failed ({first:#}), Direct3D 12 failed ({second:#})")
+        })
+    })
+}
+
+#[cfg(not(any(windows, target_os = "macos")))]
+fn renderer(ctx: &WindowContext) -> Result<Renderer> {
     let window = ctx.platform_handle();
     let gpu = gpui_renderer_wgpu::GpuContext::default();
-    let renderer = Renderer::new(Rc::clone(&gpu), &window, config(), None);
-    // GPUI 0.3 starts with Vulkan and OpenGL. A Windows host may instead
-    // expose only Direct3D, including the system's software adapter.
-    #[cfg(windows)]
-    let renderer = renderer.or_else(|first| {
-        drop(gpu);
-        renderer_for(ctx, config(), gpui_renderer_wgpu::wgpu::Backends::DX12).map_err(|second| {
-            anyhow::anyhow!(
-                "GPUI initialization failed ({first:#}), Direct3D 12 retry failed ({second:#})"
-            )
-        })
-    })?;
-    #[cfg(not(windows))]
-    let renderer = renderer?;
+    let renderer = Renderer::new(Rc::clone(&gpu), &window, config(ctx), None)?;
     // Mesa's software Vulkan path can report successful presentation to
     // a black X11 child. Keep GPUI's normal hardware choice. On llvmpipe,
     // select EGL locally without altering the DAW's loader environment.
@@ -81,7 +86,7 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
     }) {
         drop(renderer);
         drop(gpu);
-        return renderer_for(ctx, config(), gpui_renderer_wgpu::wgpu::Backends::GL);
+        return renderer_for(ctx, gpui_renderer_wgpu::wgpu::Backends::GL);
     }
     Ok(renderer)
 }
@@ -89,11 +94,11 @@ fn renderer(ctx: &WindowContext) -> Result<Renderer> {
 #[cfg(any(target_os = "linux", windows))]
 fn renderer_for(
     ctx: &WindowContext,
-    config: WgpuSurfaceConfig,
     backends: gpui_renderer_wgpu::wgpu::Backends,
 ) -> Result<Renderer> {
     use gpui_renderer_wgpu::{WgpuContext, wgpu};
     let window = ctx.platform_handle();
+    let config = config(ctx);
     let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
         backends,
         ..wgpu::InstanceDescriptor::new_with_display_handle(Box::new(window.clone()))
