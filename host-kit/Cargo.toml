@@ -18,7 +18,7 @@ clack-host = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true, optional = true }
-objc2-app-kit = { workspace = true, optional = true, features = ["NSApplication", "NSWindow", "NSGraphics", "objc2-quartz-core"] }
+objc2-app-kit = { workspace = true, optional = true, features = ["NSApplication", "NSWindow", "NSViewController", "NSGraphics", "objc2-quartz-core"] }
 objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "NSGeometry", "NSDate", "NSRunLoop", "NSArray", "objc2-core-foundation"] }
 objc2-quartz-core = { version = "0.3", default-features = false, optional = true, features = ["CALayer", "objc2-core-foundation"] }
 

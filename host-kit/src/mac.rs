@@ -1,7 +1,9 @@
 //! Minimal parent for native editor attachment. All AppKit calls run on the main thread.
 use anyhow::{Context, Result, ensure};
 use objc2::{MainThreadMarker, MainThreadOnly, rc::Retained};
-use objc2_app_kit::{NSApplication, NSBackingStoreType, NSView, NSWindow, NSWindowStyleMask};
+use objc2_app_kit::{
+    NSApplication, NSBackingStoreType, NSView, NSViewController, NSWindow, NSWindowStyleMask,
+};
 use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize};
 use objc2_quartz_core::CALayer;
 use std::{ffi::c_void, ptr::NonNull};
@@ -80,6 +82,17 @@ impl Window {
     /// Content view for hosts that embed a separate AU container.
     pub fn parent(&self) -> &NSView {
         &self.parent
+    }
+
+    /// Present or release a native Audio Unit controller. Pump AppKit so
+    /// callers can inspect the result after appearance and layout callbacks.
+    pub fn set_controller(&self, controller: Option<&NSViewController>) {
+        self.window.setContentViewController(controller);
+        if controller.is_none() {
+            self.window.setContentView(Some(&self.parent));
+        }
+        self.window.displayIfNeeded();
+        run_loop();
     }
 
     /// Set the size of the content view in points.
