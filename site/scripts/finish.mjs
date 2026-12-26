@@ -175,6 +175,18 @@ function inspect(path) {
     assert(!glued, 'Check spacing in ' + path + ' near ' + glued?.[0]);
   });
   if (!path.startsWith('dist/api/')) checkNavigation(path, controls);
+  if (path.endsWith('/start/index.html')) {
+    assert(
+      links.some((href) => href.endsWith('/releases/latest')),
+      'Missing source release in ' + path
+    );
+    assert(
+      !links.some(
+        (href) => href.includes('/actions/workflows/') || href.includes('/actions/runs/')
+      ),
+      'Use source builds in the setup guide ' + path
+    );
+  }
   const info = { anchors, links };
   pages.set(path, info);
   return info;
