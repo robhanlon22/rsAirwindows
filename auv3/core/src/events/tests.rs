@@ -102,6 +102,32 @@ fn immediate_offset_and_generation_are_bound_to_this_processor() -> Result<(), i
 }
 
 #[test]
+fn four_byte_aligned_list_including_non_native_pointer_alignment() -> Result<(), i32> {
+    // The SDK allows every node to start at 4 mod 8. Enforce that even
+    // when the allocator or the current stack provides more alignment.
+    #[repr(C, align(8))]
+    struct Node(u32, Parameter);
+    let mut a = Automation::new();
+    let last = Node(0, event(15, 2, 1.));
+    let mut first = Node(0, event(14, 0, 0.25));
+    first.1.next = ptr::from_ref(&last.1).cast();
+    for node in [&first.1, &last.1] {
+        assert_eq!(ptr::from_ref(node).addr() % 8, 4);
+    }
+    load(&mut a, Some(&first.1), 13., 5, 0)?;
+    assert_eq!(
+        a.changes([0.; COUNT], 5).collect::<Vec<_>>(),
+        [(1, OUTPUT, 0.25), (3, OUTPUT, 0.625), (4, OUTPUT, 1.)]
+    );
+    first.1.next = ptr::from_ref(&last.1).wrapping_byte_add(2).cast();
+    assert_eq!(
+        load(&mut a, Some(&first.1), 13., 5, 0),
+        Err(au::kAudioUnitErr_InvalidParameterValue)
+    );
+    Ok(())
+}
+
+#[test]
 fn bounded_cycle_and_skipped_midi() -> Result<(), i32> {
     let mut a = Automation::new();
     let mut p = event(35, 0, 0.7);
