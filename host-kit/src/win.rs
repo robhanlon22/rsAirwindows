@@ -18,6 +18,57 @@ use windows_sys::{
     core::w,
 };
 
+/// Check that a trusted module is mapped while live and gone after release.
+/// The host must use a distinct filename per format and load one at a time.
+/// This inspects the current process without loading another DLL.
+///
+/// # Errors
+/// Fails on a missing filename, an unexpected mapping, or a failed probe.
+pub fn verify_mapping(path: &std::path::Path, expected_loaded: bool) -> Result<()> {
+    use libloading::os::windows::Library;
+    use std::error::Error;
+    use windows_sys::Win32::Foundation::ERROR_MOD_NOT_FOUND;
+
+    let name = path
+        .file_name()
+        .ok_or_else(|| anyhow::anyhow!("missing DLL filename"))?;
+    let loaded = match Library::open_already_loaded(name) {
+        Ok(_) => true,
+        Err(error)
+            if error
+                .source()
+                .and_then(|cause| cause.downcast_ref::<std::io::Error>())
+                .and_then(std::io::Error::raw_os_error)
+                .is_some_and(|code| code.cast_unsigned() == ERROR_MOD_NOT_FOUND) =>
+        {
+            false
+        }
+        Err(error) => return Err(error.into()),
+    };
+    ensure!(
+        loaded == expected_loaded,
+        "expected {} to be {}, but it was {}",
+        path.display(),
+        if expected_loaded {
+            "loaded"
+        } else {
+            "unloaded"
+        },
+        if loaded { "loaded" } else { "unloaded" }
+    );
+    Ok(())
+}
+
+#[test]
+fn probe_distinguishes_present_absent_and_invalid_names() {
+    use std::path::Path;
+    for (name, loaded) in [("kernel32.dll", true), ("rsMissingProbe.clap", false)] {
+        assert!(verify_mapping(Path::new(name), loaded).is_ok());
+        assert!(verify_mapping(Path::new(name), !loaded).is_err());
+    }
+    assert!(verify_mapping(Path::new("/"), false).is_err());
+}
+
 /// A validation parent owned by the test thread. Keep it live until the child detaches.
 pub struct Window(HWND, (i32, i32));
 

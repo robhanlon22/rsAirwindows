@@ -48,9 +48,16 @@ llvmpipe software driver it uses EGL/OpenGL, since software Vulkan can
 report a successful draw while leaving the child black. This fallback
 needs a working EGL driver. It does not change the host’s environment.
 
-On Windows, if GPUI cannot initialize its default Vulkan or OpenGL
-renderer, the bridge retries with Direct3D 12 for this child only.
-The fallback uses the existing wgpu dependency and permits software adapters.
+On Windows, the bridge tries Vulkan and then Direct3D 12, including
+software adapters. It skips the OpenGL probe because wgpu’s WGL window
+procedure and worker thread can outlive the plug-in DLL. These choices
+apply only to the child editor.
+
+On Windows and Linux the child has a private GPU queue. When an editor
+evicts tiles (for example after resizing text), the UI thread gives
+previous work up to 16 ms to finish before clearing the cache. This
+keeps GPUI’s reclaim worker from running after the host unloads the
+plug-in. Ordinary draws and the audio thread do not wait for eviction.
 
 ## Ownership
 

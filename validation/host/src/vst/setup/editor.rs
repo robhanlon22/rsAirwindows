@@ -16,9 +16,12 @@ use vst3::Steinberg::{
 };
 
 pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Error>> {
+    let path = crate::binary(desc, "vst3", "vst3")?;
     // SAFETY: Only trusted suite binaries are loaded. All derived interfaces
     // are dropped before this module, including on early return.
-    let loaded = unsafe { Module::load(&crate::binary(desc, "vst3", "vst3")?) }?;
+    let loaded = unsafe { Module::load(&path) }?;
+    #[cfg(windows)]
+    airwindows_host_kit::verify_mapping(&path, true)?;
     exercise(loaded.factory(), desc);
     assert!(loaded.close());
     Ok(())
