@@ -1,0 +1,22 @@
+[package]
+name = "airwindows-rack"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["staticlib", "rlib"]
+
+[dependencies]
+airwindows-dsp.workspace = true
+airwindows-rack-core.workspace = true
+airwindows-processors.workspace = true
+
+[dev-dependencies]
+airwindows-catalog.workspace = true
+allocation-counter.workspace = true
+
+[lints]
+workspace = true

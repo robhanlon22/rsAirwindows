@@ -47,6 +47,9 @@ impl Package {
     /// Rejects unavailable architectures and selections within a shared bundle.
     pub fn validate(&self) -> std::io::Result<()> {
         self.target().triple()?;
+        if matches!(self.format, Format::Rack) && self.i686 {
+            return Err(std::io::Error::other("Rack 2 requires a 64-bit host"));
+        }
         if !self.effects.is_empty() && !self.formats().iter().all(|f| NATIVE_FORMATS.contains(f)) {
             return Err(std::io::Error::other(
                 "this format always contains the whole catalog",
@@ -66,6 +69,7 @@ impl Package {
             Format::Au => &["au"],
             #[cfg(target_os = "macos")]
             Format::Auv3 => &["auv3"],
+            Format::Rack => &["rack"],
             Format::Clap => &["clap"],
             Format::Vst3 => &["vst3"],
         }
@@ -94,6 +98,8 @@ enum Format {
     /// AUv2 components only.
     #[cfg(target_os = "macos")]
     Au,
+    /// VCV Rack 2 catalog (Mac arm64 or Linux x64, requires RACK_DIR).
+    Rack,
     /// CLAP only.
     Clap,
     /// VST3 only.
