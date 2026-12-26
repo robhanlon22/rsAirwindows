@@ -1,72 +1,98 @@
 rsAirwindows 0
 ==============
 
-Build from a source release or checkout with cargo xtask package.
-Use the files under dist/ or the directory you selected with --out.
-For a 32-bit Windows or Linux host choose i686, even on a 64-bit computer.
-Use x86_64 for a 64-bit x86 host. These choices are independent of the
-audio sample precision. Keep the two builds in separate scan folders.
+Each effect has its own entry in your audio host. You can use the
+rsAirwindows and original Airwindows plug-ins side by side. Set the
+project sample rate between 44.1 and 192 kHz.
 
-Close your audio host. Copy the effects from the matching format directory.
-Create the destination folder if needed.
+Choose a build
+--------------
+
+From the source folder, run cargo xtask package all rsPurestGain.
+This builds one effect in CLAP and VST3, plus AUv2 on macOS. Use the
+files in dist/. Replace rsPurestGain with the names of other effects
+to build a selection. For tools and requirements, see
+https://github.com/robhanlon22/rsAirwindows#build
+
+For a 32-bit x86 host on Windows or Linux, set up the x86 or multilib
+tools and run cargo xtask package all --i686 rsPurestGain. Use the
+plug-ins in dist/i686/. If you used --out, use that folder instead.
+
+Match the plug-in to the host process. A 64-bit host using 32-bit float
+audio still needs the 64-bit plug-in. Both builds use the same names
+and IDs. Keep them in separate folders and point each host at the
+matching folder.
+
+Install for your account
+------------------------
+
+1. Quit your audio host.
+2. Copy the whole file or bundle to its folder below. Create the folder
+   if needed. Keep any files inside a bundle together.
+3. Reopen the host and rescan. Look for rsPurestGain under rsAirwindows.
+   Play a steady signal. With Slow Fade at 100% and Gain at -6 dB,
+   the level should settle 6 dB below the bypassed signal.
 
 macOS
-    CLAP    ~/Library/Audio/Plug-Ins/CLAP/
-    VST3    ~/Library/Audio/Plug-Ins/VST3/
-    AUv2    ~/Library/Audio/Plug-Ins/Components/
 
-    Copy each .clap, .vst3 or .component bundle intact. The bundles are
-    signed locally without notarization.
+  au/rsPurestGain.component  ~/Library/Audio/Plug-Ins/Components/
+  clap/rsPurestGain.clap     ~/Library/Audio/Plug-Ins/CLAP/
+  vst3/rsPurestGain.vst3     ~/Library/Audio/Plug-Ins/VST3/
+  auv3/rsAirwindows.app      /Applications/ or ~/Applications/
 
-    For AUv3 on macOS 14 or later, run cargo xtask package auv3. Move
-    auv3/rsAirwindows.app to Applications and open it once. Leave the app
-    there. It contains all 568 effects in one extension. Use AUv3 presets
-    with the extension and AUv2 presets with individual components.
+The component is AUv2. On macOS 14 or later, cargo xtask package auv3
+builds an app containing all 568 AUv3 effects. Keep the extension inside
+the app and open the app once so macOS can discover it. Leave the app
+in place. AUv2 and AUv3 have separate IDs. Use a preset for the format
+and product you loaded. Local builds use ad hoc signatures and are
+not notarized.
 
 Windows
-    CLAP    %LOCALAPPDATA%\Programs\Common\CLAP\
-    VST3    %LOCALAPPDATA%\Programs\Common\VST3\
+
+  clap/rsPurestGain.clap     %LOCALAPPDATA%\Programs\Common\CLAP\
+  vst3/rsPurestGain.vst3     %LOCALAPPDATA%\Programs\Common\VST3\
+
+Console editors try Vulkan first, then Direct3D 12.
 
 Linux
-    CLAP    ~/.clap/
-    VST3    ~/.vst3/
-    LV2     ~/.lv2/
 
-    For all 568 LV2 effects, run cargo xtask package lv2. Add --i686 for
-    a 32-bit x86 host. Copy the entire lv2/rsAirwindows.lv2 directory,
-    including its two .ttl files, to the LV2 folder. Use one architecture
-    per scan path.
+  clap/rsPurestGain.clap     ~/.clap/
+  vst3/rsPurestGain.vst3     ~/.vst3/
+  lv2/rsAirwindows.lv2       ~/.lv2/
 
-    On Windows and Linux, copy each .clap file or the whole .vst3 folder.
-    If your host uses a custom scan path, add that folder to its search list.
+For LV2, run cargo xtask package lv2. Add --i686 for a 32-bit x86 host.
+Copy the whole rsAirwindows.lv2 folder, including rsAirwindows.so,
+manifest.ttl, and plugin.ttl. The host lists all 568 effects separately.
 
-Reopen the host and rescan. Search for the effect with its rs prefix,
-for example rsSlew4, under rsAirwindows. To uninstall it, close the host
-and remove that file or bundle. Use sample rates from 44.1 to 192 kHz.
+Console editors need an X11 parent window. CLAP needs host timers, VST3
+needs a host run loop, and LV2 needs access to the plug-in instance.
+An i686 build needs 32-bit X11, xkbcommon, and graphics libraries.
 
 VCV Rack 2
-    On Apple silicon or x86-64 Linux, set RACK_DIR to the matching Rack SDK.
-    Run cargo xtask package rack, then cargo xtask verify rack. In Rack,
-    choose Help > Open user folder and quit. Copy the .vcvplugin from dist/
-    to plugins-mac-arm64/ or plugins-lin-x64/ in that folder and reopen Rack.
-    https://robhanlon22.github.io/rsAirwindows/rack/
+----------
 
-Using the plug-ins
-------------------
+On Apple silicon or x86-64 Linux, set RACK_DIR to the matching Rack 2 SDK.
+Run cargo xtask package rack, then cargo xtask verify rack. In Rack, choose
+Help > Open user folder, then quit Rack. Copy the .vcvplugin from dist/
+into plugins-mac-arm64/ or plugins-lin-x64/ in that folder. Reopen Rack.
+https://robhanlon22.github.io/rsAirwindows/rack/
 
-You can use rsAirwindows and the original Airwindows plug-ins side by side.
-rsClipOnly3Mod, rsMadoggy and rsSlew4Mod appear separately from rsClipOnly3,
-rsMackity and rsSlew4.
+Use the plug-ins
+----------------
 
-The ConsoleH, ConsoleR, ConsoleX, ConsoleX2 and ConsoleX3 families include
+The ConsoleH, ConsoleR, ConsoleX, ConsoleX2, and ConsoleX3 families include
 custom editors. Drag or scroll a control, hold Shift for smaller changes,
-or double-click to reset it. If the editor cannot open, use your host's
-generic controls. Linux editors need an X11 parent and host timer support.
-An i686 build needs 32-bit X11, xkbcommon and graphics libraries.
+or double-click to reset. If the editor cannot open, use the host's
+generic controls.
 
-Stop the transport before changing rsMadoggy's Oversampling. A CLAP host
-must reactivate the plug-in to apply this change and update delay
-compensation.
+Enable delay compensation. Stop playback before changing rsMadoggy's
+Oversampling. A CLAP host must reactivate the plug-in to apply the new
+setting and delay. Most VST3s report an infinite tail. Choose an explicit
+export end time if the host waits for automatic tail detection.
 
-Most VST3s report an infinite tail. Choose an explicit end time for offline
-renders if your host waits for automatic tail detection.
+If an effect is missing, check the host's scan path and architecture,
+then rescan. To uninstall a plug-in, quit the host and remove its file
+or bundle. Removing the AUv3 app removes the entire AUv3 catalog.
+
+Find controls, default settings, and listening examples at
+https://robhanlon22.github.io/rsAirwindows/
