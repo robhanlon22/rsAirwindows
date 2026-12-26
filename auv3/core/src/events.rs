@@ -123,6 +123,7 @@ impl<const COUNT: usize> Automation<COUNT> {
     /// Translate one ordered list without allocating. Return a value and
     /// whether it can ramp, or None to ignore the event. Changing the
     /// processor generation cancels prior ramps before they can be applied.
+    /// Non-rampable controls accept steps and ignore nonzero-duration ramps.
     ///
     /// # Errors
     /// Rejects a misaligned list or more than 8,192 nodes, including cycles.
@@ -160,7 +161,11 @@ impl<const COUNT: usize> Automation<COUNT> {
                 (
                     (*parameter).address as usize,
                     (*parameter).value,
-                    (*parameter).duration,
+                    if kind == Kind::ParameterRamp {
+                        (*parameter).duration
+                    } else {
+                        0
+                    },
                 )
             };
             if i >= COUNT {
@@ -169,6 +174,14 @@ impl<const COUNT: usize> Automation<COUNT> {
             let Some((value, rampable)) = map(i, value) else {
                 continue;
             };
+            // AUScheduleParameterBlock in AUAudioUnit.h excludes nonzero
+            // durations for parameters without kAudioUnitParameterFlag_CanRamp.
+            if duration != 0 && !rampable {
+                continue;
+            }
+            // AUAudioUnit.h reserves only offsets 0..4096 from
+            // AUEventSampleTimeImmediate, regardless of the render size.
+            // Later frames use an absolute sample time, which can be negative.
             let immediate = sample.saturating_sub(au::AUEventSampleTimeImmediate);
             let offset = if (0..4096).contains(&immediate) {
                 immediate
@@ -179,11 +192,6 @@ impl<const COUNT: usize> Automation<COUNT> {
             if at >= frames.max(1) || self.queue.last().is_some_and(|e| e.at > at) {
                 continue;
             }
-            let duration = if kind == Kind::ParameterRamp && rampable {
-                duration
-            } else {
-                0
-            };
             self.queue.push(Event {
                 at,
                 index: i,
@@ -192,6 +200,22 @@ impl<const COUNT: usize> Automation<COUNT> {
             });
         }
         Ok(())
+    }
+
+    /// Read (address, destination) for ramps still in progress after draining
+    /// [Self::changes]. AudioToolbox refreshes its parameter cache once per
+    /// scheduled event. Its value provider needs the destination, even when
+    /// the DSP is still interpolating across render calls.
+    pub fn ramp_targets(&self) -> impl Iterator<Item = (usize, f32)> + '_ {
+        let mut active = self.ramps.active;
+        std::iter::from_fn(move || {
+            if active == 0 {
+                return None;
+            }
+            let i = active.trailing_zeros() as usize;
+            active &= active - 1;
+            Some((i, self.ramps.slots[i].to))
+        })
     }
 
     /// Consume the current block in sample-offset order, yielding

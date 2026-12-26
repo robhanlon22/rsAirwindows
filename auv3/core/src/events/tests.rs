@@ -49,7 +49,31 @@ fn later_step_supersedes_a_continuing_ramp_and_an_earlier_step() -> Result<(), i
         a.changes([0.25; COUNT], 5).collect::<Vec<_>>(),
         [(0, OUTPUT, 0.5), (1, OUTPUT, 0.2)]
     );
-    assert_eq!(a.ramps.active, 0);
+    assert!(a.ramp_targets().next().is_none());
+    Ok(())
+}
+
+#[test]
+fn ramp_targets_include_last_frame_starts_and_exclude_superseding_steps() -> Result<(), i32> {
+    let mut a = Automation::new();
+    let mut other = event(3, 12, 0.25);
+    other.address = 2;
+    let mut first = event(3, 8, 1.);
+    first.next = ptr::from_ref(&other).cast();
+    load(&mut a, Some(&first), 0., 4, 0)?;
+    assert!(a.changes([0.; COUNT], 4).next().is_none());
+    assert_eq!(
+        a.ramp_targets().collect::<Vec<_>>(),
+        [(2, 0.25), (OUTPUT, 1.)]
+    );
+
+    // A step back to the starting value replaces the first target even
+    // though that parameter's rendered value has not changed yet.
+    load(&mut a, Some(&event(4, 0, 0.)), 4., 1, 0)?;
+    assert_eq!(a.changes([0.; COUNT], 1).last(), Some((0, OUTPUT, 0.)));
+    assert_eq!(a.ramp_targets().collect::<Vec<_>>(), [(2, 0.25)]);
+    a.reset();
+    assert!(a.ramp_targets().next().is_none());
     Ok(())
 }
 
@@ -58,15 +82,18 @@ fn flush_does_not_advance_a_ramp() -> Result<(), i32> {
     let mut a = Automation::new();
     load(&mut a, Some(&event(0, 2, 1.)), 0., 0, 0)?;
     assert!(a.changes([0.; COUNT], 0).next().is_none());
+    assert_eq!(a.ramp_targets().collect::<Vec<_>>(), [(OUTPUT, 1.)]);
     load(&mut a, None, 0., 2, 0)?;
     assert_eq!(
         a.changes([0.; COUNT], 2).collect::<Vec<_>>(),
         [(0, OUTPUT, 0.), (1, OUTPUT, 0.5)]
     );
+    assert_eq!(a.ramp_targets().collect::<Vec<_>>(), [(OUTPUT, 1.)]);
     load(&mut a, None, 2., 0, 0)?;
     assert!(a.changes([0.5; COUNT], 0).next().is_none());
     load(&mut a, None, 2., 1, 0)?;
     assert_eq!(a.changes([0.5; COUNT], 1).next(), Some((0, OUTPUT, 1.)));
+    assert!(a.ramp_targets().next().is_none());
     Ok(())
 }
 
@@ -80,6 +107,13 @@ fn address_filter_and_discrete_policy_are_product_specific() -> Result<(), i32> 
     events[1].next = ptr::from_ref(&events[2]).cast();
     events[0].next = ptr::from_ref(&events[1]).cast();
     load(&mut a, Some(&events[0]), 3., 5, 0)?;
+    assert!(a.changes([0.; COUNT], 5).next().is_none());
+    // A step at the same address still takes effect at the specified offset.
+    events[2].duration = 0;
+    load(&mut a, Some(&events[2]), 3., 5, 0)?;
+    assert_eq!(a.changes([0.; COUNT], 5).collect::<Vec<_>>(), [(2, 0, 0.3)]);
+    events[2].kind = Kind::Parameter;
+    load(&mut a, Some(&events[2]), 3., 5, 0)?;
     assert_eq!(a.changes([0.; COUNT], 5).collect::<Vec<_>>(), [(2, 0, 0.3)]);
     Ok(())
 }
@@ -98,6 +132,21 @@ fn immediate_offset_and_generation_are_bound_to_this_processor() -> Result<(), i
     assert_eq!(counts.count_total, 0);
     load(&mut a, None, 4124., 4, 2)?;
     assert!(a.changes([0.; COUNT], 4).next().is_none());
+    Ok(())
+}
+
+#[test]
+fn absolute_time_in_the_second_half_of_a_large_render() -> Result<(), i32> {
+    // On the second timeline, the valid absolute timestamp is exactly
+    // Immediate + 4096. Interpreting the entire block as relative fires early.
+    for start in [1_048_576, au::AUEventSampleTimeImmediate - 2048] {
+        let mut a = Automation::new();
+        let p = event(start + 6144, 0, 0.75);
+        load(&mut a, Some(&p), start as f64, 8192, 0)?;
+        let mut changes = a.changes([0.; COUNT], 8192);
+        assert_eq!(changes.next(), Some((6144, OUTPUT, 0.75)));
+        assert_eq!(changes.next(), None);
+    }
     Ok(())
 }
 
