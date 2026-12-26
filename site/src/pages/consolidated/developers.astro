@@ -94,9 +94,9 @@ const catalog = suiteUrl('api/airwindows_manual/struct.Entry.html');
     </p>
     <p>
       For <a href={url('rack/')}>VCV Rack</a>, the{' '}
-      <a href={source('rack/src/routing.rs')}>Rust routing code</a> collects each stereo voice in a
-      small block and sends normalized knob and CV values to the same processor. The SDK bridge
-      handles Rack’s widgets, cables and patch keys. The{' '}
+      <a href={dspSource('rack/core/src/routing.rs')}>Rust routing code</a> collects each stereo
+      voice in a small block and sends normalized knob and CV values to the same processor. The SDK
+      bridge handles Rack’s widgets, cables and patch keys. The{' '}
       <a href={source('validation/rack.cpp')}>Rack host check</a> loads the staged module without
       adding it to your plug-in folder.
     </p>

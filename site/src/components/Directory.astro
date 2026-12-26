@@ -90,12 +90,8 @@ const types = categories.map((label) => ({
         <a href={current.url('start/')}>
           Build and install <ArrowRight size={17} />
         </a>
-        {consolidated && (
-          <>
-            <a href={current.url('start/#browser')}>Using the browser</a>
-            <a href={current.url('rack/')}>VCV Rack</a>
-          </>
-        )}
+        {consolidated && <a href={current.url('start/#browser')}>Using the browser</a>}
+        <a href={current.url('rack/')}>VCV Rack</a>
       </div>
     </div>
     {consolidated ? (
@@ -198,8 +194,8 @@ const types = categories.map((label) => ({
             <h3>Build saved plug-ins</h3>
             <p>
               Run this command in the <a href={url('start/')}>rsAirwindows folder</a> to build the
-              list in every per-effect format. For all 568 Audio Units in one extension,
-              <a href={url('start/') + '#auv3'}>build the AUv3 app</a>.
+              list in every per-effect format. The <a href={url('start/#auv3')}>AUv3 app</a> and{' '}
+              <a href={url('rack/')}>Rack package</a> each include the whole catalog.
             </p>
             <Copy command="" />
           </>

@@ -77,6 +77,13 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
     </p>
     <Copy command={'cargo xtask package auv3\ncargo xtask verify auv3'} />
     <p>
+      The <a href={url('rack/#build')}>Rack 2 build</a> uses a{' '}
+      <a href={source('rack/src/bridge.cpp')}>C++ adapter</a> for the Rack SDK and a{' '}
+      <a href={source('rack/core/src/lib.rs')}>Rust processor</a> shared with Consolidated for
+      polyphony and CV. The <a href={source('validation/rack.cpp')}>SDK test host</a> loads all 568
+      models and exercises real audio, bypass, patch settings and per-voice modulation.
+    </p>
+    <p>
       When refactoring, record a VST3 baseline before editing the processor. Rebuild the bundles and
       compare both processing precisions. AUv2 and AUv3 process 32-bit float audio. CLAP and VST3
       support both 32-bit and 64-bit float audio. For audio fixes, add a regression test and compare
