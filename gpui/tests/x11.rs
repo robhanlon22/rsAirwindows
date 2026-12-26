@@ -60,7 +60,10 @@ fn x11_child_presents_ticks_hides_resizes_and_reopens() -> Result<()> {
     )?
     .check()?;
     host.map_window(parent)?.check()?;
-    let raw = XlibWindowHandle::new(parent.into());
+    #[cfg(target_pointer_width = "32")]
+    let raw = XlibWindowHandle::new(parent);
+    #[cfg(target_pointer_width = "64")]
+    let raw = XlibWindowHandle::new(u64::from(parent));
     // SAFETY: The test host retains the X11 parent until both editors have closed.
     let handle = unsafe { WindowHandle::borrow_raw(raw.into()) };
     for width in [320_u32, 480] {

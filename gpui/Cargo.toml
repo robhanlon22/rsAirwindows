@@ -10,11 +10,16 @@ publish = false
 
 [dependencies]
 anyhow = "1"
-baseview = "0.4.2"
 futures = "0.3"
 gpui = { version = "=0.3.0", default-features = false }
 keyboard-types = "0.8"
 raw-window-handle = { version = "0.6", features = ["std"] }
+
+[target.'cfg(target_arch = "x86")'.dependencies]
+airwindows-baseview-x86 = { path = "baseview-x86" }
+
+[target.'cfg(not(target_arch = "x86"))'.dependencies]
+baseview = "0.4.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform_apple = { version = "=0.3.0", features = ["font-kit", "runtime_shaders"] }

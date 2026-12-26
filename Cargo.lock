@@ -67,6 +67,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "airwindows-baseview-x86"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "calloop",
+ "dpi",
+ "keyboard-types",
+ "libloading",
+ "percent-encoding",
+ "raw-window-handle",
+ "tracing",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
+ "x11-dl",
+ "x11rb",
+ "xkbcommon-dl",
+]
+
+[[package]]
 name = "airwindows-build"
 version = "0.0.0"
 dependencies = [
@@ -131,6 +151,7 @@ dependencies = [
 name = "airwindows-gpui"
 version = "0.0.0"
 dependencies = [
+ "airwindows-baseview-x86",
  "anyhow",
  "baseview",
  "futures",
