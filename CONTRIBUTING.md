@@ -24,6 +24,8 @@ audio processing and independent host checks.
   [VST3](vst3/core) provides single and split factories and class IDs.
   [AUv2](au/core) validates planar buffers, pulls audio, manages render
   timestamps and delivers notifications on macOS.
+  [AUv3](auv3/core) shares bus setup, scheduled parameter events and state
+  dictionaries. The [suite extension](auv3/src) selects one processor by subtype.
   [LV2](lv2/core) shares feature lookup, stereo scratch buffers and X11 UI support.
 - [airwindows-host-kit](host-kit) loads trusted VST3 modules. The optional
   `native` feature checks editor attachment, resizing and host timers in a real parent window.
@@ -100,9 +102,12 @@ Pass the case-sensitive effect name to `Metadata::stereo` or `Metadata::mono`.
 For `PurestGain` this gives the host name `rsPurestGain` and catalog and CLAP ID
 `rsAirwindows.PurestGain`. The [identity module](dsp/src/identity.rs) computes
 FNV-1a 64 over the qualified ID at compile time and stores the key in big-endian
-order. VST3 prefixes that key with a processor or controller tag. Only AU
-needs a four-character subtype, the last four base-36 digits of the key.
-Each macOS bundle appends `.au`, `.clap` or `.vst3` to the qualified ID.
+order. VST3 prefixes that key with a processor or controller tag. AUv2
+uses the last four base-36 digits of the key as its subtype. AUv3 extends
+the hash with `.AUv3` before taking the same four digits. Both use
+manufacturer `rsAw` and type `aufx`. Each individual macOS bundle appends
+`.au`, `.clap` or `.vst3` to the qualified ID. All AUv3 entries share
+the extension `rsAirwindows.Suite.app.auv3`.
 
 Run [catalog tests](catalog/tests/catalog.rs) to catch duplicate names, keys
 and subtypes. Changing a canonical name changes every format’s identity.
@@ -116,7 +121,7 @@ Keep each label, normalized default, unit and scale in the effect’s metadata. 
 - Use `Parameter::percent("Drive", 0.5)` for 0–100% of knob travel and `.bipolar_percent()` for −100% to 100%. Prefer calibrated units when the DSP supports them. A cutoff that depends on sample rate may call for a percentage of Nyquist. Leave a ratio or Q unitless when appropriate.
 - Use `.linear(min, max)` for an increasing range. [PurestGain](plugins/purest_gain/src/lib.rs) uses `GAIN.plain(x)` in the kernel to reuse its declared dB range. Use `.decibels()` when the normalized value is an amplitude and zero means silence. Use `.gain_db(maximum, exponent)` for gain equal to `maximum * x.powf(exponent)`.
 - Use `.curve(function)` for a monotone nonlinear or stepped readout. The text parser inverts the curve, choosing the center of a step when several values have the same label. [SampleUndelay](plugins/sample_undelay/src/lib.rs) shares its rounding functions between readouts and DSP. Preserve the original arithmetic order and precision when a processor uses a different intermediate representation.
-- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Metadata::menu_value` for the reverse mapping. Verify each evenly spaced VST3 step selects the intended choice. AU and CLAP pass whole-number indices. Keep normalized values inside processors and presets.
+- Declare a `const` menu and pass it to `.menu(...)`. Select the mode in the kernel with the same menu's `.index(control)`, as in [EveryConsole](plugins/every_console/src/lib.rs). `Menu::new` uses the original VST bins. `Menu::indexed` rounds a one-based Float32 index. `Menu::with_selector` supports other thresholds. Each entry needs a distinct, nonempty label. Custom selectors must visit every choice in order as the control increases. Use `Metadata::menu_value` for the reverse mapping. Verify each evenly spaced VST3 step selects the intended choice. AUv2 and CLAP pass whole-number indices. AUv3 uses normalized values with a string conversion for each menu. Keep normalized values inside processors and presets.
 
 Run `cargo test --locked -p airwindows-catalog --test display` for catalog round trips. Cover unusual transitions at adjacent Float32 values and check that typing the displayed value preserves the audible setting.
 
@@ -165,13 +170,14 @@ libraries in `DIR/<format>/debug`. CI uses `--exclude` for packages whose
 unit and integration tests run separately. Local `cargo xtask test` still
 runs every suite.
 
-The native builds package eight effects per format on pull requests
+The per-effect builds package eight effects per format on pull requests
 and pushes to `main`. A manual run packages all 568. Linux and Windows
 exercise both x64 and i686 plug-ins in matching host processes, including
 the ConsoleX2Pre editor. Linux and 32-bit Windows also compare the selected
 bundles with the Rust processors. macOS loads and renders four plug-ins per
-format. These checks also run on a package cache hit. The ZIP files expire
-after seven days. See [32-bit verification](VALIDATION.md#32-bit-hosts).
+individual format. These checks also run on a package cache hit. See
+[32-bit verification](VALIDATION.md#32-bit-hosts). The Mac AU job also
+checks the complete [AUv3 catalog](VALIDATION.md#auv3-on-macos).
 
 The `main` ruleset requires code scanning and `verify-linux`. The latter waits for the Linux checks,
 including the action lockfile, documentation, tests, C++ comparisons and
@@ -211,9 +217,6 @@ in a temporary directory. This rehearsal leaves the checkout untouched.
 Only the release job on a push to main uses `--publish`. Rerun that job on
 the original push to resume an interrupted draft. The task checks its target,
 uploads the archive and publishes the draft. Published releases stay intact.
-
-Full plug-in ZIPs remain a manual workflow dispatch. Select the release
-tag to reproduce its version.
 
 ## Updating GitHub Actions
 

@@ -21,9 +21,9 @@ npm run build
 npm run preview
 ```
 
-Open `/rsAirwindows/` on the local server. Search for `Madoggy`, save it and open **Saved**. The command should build just that plug-in in all native formats with `cargo xtask package all rsMadoggy`. Try a word from the guide, such as `schematic`, with **Search notes** enabled. Follow the Rust API link from **Developers**.
+Open `/rsAirwindows/` on the local server. Search for `Madoggy`, save it and open **Saved**. The command should build just that plug-in in each per-effect format with `cargo xtask package all rsMadoggy`. Try a word from the guide, such as `schematic`, with **Search notes** enabled. Follow the Rust API link from **Developers**.
 
-Switch to Consolidated. **Saved** should now offer `favorite=Madoggy` to paste into `browser.txt`. Search notes for `ribbon` and open the Meter guide. Check the product switcher and a console preview at desktop and phone widths. [The build checks](scripts/finish.mjs) verify local links and anchors, effect identities, source links, editor images, original articles and all three sets of presets.
+Switch to Consolidated. **Saved** should now offer `favorite=Madoggy` to paste into `browser.txt`. Search notes for `ribbon` and open the Meter guide. Check the product switcher and a console preview at desktop and phone widths. [The build checks](scripts/finish.mjs) verify local links and anchors, effect identities, source links, editor images, original articles and all four sets of presets.
 
 For header changes, reload each product at 320, 360, 768 and 1440 pixels with JavaScript disabled. Tab to **Developers** and follow it, then try a tap. The links should fit without horizontal scrolling and the menu and theme buttons should be absent. Repeat with scripts blocked. With scripts enabled on a phone, Enter or Space opens the menu, Tab reaches its first link and Escape returns focus to the button. Widen the page to check that the desktop links stay visible.
 
@@ -31,7 +31,7 @@ For layout work, run `npm run dev` in this directory. Restart it after changing 
 
 ## Update a plug-in page
 
-For an optional Airwindows AU starting sound, save the preset from a fresh rsAirwindows AU as `public/presets/rsName.aupreset`. Reload it in a second instance and check the displayed controls. Record the changes from the rsAirwindows defaults in [au-starts.json](src/data/au-starts.json) so CLAP and VST3 users can dial them in too. See the [original settings and mappings](../VALIDATION.md#original-au-settings).
+For an optional Airwindows AU starting sound, save the preset from a fresh rsAirwindows AUv2 as `public/presets/rsName.aupreset`. The [AUv3 download](src/pages/presets/auv3/) reuses this exact state payload and gets its own subtype from the catalog. Reload it in a second instance and check the displayed controls. Record the changes from the rsAirwindows defaults in [au-starts.json](src/data/au-starts.json) so CLAP and VST3 users can dial them in too. See the [original settings and mappings](../VALIDATION.md#original-au-settings).
 
 For the same sound in Consolidated, regenerate the AUv2 and AUv3 sessions in that project with [au_starts](https://github.com/robhanlon22/rsAirwindowsConsolidated/blob/main/engine/examples/au_starts.rs). Place the outputs under [consolidated/presets](public/consolidated/presets/) and its `auv3/` folder. Their component subtypes and state differ from the individual plug-in. The `consolidated-presets` feature exposes these exact downloads to Consolidated’s independent tests.
 

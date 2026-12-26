@@ -34,6 +34,8 @@ export type Entry = {
   guide: string;
   signalPath: string;
   auStart?: string;
+  auSubtype: number;
+  auv3Subtype: number;
   changes: string[];
 };
 

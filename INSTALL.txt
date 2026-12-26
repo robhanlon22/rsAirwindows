@@ -1,13 +1,14 @@
 rsAirwindows 0
 ==============
 
-Choose the ZIP for your operating system, architecture and plug-in format.
+Build from a source release or checkout with cargo xtask package.
+Use the files under dist/ or the directory you selected with --out.
 For a 32-bit Windows or Linux host choose i686, even on a 64-bit computer.
 Use x86_64 for a 64-bit x86 host. These choices are independent of the
 audio sample precision. Keep the two builds in separate scan folders.
 
-Extract it and close your audio host. Copy the effects you want from clap/,
-vst3/ or au/ to the matching user folder below. Create the folder if needed.
+Close your audio host. Copy the effects from the matching format directory.
+Create the destination folder if needed.
 
 macOS
     CLAP    ~/Library/Audio/Plug-Ins/CLAP/
@@ -15,8 +16,12 @@ macOS
     AUv2    ~/Library/Audio/Plug-Ins/Components/
 
     Copy each .clap, .vst3 or .component bundle intact. The bundles are
-    signed locally without notarization. If macOS blocks the download,
-    build from source on your Mac.
+    signed locally without notarization.
+
+    For AUv3 on macOS 14 or later, run cargo xtask package auv3. Move
+    auv3/rsAirwindows.app to Applications and open it once. Leave the app
+    there. It contains all 568 effects in one extension. Use AUv3 presets
+    with the extension and AUv2 presets with individual components.
 
 Windows
     CLAP    %LOCALAPPDATA%\Programs\Common\CLAP\

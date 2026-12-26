@@ -54,6 +54,20 @@ function plugin(name: string) {
 
     <HostWidth command="cargo xtask package all --i686 rsPurestGain" />
 
+    <h3 id="auv3">All effects as AUv3 on Mac</h3>
+    <p>
+      On macOS 14 or later, one app provides {effects.length} separately selectable Audio Units.
+      Choose AUv3 if your host supports app extensions. To install just a few Audio Units, build
+      individual AUv2 components with <code>cargo xtask package au rsPurestGain</code>.
+    </p>
+    <Copy command={'cargo xtask package auv3\ncargo xtask verify auv3'} />
+    <p>
+      Quit your host, copy <code>dist/auv3/rsAirwindows.app</code> to Applications and open it once.
+      Keep the app there. Restart your host and look for the individual effects under{' '}
+      <strong>rsAirwindows</strong>. AUv2 and AUv3 have separate identities. When a preset is
+      available, choose the download that matches your plug-in format.
+    </p>
+
     <h2 id="install">Install for your account</h2>
     <p>
       Quit your host. Copy <code>dist/clap/rsPurestGain.clap</code>,{' '}
@@ -61,7 +75,19 @@ function plugin(name: string) {
       the folder for your format. Create the folder if needed. If the plug-in is a directory, copy
       it intact.
     </p>
-    <PluginFolders />
+    <PluginFolders>
+      <p>
+        For AUv3, keep <code>rsAirwindows.app</code> in Applications. See{' '}
+        <a href="#auv3">the AUv3 build instructions</a>.
+      </p>
+    </PluginFolders>
+    <p>
+      If Windows reports a missing <code>VCRUNTIME140.dll</code>, install the{' '}
+      <a href="https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist">
+        Microsoft Visual C++ Redistributable
+      </a>{' '}
+      for your plug-in architecture. Use x86 for i686 and x64 for x86-64.
+    </p>
     <h3>Find the effect</h3>
     <p>
       Reopen your host and search for <strong>rsPurestGain</strong> under{' '}

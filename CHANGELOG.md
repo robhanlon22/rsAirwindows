@@ -2,6 +2,7 @@
 
 ## Numbered releases
 
+- On macOS 14 or later, [one AUv3 extension](README.md#install-the-auv3-catalog) registers all 568 effects separately. Each has its own subtype and uses the same processor as its AUv2 counterpart. The manual offers separate presets for each format.
 - Fixed a lost first drag in X11 editors. Clicking a control in an unfocused editor now keeps the gesture active while the child receives keyboard focus. Moving focus away still ends the edit.
 - Windows and Linux now build [32-bit x86 CLAP and VST3 plug-ins](README.md#build-for-a-32-bit-x86-host) with `--i686`. The plug-ins use the same kernels, editors and IDs as their 64-bit counterparts.
 - The [manual](https://robhanlon22.github.io/rsAirwindows/) now covers individual plug-ins, [Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/) and [Meter](https://robhanlon22.github.io/rsAirwindows/meter/). Search original articles and guides, open the same effect in either directory and download the preset for the right product and AU format.
@@ -102,8 +103,8 @@ See the [installation guide](INSTALL.txt), [plug-in directory](https://robhanlon
 ### Plug-in formats and builds
 
 - All 570 effects build as CLAP and VST3 on macOS, Windows and Linux, plus Audio Units on macOS. Each file or bundle contains one effect.
-- `cargo xtask package` and `cargo xtask verify` select every native format. Choose `clap`, `vst3` or `au` for one format. On macOS, `both` selects AU and VST3. The packager checks the destination before replacing a native file and leaves other VST3 architectures untouched.
-- The [Rust workflow](https://github.com/robhanlon22/rsAirwindows/actions/workflows/rust.yml) keeps downloadable ZIPs as run artifacts for seven days. A manual run builds the full catalog. Pull requests and pushes to main check eight effects per platform.
+- `cargo xtask package` and `cargo xtask verify` select every per-effect format. Choose `clap`, `vst3` or `au` for one format. On macOS, `both` selects AU and VST3. The packager checks the destination before replacing a native file and leaves other VST3 architectures untouched.
+- A manual CI run builds the full catalog. Pull requests and pushes to main check eight effects per platform.
 - CLAP follows sample-offset automation and delays the bypass signal to match the processor. Edits that cancel at the same sample leave gain ramps intact. Changing rsMadoggy’s Oversampling takes effect when the CLAP host reactivates the plug-in and updates its delay compensation.
 
 ### Audio safety and automation

@@ -28,6 +28,7 @@ for (const {
   parent,
   auStart,
   auSubtype,
+  auv3Subtype,
   console: desk,
 } of catalog) {
   const html = readFileSync('dist/plugins/' + slug + '/index.html', 'utf8');
@@ -63,6 +64,7 @@ for (const {
     assert(html.includes(escapeText(auStart)), 'Missing AU settings for ' + plugin);
     for (const [path, subtype] of [
       [preset, auSubtype],
+      ['presets/auv3/' + plugin + '-AUv3.aupreset', auv3Subtype],
       ['consolidated/' + preset, Buffer.from('Z3OG').readUInt32BE()],
       [
         'consolidated/presets/auv3/' + plugin + '-AUv3.aupreset',
