@@ -155,7 +155,10 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str, target: Target)
         if path.starts_with("editor/bridge/src/") || path.starts_with(&core) {
             continue;
         }
-        if editor && target.is_i686() && path.starts_with("gpui/baseview-x86/src/") {
+        if editor
+            && (cfg!(target_os = "linux") || target.is_i686())
+            && path.starts_with("gpui/baseview/src/")
+        {
             continue;
         }
         if editor && (path.starts_with("editor/src/") || path.starts_with("gpui/src/")) {
@@ -290,12 +293,15 @@ mod tests {
         assert!(!valid(&format!("{binary} /repo/gpui/src/lib.rs")));
         let full = format!("{binary} /repo/editor/src/lib.rs /repo/gpui/src/lib.rs");
         assert!(valid(&full));
-        let x86 = format!("{full} /repo/gpui/baseview-x86/src/upstream/lib.rs");
-        assert!(isolated(root, &x86, "console_x3", "vst3", Target::I686));
-        assert_eq!(valid(&x86), cfg!(target_arch = "x86"));
+        let patched = format!("{full} /repo/gpui/baseview/src/upstream/lib.rs");
+        assert!(isolated(root, &patched, "console_x3", "vst3", Target::I686));
+        assert_eq!(
+            valid(&patched),
+            cfg!(any(target_os = "linux", target_arch = "x86"))
+        );
         assert!(!isolated(
             root,
-            &x86.replace("console_x3", "slew4"),
+            &patched.replace("console_x3", "slew4"),
             "slew4",
             "vst3",
             Target::I686

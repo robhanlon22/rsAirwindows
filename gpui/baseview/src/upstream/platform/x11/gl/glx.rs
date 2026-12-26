@@ -54,7 +54,7 @@ impl GlxGlContext {
                     fb_config: FbConfigInner::Glx { config: fb_config, glx },
                     gl_config: config,
                 },
-                WindowConfig { depth: visual.depth as u8, visual: visual.visualid as u32 },
+                WindowConfig { depth: visual.depth as u8, visual: visual.visualid as x11rb::protocol::xproto::Visualid },
             ))
         })
     }
@@ -77,7 +77,7 @@ impl GlxGlContext {
     }
 
     fn window_id(&self) -> c_ulong {
-        self.window.get().into()
+        self.window.get() as std::ffi::c_ulong
     }
 
     pub fn get_proc_address(&self, symbol: &CStr) -> *const c_void {

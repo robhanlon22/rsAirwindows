@@ -221,7 +221,7 @@ async-channel 2.5.0
 async-task 4.8.0
 backtrace 0.3.77
 base64 0.23.1
-baseview 0.4.2 (including the Win32 and X11 x86 build in gpui/baseview-x86)
+baseview 0.4.2 (including the Win32 and X11 build in gpui/baseview)
 bit-set 0.11.1
 bit-vec 0.10.2
 bit_field 0.10.4

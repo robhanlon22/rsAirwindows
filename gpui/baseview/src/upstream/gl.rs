@@ -65,11 +65,17 @@ impl GlContext {
         GlContext { inner: context, phantom: PhantomData }
     }
 
+    /// # Safety
+    /// The context must not be current on another thread. Stop using the
+    /// previous context on this thread before switching.
     pub unsafe fn make_current(&self) -> Result<(), crate::Error> {
         self.inner.make_current()?;
         Ok(())
     }
 
+    /// # Safety
+    /// Release only the context current on this thread. Do not issue further
+    /// GL calls until another context has been made current.
     pub unsafe fn make_not_current(&self) -> Result<(), crate::Error> {
         self.inner.make_not_current()?;
         Ok(())

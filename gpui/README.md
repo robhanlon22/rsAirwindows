@@ -9,8 +9,9 @@ keeps its application delegate, menus and main event loop.
 
 Add `airwindows-gpui` as a path dependency or pin a Git revision of this repository.
 The crate re-exports its versions of `gpui`, `baseview` and `raw_window_handle`.
-On 32-bit x86 it selects the [in-tree Baseview build](baseview-x86/)
-with two pointer-width corrections. Other targets use crates.io.
+Linux and 32-bit Windows use the [in-tree Baseview build](baseview/). It
+preserves the first drag across X11 focus transfers and corrects two
+pointer-width assumptions on x86. Other targets use crates.io.
 
 ```rust
 use airwindows_gpui::{Editor, baseview::{WindowSettings, dpi::NativeSize}};

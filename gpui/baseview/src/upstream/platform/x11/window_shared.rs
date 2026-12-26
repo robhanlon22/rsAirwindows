@@ -116,7 +116,7 @@ impl WindowShared {
 
     pub fn window_handle(&self) -> Option<raw_window_handle::WindowHandle<'_>> {
         let mut handle = XlibWindowHandle::new(self.xcb_window.id().get() as _);
-        handle.visual_id = self.visual_id.into();
+        handle.visual_id = self.visual_id as std::ffi::c_ulong;
         Some(unsafe { raw_window_handle::WindowHandle::borrow_raw(handle.into()) })
     }
 

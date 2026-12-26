@@ -67,7 +67,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "airwindows-baseview-x86"
+name = "airwindows-baseview"
 version = "0.0.0"
 dependencies = [
  "bytemuck",
@@ -151,7 +151,7 @@ dependencies = [
 name = "airwindows-gpui"
 version = "0.0.0"
 dependencies = [
- "airwindows-baseview-x86",
+ "airwindows-baseview",
  "anyhow",
  "baseview",
  "futures",

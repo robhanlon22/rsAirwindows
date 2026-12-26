@@ -15,10 +15,10 @@ gpui = { version = "=0.3.0", default-features = false }
 keyboard-types = "0.8"
 raw-window-handle = { version = "0.6", features = ["std"] }
 
-[target.'cfg(target_arch = "x86")'.dependencies]
-airwindows-baseview-x86 = { path = "baseview-x86" }
+[target.'cfg(any(target_os = "linux", all(windows, target_arch = "x86")))'.dependencies]
+airwindows-baseview = { path = "baseview" }
 
-[target.'cfg(not(target_arch = "x86"))'.dependencies]
+[target.'cfg(not(any(target_os = "linux", all(windows, target_arch = "x86"))))'.dependencies]
 baseview = "0.4.2"
 
 [target.'cfg(target_os = "macos")'.dependencies]

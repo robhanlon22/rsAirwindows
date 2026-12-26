@@ -24,8 +24,8 @@ repos:
         entry: >-
           sh -c 'PATH="$PATH:${CARGO_HOME:-$HOME/.cargo}/bin" exec rustfmt --edition 2024 --config skip_children=true "$@"' rustfmt
         types: [rust]
-        # Preserve licensed Baseview sources for a two-line diff against 0.4.2.
-        exclude: '^gpui/baseview-x86/src/upstream/'
+        # Preserve licensed Baseview sources to keep the 0.4.2 platform fixes auditable.
+        exclude: '^gpui/baseview/src/upstream/'
 
       # Prettier resolves ESM plugins from the checkout. Use the cached hook environment.
       - id: prettier

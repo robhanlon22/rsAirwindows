@@ -104,7 +104,10 @@ impl ParentWindowHandle {
     ) -> core::result::Result<Self, ParentWindowHandleError> {
         let window_id = match window.window_handle()?.as_raw() {
             RawWindowHandle::Xlib(h) => {
-                NonZeroU32::new(u64::from(h.window).try_into()?).ok_or(ParentWindowHandleError::NullId)?
+                let window = h.window;
+                #[cfg(target_pointer_width = "32")]
+                let window = u64::from(window);
+                NonZeroU32::new(window.try_into()?).ok_or(ParentWindowHandleError::NullId)?
             }
             RawWindowHandle::Xcb(h) => h.window,
             h => return Err(ParentWindowHandleError::UnsupportedWindowHandleType(h)),

@@ -318,6 +318,19 @@ impl EventLoop {
             }
 
             XEvent::FocusOut(e) if e.event == self.shared.raw_id() => {
+                // Taking focus from an ancestor or PointerRoot sends FocusOut
+                // along the pointer path before FocusIn on this very child.
+                // Do not cancel a press during that transfer. Forward actual
+                // losses, keyboard grabs and failures to query the server.
+                use x11rb::protocol::xproto::{NotifyDetail, NotifyMode};
+                if e.mode == NotifyMode::NORMAL
+                    && e.detail == NotifyDetail::POINTER
+                    && self.shared.connection.conn.get_input_focus().is_ok_and(|cookie| {
+                        cookie.reply().is_ok_and(|reply| reply.focus == e.event)
+                    })
+                {
+                    return Ok(());
+                }
                 self.shared.is_focused.set(false);
                 self.handler.on_event(Event::Window(WindowEvent::Unfocused));
             }
