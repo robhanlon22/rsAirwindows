@@ -484,6 +484,13 @@ pub fn assert_linked_recovery<T: airwindows_dsp::Kernel<N>, const N: usize>(
 }
 
 fn bundle_directory(format: &str) -> PathBuf {
+    if let Ok(bits) = std::env::var("RSAIRWINDOWS_HOST_BITS") {
+        assert_eq!(
+            usize::BITS.to_string(),
+            bits,
+            "wrong plug-in host process width"
+        );
+    }
     std::env::var_os("RSAIRWINDOWS_BUNDLES")
         .map_or_else(
             || PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../dist"),

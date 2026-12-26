@@ -1,5 +1,6 @@
 //! Build isolated plug-in libraries and audit their compiler inputs.
 use airwindows_catalog::Entry;
+use airwindows_packaging::Target;
 use std::env;
 use std::fs;
 use std::io;
@@ -62,8 +63,9 @@ pub(super) fn compile(
     work: &Path,
     effects: &[Entry],
     formats: &[&str],
+    target: Target,
 ) -> io::Result<Artifacts> {
-    let target = env!("NATIVE_TARGET").to_owned();
+    let target = target.triple()?.unwrap_or(env!("NATIVE_TARGET")).to_owned();
     let home = env::var_os("CARGO_HOME").ok_or_else(|| io::Error::other("missing CARGO_HOME"))?;
     let flags = standalone_flags(
         root,
@@ -100,11 +102,17 @@ pub(super) fn compile(
 }
 
 /// Inspect the transitive compiler inputs of this dylib before signing it.
-pub(super) fn audit(root: &Path, binary: &Path, module: &str, format: &str) -> io::Result<()> {
+pub(super) fn audit(
+    root: &Path,
+    binary: &Path,
+    module: &str,
+    format: &str,
+    target: Target,
+) -> io::Result<()> {
     let path = binary.with_extension("d");
     let deps = fs::read_to_string(&path)
         .map_err(|e| io::Error::new(e.kind(), format!("{}: {e}", path.display())))?;
-    if !isolated(root, &deps, module, format) {
+    if !isolated(root, &deps, module, format, target) {
         return Err(io::Error::other(format!(
             "{} is not an isolated {format} build of {module}",
             binary.display()
@@ -113,7 +121,7 @@ pub(super) fn audit(root: &Path, binary: &Path, module: &str, format: &str) -> i
     Ok(())
 }
 
-fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
+fn isolated(root: &Path, deps: &str, module: &str, format: &str, target: Target) -> bool {
     // Cargo escapes spaces in dep-info but leaves Windows separators and
     // drive letters intact. Normalize separators before checking boundaries.
     let deps = deps.replace("\\ ", " ").replace('\\', "/");
@@ -145,6 +153,9 @@ fn isolated(root: &Path, deps: &str, module: &str, format: &str) -> bool {
             return false;
         }
         if path.starts_with("editor/bridge/src/") || path.starts_with(&core) {
+            continue;
+        }
+        if editor && target.is_i686() && path.starts_with("gpui/baseview-x86/src/") {
             continue;
         }
         if editor && (path.starts_with("editor/src/") || path.starts_with("gpui/src/")) {
@@ -246,8 +257,8 @@ mod tests {
     fn windows_drive_letters_and_escaped_spaces_are_part_of_the_checkout() {
         let root = Path::new(r"C:\my repo");
         let deps = r"C:\out\rs_test.dll: C:\my\ repo\plugins\test\src\lib.rs C:\my\ repo\plugins\test\src\metadata.rs C:\my\ repo\clap\src\lib.rs";
-        assert!(isolated(root, deps, "test", "clap"));
-        assert!(!isolated(root, deps, "test", "vst3"));
+        assert!(isolated(root, deps, "test", "clap", Target::Native));
+        assert!(!isolated(root, deps, "test", "vst3", Target::Native));
     }
 
     #[test]
@@ -255,7 +266,7 @@ mod tests {
         let root = Path::new("/repo");
         let sources = "out: /repo/plugins/test/src/lib.rs /repo/plugins/test/src/metadata.rs";
         for format in ["au", "vst3", "clap"] {
-            let valid = |deps: &str| isolated(root, deps, "test", format);
+            let valid = |deps: &str| isolated(root, deps, "test", format, Target::Native);
             let deps = format!("{sources} /repo/{format}/core/src/lib.rs");
             assert!(!valid(&deps));
             let deps = format!("{deps} /repo/{format}/src/lib.rs");
@@ -272,20 +283,29 @@ mod tests {
     #[test]
     fn console_binaries_require_the_editor_and_the_standalone_bridge() {
         let root = Path::new("/repo");
-        let valid = |deps: &str| isolated(root, deps, "console_x3", "vst3");
+        let valid = |deps: &str| isolated(root, deps, "console_x3", "vst3", Target::Native);
         let binary = "out: /repo/plugins/console_x3/src/lib.rs /repo/plugins/console_x3/src/metadata.rs /repo/vst3/src/lib.rs /repo/editor/bridge/src/lib.rs";
         assert!(!valid(binary));
         assert!(!valid(&format!("{binary} /repo/editor/src/lib.rs")));
         assert!(!valid(&format!("{binary} /repo/gpui/src/lib.rs")));
-        assert!(valid(&format!(
-            "{binary} /repo/editor/src/lib.rs /repo/gpui/src/lib.rs"
-        )));
+        let full = format!("{binary} /repo/editor/src/lib.rs /repo/gpui/src/lib.rs");
+        assert!(valid(&full));
+        let x86 = format!("{full} /repo/gpui/baseview-x86/src/upstream/lib.rs");
+        assert!(isolated(root, &x86, "console_x3", "vst3", Target::I686));
+        assert_eq!(valid(&x86), cfg!(target_arch = "x86"));
+        assert!(!isolated(
+            root,
+            &x86.replace("console_x3", "slew4"),
+            "slew4",
+            "vst3",
+            Target::I686
+        ));
     }
 
     #[test]
     fn requires_the_selected_crate_and_format_and_rejects_other_effects() {
         let root = Path::new("/plugins/my checkout");
-        let valid = |deps: &str| isolated(root, deps, "slew4", "au");
+        let valid = |deps: &str| isolated(root, deps, "slew4", "au", Target::Native);
         let lib = r"/plugins/my\ checkout/plugins/slew4/src/lib.rs";
         let meta = r"/plugins/my\ checkout/plugins/slew4/src/metadata.rs";
         let adapter = r"/plugins/my\ checkout/au/src/lib.rs";
@@ -306,8 +326,8 @@ mod tests {
         assert!(!valid(&format!("out: {lib} {adapter}")));
         assert!(!valid(&format!("out: {lib} {meta}")));
         assert!(!valid(&format!("{deps} /other/plugins/slew3/src/lib.rs")));
-        assert!(!isolated(root, &deps, "slew", "au"));
-        assert!(!isolated(root, &deps, "slew4", "vst3"));
+        assert!(!isolated(root, &deps, "slew", "au", Target::Native));
+        assert!(!isolated(root, &deps, "slew4", "vst3", Target::Native));
         for other in [
             "plugins/slew3/src/lib.rs",
             "plugins/slew4/examples/vst3.rs",

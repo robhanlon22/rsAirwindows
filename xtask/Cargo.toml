@@ -8,6 +8,7 @@ publish = false
 [dependencies]
 clap.workspace = true
 airwindows-build.workspace = true
+airwindows-packaging.workspace = true
 
 [lints]
 workspace = true

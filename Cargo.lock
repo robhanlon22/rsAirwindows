@@ -11827,6 +11827,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "airwindows-build",
+ "airwindows-packaging",
  "clap",
 ]
 
