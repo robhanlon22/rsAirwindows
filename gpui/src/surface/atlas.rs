@@ -25,13 +25,18 @@ impl Atlas {
         // audio thread or ordinary draws. GPUI's own post-removal poll
         // will now see an empty queue and skip its asynchronous path.
         if matches!(
-            self.device.poll(wgpu::PollType::wait_indefinitely()),
+            self.device.poll(wgpu::PollType::Wait {
+                submission_index: None,
+                // Do not stall the host UI on a wedged GPU.
+                timeout: Some(std::time::Duration::from_millis(16)),
+            }),
             Ok(wgpu::PollStatus::QueueEmpty)
         ) {
             remove(&self.inner);
         } else {
-            // A lost device invalidates the entire cache. As in GPUI's
-            // recovery path, make clients look up their tiles again.
+            // If the device stalls or is lost, follow GPUI's full-cache
+            // recovery path. Clearing the atlas marks glyphs invalid
+            // without spawning a worker when the device is still busy.
             self.inner.clear();
         }
     }
