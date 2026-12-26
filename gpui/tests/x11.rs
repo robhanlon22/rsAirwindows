@@ -128,3 +128,72 @@ fn x11_child_presents_ticks_hides_resizes_and_reopens() -> Result<()> {
     host.destroy_window(parent)?.check()?;
     Ok(())
 }
+
+struct Idle;
+
+impl baseview::WindowHandler for Idle {
+    fn draw(&self) -> Result<(), baseview::HandlerError> {
+        Ok(())
+    }
+    fn resized(&self, _: baseview::WindowSize) -> Result<(), baseview::HandlerError> {
+        Ok(())
+    }
+    fn on_event(&self, _: baseview::Event) -> baseview::EventStatus {
+        baseview::EventStatus::Ignored
+    }
+}
+
+// Keep the X11 thread inside a thread-local destructor after the last window
+// and channel have gone away. Unloading a plug-in at this point is unsafe.
+struct Teardown {
+    started: std::sync::mpsc::Sender<()>,
+    release: std::sync::mpsc::Receiver<()>,
+}
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+
+impl Drop for Teardown {
+    fn drop(&mut self) {
+        let _ = self.started.send(());
+        let _ = self.release.recv_timeout(TIMEOUT);
+    }
+}
+
+thread_local! {
+    static TEARDOWN: std::cell::Cell<Option<Teardown>> = const { std::cell::Cell::new(None) };
+}
+
+#[test]
+#[ignore = "run with xvfb-run on a 24-bit TrueColor display"]
+fn x11_close_and_failed_startup_wait_for_thread_teardown() -> Result<()> {
+    use std::sync::mpsc::{RecvTimeoutError, channel};
+
+    for fail in [true, false] {
+        let (started, teardown) = channel();
+        let (resume, release) = channel();
+        let (returned, finished) = channel();
+        let host = thread::spawn(move || {
+            let window = baseview::Window::create(WindowSettings::new(), move |_| {
+                TEARDOWN.set(Some(Teardown { started, release }));
+                if fail {
+                    return Err(std::io::Error::other("intentional startup error").into());
+                }
+                Ok(Idle)
+            });
+            let failed = window.is_err();
+            // Close immediately. The host need never show a new child.
+            drop(window);
+            let _ = returned.send(failed);
+        });
+        teardown.recv_timeout(TIMEOUT)?;
+        let early = finished.recv_timeout(Duration::from_millis(50));
+        resume.send(())?;
+        ensure!(
+            early == Err(RecvTimeoutError::Timeout),
+            "host returned during teardown (startup error = {fail})"
+        );
+        ensure!(finished.recv_timeout(TIMEOUT)? == fail);
+        host.join().map_err(|_| anyhow::anyhow!("host panicked"))?;
+    }
+    Ok(())
+}

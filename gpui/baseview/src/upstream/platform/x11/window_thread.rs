@@ -106,7 +106,7 @@ pub struct WindowThreadHandle {
     loop_signal: LoopSignal,
     event_loop_handle: Cell<Option<JoinHandle<()>>>,
 
-    request_sender: calloop::channel::SyncSender<WindowThreadRequest>,
+    request_sender: Option<calloop::channel::SyncSender<WindowThreadRequest>>,
     response_receiver: mpsc::Receiver<WindowThreadResponseMessage>,
     callback_receiver: Option<mpsc::Receiver<HostCallback>>,
     host_callbacks: Option<RefCell<Box<dyn HostCallbacks>>>,
@@ -147,13 +147,21 @@ impl WindowThreadHandle {
             })
         };
 
-        let loop_signal = rx.receive()?;
+        let loop_signal = match rx.receive() {
+            Ok(signal) => signal,
+            Err(error) => {
+                // A failed builder can still be unwinding or running thread-local
+                // destructors. Keep the original creation error for the host.
+                let _ = join_handle.join();
+                return Err(error);
+            }
+        };
 
         Ok(WindowThreadHandle {
             event_loop_handle: Some(join_handle).into(),
             shared,
             loop_signal,
-            request_sender,
+            request_sender: Some(request_sender),
             response_receiver,
             host_callbacks: init.host.callbacks.map(|c| c.into_inner().into()),
             callback_receiver: main_thread_receiver,
@@ -173,7 +181,11 @@ impl WindowThreadHandle {
     }
 
     fn request(&self, req: WindowThreadRequest) -> PlatformResult<()> {
-        self.request_sender.send(req).map_err(|_| RequestFailed::Send)?;
+        self.request_sender
+            .as_ref()
+            .ok_or(RequestFailed::Send)?
+            .send(req)
+            .map_err(|_| RequestFailed::Send)?;
         let result = self.response_receiver.recv().map_err(|_| RequestFailed::Recv)?;
 
         result.map_err(|e| RequestFailed::Response(e).into())
@@ -188,6 +200,10 @@ impl WindowThreadHandle {
             self.request(WindowThreadRequest::Show)?;
         }
 
+        self.join()
+    }
+
+    fn join(&self) -> PlatformResult<()> {
         let Some(thread) = self.event_loop_handle.take() else { return Ok(()) };
 
         if let Err(panic) = thread.join() {
@@ -278,7 +294,11 @@ impl Drop for WindowThreadHandle {
         self.loop_signal.stop();
         self.loop_signal.wakeup();
 
-        if let Err(e) = self.run_until_closed() {
+        // calloop clears the stop flag on entry to run(). If the host closes
+        // immediately after creation, the channel's Closed event still stops
+        // the first dispatch. Never send Show or wait for a reply on teardown.
+        drop(self.request_sender.take());
+        if let Err(e) = self.join() {
             warn!("Error while closing window: {}", e)
         }
     }
