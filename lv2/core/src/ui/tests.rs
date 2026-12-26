@@ -48,6 +48,19 @@ fn missing_features_and_invalid_host_calls_are_rejected() {
 #[test]
 #[ignore = "needs an X11 server"]
 fn x11_widget_round_trip() -> Result<(), Box<dyn std::error::Error>> {
+    // SAFETY: A supported extension URI returns a static table of the
+    // matching type. Check both the table and its callback before opening.
+    let (poll, configure) = unsafe {
+        let idle = extension::<Test>(LV2_UI__idleInterface.as_ptr().cast())
+            .cast::<LV2UI_Idle_Interface>()
+            .as_ref()
+            .ok_or("missing idle interface")?;
+        let resize = extension::<Test>(LV2_UI__resize.as_ptr().cast())
+            .cast::<LV2UI_Resize>()
+            .as_ref()
+            .ok_or("missing resize interface")?;
+        (idle.idle.ok_or("idle")?, resize.ui_resize.ok_or("resize")?)
+    };
     let (connection, screen) = x11rb::connect(None)?;
     let root = connection.setup().roots[screen].root;
     let parent = connection.generate_id()?;
@@ -85,15 +98,6 @@ fn x11_widget_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     .ok_or("failed to create widget")?;
     let id = out as usize as u32;
     assert_eq!(connection.query_tree(parent)?.reply()?.children, [id]);
-    // SAFETY: These extension URIs select the corresponding static tables.
-    let (poll, configure) = unsafe {
-        let a = extension::<Test>(LV2_UI__idleInterface.as_ptr().cast());
-        let b = extension::<Test>(LV2_UI__resize.as_ptr().cast());
-        (
-            (*a.cast::<LV2UI_Idle_Interface>()).idle.ok_or("idle")?,
-            (*b.cast::<LV2UI_Resize>()).ui_resize.ok_or("resize")?,
-        )
-    };
     // SAFETY: All callbacks use the original live Test widget on its UI thread.
     unsafe {
         assert_eq!(poll(handle), 0);
