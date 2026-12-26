@@ -91,9 +91,49 @@ impl Verification {
     }
 }
 
+#[cfg(target_os = "linux")]
+fn verify_lv2(args: &Package) -> io::Result<()> {
+    use airwindows_packaging::lv2::{info, uris};
+
+    let root = std::env::current_dir()?;
+    let bundle = std::path::absolute(&args.out)?.join("lv2/rsAirwindows.lv2");
+    args.target()
+        .verify_binary(&bundle.join("rsAirwindows.so"))?;
+    let uri = |name: &str| format!("https://github.com/robhanlon22/rsAirwindows#{name}");
+    let mut expected: Vec<_> = airwindows_catalog::entries()
+        .map(|entry| uri(entry.metadata.name))
+        .collect();
+    let mut discovered = uris(&bundle)?;
+    expected.sort_unstable();
+    discovered.sort_unstable();
+    if discovered != expected {
+        return Err(io::Error::other("LV2 discovery does not match the catalog"));
+    }
+    let console = info(&bundle, &uri("ConsoleX2Pre"))?;
+    for name in ["rsConsoleX2Pre", "X11UI", "Enabled", "Latency"] {
+        if !console.contains(name) {
+            return Err(io::Error::other(format!("LV2 metadata missing {name}")));
+        }
+    }
+    let (mut host, _) = airwindows_package::catalog(&root, args.target(), "lv2", "run")?;
+    let status = host
+        .args(["--example", "lv2_host", "--"])
+        .arg(bundle)
+        .arg("--gui")
+        .status()?;
+    if !status.success() {
+        return Err(io::Error::other("LV2 host verification failed"));
+    }
+    Ok(())
+}
+
 fn main() -> io::Result<()> {
     let args = Package::parse();
     args.validate()?;
+    #[cfg(target_os = "linux")]
+    if args.formats() == ["lv2"] {
+        return verify_lv2(&args);
+    }
     if args.formats() == ["rack"] {
         return airwindows_package::rack::run(&std::env::current_dir()?, &args.out, true);
     }

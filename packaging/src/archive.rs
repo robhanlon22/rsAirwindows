@@ -16,6 +16,7 @@ pub(super) fn create(staging: &Path, path: &Path, format: &str) -> io::Result<()
     entries.push(format);
     airwindows_packaging::archive::write(staging, path, "", &entries, |relative| {
         relative.starts_with("vst3") && !cfg!(target_os = "macos")
+            || relative == Path::new("lv2/rsAirwindows.lv2/rsAirwindows.so")
             || relative.extension().is_some_and(|ext| ext == "clap")
             || relative.parent().is_some_and(|p| p.ends_with("MacOS"))
     })
@@ -45,7 +46,12 @@ pub(super) fn check(
         || names
             .iter()
             .any(|name| !name.starts_with(&prefix) || name.contains("/../") || name.contains('\\'))
-        || if format == "auv3" {
+        || if format == "lv2" {
+            names.len() != 3
+                || !["manifest.ttl", "plugin.ttl", "rsAirwindows.so"]
+                    .iter()
+                    .all(|name| names.contains(format!("lv2/rsAirwindows.lv2/{name}").as_str()))
+        } else if format == "auv3" {
             ![
                 "rsAirwindows.app/Contents/Info.plist",
                 "rsAirwindows.app/Contents/PlugIns/rsAirwindowsAUv3.appex/Contents/Info.plist",

@@ -8,6 +8,8 @@ mod bundle;
 #[cfg(not(target_os = "macos"))]
 #[path = "portable.rs"]
 mod bundle;
+#[cfg(target_os = "linux")]
+mod lv2;
 
 use airwindows_catalog::{CATALOG, Entry, select};
 use airwindows_packaging::Target;
@@ -62,6 +64,10 @@ impl Selection {
         #[cfg(target_os = "macos")]
         if self.formats == ["auv3"] {
             return bundle::auv3(root, &staging.join("auv3"));
+        }
+        #[cfg(target_os = "linux")]
+        if self.formats == ["lv2"] {
+            return lv2::stage(root, &staging.join("lv2"), self.target);
         }
         let binaries = build::compile(root, work, &self.effects, self.formats, self.target)?;
         let binaries = &binaries;
@@ -132,6 +138,8 @@ impl Selection {
             let names = match format {
                 #[cfg(target_os = "macos")]
                 "auv3" => vec![bundle::preflight_app(&directory)?],
+                #[cfg(target_os = "linux")]
+                "lv2" => vec![lv2::preflight(&directory, self.target)?],
                 _ => self
                     .effects
                     .iter()
@@ -572,6 +580,66 @@ mod tests {
         let args = Package::parse_from(["package", "clap", "--i686", "--out", "other"]);
         assert_eq!(args.out, Path::new("other"));
         Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lv2_catalog_is_a_single_bundle_for_the_selected_architecture() -> io::Result<()> {
+        for abi in [vec!["package", "lv2"], vec!["package", "lv2", "--i686"]] {
+            let request = Package::parse_from(&abi);
+            let selection = Selection::resolve(&request)?;
+            assert_eq!(selection.formats, ["lv2"]);
+            assert_eq!(selection.effects.len(), CATALOG.len());
+            let zip = selection.archive_name("lv2");
+            assert!(zip.ends_with(&format!("Linux-{}.zip", request.target().arch())));
+            assert!(!zip.contains("selection"));
+        }
+        let subset = Package::parse_from(["package", "lv2", "Slew4"]);
+        assert!(Selection::resolve(&subset).is_err());
+        temporary(|_, s| {
+            let bundle = s.out.join("rsAirwindows.lv2");
+            assert_eq!(
+                lv2::preflight(&s.out, s.target)?,
+                PathBuf::from("rsAirwindows.lv2")
+            );
+            fs::create_dir(&bundle)?;
+            let marker = bundle.join("user.ttl");
+            fs::write(&marker, b"user preset")?;
+            assert!(lv2::preflight(&s.out, s.target).is_err());
+            assert_eq!(fs::read(marker)?, b"user preset");
+            Ok(())
+        })
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn lv2_archive_contains_the_library_metadata_and_notices() -> io::Result<()> {
+        temporary(|dir, s| {
+            let staging = dir.join("stage");
+            let bundle = staging.join("lv2/rsAirwindows.lv2");
+            fs::create_dir_all(&bundle)?;
+            for name in archive::DOCUMENTS {
+                fs::write(staging.join(name), name)?;
+            }
+            for name in ["manifest.ttl", "plugin.ttl", "rsAirwindows.so"] {
+                fs::write(bundle.join(name), name)?;
+            }
+            let output = s.out.join("lv2.zip");
+            archive::create(&staging, &output, "lv2")?;
+            archive::check(&output, "lv2", "lv2", s.target)?;
+            let mut files = zip::ZipArchive::new(fs::File::open(&output)?)?;
+            assert_eq!(files.len(), 6);
+            let mode = files
+                .by_name("lv2/rsAirwindows.lv2/rsAirwindows.so")?
+                .unix_mode()
+                .unwrap();
+            assert_eq!(mode & 0o777, 0o755);
+            drop(files);
+            fs::write(bundle.join("extra.so"), b"stale")?;
+            archive::create(&staging, &output, "lv2")?;
+            assert!(archive::check(&output, "lv2", "lv2", s.target).is_err());
+            Ok(())
+        })
     }
 
     #[test]
