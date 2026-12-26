@@ -247,11 +247,20 @@ fn x86_archive_contains_only_plugins_for_a_32_bit_host() -> io::Result<()> {
 #[cfg(target_os = "macos")]
 #[test]
 fn caller_controls_apple_component_and_bundle_versions() {
-    use airwindows_packaging::macos::{audio_component, manifest};
-    let part = audio_component("Sound", "A & B", "rsAw", "ABCD", 46 << 16, "MyFactory");
+    use airwindows_packaging::macos::{audio_components, manifest};
+    let part = audio_components(
+        [("Sound", "ABCD"), ("Level <1>", "EFGH")],
+        "A & B",
+        "rsAw",
+        46 << 16,
+        "MyFactory",
+    );
     let body = manifest("Sound", "example.Sound.au", "BNDL", "46.0.0", "46", &part);
     for expected in [
         "A &amp; B: Sound",
+        "A &amp; B: Level &lt;1&gt;",
+        "<string>ABCD</string>",
+        "<string>EFGH</string>",
         "example.Sound.au",
         "<string>46.0.0</string>",
         "<string>46</string>",
