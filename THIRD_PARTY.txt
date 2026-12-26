@@ -2553,7 +2553,7 @@ Consolidated and its browser registry
 
 The offline browser, registry, Consolidated guides, screenshots, presets,
 CLAP and VST3 timer checks, AUv3 control and render support,
-LV2 host support and Rack build tools
+LV2 host support, Rack polyphony, CV processing and Rack build tools
 include work adapted from
 rsAirwindowsConsolidated and Airwindows Consolidated.
 https://github.com/robhanlon22/rsAirwindowsConsolidated

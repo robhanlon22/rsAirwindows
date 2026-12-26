@@ -1,0 +1,20 @@
+[package]
+name = "airwindows-rack-core"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+airwindows-dsp.workspace = true
+atomic_refcell.workspace = true
+crossbeam-utils = "0.8"
+
+[dev-dependencies]
+airwindows-processors = { path = "../../processors", default-features = false, features = ["bit_shift_gain", "dc_voltage"] }
+airwindows-catalog.workspace = true
+allocation-counter.workspace = true
+
+[lints]
+workspace = true
