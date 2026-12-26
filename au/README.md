@@ -161,4 +161,4 @@ During a ramp the parameter tree exposes the scheduled destination.
 Reset and resource deallocation cancel the ramp and keep the destination.
 The extension uses the same `rs01` payload layout as AUv2 but validates
 its own [component identity](../auv3/core/src/state.rs). Check the
-[manual presets](../site/README.md#update-a-preset) in the matching format.
+[manual presets](../docs/manual/README.md#update-a-preset) in the matching format.

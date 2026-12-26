@@ -34,10 +34,10 @@ include native test libraries for all 568 processors.
 | Shared signal processing | `cargo test --locked -p airwindows-dsp` |
 | Names, identities, or display values | `cargo test --locked -p airwindows-catalog` |
 | Direct Rust API, timing, or noise | `cargo test --locked -p airwindows-processors` |
-| Browser, articles, or presets | `cargo test --locked -p airwindows-manual --all-features` |
+| Browser, articles, or presets | `cargo test --locked -p airwindows-manual` |
 | Host integration | [Test the packaged plug-ins](#test-the-packaged-plug-ins) |
 | Editor or meter tap | [Check console displays and gestures](VALIDATION.md#0100) with the editor open and closed |
-| Guide or effect page | [Preview the manual](site/README.md#preview-a-complete-build) |
+| Guide or effect page | [Edit the manual](docs/manual/README.md) |
 
 For a change to the sound, [record a baseline](validation/README.md#comparing-rust-revisions)
 before editing. Compare both precisions on the same signals and block
@@ -415,11 +415,14 @@ musical examples, named controls, and processors that use those events.
 
 ## Update the plug-in manual
 
-Check the guide against the kernel. Add a summary, listening notes,
-signal path, and category for a new effect. The
-[manual build instructions](site/README.md) cover the offline catalog,
-page preview, and upstream references. Test [airwindows-manual](manual/README.md)
-with `--all-features` to include the Consolidated presets.
+Update [the guides and presets](docs/manual/README.md) alongside changes
+to the plug-ins. Check the listening advice against the kernel. Each
+effect needs a summary, listening notes, signal path, and category in
+[the offline catalog](manual/README.md).
+
+[rsAirwindowsDocs](https://github.com/robhanlon22/rsAirwindowsDocs) builds
+the shared manual from a numbered source release of each product.
+Use its local preview to try changes before a release.
 
 ## Console editors
 
@@ -470,14 +473,10 @@ cargo xtask test
   `cargo xtask test --prebuilt DIR`. CI uses `--exclude` to avoid repeating
   packages tested on separate workers.
 
-For Rust API or web changes, use Node.js 26 and npm. The second and third
-lines install the locked site dependencies locally and build the
-[shared manual](site/README.md).
+Check the Rust API reference with warnings treated as errors.
 
 ```sh
 RUSTDOCFLAGS="-D warnings" cargo doc --locked --workspace --all-features --no-deps
-npm --prefix site ci --ignore-scripts
-npm --prefix site run build
 ```
 
 ## Full catalog checks
@@ -499,7 +498,7 @@ Importing the whole effect’s `lib.rs` would register its tests twice.
 
 ## Numbered builds
 
-Each verified push to `main` publishes a source release and the manual.
+Each verified push to `main` publishes a source release.
 The tag `vN` points to the tested commit. `N` counts the commits along
 its first-parent history, including itself. A merge counts once. The
 three projects number their builds independently.
@@ -526,6 +525,22 @@ checkout, once before building. Keep generated versions out of Git.
 Only the release job uses `--publish`. Rerun it on the original push to
 resume an interrupted draft. The task checks the target, uploads the
 source archive, and publishes the draft. Published releases are immutable.
+
+### Publish the shared manual
+
+The [manual repository](https://github.com/robhanlon22/rsAirwindowsDocs)
+builds and checks a static site with the Rust reference from its selected
+rsAirwindows release. The [Pages workflow](.github/workflows/manual.yml)
+here keeps the existing public URL. It runs separately from product CI.
+
+After the new manual release is public, follow the
+[publication checks](https://github.com/robhanlon22/rsAirwindowsDocs#publish)
+and run this command. It publishes the latest verified manual without a
+new commit or plug-in build.
+
+```sh
+gh workflow run manual.yml --repo robhanlon22/rsAirwindows --ref main
+```
 
 ## Updating GitHub Actions
 

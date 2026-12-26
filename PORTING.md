@@ -166,7 +166,7 @@ and [record of intentional differences](validation/PROVENANCE.md).
 
 Paul Walker’s [Airwindows Consolidated](https://github.com/baconpaul/airwin2rack)
 supplies the [browser registry](manual/registry.tsv) and informs Rack
-routing and CV. The [registry notice](manual/LICENSE), [Meter display notice](site/public/meter/LICENSE.txt),
+routing and CV. The [registry notice](manual/LICENSE), [Meter license](https://github.com/robhanlon22/rsMeter/blob/main/LICENSE),
 and [dependency notices](THIRD_PARTY.txt) credit the shared code, assets,
 and libraries. The [Rack adapter](rack/README.md) uses the separately
 distributed [VCV Rack 2 SDK](https://vcvrack.com/manual/Building).

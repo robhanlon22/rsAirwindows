@@ -1,4 +1,4 @@
-//! Check both format-specific downloads from the built manual in a real AU.
+//! Check both format-specific exports in a real AU.
 use airwindows_auv3_core::state::Dictionary;
 use anyhow::{Context, Result, anyhow, ensure};
 use objc2::rc::Retained;

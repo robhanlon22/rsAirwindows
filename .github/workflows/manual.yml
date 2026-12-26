@@ -1,0 +1,60 @@
+name: Publish manual
+
+# Keep the existing project URL. Product CI never needs the website or its sources.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  stage:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Verify the latest immutable manual release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: robhanlon22/rsAirwindowsDocs
+        run: |
+          tag=$(gh release view --json tagName --jq .tagName)
+          [[ "$tag" =~ ^v[1-9][0-9]*$ ]]
+          gh release verify "$tag"
+          gh release download "$tag" --pattern manual.tar.gz
+          gh release verify-asset "$tag" manual.tar.gz
+
+      - name: Stage static files only
+        run: |
+          python3 - <<'PY'
+          import tarfile
+          with tarfile.open("manual.tar.gz", "r:gz") as archive:
+              for entry in archive:
+                  if not (entry.isfile() or entry.isdir()):
+                      raise ValueError(entry.name)
+                  archive.extract(entry, "public", filter="data")
+          PY
+          for file in index.html consolidated/index.html meter/index.html api/index.html pagefind/pagefind.js; do
+            test -s "public/$file"
+          done
+
+      - uses: actions/upload-pages-artifact@v5.0.1
+        with:
+          path: public
+
+  deploy:
+    needs: stage
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Publish the verified manual
+        id: deployment
+        uses: actions/deploy-pages@v5.0.1

@@ -2558,8 +2558,8 @@ https://github.com/VCVRack/Rack/blob/v2/LICENSE.md
 
 Consolidated and its browser registry
 
-The offline browser, registry, Consolidated guides, screenshots, presets,
-CLAP and VST3 timer checks, AUv3 control and render support,
+The offline browser, registry, CLAP and VST3 timer checks,
+AUv3 control and render support,
 LV2 host support, Rack polyphony, CV processing and Rack build tools
 include work adapted from
 rsAirwindowsConsolidated and Airwindows Consolidated.

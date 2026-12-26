@@ -82,7 +82,7 @@ pub(super) fn check() -> Result<()> {
     if args.next_if(|a| a == "--presets").is_some() {
         let root = args
             .next()
-            .context("expected the built manual's presets directory")?;
+            .context("expected the staged presets directory")?;
         NSApplication::sharedApplication(main).finishLaunching();
         return presets::check(std::path::Path::new(&root));
     }

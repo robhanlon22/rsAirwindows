@@ -41,7 +41,7 @@ for the fields available without an audio engine.
 | Data | Source |
 | --- | --- |
 | Controls, defaults, timing, and console support | [Catalog](../catalog/) |
-| Summaries, listening exercises, and signal paths | [Editorial files](../site/src/data/) |
+| Summaries, listening exercises, and signal paths | [Editorial files](data/) |
 | Chris Johnson’s original articles | [Airwindopedia](../Airwindopedia.txt) |
 | Menu order, collections, and suitability for mono input | [Registry](registry.tsv) and [supplemental assignments](build.rs) |
 
@@ -58,11 +58,15 @@ and test searches in both directories.
 
 ## Check a change
 
-Run `cargo test --locked -p airwindows-manual --all-features` from the
-workspace root, then [build the manual](../site/README.md#preview-a-complete-build).
-The optional `consolidated-presets` feature exposes the two actual
-[Consolidated presets](../site/public/consolidated/presets/) per listed
-effect for independent AUv2 and AUv3 host tests. Use the
-[preset instructions](../site/README.md#update-a-preset) to regenerate
-them. The [individual plug-in presets](../site/public/presets/) use
-different component IDs and state.
+From the workspace root, run the browser and exporter tests. The second
+command writes the same catalog that the shared manual uses.
+
+```sh
+cargo test --locked -p airwindows-manual
+cargo run --locked -q -p airwindows-manual --bin export_catalog > target/catalog.json
+```
+
+The [editorial guide](../docs/manual/README.md) covers listening notes,
+upstream comparisons, and individual Audio Unit presets. Consolidated
+keeps its own [preset files and host tests](https://github.com/robhanlon22/rsAirwindowsConsolidated/blob/main/site/README.md#audio-unit-presets)
+because it has a different plug-in identity and state format.
