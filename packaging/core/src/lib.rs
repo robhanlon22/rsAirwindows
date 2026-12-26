@@ -3,6 +3,7 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+pub mod rack;
 mod target;
 pub use target::Target;
 #[cfg(target_os = "macos")]

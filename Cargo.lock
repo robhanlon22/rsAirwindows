@@ -211,6 +211,7 @@ name = "airwindows-packaging"
 version = "0.0.0"
 dependencies = [
  "object",
+ "serde_json",
  "tempfile",
  "tiny-skia",
  "zip",
