@@ -269,6 +269,7 @@ jobs:
       matrix:
         os: [ubuntu-24.04]
         format: [clap, vst3]
+        abi: [native, i686]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     steps: &native-steps
@@ -276,11 +277,37 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Install the matching 32-bit Rust target
+        if: matrix.abi == 'i686'
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Linux ]]; then
+            triple=i686-unknown-linux-gnu
+          else
+            triple=i686-pc-windows-msvc
+          fi
+          rustup target add "$triple"
+          echo "I686_TARGET=$triple" >> "$GITHUB_ENV"
+      - name: Install the Linux host and editor runtime
+        if: runner.os == 'Linux'
+        run: |
+          packages=(xvfb xauth fonts-dejavu-core lilv-utils)
+          suffix=
+          if [[ -n "$I686_TARGET" ]]; then
+            sudo dpkg --add-architecture i386
+            packages+=(gcc-multilib)
+            suffix=:i386
+          fi
+          runtime=(libx11-xcb1 libxkbcommon-x11-0 libxcb-cursor0 libxcb-shape0 libxcb-xfixes0
+                   libxcb-randr0 libxcb-xinput0 libxkbfile1 libfontconfig1 libegl1 libegl-mesa0
+                   libgl1 libgl1-mesa-dri libgles2)
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends "${packages[@]}" "${runtime[@]/%/$suffix}"
       - name: Stamp the native packages before computing cache keys
         run: cargo xtask release --stamp
       - uses: Swatinem/rust-cache@v2.9.3
         with:
-          key: ${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}
+          key: ${{ matrix.format }}-${{ matrix.abi }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}
           cache-workspace-crates: "true"
       - name: Check Mac-only code
         if: matrix.format == 'au'
@@ -297,25 +324,43 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ci-dist
-          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'catalog/**', 'plugins/**', 'packaging/**', 'build/**', 'host-kit/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
+          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.abi }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'catalog/**', 'plugins/**', 'packaging/**', 'build/**', 'host-kit/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
       - name: Package and check the catalog or a representative selection
         shell: bash
         env:
           FORMAT: ${{ matrix.format }}
           CACHED: ${{ steps.packages.outputs.cache-hit }}
+          LIBGL_ALWAYS_SOFTWARE: "1"
+          LP_NUM_THREADS: "2"
         run: |
+          flags=()
+          target=()
+          if [[ -n "$I686_TARGET" ]]; then
+            flags=(--i686)
+            target=(--target "$I686_TARGET")
+          fi
           effects=()
           if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
             effects=(BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono)
           fi
           if [[ "$CACHED" != true ]]; then
-            cargo xtask package "$FORMAT" --out ci-dist "${effects[@]}"
+            cargo xtask package "$FORMAT" "${flags[@]}" --out ci-dist "${effects[@]}"
           fi
+          if [[ "$RUNNER_OS" == Linux || -n "$I686_TARGET" ]]; then
+            cargo xtask verify "$FORMAT" "${flags[@]}" --out ci-dist "${effects[@]}"
+          fi
+
+          screen=()
           if [[ "$RUNNER_OS" == Linux ]]; then
-            cargo xtask verify "$FORMAT" --out ci-dist "${effects[@]}"
-          else
-            RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist" cargo test --locked -p airwindows-host --test packaged -- --ignored --exact "$FORMAT"
+            screen=(xvfb-run -a -s "-screen 0 1600x1000x24")
+            if [[ "$FORMAT" == clap ]]; then
+              "${screen[@]}" cargo test --locked "${target[@]}" --all-features \
+                -p airwindows-packaging -p airwindows-lv2-core -- --include-ignored
+            fi
           fi
+          export RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist"
+          "${screen[@]}" cargo test --locked "${target[@]}" -p airwindows-host \
+            --features editor-checks --test packaged -- --ignored --exact "$FORMAT"
       - name: Upload the platform and format ZIP
         uses: actions/upload-artifact@v7.0.2
         with:
@@ -332,9 +377,11 @@ jobs:
       matrix:
         os: [windows-2025, macos-15]
         format: [clap, vst3]
+        abi: [native]
         include:
-          - os: macos-15
-            format: au
+          - { os: windows-2025, format: clap, abi: i686 }
+          - { os: windows-2025, format: vst3, abi: i686 }
+          - { os: macos-15, format: au, abi: native }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
     steps: *native-steps
