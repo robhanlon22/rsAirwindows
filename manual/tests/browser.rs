@@ -34,21 +34,6 @@ fn every_entry_is_reachable_and_documented() {
     );
 }
 
-#[cfg(feature = "consolidated-presets")]
-#[test]
-fn preset_downloads_are_distinct_for_each_au_format() {
-    let presets = airwindows_manual::CONSOLIDATED_PRESETS;
-    assert_eq!(presets.len(), 8);
-    let mut bytes = std::collections::HashSet::new();
-    for &(effect, v2, v3) in presets {
-        assert!(find(effect).is_some());
-        for data in [v2, v3] {
-            assert!(bytes.insert(data));
-            assert!(data.starts_with(b"<?xml"));
-        }
-    }
-}
-
 #[test]
 fn membership_search_and_empty_favorites() {
     let mut browser = Browser::default();

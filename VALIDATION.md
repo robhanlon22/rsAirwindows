@@ -92,12 +92,13 @@ state immediately, then allows AudioToolbox to refresh its cached readout.
 The host opens, resizes and reopens all 13 console editors plus one
 generic parameter view and one effect without controls.
 
-To test the eight generated presets after [building the manual](site/README.md),
-run the following from the workspace root. Each factory must restore its
-AUv3 file and reject its AUv2 counterpart.
+Stage the [eight pairs of presets](docs/manual/README.md#update-a-preset)
+from the workspace root. Each factory must restore its AUv3 file and
+reject its AUv2 counterpart.
 
 ```sh
-cargo run --locked -p airwindows-auv3 --example auv3_host -- --presets site/dist/presets
+cargo run --locked -p airwindows-manual --bin au_starts -- target/presets
+cargo run --locked -p airwindows-auv3 --example auv3_host -- --presets target/presets
 ```
 
 The [registration check](auv3/examples/host/registry.rs) runs separately
@@ -262,7 +263,7 @@ For 14 more outliers, extend the held comparison to 2.8 seconds on the unchanged
 
 ### Original AU settings
 
-Compare the [MacAU initial values](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/MacAU) with the [VST constructors](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/LinuxVST/src). The [eight presets](site/public/presets) offer the AU starting sounds without changing plug-in IDs, normalized defaults or session recall. Each file was exported through the rsAirwindows AU's native ClassInfo property, loaded into a second instance and checked against the displayed controls. The [manual settings](site/src/data/au-starts.json) also work in CLAP and VST3.
+Compare the [MacAU initial values](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/MacAU) with the [VST constructors](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/LinuxVST/src). The [eight presets](docs/manual/presets) offer the AU starting sounds without changing plug-in IDs, normalized defaults or session recall. Each file was exported through the rsAirwindows AU's native ClassInfo property, loaded into a second instance and checked against the displayed controls. The [manual settings](docs/manual/au-starts.json) also work in CLAP and VST3.
 
 | Effect | Existing start | Optional AU start |
 | --- | --- | --- |

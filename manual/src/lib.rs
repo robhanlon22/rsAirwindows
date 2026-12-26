@@ -11,11 +11,6 @@ pub use browser::{Browser, Collection, Direction, Order};
 /// Source menu order, collections and mono compatibility from AirwinRegistry.
 pub const REGISTRY_TSV: &str = include_str!("../registry.tsv");
 
-/// Downloadable (effect name, AUv2, AUv3) presets for native host validation.
-#[cfg(feature = "consolidated-presets")]
-pub const CONSOLIDATED_PRESETS: &[(&str, &[u8], &[u8])] =
-    include!(concat!(env!("OUT_DIR"), "/presets.rs"));
-
 /// Effect metadata with its AirwinRegistry menu position and offline notes.
 #[derive(Debug)]
 #[non_exhaustive]

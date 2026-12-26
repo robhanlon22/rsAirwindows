@@ -10,7 +10,7 @@ use std::{env, fs};
 type Notes = BTreeMap<String, String>;
 
 fn notes(file: &str) -> io::Result<Notes> {
-    let path = format!("../site/src/data/{file}.json");
+    let path = format!("data/{file}.json");
     println!("cargo::rerun-if-changed={path}");
     let notes: Notes = serde_json::from_str(&fs::read_to_string(path)?)?;
     let names: BTreeSet<_> = entries().map(|e| e.metadata.name).collect();
@@ -108,26 +108,9 @@ fn category(name: &str) -> &'static str {
     }
 }
 
-fn presets(out: &Path) -> io::Result<()> {
-    let mut file = fs::File::create(out.join("presets.rs"))?;
-    writeln!(file, "&[")?;
-    for name in notes("au-starts")?.keys() {
-        writeln!(
-            file,
-            r#"({name:?},
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../site/public/consolidated/presets/rs{name}.aupreset")),
-            include_bytes!(concat!(env!("CARGO_MANIFEST_DIR"), "/../site/public/consolidated/presets/auv3/rs{name}-AUv3.aupreset"))),"#
-        )?;
-    }
-    writeln!(file, "]")
-}
-
 fn main() -> io::Result<()> {
     let directory = env::var_os("OUT_DIR").expect("Cargo output directory");
     let out = Path::new(&directory);
-    if env::var_os("CARGO_FEATURE_CONSOLIDATED_PRESETS").is_some() {
-        presets(out)?;
-    }
     let rows = registry();
     let articles = articles()?;
     let summaries = notes("descriptions")?;
