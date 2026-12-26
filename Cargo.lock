@@ -195,6 +195,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clack-extensions",
+ "clack-host",
  "libloading",
  "objc2",
  "objc2-app-kit",

@@ -24,6 +24,11 @@ mod parent;
 pub use parent::Window;
 
 #[cfg(feature = "native")]
+mod timers;
+#[cfg(feature = "native")]
+pub use timers::{ClapTimers, Vst3Frame};
+
+#[cfg(feature = "native")]
 impl std::fmt::Debug for Window {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Window")

@@ -7,13 +7,14 @@ license.workspace = true
 publish = false
 
 [features]
-native = ["dep:anyhow", "dep:clack-extensions", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-quartz-core", "dep:x11rb", "dep:windows-sys"]
+native = ["dep:anyhow", "dep:clack-extensions", "dep:clack-host", "dep:objc2", "dep:objc2-app-kit", "dep:objc2-foundation", "dep:objc2-quartz-core", "dep:x11rb", "dep:windows-sys"]
 
 [dependencies]
 libloading.workspace = true
 vst3.workspace = true
 anyhow = { version = "1", optional = true }
-clack-extensions = { workspace = true, optional = true, features = ["clack-host", "gui"] }
+clack-extensions = { workspace = true, optional = true, features = ["clack-host", "gui", "timer"] }
+clack-host = { version = "0.2", optional = true }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = { workspace = true, optional = true }

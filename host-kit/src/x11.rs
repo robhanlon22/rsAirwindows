@@ -62,7 +62,10 @@ impl Window {
 
     /// Borrow the parent handle for CLAP attachment.
     pub fn clap(&self) -> clack_extensions::gui::Window<'static, '_> {
-        clack_extensions::gui::Window::from_x11_handle(self.id.into())
+        let id = self.id;
+        #[cfg(target_pointer_width = "64")]
+        let id = u64::from(id);
+        clack_extensions::gui::Window::from_x11_handle(id)
     }
 
     /// Check that a visible editor fills the parent.
