@@ -77,13 +77,13 @@ const types = categories.map((label) => ({
       <h1>{consolidated ? 'Consolidated' : 'Plug-in directory'}</h1>
       {consolidated ? (
         <p>
-          Choose from {effects.length} effects in one plug-in or standalone app. Switch sounds, save
-          favorites and read notes in the browser.
+          Choose from {effects.length} effects in one plug-in or standalone app. Search by name or
+          control, save favorites, and read listening notes in the browser.
         </p>
       ) : (
         <p>
-          {effects.length} individual Airwindows effects for CLAP and VST3 on macOS, Windows and
-          Linux. Audio Units on macOS and LV2 on Linux.
+          {effects.length} individual Airwindows effects for CLAP and VST3 on macOS, Windows, and
+          Linux. Use AUv2 or AUv3 on macOS and LV2 on Linux.
         </p>
       )}
       <div class="intro-links">
@@ -91,7 +91,7 @@ const types = categories.map((label) => ({
           Build and install <ArrowRight size={17} />
         </a>
         {consolidated && <a href={current.url('start/#browser')}>Using the browser</a>}
-        <a href={current.url('rack/')}>VCV Rack</a>
+        <a href={current.url('rack/')}>VCV Rack 2</a>
       </div>
     </div>
     {consolidated ? (

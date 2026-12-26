@@ -1,17 +1,53 @@
 ---
+import Copy from './Copy.astro';
 import { product, type Product } from '../lib/products';
 interface Props {
   edition: Product;
 }
-const { name, repo } = product(Astro.props.edition);
+const { name, repo, source, key } = product(Astro.props.edition);
+const suite = key === 'suite';
 ---
 
-<h2 id="download">Source releases</h2>
+<h2 id="download">Get the source</h2>
 <p>
-  For a numbered build, download <code>{name}-N.tar.gz</code> from the{' '}
-  <a href={repo + '/releases/latest'}>latest {name} release</a>. Extract it and run{' '}
-  <code>cargo xtask package{Astro.props.edition === 'suite' ? ' all rsPurestGain' : ''}</code> in
-  the source folder after installing the <a href="#build">build tools</a>. Each project numbers
-  builds from its own main branch. A Git clone reports build 0. Check the included README for the
-  formats and host architectures supported by that build.
+  Download <code>{name}-N.tar.gz</code> from the{' '}
+  <a href={repo + '/releases/latest'}>latest source release</a> and extract it. <code>N</code> is
+  the build number. Each project numbers builds from its own main branch.
+</p>
+<p>
+  If you prefer Git, clone the <a href={repo}>{name} repository</a> instead. A Git checkout or
+  GitHub’s automatic source archive reports build <code>0</code>.
+</p>
+<Copy command={`git clone ${repo}.git\ncd ${name}`} label="Copy Git commands" />
+
+<h2 id="build">Build</h2>
+<p>
+  Install <a href="https://rustup.rs/">rustup</a> and the tools for your platform. The{' '}
+  <a href={source('rust-toolchain.toml')}>toolchain file</a> selects Rust 1.101.0.
+</p>
+<ul>
+  <li>
+    <strong>{suite ? 'macOS' : 'macOS 14 or later'}</strong> —{' '}
+    <a href="https://developer.apple.com/documentation/xcode/installing-the-command-line-tools/">
+      Xcode Command Line Tools
+    </a>
+    .{suite && ' AUv3 requires macOS 14 or later.'}
+  </li>
+  <li>
+    <strong>Windows</strong> — Visual Studio Build Tools with{' '}
+    <strong>Desktop development with C++</strong> and the Windows SDK.
+  </li>
+  <li>
+    <strong>Linux</strong> — a {suite ? 'C' : 'C++'} compiler and the{' '}
+    <a href={source('CONTRIBUTING.md') + '#linux-build-dependencies'}>Linux build dependencies</a>.
+  </li>
+</ul>
+<p>
+  In a terminal, open the folder containing <code>Cargo.toml</code>.
+  {suite ? ' Build one effect.' : ' Build the standalone app.'}
+</p>
+<Copy command={suite ? 'cargo xtask package all rsPurestGain' : 'cargo xtask package app'} />
+<p>
+  The first build fetches the locked dependencies. It writes to <code>dist/</code> and leaves your
+  plug-in folders alone.
 </p>

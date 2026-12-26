@@ -28,15 +28,17 @@ const { url } = product('meter');
     </li>
     <li>
       Use <strong>CH</strong> to select a pair of channels from 1 to 16. Changing channels starts a
-      fresh trace. Follow the <a href={url('#sweep')}>zero-crossing, peak and slew lanes</a> to read
-      the signal. The meter treats ±5 V as full scale.
+      fresh trace. So does changing the channel count on either input. Follow the{' '}
+      <a href={url('#sweep')}>zero-crossing, peak and slew lanes</a> to read the signal. The meter
+      treats ±5 V as full scale.
     </li>
   </ol>
   <h2 id="polyphony">Mono and polyphonic signals</h2>
   <p>
     One input cable feeds both sides of the measurement. Its signal still leaves only the
     corresponding output. A mono cable supplies the same reading for every CH setting. A polyphonic
-    cable contributes zero for a missing voice.
+    cable contributes zero for a missing voice. If neither cable supplies the selected voice, the
+    sweep waits.
   </p>
   <p>
     For example, connect a four-voice chord to the left input and a mono bass to the right. Turn CH
@@ -51,7 +53,8 @@ const { url } = product('meter');
   <p>
     Press <strong>RESET</strong> or send a rising edge to <strong>TRIG</strong> to clear the sweep,
     the partial measurement window, the score and manual hold. A high gate keeps the fresh display
-    frozen. Both CV inputs switch on at 1 V and rearm at 0.1 V.
+    frozen. Both CV inputs switch on at 1 V and rearm at 0.1 V. Bring <strong>TRIG</strong> low
+    between resets.
   </p>
   <p slot="credits">
     Chris Johnson created <a href="https://github.com/airwindows/Meter">Airwindows Meter</a>.{' '}

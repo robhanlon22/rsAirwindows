@@ -18,36 +18,49 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
   description="Trace a control through the Rust DSP library, test a plug-in in each native format and compare renders with Airwindows."
 >
   <article class="guide">
-    <h1>Developers</h1>
+    <h1>rsAirwindows for developers</h1>
     <p class="lead">
-      The <a href={api}>Rust API reference</a> covers the processing library shared by CLAP, VST3
-      and Audio Units. To see how a host control changes the sound, follow one gain adjustment
-      through the code.
+      Use the <a href={url('api/airwindows_processors/')}>Rust processor API</a> to render audio
+      without a plug-in host. All six plug-in formats run the same <a href={api}>DSP kernels</a>.
+      Follow one gain adjustment from the host to the samples.
     </p>
 
     <h2 id="signal-path">Follow the gain control</h2>
     <ol>
       <li>
         Find <code>PurestGain</code> in the <a href={catalog}>catalog</a>. Its{' '}
-        <a href={api + 'struct.Metadata.html'}>metadata</a> lists the plug-in ID, ordered controls
+        <a href={api + 'struct.Metadata.html'}>metadata</a> lists the plug-in ID, ordered controls,
         and the latency reported to the host for delay compensation.
       </li>
       <li>
-        The <a href={source('plugins/purest_gain/src/metadata.rs')}>control declaration</a> sets the
-        Gain range from −40 to +40 dB. CLAP accepts decibels for this linear range. VST3 automation
-        and Audio Unit edits send a normalized value. At the midpoint, the{' '}
-        <a href={source('plugins/purest_gain/src/lib.rs')}>processor</a> reads 0 dB from{' '}
-        <code>GAIN.plain</code>.
+        The <a href={source('plugins/purest_gain/src/metadata.rs')}>control declaration</a> sets the{' '}
+        <strong>Gain</strong> range from −40 to +40 dB. For a 6 dB cut, CLAP and LV2 take{' '}
+        <code>-6</code> in decibels. VST3 and both Audio Units take <code>0.425</code> of the
+        control’s travel. The <a href={source('plugins/purest_gain/src/lib.rs')}>processor</a> gets
+        −6 dB from <code>GAIN.plain</code>.
       </li>
       <li>
         The <a href={source('dsp/src/purest.rs')}>gain processor</a> converts decibels to a
-        multiplier and smooths it separately from Slow Fade. Keep one{' '}
-        <a href={api + 'trait.Effect.html'}>Effect</a> instance per plug-in so those ramps continue
-        across audio buffers.
+        multiplier of about 0.501 and smooths it separately from <strong>Slow Fade</strong>. Keep
+        one <a href={api + 'trait.Effect.html'}>Effect</a> instance per plug-in so those ramps
+        continue across audio buffers.
       </li>
     </ol>
 
-    <h2 id="local-checks">Test a change</h2>
+    <h2 id="rust">Use the processor in Rust</h2>
+    <p>
+      The <a href={source('processors/README.md')}>Rust guide</a> starts with a delayed impulse.
+      Query a <a href={url('api/airwindows_processors/struct.Descriptor.html')}>descriptor</a> for
+      the supported rates, controls, and latency before you allocate a processor. For a repeatable
+      offline render, select clean processing and check whether the effect accepts a seed. Clean
+      processing keeps intentional noise and reverb tails.
+    </p>
+    <p>
+      See the <a href={source('PORTING.md')}>porting notes</a> for sample-rate calibration,
+      automation timing, and the distinction between processor latency and audible echoes.
+    </p>
+
+    <h2 id="local-checks">Check a change</h2>
     <p>
       Follow <a href={url('start/')}>Get started</a> to set up your computer. Each effect is a
       separate Cargo package. Its{' '}
@@ -57,13 +70,18 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
       declaration connects the kernel and metadata to the host adapters and the shared tests. From
       the repository root, check just the PurestGain processor and its shared DSP helpers.
     </p>
-    <Copy command="cargo check --locked -p rs-purest-gain --lib" />
+    <Copy
+      command={
+        'cargo check --locked -p rs-purest-gain --lib\ncargo test --locked -p rs-purest-gain --lib'
+      }
+    />
     <p>
-      Before submitting a change, run rustfmt, Clippy and the full test suite. The{' '}
+      From a full Git clone, run rustfmt, Clippy, and the workspace tests. The{' '}
       <a href={source('catalog/tests/display.rs')}>display tests</a> check whether typing a value
       back into a control preserves the setting.
     </p>
     <Copy command={checks.join('\n')} />
+    <h2 id="host">Test the packaged plug-ins</h2>
     <p>
       Build rsPurestGain in the per-effect formats and load it in the native test hosts. They read
       directly from <code>dist/</code>, so your installed plug-ins stay untouched.
@@ -94,10 +112,11 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
       When refactoring, record a VST3 baseline before editing the processor. Rebuild the bundles and
       compare both processing precisions. AUv2, AUv3 and LV2 process 32-bit float audio. CLAP and
       VST3 support both 32-bit and 64-bit float audio. For audio fixes, add a regression test and
-      compare with the original Airwindows code. The{' '}
+      compare with the corrected C++ reference. The <code>--upstream</code> profile measures the
+      difference from the original. The{' '}
       <a href={source('validation/README.md')}>comparison guide</a> covers both workflows. The{' '}
       <a href={source('VALIDATION.md')}>validation record</a> lists the signals, sample rates, known
-      differences and limits of each comparison.
+      differences, and limits of each comparison.
     </p>
 
     <h2 id="contributing">Contribute</h2>
@@ -123,10 +142,10 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
       <a href="https://www.airwindows.com/">plug-in articles</a>. Paul Walker created{' '}
       <a href="https://github.com/baconpaul/airwin2rack">Airwindows Consolidated</a>. The{' '}
       <a href={source('manual/registry.tsv')}>original registry</a> supplies categories, mono
-      compatibility and the Basic, Recommended and Latest collections. The{' '}
+      compatibility, and the Basic, Recommended, and Latest collections. The{' '}
       <a href={url('api/airwindows_manual/struct.Entry.html')}>offline browser</a> and the{' '}
       <a href={source('manual/src/bin/export_catalog.rs')}>Rust catalog exporter</a> share listening
-      notes, control names, defaults and timing with each effect page.
+      notes, control names, defaults, and timing with each effect page.
     </p>
     <p>
       See the <a href={url('LICENSE.txt')}>MIT license</a>, the{' '}

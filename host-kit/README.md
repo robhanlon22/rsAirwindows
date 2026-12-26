@@ -1,22 +1,43 @@
-# Native validation host
+# airwindows-host-kit
 
-Use `Module` with trusted, locally built VST3 binaries. Release the last
-controller, component, stream and factory reference before unloading.
-Calling `close` reports the exit hook result. Early returns and unwinding
-release the factory before running that hook automatically.
+The rsAirwindows projects use this crate to test a plug-in from the host
+side. A test opens a local binary, exercises its public interface, and
+unloads it. The product supplies the expected IDs, controls, audio,
+saved state, and editor behavior. The host kit runs in the test process.
 
-The `native` feature provides a test parent for AppKit, Win32 or X11.
-Keep the parent alive through detach. Each product chooses the editor size,
-the X11 readback region and the audio block used to change those pixels.
-The parent checks child geometry and presentation. Each product still
-tests its own ABI, parameters, state, sound and editor behavior.
+## Load a VST3 module
 
-On macOS the same feature provides `DesktopBundles::check`. Pass the host's
-expected product identifiers and release number, independently of the
-packager. It reads the installed metadata with `plutil`, checking property
-types, AU factories and versions as well as bundle identifiers. Provide the
-controller class to require both the app and its embedded AUv3.
+1. Pass the path to the native binary inside a trusted VST3 bundle to
+   [`Module::load`](src/module.rs). Loading executes native code. The
+   module must support the test host’s null handle and allow initialization
+   and shutdown on the calling thread.
+2. Use `Module::factory()` to create the component and controller. Keep the
+   module alive while any interface or callback can still enter it.
+3. Detach the editor and release every interface you obtained, including
+   streams and factory clones. Call `Module::close()` to check the exit
+   hook’s result. On early return or unwinding, the module also releases
+   its factory before it calls the exit hook.
 
-The module loader comes from the rsAirwindows validation host. The native
+## Exercise a native editor
+
+Enable the `native` feature for an AppKit, Win32, or X11 parent. Create a
+`Window` with positive dimensions and keep it alive through detach.
+The parent checks geometry and presentation. Choose an area of the editor
+that should change, then feed the plug-in a signal that changes it.
+[`ClapTimers` and `Vst3Frame`](src/timers.rs) check the host callbacks
+used while an editor is attached.
+
+On Windows, [`verify_mapping`](src/win.rs) checks whether the DLL is
+still mapped. On macOS, [`DesktopBundles::check`](src/bundles.rs) reads
+the staged desktop product’s property lists with `plutil`. Supply
+expected identifiers, subtypes, factories, and build number independently
+of the packager. Pass a controller class to check the app and its embedded
+AUv3 extension too.
+
+Run `cargo test --locked -p airwindows-host-kit --features native` from
+the workspace root. For a real plug-in, follow the
+[packaged plug-in checks](../CONTRIBUTING.md#test-the-packaged-plug-ins).
+
+The VST3 loader comes from the rsAirwindows validation host. The native
 parents adapt the [rsMeter test windows](https://github.com/robhanlon22/rsMeter/tree/47fbe0b/validation/src)
 under their [MIT license](LICENSE).

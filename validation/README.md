@@ -1,75 +1,191 @@
 # Comparing the Rust processors to Airwindows
 
-Run from the workspace root on Linux or macOS with the [pinned Rust toolchain](../rust-toolchain.toml) and Clang. The reference generator compiles and runs code from the supplied checkout. Use the original Airwindows revision `2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89` in a separate directory. If you already have it at `../upstream`, skip the first command.
+Choose the comparison that answers your question.
+
+| Question | Test | What counts as a match |
+| --- | --- | --- |
+| Did the host adapter change the sound? | [Verify a package](#verify-a-package) | The loaded plug-in reproduces its Rust kernel. |
+| Did a refactor change the sound? | [Compare Rust revisions](#comparing-rust-revisions) | The same VST3 host sees identical latency and output bits. |
+| Did a port reproduce the design? | [Compare with C++](#compare-with-c) | The peak error stays within `1e-7` of the corrected reference. |
+| What does an intentional correction change? | [Audit the differences](#auditing-behavior-changes) | Differences from the original agree with the [provenance ledger](PROVENANCE.md) and regression tests. |
+
+Run from the workspace root. The native tests load trusted local builds
+from `dist/`. To use another directory, set `RSAIRWINDOWS_BUNDLES` to
+its absolute path. The tests leave your installed plug-ins alone.
+**Rebuild after editing a processor.** Running the comparator alone
+tests the last packaged binary.
+
+## Verify a package
 
 ```sh
-git worktree add --detach ../upstream 2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89
-cargo xtask package vst3
-cargo run -p airwindows-validation --bin make-reference -- ../upstream
-cargo run -p airwindows-validation --release
-cargo run -p airwindows-validation --bin make-reference -- --f32 ../upstream
-cargo run -p airwindows-validation --release -- --f32
+cargo xtask package all rsPurestGain
+cargo xtask verify all rsPurestGain
 ```
 
-On macOS, replace `cargo xtask package vst3` with `cargo xtask package both` to build the Audio Units required for the additional Mac checks. Linux compares the same references using VST3 only. CI runs the two precision profiles on separate Linux workers using the same test libraries. It caches rendered samples by precision, source revision, compiler, math library and generator inputs. The comparator runs on every change.
+Use the same selection for both commands. `all` includes CLAP and VST3,
+plus AUv2 on macOS. Each effect’s test executable compares the plug-in
+and kernel at identical block boundaries. The float path checks the
+rounded result before the host can replace an invalid value with silence.
+A finite double that overflows a float fails the check.
 
-The comparator loads trusted local bundles from `dist/`. For a custom package directory, set `RSAIRWINDOWS_BUNDLES` to its absolute path. It never installs plug-ins or reads the system plug-in directory.
+- For VST3, the bypass test fills the dry delay across blocks before
+  switching at frame zero. On macOS, `both` selects VST3 and AUv2.
+- For [CLAP](../clap/README.md), use `clap`. The verifier tests both
+  precisions at six rates, saved state, a control edit at frame 37,
+  bypass from frames 79 through 220, and delayed dry audio in a later block.
+- The [format test](host/tests/formats.rs) compares CLAP and VST3 float
+  automation across five block sizes before and after reset. The
+  [recovery tests](host/tests/recovery/main.rs) exercise both VST3
+  precisions. On macOS both tests include AUv2 at float precision.
 
-| C++ reference | Native Rust paths |
-|---|---|
-| 538 VST double-precision effects | VST3 double |
-| 27 effects available only as Mac Audio Units | VST3 double rounded to float, plus AU float on macOS |
-| 538 VST single-precision effects (`--f32`) | VST3 float, plus AU float on macOS, including dither |
-
-Each file begins with a line such as `AWREF1 vst64 corrected LeftoMono`. It identifies the original processor, the rendering path (`vst32`, `vst64` or `au`) and the profile (`upstream` or `corrected`). The comparator checks all three before loading that plug-in. Regenerate files that predate this header.
-
-The rest of the file contains the samples actually sent to the original processors, their normalized controls and the rendered outputs. Each mono channel gets its own AU instance. The comparator checks every path in the table against the same samples. The reported error is the largest across all paths for the case.
-
-The C++ hosts run as separate processes and keep a cache per profile in `target/`. After editing the Rust DSP, **rebuild the affected bundles** and rerun the comparison. Regenerate references after changing upstream, the input signals, the C++ host or its corrections. For a focused comparison, pass the effect names to both `cargo xtask package vst3` and the comparator after `--`.
+Omitting the effect name builds the entire selection. A complete `all`
+verification expects 1,704 plug-ins on macOS or 1,136 on Windows or
+Linux. Missing, duplicate, and unexpected results fail the run. The
+[LV2](../VALIDATION.md#lv2-on-linux), [AUv3](../VALIDATION.md#auv3-on-macos),
+and [VCV Rack 2](../VALIDATION.md#vcv-rack-2) packages have their own hosts.
 
 ## Comparing Rust revisions
 
-The [Rust comparator](src/bin/compare-rust.rs) measures the VST3 binary, including the host’s precision conversions and reported latency. The `vst3-1` recording format distinguishes native output from earlier direct-processor recordings. Each header includes the qualified effect ID (for example, `rsAirwindows.PurestGain`), channel mode, control count and block count. A change in any field invalidates the baseline. Use matching native baselines on both revisions. Before editing the DSP, record a reference on the same machine and pinned toolchain you will use for the check. Choose a new directory outside the checkout or under `target/`. The full recording takes about 3 GB. No audio files go in Git.
+Before changing the DSP, record one effect in a new directory. Keep
+the same machine, toolchain, build profile, and test schedule for both
+revisions. The [comparator](src/bin/compare-rust.rs) runs the VST3
+binary so that the comparison includes host precision conversions.
 
 ```sh
-cargo xtask package vst3
-cargo run --locked --release -p airwindows-validation --bin compare-rust -- record target/before --timings
+cargo xtask package vst3 rsPurestGain
+cargo run --locked --release -p airwindows-validation --bin compare-rust -- record target/before --timings rsPurestGain
 ```
 
-After the change, rebuild the same plug-ins and run `check`. You can check one processor from a full recording while iterating. Keep `catalog.txt` with the binaries. Even a focused check uses it to confirm that recording and reset replay finished.
+After the change, rebuild and compare.
 
 ```sh
-cargo xtask package vst3
-cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before ConsoleXChannel
-cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before --timings
+cargo xtask package vst3 rsPurestGain
+cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/before --timings rsPurestGain
 ```
 
-For the Mac AU and VST3 comparison, run `cargo xtask verify both` on the same selection. Each effect’s test executable compares the packaged plug-ins with its Rust kernel at identical block boundaries. The float path checks the rounded result before the host can replace an invalid value with silence. A finite double that overflows a float fails the check. The VST3 bypass test fills the dry delay across blocks before switching at frame zero.
+Keep `catalog.txt` with the recordings. The recorder writes it only after
+the renders and reset replays finish. An explicit selection can use a
+subset of a full recording. To check the full catalog, omit the names on
+both sides. Allow about 3 GB for the recordings and keep them out of Git.
 
-For [CLAP](../clap/README.md), run `cargo xtask package clap` followed by `cargo xtask verify clap`. The verifier tests both precisions using the same six sample rates. It checks saved state, a control edit at frame 37, bypass from frames 79 through 220, and delayed dry audio at the start of a later block. The [format test](host/tests/formats.rs) compares CLAP and VST3 float automation across five block sizes before and after reset, adding AU on macOS. The [recovery tests](host/tests/recovery/main.rs) exercise both VST3 precisions on every platform and compare the float path with the AU on macOS. The original C++ reference comparison above continues to use VST3 and, on macOS, AU.
+The `vst3-1` header identifies a native recording. It includes the
+qualified ID (such as `rsAirwindows.PurestGain`), channel layout,
+control count, and block count. A changed header invalidates the
+baseline. A full check also verifies catalog order.
 
-Use `all` in both package and verify commands to include all per-effect formats. For the complete AUv3 app, see [AUv3 verification](../VALIDATION.md#auv3-on-macos). The verifier rejects missing, duplicate and unexpected results. A full run checks 1,704 plug-ins on macOS and 1,136 on Windows or Linux.
+### Read a difference
 
-A full check compares catalog order, identity, channel layout, control count, reported latency and the exact output bits for both channels. Both host precision paths run at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. The 88.2 kHz case starts with a 512-frame buffer and a fixed preset. The other cases start with one frame at the catalog defaults. An asymmetric impulse and silence precede automated controls, noise and silent blocks. Record a new baseline with both revisions using the same version of the tool when the schedule changes. Each run compares the whole sequence after reset with the fresh instance. Block sizes range from 1 to 2,048 frames. Both revisions receive identical boundaries because changing the block size can itself change the sound.
+Each pass starts a fresh instance and compares both channels at 44.1,
+48, 88.2, 96, 132.3, and 192 kHz in both precisions. The first block
+holds one frame at the catalog defaults, except at 88.2 kHz, where it
+holds 512 frames with a fixed preset. An asymmetric impulse and silence
+precede automation, noise, and silent blocks. A reset replay must match
+the fresh instance. Keep the same block boundaries on both sides.
+Changing the length of a block can change the sound.
 
-The strict revision check reports differences when comparing 0.3.0 and 0.4.0. For each continuous render, compare the latency words first. If the new report is one frame shorter, compare its first frame with the second old frame and continue across block boundaries up to the last common frame. Begin again on reset. The corrected C++ design clock evaluates the original full convolution with one trailing zero and replaces that zero with the actual input on the next frame. The last tap has zero weight. The original C++ profile is unchanged.
+Compare the latency words first. For example, the 0.4.0 design clock
+removed a frame of delay relative to 0.3.0. To diagnose that change,
+align the first new frame with the second old frame. Continue across
+blocks to the last common frame and restart at each reset. The corrected
+C++ clock computes the full convolution with one trailing zero and
+replaces that zero with the input on the next frame. The last tap has
+zero weight. The strict check still reports the delay change.
 
-For slow splices and reverb tails, use the same `--blocks` and selection on each revision. In this example, blocks 64 through 511 hold the first control at its maximum with the others at their defaults. The final blocks resume automation.
+For long splices and reverb tails, build both effects on each revision.
+Use the same `--blocks` on both sides. In this example, blocks 64 through
+511 hold the first control at maximum and the others at their defaults.
+Automation resumes in the final blocks.
 
 ```sh
+cargo xtask package vst3 Doublelay kCosmos
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- record target/tails --blocks 640 Doublelay kCosmos
+# Change the processor, then rebuild the same selection.
+cargo xtask package vst3 Doublelay kCosmos
 cargo run --locked --release -p airwindows-validation --bin compare-rust -- check target/tails --blocks 640 Doublelay kCosmos
 ```
 
-`--timings` measures the first pass through the VST3 test host, including control updates, sample conversion and one latency check per block. Activation, file I/O and reset replay are outside the timer. Alternate multiple runs of both builds with the machine otherwise idle. To measure with the bundle compiler settings, replace `--release` with `--profile plugin` on both sides. These timings include test host overhead and cannot establish a real-time deadline. Run the [allocation test](../validation/src/checks.rs) and [channel tests](../validation/host/tests/native/independent.rs) as part of `cargo xtask test`.
+`--timings` measures the first render pass, including host control updates,
+sample conversion, and one latency check per block. It excludes activation,
+file I/O, and reset replay. Alternate runs of the two builds on an idle
+machine. Substitute `--profile plugin` for `--release` on both sides to
+compile the host with the bundle settings. Host timings cannot establish
+a real-time deadline. Run the [allocation](src/checks.rs) and
+[channel](host/tests/native/independent.rs) tests with `cargo xtask test`.
 
-If a bug fix changes samples, give it a failing regression and compare with upstream. Capture a new Rust reference after that fix and before restructuring the corrected path.
+When a fix intentionally changes samples, add a regression that fails
+before the fix and compare the result with C++. Record a new Rust
+baseline before refactoring the corrected path.
+
+## Compare with C++
+
+Use Linux or macOS with Clang and the [pinned toolchain](../rust-toolchain.toml).
+The generator compiles and executes code from the checkout you supply.
+Use the [reviewed Airwindows revision](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89).
+From a Git clone with that history, put it in a separate worktree.
+Skip this step if `../upstream` already contains that revision.
+
+```sh
+git worktree add --detach ../upstream 2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89
+```
+
+### Check one port
+
+On macOS use `cargo xtask package both rsPurestGain` for the first
+command. Linux needs VST3 alone. The generator scans the whole source
+tree you supply. Limit the Rust build and the comparison by name.
+The comparator takes the original name, without the `rs` prefix.
+
+```sh
+cargo xtask package vst3 rsPurestGain
+cargo run --locked -p airwindows-validation --bin make-reference -- ../upstream
+cargo run --locked --release -p airwindows-validation -- PurestGain
+cargo run --locked -p airwindows-validation --bin make-reference -- --f32 ../upstream
+cargo run --locked --release -p airwindows-validation -- --f32 PurestGain
+```
+
+Each profile should report `1/1 effects within 1e-7`. Inspect the peak
+error and the first differing sample if it fails. If the comparator
+reports zero frames, check the bundle path, format, and architecture
+before drawing conclusions about the sound.
+
+| C++ reference | Rust paths tested |
+| --- | --- |
+| 538 VST double-precision effects | VST3 double |
+| 27 effects available only as Mac Audio Units | VST3 double rounded to float, plus AUv2 float on macOS |
+| 538 VST single-precision effects (`--f32`) | VST3 float, plus AUv2 float on macOS, including dither |
+
+The C++ hosts run in separate processes. They cache renders per profile
+under `target/`. Regenerate them after changing the source revision,
+input signals, C++ host, or corrections. After a Rust-only change,
+rebuild the selected bundles and rerun just the comparisons.
+
+A file starts with a header such as `AWREF1 vst64 corrected LeftoMono`.
+The comparator checks the path (`vst32`, `vst64`, or `au`), profile
+(`upstream` or `corrected`), and processor before loading the plug-in.
+The rest of the file records the input samples, normalized controls,
+and output. Each mono channel gets its own AU instance. The reported
+error is the largest across all paths for the case.
+
+### Check the whole catalog
+
+Omit names from the package and comparison commands. CI runs the two
+precision profiles on separate Linux workers with the same test libraries.
+It caches renders by precision, source revision, compiler, math library,
+and generator inputs. The comparator runs on each change.
 
 ## Fork variants
 
-The full double/AU comparison requires one reference for each of the 565 catalog entries without a parent. The single-precision run requires all 538 VST sources. The comparator uses the [reviewed MacAU list](au-only.txt) to check both generated manifests. Missing or misclassified entries could otherwise skip the native AU check. Keep this list in sync with the upstream source directories. BiquadStereo, Gatelinked and SampleUndelay are stereo plug-ins with MacAU references. Both profiles reject duplicate reference names and reject fork variants as comparison targets, including with `--upstream`. Use canonical upstream names for focused comparisons, for example `cargo run --locked --release -p airwindows-validation -- ClipOnly3 Mackity Slew4`.
+The complete default run requires 565 originals. The `--f32` run requires
+the 538 with VST sources. Keep the [independent AU list](au-only.txt)
+in sync with the upstream source tree. BiquadStereo, Gatelinked, and
+SampleUndelay are stereo effects with MacAU references.
 
-The three additional processors have independent sound and timing requirements. When a parent changes, run `cargo xtask test` and the [native host checks](../README.md#verify) for the parent and its variant. Compare variant renders to their own baselines at matching controls and sample rates. Record any deliberate differences separately from the C++ pass counts.
+Both profiles reject duplicate names and fork variants, even with
+`--upstream`. Use `ClipOnly3 Mackity Slew4` to compare the parents.
+When a parent changes, run `cargo xtask test` and the
+[native checks](#verify-a-package) on the parent and variant. Compare
+each variant with its own Rust baseline at matching controls and rates.
+Report its results separately from the C++ counts.
 
 | Upstream parent | Fork variant | Check when the parent changes |
 | --- | --- | --- |
@@ -91,7 +207,7 @@ Each processor receives asymmetric impulses, two tones per channel and a silent 
 | 96 kHz | Different settings at each block boundary. PitchDelay and TapeDelay2 hold Time at maximum so an echo reaches the moving filter. |
 | 132.3 and 192 kHz | Repeat the 48 kHz settings to exercise three- and four-frame interpolation |
 
-The [shared rate list](src/lib.rs) also drives the Rust comparison and the two native hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
+The [shared rate list](src/lib.rs) also drives the Rust comparison and the VST3 and AUv2 test hosts. Regenerate old reference files with `make-reference`. The comparator checks the number and order of the rates before accepting a run.
 
 Each fixed-control test exercises AverMatrix with all ten taps and an inverted wet signal. It checks Ultralight3 at zero damping with full wet gain, no predelay and no distance filtering. PitchDelay and TapeDelay2 use maximum Time and Feedback at 0.9 to catch the second repeat. Pitch and Flutter stay centered. The fixed GlitchShifter and TripleSpread settings force the pitch readers to switch within 3,200 frames, while the input tone continues. Most cases last 4,463 frames.
 
@@ -165,13 +281,26 @@ For the [output dither checks](../VALIDATION.md#output-dither-at-zero), compare 
 
 The [provenance ledger](PROVENANCE.md) groups related fixes across effects and distinguishes inherited defects, port regressions and deliberate changes. It lists the revisions covered and the evidence for each attribution.
 
-The default reference applies reviewed corrections to temporary C++ sources. The [comparison tool](src/corrections.rs) checks each edit separately in the 32-bit and 64-bit methods. If a marker moves to the wrong method or disappears, generation stops before publishing the new manifest. The separate `--upstream` profile omits these changes to show their effect. A nonzero exit from these two comparison commands is expected when they detect the fixes.
+The generator applies reviewed corrections to temporary C++ sources.
+It [checks each edit](src/corrections.rs) separately in the float and
+double methods. If a marker moves to the wrong method or disappears,
+generation stops before publishing a manifest.
+
+Use `--upstream` on both commands to compare with the original instead.
+A difference gives the comparator a nonzero exit status. Check the rate,
+channel, first differing frame, and peak error against the correction
+below. For example, the PurestGain run above differs from the original
+during automation at 96 kHz. The Rust port and corrected reference keep
+the gain chase and fade timing in physical time.
+
+These commands assume a full package. For a focused run, append the
+original name to each comparison command.
 
 ```sh
-cargo run -p airwindows-validation --bin make-reference -- --upstream ../upstream
-cargo run -p airwindows-validation --release -- --upstream
-cargo run -p airwindows-validation --bin make-reference -- --upstream --f32 ../upstream
-cargo run -p airwindows-validation --release -- --upstream --f32
+cargo run --locked -p airwindows-validation --bin make-reference -- --upstream ../upstream
+cargo run --locked --release -p airwindows-validation -- --upstream
+cargo run --locked -p airwindows-validation --bin make-reference -- --upstream --f32 ../upstream
+cargo run --locked --release -p airwindows-validation -- --upstream --f32
 ```
 
 | Processor | Corrected behavior |

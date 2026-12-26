@@ -1,17 +1,89 @@
-# rsAirwindows changelog
+# Changelog
 
-## Numbered releases
+For a numbered build, use the `rsAirwindows-N.tar.gz` source file on
+the [release page](https://github.com/robhanlon22/rsAirwindows/releases)
+and [build locally](README.md#build). Each project numbers its own
+builds. The earlier 0.x entries use the versions from those checkouts.
 
-- [LV2 on Linux](README.md#install-the-lv2-catalog) provides all 568 effects in one bundle. Both x86-64 and i686 builds include the 13 X11 console editors.
+## [v676] — 2026-12-26
 
-- [VCV Rack 2](rack/README.md) on Apple silicon and x86-64 Linux now offers one module per effect, with a CV input per parameter, up to 16 stereo voices and six routing modes.
-- Windows editors now use Vulkan or Direct3D 12. Windows and Linux editors release GPU resources without starting detached cleanup threads. On X11, closing a window or failing to open one waits for its thread to finish before the host can unload the plug-in.
-- On macOS 14 or later, [one AUv3 extension](README.md#install-the-auv3-catalog) registers all 568 effects separately. Each has its own subtype and uses the same processor as its AUv2 counterpart. The manual offers separate presets for each format.
-- Fixed a lost first drag in X11 editors. Clicking a control in an unfocused editor now keeps the gesture active while the child receives keyboard focus. Moving focus away still ends the edit.
-- Windows and Linux now build [32-bit x86 CLAP and VST3 plug-ins](README.md#build-for-a-32-bit-x86-host) with `--i686`. The plug-ins use the same kernels, editors and IDs as their 64-bit counterparts.
-- The [manual](https://robhanlon22.github.io/rsAirwindows/) now covers individual plug-ins, [Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/) and [Meter](https://robhanlon22.github.io/rsAirwindows/meter/). Search original articles and guides, open the same effect in either directory and download the preset for the right product and AU format.
-- [airwindows-manual](manual/README.md) supplies the offline browser and web directory from one catalog. The projects share host adapters, native validation helpers, packaging and release tools. The processor kernels, plug-in IDs and automation mappings are unchanged.
-- Each project numbers releases from its own main branch. Download the named source archive for a stamped build. A Git checkout reports build 0.
+- [LV2 on Linux](README.md#install-the-lv2-catalog) provides all 568
+  effects in one bundle. Both x86-64 and 32-bit x86 builds include the
+  13 X11 console editors.
+
+## [v675] — 2026-12-26
+
+- [VCV Rack 2](rack/README.md) on Apple silicon and x86-64 Linux now
+  offers one module per effect. Each control has a CV input. Each
+  module supports up to 16 stereo voices and six routing modes.
+
+## [v674] — 2026-12-26
+
+- On macOS 14 or later, [one AUv3 extension](README.md#install-the-auv3-catalog)
+  registers all 568 effects separately. Each has its own subtype and
+  uses the same processor as its AUv2 counterpart. The manual offers
+  separate presets for each format.
+
+## [v673] — 2026-12-26
+
+- On X11, closing an editor or failing to open one now waits for its
+  window thread to finish before the host can unload the plug-in.
+
+## [v672] — 2026-12-26
+
+- Windows editors now use Vulkan or Direct3D 12. Windows and Linux
+  editors release GPU resources without starting detached cleanup
+  threads that could outlive the plug-in.
+
+## [v671] — 2026-12-26
+
+- Windows and Linux can build [CLAP and VST3 for 32-bit x86 hosts](README.md#build-for-a-32-bit-x86-host)
+  with `--i686`. These builds use the same kernels, editors, and IDs
+  as their 64-bit counterparts.
+- Fixed a lost first drag in X11 editors. Clicking a control keeps
+  the gesture active while the editor receives keyboard focus.
+  Moving focus away still ends the edit.
+
+## [v670] — 2026-12-26
+
+- The [manual](https://robhanlon22.github.io/rsAirwindows/) keeps all
+  navigation links available on small screens when JavaScript is off
+  or fails to load.
+
+## [v669] — 2026-12-25
+
+- The manual now covers individual plug-ins,
+  [Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/),
+  and [Meter](https://robhanlon22.github.io/rsAirwindows/meter/). Search
+  original articles and guides, switch directories on an effect page,
+  and choose a preset for your product and AU format.
+- [airwindows-manual](manual/README.md) supplies the offline browser and
+  web directory from one catalog. The projects share host adapters,
+  native validation helpers, packaging, and release tools. The processor
+  kernels, plug-in IDs, and automation mappings are unchanged.
+
+## [v668] — 2026-12-25
+
+- Maintainers can [rehearse a source release](CONTRIBUTING.md#numbered-builds)
+  with `cargo xtask release`. A publication retry can resume a draft
+  even if its tag has yet to be created.
+
+## [v667] — 2026-12-25
+
+- Verified changes on `main` now produce numbered source releases.
+  CLAP and VST3 show the build number. Cargo and the macOS bundle
+  short version use `N.0.0`. A Git checkout reports build `0`.
+
+[v676]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v676
+[v675]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v675
+[v674]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v674
+[v673]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v673
+[v672]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v672
+[v671]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v671
+[v670]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v670
+[v669]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v669
+[v668]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v668
+[v667]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v667
 
 ## 0.10.1
 

@@ -27,11 +27,11 @@ const routing =
     <a href={url('start/#install')}>Get started with {name}</a>
     <h1>{title} for VCV Rack 2</h1>
     <slot name="intro" />
-    <h2 id="install">Install</h2>
+    <h2 id="install">Install the module</h2>
     <p>
       <a href="#build">Build the Rack module</a> from the{' '}
-      <a href={repo + '/releases/latest'}>numbered source archive</a> or a local checkout. Rack uses
-      a separate 64-bit <code>.vcvplugin</code> package.
+      <a href={repo + '/releases/latest'}>latest source release</a> or a Git checkout. Rack uses a
+      separate 64-bit <code>.vcvplugin</code> package.
     </p>
     <p>
       In Rack, choose <strong>Help → Open user folder</strong>, then quit Rack. Copy the complete
@@ -54,13 +54,14 @@ const routing =
     {routing && <Fragment set:html={routing} />}
     <h2 id="build">Build</h2>
     <p>
-      In the <a href={repo}>{name}</a> workspace, use a matching{' '}
-      <a href="https://vcvrack.com/manual/Building">Rack 2 SDK</a>, C++ compiler, GNU Make, jq,
-      rsync and zstd. Set <code>RACK_DIR</code> to the unpacked SDK.
+      Start in the <a href={url('start/#build')}>{name} source folder</a>. Use a matching{' '}
+      <a href="https://vcvrack.com/manual/Building">Rack 2 SDK</a>, C++17 compiler, GNU Make, jq,
+      rsync, and zstd. Set <code>RACK_DIR</code> to the extracted SDK directory containing{' '}
+      <code>plugin.mk</code>. Adjust the first line to match its location.
     </p>
     <Copy
       command={
-        'export RACK_DIR=/path/to/Rack-SDK\ncargo xtask package rack\ncargo xtask verify rack'
+        'export RACK_DIR="$HOME/Rack-SDK"\ncargo xtask package rack\ncargo xtask verify rack'
       }
     />
     <p>

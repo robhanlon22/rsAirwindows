@@ -1,33 +1,49 @@
-# Mac Audio Units
+# Audio Units on macOS
 
-Each effect has its own optimized AUv2 bundle in `dist/au`. For example,
-`rsSlew4.component` contains the executable `Contents/MacOS/rsSlew4`.
-It registers as `rsAirwindows: rsSlew4` and saves `rsSlew4` as the preset name.
+Use AUv2 to install selected effects as separate components. AUv3 on
+macOS 14 or later puts all 568 entries in a single app extension. The
+host lists each effect separately in either case. Choose a preset that
+matches the product and Audio Unit version.
 
-Run these commands from the workspace root on macOS to build, ad hoc sign
-and verify the bundles, then exercise them with the native host.
+## Build and verify
 
-```sh
-cargo xtask package au
-cargo test --locked -p airwindows-au
-cargo xtask verify au
-```
-
-To verify selected bundles in `dist/au/`, give the verifier the same
-format and effect names you built. Original case-sensitive names also work.
-For custom output, pass the same `--out DIR` to both commands.
+From the workspace root, build two AUv2 components, test the adapter,
+and compare both components with their processors.
 
 ```sh
 cargo xtask package au rsSlew4 rsSampleUndelay
+cargo test --locked -p airwindows-au
 cargo xtask verify au rsSlew4 rsSampleUndelay
 ```
+
+The packager signs each bundle ad hoc. For example, the executable in
+`dist/au/rsSlew4.component/` is `Contents/MacOS/rsSlew4`. It registers
+as `rsAirwindows: rsSlew4` and uses `rsSlew4` as the initial preset name.
+
+Give `package` and `verify` the same case-sensitive names. The `rs` prefix
+is optional. Omit the names from both commands for all 568 components.
+Use `--out DIR` on both to change the output directory.
+
+For AUv3, run the following on a logged-in desktop **before** moving the
+app from `dist/auv3/`. The [AUv3 checks](../VALIDATION.md#auv3-on-macos)
+load the factory, render every processor, and exercise the editor views.
+
+```sh
+cargo xtask package auv3
+cargo xtask verify auv3
+```
+
+Follow [INSTALL.txt](../INSTALL.txt) for system discovery. The local
+verifiers need no installation.
+
+## AUv2 checks
 
 The [native host](../validation/host/src/au.rs)
 loads each trusted local bundle in the corresponding effect’s test executable.
 It compares 64 variable-size blocks with the Rust kernel and repeats the
 sequence after resetting both instances.
 
-The host checks that each manifest declares one effect and its factory
+For AUv2, the host checks that each manifest declares one effect and its factory
 rejects every other catalog subtype. It registers components only in the
 test process and keeps the libraries loaded until exit. It installs nothing.
 Core Audio instantiates, configures and renders each selected effect at
@@ -52,12 +68,15 @@ derived from the [effect key](../dsp/src/identity.rs). For example,
 `rsPurestGain` registers as `aufx D9PL rsAw`. Its bundle ID is
 `rsAirwindows.PurestGain.au`. The catalog checks every subtype for collisions.
 
-The host provides the editor. Each effect accepts noninterleaved 32-bit float
+The 13 consoles provide a [Cocoa view](src/cocoa.rs). Hosts can also use
+their own controls. Each effect accepts noninterleaved 32-bit float
 audio in its declared mono or stereo layout. The engine keeps processing
 during bypass and delays the dry signal by the reported latency. Continuous
 controls accept normalized Float32 values and expose units through text
 conversion. Menus expose zero-based indices and [choice strings](https://developer.apple.com/documentation/audiotoolbox/kaudiounitproperty_parametervaluestrings).
 Direct and scheduled edits use the same ranges.
+
+### Scheduled edits
 
 `AudioUnitSetParameter` and
 `AudioUnitScheduleParameters` share storage for up to 2,048 pending
@@ -75,13 +94,15 @@ ramps.
 
 BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono and RightoMono
 advertise zero tail. Meltdown, SampleDelay and SampleUndelay report a
-rate-dependent bound in seconds. The other 561 effects omit the Tail Time
-property because they have no declared bound.
+rate-dependent bound in seconds. Effects without a bound omit the Tail Time
+property.
 
-Madoggy marks Oversampling as non-real-time and rejects changes at nonzero
+Madoggy marks **Oversampling** as non-real-time and rejects changes at nonzero
 sample offsets. Setting it directly or recalling a preset updates the
 latency property and notifies listeners if the delay changes. The dry
 history uses the same oversampling setting as the wet block.
+
+### Input and saved state
 
 An input connection adopts the upstream bus's supported format. Configure
 the output for the same sample rate before initialization. Replacing a
@@ -104,7 +125,7 @@ normalized `f32` for each parameter in catalog order. The loader checks
 identity, length, version and every value before updating controls. Audio
 history is transient.
 
-## Host boundary
+### Host boundary
 
 The AU entry points use Apple's C calling convention. The host owns the
 instance from its creation until Close, retains callback contexts and
@@ -114,3 +135,30 @@ outputs and allows only one mutable render at a time. Unsafe operations are
 limited to the factory export, host property and buffer memory, Core Foundation
 type conversion and callbacks. The processing and automation module forbids
 unsafe code.
+
+## AUv3 extension
+
+The [factory](../auv3/src/lib.rs) selects a processor by subtype.
+The [Audio Unit](../auv3/src/unit.rs) accepts matching input and output
+rates from 44.1 to 192 kHz and planar 32-bit float audio. All effects
+accept stereo. Mono effects also accept a mono bus. The
+[view controller](../auv3/src/controller.rs) embeds a desk for a console
+and uses the system parameter view for other effects with controls.
+
+[Parameter addresses](../auv3/src/parameters.rs) are zero-based descriptor
+indices. Values stay normalized, including menus. The processor converts
+text and menu labels. Hosts can send steps and continuous ramps across
+blocks. A menu ignores a ramp with nonzero duration. **Oversampling** on
+Madoggy is a setup edit and cannot be scheduled on the render thread.
+
+The [event reader](../auv3/core/src/events.rs) accepts up to 8,192 linked
+events per render. It reads the SDK’s four-byte-aligned event records
+and keeps one active ramp per control. An immediate offset is in the
+range 0–4,095. Use absolute sample times for later positions in a block.
+
+During a ramp the parameter tree exposes the scheduled destination.
+[State capture](../auv3/src/session.rs) uses the last rendered value.
+Reset and resource deallocation cancel the ramp and keep the destination.
+The extension uses the same `rs01` payload layout as AUv2 but validates
+its own [component identity](../auv3/core/src/state.rs). Check the
+[manual presets](../site/README.md#update-a-preset) in the matching format.
