@@ -248,6 +248,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "airwindows-lv2"
+version = "0.0.0"
+dependencies = [
+ "airwindows-catalog",
+ "airwindows-dsp",
+ "airwindows-editor",
+ "airwindows-host-kit",
+ "airwindows-lv2-core",
+ "airwindows-panel",
+ "airwindows-processors",
+ "allocation-counter",
+ "anyhow",
+ "atomic_refcell",
+ "libloading",
+ "lv2-sys",
+]
+
+[[package]]
 name = "airwindows-lv2-core"
 version = "0.0.0"
 dependencies = [
