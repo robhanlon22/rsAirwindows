@@ -1,4 +1,4 @@
-//! Package isolated CLAP, VST3 and macOS Audio Units.
+//! Stage and verify per-effect plug-ins and whole-catalog packages.
 #![forbid(unsafe_code)]
 
 mod archive;

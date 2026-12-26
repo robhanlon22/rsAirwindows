@@ -353,7 +353,7 @@ jobs:
           fi
           if [[ "$FORMAT" == lv2 ]]; then
             "${screen[@]}" cargo test --locked "${target[@]}" --all-features \
-              -p airwindows-lv2-core -- --include-ignored
+              -p airwindows-lv2-core -p airwindows-lv2 --lib --bins -- --include-ignored
             "${screen[@]}" cargo xtask verify lv2 "${flags[@]}" --out ci-dist
           else
             if [[ "$RUNNER_OS" == Linux || -n "$I686_TARGET" ]]; then
