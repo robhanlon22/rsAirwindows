@@ -18,7 +18,7 @@ const catalog = suiteUrl('api/airwindows_manual/struct.Entry.html');
   <article class="guide">
     <h1>Consolidated for developers</h1>
     <p class="lead">
-      The app and the CLAP, VST3, Audio Unit and LV2 plug-ins share a{' '}
+      The app and the CLAP, VST3, AUv2, AUv3, and LV2 plug-ins share a{' '}
       <a href={api}>Rust processing library</a>. Follow one adjustment from the editor to the
       samples, then check the same signal through the packaged plug-ins.
     </p>
@@ -31,45 +31,46 @@ const catalog = suiteUrl('api/airwindows_manual/struct.Entry.html');
         <a href={dspSource('plugins/purest_gain/src/metadata.rs')}>
           rsAirwindows control declaration
         </a>
-        . Gain spans −40 to +40 dB. Slow Fade has its own slot.
+        . <strong>Gain</strong> spans −40 to +40 dB. <strong>Slow Fade</strong> has its own slot.
       </li>
       <li>
         Type <strong>−6</strong> on the first dial. The{' '}
         <a href={source('editor/src/input.rs')}>editor</a> uses the{' '}
         <a href={api + 'trait.Parameters.html'}>display parser</a> to turn the text into 0.425 of
-        the control’s travel. The host receives a begin, value and end gesture for slot 0.
+        the control’s travel. The host receives a begin, value, and end gesture for slot 0.
       </li>
       <li>
         Each host callback borrows a <a href={api + 'struct.Block.html'}>Block</a> from the{' '}
         <a href={api + 'struct.Session.html'}>Session</a>. It applies the input trim, runs the{' '}
         <a href={dspSource('plugins/purest_gain/src/lib.rs')}>selected processor</a>, folds stereo
-        to mono if requested and applies the output trim. The{' '}
+        to mono if requested, and applies the output trim. The{' '}
         <a href={dspSource('dsp/src/purest.rs')}>gain processor</a> smooths the multiplier
         separately from Slow Fade.
       </li>
       <li>
         Change to Galactic. The control thread prepares the reverb and publishes its settings
-        together. The audio thread picks it up at a buffer boundary. The first slot now controls
-        Replace. The four global controls keep their positions.
+        together. The audio thread picks it up at a buffer boundary. The first slot now controls{' '}
+        <strong>Replace</strong>. The four global controls keep their positions.
       </li>
     </ol>
 
-    <h2 id="local-checks">Test a change</h2>
+    <h2 id="local-checks">Check a change</h2>
     <p>
       Follow <a href={url('start/#build')}>Get started</a> to set up your computer. The library
       tests exercise both precisions without opening an audio device.
     </p>
     <Copy command="cargo test --locked -p rs-consolidated" />
     <p>
-      From a full Git clone, check formatting, Clippy, the original registry, AU presets and
+      From a full Git clone, check formatting, Clippy, the original registry, AU presets, and
       workspace tests. The <a href={source('validation/README.md')}>comparison guide</a> explains
       how to run the reference checks.
     </p>
     <Copy command={'cargo xtask check\ncargo xtask test'} />
+    <h2 id="host">Test the packaged plug-ins</h2>
     <p>
       Package the app and plug-ins, then load the actual binaries in the test hosts. They read from{' '}
-      <code>dist/</code> and register AUv2 for that process. Leave off <code>--gui</code> to skip
-      the window checks.
+      <code>dist/</code>. On macOS they register AUv2 for that process. Leave off <code>--gui</code>{' '}
+      to skip the window checks.
     </p>
     <Copy command={'cargo xtask package\ncargo xtask verify --gui'} />
     <p>
@@ -81,22 +82,23 @@ const catalog = suiteUrl('api/airwindows_manual/struct.Entry.html');
 
     <h3>Check the other hosts</h3>
     <p>
-      On macOS, load the experimental AUv3 controller and check the preset list, manual downloads,
-      document recall, scheduled changes and native window. Add <code>-- --headless</code> to skip
-      the window.
+      On macOS, load the experimental AUv3 controller and check the preset list, the manual’s AUv3
+      presets, document recall, scheduled changes, and native window. Add <code>-- --headless</code>{' '}
+      to skip the window.
     </p>
     <Copy command="cargo run --locked -p rs-consolidated-auv3 --example auv3_host" />
     <p>
       On Linux, install Lilv’s command-line tools and run <code>cargo xtask verify --lv2-info</code>
-      . For 32-bit Windows or Linux plug-ins, add <code>--i686</code> to both the package and
-      verification commands. The LV2 check covers the X11 editor and state declarations, port order,
-      latency port and every LV2 factory preset against the app’s directory.
+      . It checks the X11 editor and state declarations, port order, latency port, and every factory
+      preset against the shared catalog. A native build also checks the app’s <code>--list</code>{' '}
+      and <code>--version</code> output. For a 32-bit x86 host on Windows or Linux, add{' '}
+      <code>--i686</code> to both the package and verification commands.
     </p>
     <p>
       For <a href={url('rack/')}>VCV Rack</a>, the{' '}
       <a href={dspSource('rack/core/src/routing.rs')}>Rust routing code</a> collects each stereo
       voice in a small block and sends normalized knob and CV values to the same processor. The SDK
-      bridge handles Rack’s widgets, cables and patch keys. The{' '}
+      bridge handles Rack’s widgets, cables, and patch keys. The{' '}
       <a href={source('validation/rack.cpp')}>Rack host check</a> loads the staged module without
       adding it to your plug-in folder.
     </p>
@@ -120,13 +122,13 @@ const catalog = suiteUrl('api/airwindows_manual/struct.Entry.html');
     <h2 id="credits">Sources and credits</h2>
     <p>
       Chris Johnson wrote <a href="https://github.com/airwindows/airwindows">Airwindows</a>, the{' '}
-      <a href="https://www.airwindows.com/airwindopedia/">Airwindopedia</a> and the original{' '}
-      <a href="https://www.airwindows.com/">plug-in articles</a>. Paul Walker created{' '}
-      <a href="https://github.com/baconpaul/airwin2rack">Airwindows Consolidated</a>. The browser
-      and directory use its{' '}
+      <a href="https://www.airwindows.com/wp-content/uploads/Airwindopedia.txt">Airwindopedia</a>{' '}
+      and the original <a href="https://www.airwindows.com/">plug-in articles</a>. Paul Walker
+      created <a href="https://github.com/baconpaul/airwin2rack">Airwindows Consolidated</a>. The
+      browser and directory use its{' '}
       <a href={dspSource('manual/registry.tsv')}>collections and categories</a>. The{' '}
       <a href={dspSource('manual/src/bin/export_catalog.rs')}>Rust catalog exporter</a> supplies the
-      same controls, defaults and latency as the plug-ins.
+      same controls, defaults, and latency as the plug-ins.
     </p>
     <p>
       See the <a href={source('LICENSE')}>MIT license</a> and{' '}

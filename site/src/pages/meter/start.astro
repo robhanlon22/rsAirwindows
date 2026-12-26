@@ -3,9 +3,8 @@ import HostWidth from '../../components/HostWidth.astro';
 import Downloads from '../../components/Downloads.astro';
 import PluginFolders from '../../components/PluginFolders.astro';
 import Manual from '../../layouts/Manual.astro';
-import Copy from '../../components/Copy.astro';
 import { product } from '../../lib/products';
-const { source, url, repo } = product('meter');
+const { url } = product('meter');
 ---
 
 <Manual
@@ -13,75 +12,72 @@ const { source, url, repo } = product('meter');
   guide="meter/start/"
   title="Get started"
   section="Get started"
-  description="Build and install rsMeter on macOS, Windows or Linux. Analyze WAV files and real-time inputs, or install the plug-in in your DAW."
+  description="Build and install rsMeter on macOS, Windows, or Linux. Inspect a WAV or live input, or watch a stereo track in your audio host."
 >
   <article class="guide">
     <h1>Set up rsMeter</h1>
     <p class="lead">
-      Use rsMeter on its own to inspect a file or input. To watch a mix as it plays, install the
-      plug-in in your audio host. For a modular patch, see{' '}
+      Open a WAV or measure a live input in the standalone app. To watch a mix as it plays,{' '}
+      <a href="#install">install the plug-in</a> in your audio host. For a modular patch, see{' '}
       <a href={url('rack/')}>Meter for VCV Rack 2</a>.
     </p>
+
     <Downloads edition="meter" />
-    <p>Mac builds require macOS 14 or later. They use ad-hoc signatures without notarization.</p>
-    <h2 id="standalone">Open a WAV or monitor input</h2>
-    <p>
-      Open <code>rsMeter.app</code> on macOS, <code>rsMeter.exe</code> on Windows or{' '}
-      <code>rsMeter</code> on Linux. The app has no audio output.
-    </p>
-    <ul>
+
+    <h2 id="standalone">Run the app</h2>
+    <ol>
       <li>
-        Drop a WAV on the window or choose <strong>Open WAV</strong>. The file advances silently at
-        its own sample rate.
+        Open <code>dist/rsMeter.app</code> on macOS, <code>dist/rsMeter.exe</code> on Windows, or{' '}
+        <code>dist/rsMeter</code> on Linux.
       </li>
       <li>
-        Choose <strong>Start input</strong> to monitor the default input. Grant microphone access if
-        prompted. <strong>Stop</strong> releases the input.
+        Drop a WAV onto the window or choose <strong>Open WAV</strong> (<kbd>⌘O</kbd> on macOS,{' '}
+        <kbd>Ctrl+O</kbd> elsewhere). The file advances silently at its own sample rate. The app has
+        no audio output.
       </li>
-    </ul>
+      <li>
+        Press <kbd>H</kbd> to hold the sweep on an attack. Press it again to resume from the same
+        sample. Press <kbd>R</kbd> to clear the trace and score.
+      </li>
+    </ol>
     <p>
-      Both sources use the first two channels. Mono feeds both sides. Press <kbd>H</kbd> to hold or
-      resume and <kbd>R</kbd> to reset. Open another WAV with <kbd>⌘O</kbd> on macOS or{' '}
-      <kbd>Ctrl+O</kbd> on Windows and Linux.
+      At <strong>Finished</strong>, the last sweep stays visible. Reopen the file to measure it from
+      the beginning. Use the <a href={url('#sweep')}>three lanes</a> to compare the attack with the
+      rest of the note.
     </p>
-    <h2 id="install">Install for your account</h2>
+    <h3>Measure live input</h3>
     <p>
-      Quit your host. Copy the whole <code>rsMeter.clap</code> or <code>rsMeter.vst3</code> file or
-      bundle to the matching folder. Create the folder if needed.
+      Choose <strong>Stop</strong> if a file is running, then <strong>Start input</strong> to
+      measure the default device. Allow microphone access if prompted. <strong>Stop</strong>{' '}
+      releases the device. Both WAV and live input use the first two channels and copy a mono signal
+      to both sides. Holding the live display skips the samples that arrive while it’s paused.
     </p>
-    <PluginFolders>
+
+    <h2 id="install">Install a plug-in</h2>
+    <PluginFolders edition="meter">
       <p>
-        For AUv2, copy <code>rsMeter.component</code>. For the experimental AUv3, move{' '}
-        <code>rsMeter.app</code> to Applications and launch it once. Leave the extension inside the
-        app.
+        For experimental AUv3, move <code>rsMeter.app</code> to Applications and open it once. Leave
+        the extension inside the app. AUv2 and AUv3 use different plug-in IDs.
       </p>
     </PluginFolders>
     <p>
-      For LV2 on Linux, copy the whole <code>rsMeter.lv2</code> folder to <code>~/.lv2/</code>. The
-      editor uses X11 or XWayland. The optional time input follows playback. Without transport
-      information the sweep runs freely.
+      For LV2, copy the entire <code>.lv2</code> folder to <code>~/.lv2/</code>. The optional time
+      input follows playback. Without transport information the sweep runs freely.
     </p>
-    <h2 id="check">Check the plug-in</h2>
+
+    <h3 id="check">Check the plug-in</h3>
     <p>
-      Reopen your host and rescan if needed. Look for <strong>rsMeter</strong> under{' '}
-      <strong>rsAirwindows</strong>. Insert it on a stereo track, start playback and{' '}
-      <a href={url('#sweep')}>read the sweep</a>. Click the plot. The traces should pause while the
-      audio continues. Double-click to reset.
+      Reopen your host and rescan. Look for <strong>rsMeter</strong> under{' '}
+      <strong>rsAirwindows</strong>. Insert it on a stereo track and start playback. Click the plot
+      to hold the sweep. The audio should continue unchanged. Double-click to clear the sweep and
+      score and follow playback again.
     </p>
-    <h2 id="build">Build from source</h2>
+    <HostWidth edition="meter" command="cargo xtask package --i686" />
+    <h3 id="rack">VCV Rack 2</h3>
     <p>
-      Install Git, <a href="https://rustup.rs/">rustup</a> and your platform’s build tools. Use
-      Xcode Command Line Tools on macOS or Visual Studio Build Tools with{' '}
-      <strong>Desktop development with C++</strong> on Windows. For Ubuntu see the{' '}
-      <a href={source('.github/workflows/rust.yml')}>Linux build dependencies</a>.
+      On Apple silicon or x86-64 Linux, build the <code>.vcvplugin</code> package separately. See{' '}
+      <a href={url('rack/')}>Meter for VCV Rack 2</a> to patch the meter and hold a sweep with a
+      gate.
     </p>
-    <Copy command={`git clone ${repo}.git\ncd rsMeter\ncargo xtask package`} />
-    <p>
-      Look in <code>dist/</code> for the app and plug-ins. For just one format, append{' '}
-      <code>app</code>, <code>clap</code>, <code>vst3</code>, <code>lv2</code> on Linux or{' '}
-      <code>au</code> on macOS. Follow the <a href="#install">installation steps</a> above.
-    </p>
-    <HostWidth command="cargo xtask package --i686" />
-    <p>The standalone app is included in the 64-bit build.</p>
   </article>
 </Manual>
