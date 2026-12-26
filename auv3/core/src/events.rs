@@ -28,14 +28,16 @@ impl<'a> Events<'a> {
 }
 
 // AudioToolbox omits the union from its generated bindings. These fields
-// follow AUAudioUnitImplementation.h. Never read parameter data from MIDI.
-#[repr(C)]
+// follow the SDK's #pragma pack(4) in AUAudioUnitImplementation.h. Read
+// fields by value and never read parameter data from MIDI.
+#[repr(C, packed(4))]
 struct Header {
     next: *const Header,
     time: i64,
     kind: Kind,
+    reserved: u8,
 }
-#[repr(C)]
+#[repr(C, packed(4))]
 struct Parameter {
     next: *const Header,
     time: i64,
@@ -46,10 +48,13 @@ struct Parameter {
     value: f32,
 }
 const _: () = assert!(
-    std::mem::offset_of!(Parameter, duration) == 20
+    size_of::<Header>() == 20
+        && align_of::<Header>() == 4
+        && size_of::<Parameter>() == 36
+        && align_of::<Parameter>() == 4
+        && std::mem::offset_of!(Parameter, duration) == 20
         && std::mem::offset_of!(Parameter, address) == 24
         && std::mem::offset_of!(Parameter, value) == 32
-        && size_of::<Parameter>() == 40
 );
 
 #[derive(Debug, Clone, Copy)]
