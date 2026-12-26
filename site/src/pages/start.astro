@@ -54,6 +54,19 @@ function plugin(name: string) {
 
     <HostWidth command="cargo xtask package all --i686 rsPurestGain" />
 
+    <h3 id="lv2">All effects as LV2 on Linux</h3>
+    <p>
+      One bundle gives you {effects.length} separate effects. The console editors use X11 and need
+      access to the plug-in instance. You can also use your host’s own controls.
+    </p>
+    <Copy command="cargo xtask package lv2" />
+    <p>
+      Quit your host and copy the entire <code>dist/lv2/rsAirwindows.lv2</code> folder to{' '}
+      <code>~/.lv2/</code>. Keep the two <code>.ttl</code> files with the library. Reopen your host
+      and rescan. For a <a href="#i686">32-bit host</a>, add <code>--i686</code> to the command and
+      use the bundle in <code>dist/i686/lv2/</code>.
+    </p>
+
     <h3 id="auv3">All effects as AUv3 on Mac</h3>
     <p>
       On macOS 14 or later, one app provides {effects.length} separately selectable Audio Units.
@@ -88,6 +101,9 @@ function plugin(name: string) {
         <a href="#auv3">the AUv3 build instructions</a>.
       </p>
     </PluginFolders>
+    <p>
+      For LV2, follow the <a href="#lv2">Linux bundle instructions</a>.
+    </p>
     <p>
       If Windows reports a missing <code>VCRUNTIME140.dll</code>, install the{' '}
       <a href="https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist">

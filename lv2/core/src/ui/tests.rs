@@ -4,6 +4,7 @@ use std::rc::Rc;
 #[derive(Default)]
 struct Counts {
     idle: Cell<usize>,
+    event: Cell<Option<(u32, f32)>>,
     resized: Cell<(u32, u32)>,
     dropped: Cell<bool>,
 }
@@ -24,6 +25,12 @@ impl Editor for Test {
         true
     }
 }
+impl Controls for Test {
+    fn control(&self, port: u32, value: f32) {
+        self.0.event.set(Some((port, value)));
+    }
+}
+
 impl Drop for Test {
     fn drop(&mut self) {
         self.0.dropped.set(true);
@@ -101,6 +108,15 @@ fn x11_widget_round_trip() -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: All callbacks use the original live Test widget on its UI thread.
     unsafe {
         assert_eq!(poll(handle), 0);
+        let value = -2.5_f32;
+        let data = (&raw const value).cast();
+        port_event::<Test>(handle, 4, 4, 0, data);
+        port_event::<Test>(handle, 5, 4, 1, data);
+        port_event::<Test>(handle, 5, 3, 0, data);
+        port_event::<Test>(handle, 5, 4, 0, null());
+        let invalid = f32::NAN;
+        port_event::<Test>(handle, 5, 4, 0, (&raw const invalid).cast());
+        assert_eq!(counts.event.get(), Some((4, -2.5)));
         assert_eq!(configure(handle, 400, 200), 0);
         for w in [-1, 0, 40, 65536] {
             assert_ne!(configure(handle, w, 300), 0);

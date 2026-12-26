@@ -1,0 +1,39 @@
+[package]
+name = "airwindows-lv2"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository = "https://github.com/robhanlon22/rsAirwindows"
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "lv2_manifest"
+path = "src/manifest.rs"
+
+[build-dependencies]
+airwindows-catalog.workspace = true
+
+[dependencies]
+airwindows-catalog.workspace = true
+airwindows-dsp.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+airwindows-processors.workspace = true
+airwindows-lv2-core = { workspace = true, features = ["ui"] }
+airwindows-editor.workspace = true
+airwindows-panel.workspace = true
+atomic_refcell.workspace = true
+lv2-sys.workspace = true
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+airwindows-host-kit = { workspace = true, features = ["native"] }
+allocation-counter.workspace = true
+anyhow = "1"
+libloading.workspace = true
+
+[lints]
+workspace = true

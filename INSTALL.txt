@@ -30,6 +30,12 @@ Windows
 Linux
     CLAP    ~/.clap/
     VST3    ~/.vst3/
+    LV2     ~/.lv2/
+
+    For all 568 LV2 effects, run cargo xtask package lv2. Add --i686 for
+    a 32-bit x86 host. Copy the entire lv2/rsAirwindows.lv2 directory,
+    including its two .ttl files, to the LV2 folder. Use one architecture
+    per scan path.
 
     On Windows and Linux, copy each .clap file or the whole .vst3 folder.
     If your host uses a custom scan path, add that folder to its search list.

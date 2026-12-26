@@ -30,6 +30,39 @@ pub trait Editor: 'static {
     fn resize(&self, width: u32, height: u32) -> bool;
 }
 
+/// An editor that follows host control-port changes, including when the
+/// audio engine is stopped. Only protocol zero (one float) is forwarded.
+pub trait Controls: Editor {
+    /// Display a finite host value without sending it back to the host.
+    fn control(&self, port: u32, value: f32);
+}
+
+/// Receive an LV2 UI port event on a widget created by [open].
+///
+/// # Safety
+/// Call on the UI thread with a null or live handle for this exact `E`.
+/// A non-null buffer must be readable for the supplied number of bytes.
+pub unsafe extern "C" fn port_event<E: Controls>(
+    handle: LV2UI_Handle,
+    port: u32,
+    bytes: u32,
+    format: u32,
+    buffer: *const c_void,
+) {
+    if format != 0 || bytes as usize != size_of::<f32>() || buffer.is_null() {
+        return;
+    }
+    // SAFETY: The host borrows the original UI handle and one float for the call.
+    let Some(view) = (unsafe { handle.cast::<Widget<E>>().as_ref() }) else {
+        return;
+    };
+    // SAFETY: Protocol zero supplied four bytes, possibly at byte alignment.
+    let value = unsafe { buffer.cast::<f32>().read_unaligned() };
+    if value.is_finite() {
+        let _ = catch_unwind(AssertUnwindSafe(|| view.editor.control(port, value)));
+    }
+}
+
 struct Widget<E> {
     // Drop the editor before the connection owning its parent.
     editor: E,

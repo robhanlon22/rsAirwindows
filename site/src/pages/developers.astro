@@ -77,6 +77,13 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
     </p>
     <Copy command={'cargo xtask package auv3\ncargo xtask verify auv3'} />
     <p>
+      On Linux, install the Lilv tools and run these commands with an X11 display. The{' '}
+      <a href={source('lv2/examples/host/check.rs')}>LV2 test host</a> loads all 568 effects,
+      compares the audio with the Rust kernels and opens all 13 console editors. Add{' '}
+      <code>--i686</code> to both commands to verify the 32-bit build.
+    </p>
+    <Copy command={'cargo xtask package lv2\ncargo xtask verify lv2'} />
+    <p>
       The <a href={url('rack/#build')}>Rack 2 build</a> uses a{' '}
       <a href={source('rack/src/bridge.cpp')}>C++ adapter</a> for the Rack SDK and a{' '}
       <a href={source('rack/core/src/lib.rs')}>Rust processor</a> shared with Consolidated for
@@ -85,9 +92,9 @@ const bundles = [build(['rsPurestGain']), 'cargo xtask verify all rsPurestGain']
     </p>
     <p>
       When refactoring, record a VST3 baseline before editing the processor. Rebuild the bundles and
-      compare both processing precisions. AUv2 and AUv3 process 32-bit float audio. CLAP and VST3
-      support both 32-bit and 64-bit float audio. For audio fixes, add a regression test and compare
-      with the original Airwindows code. The{' '}
+      compare both processing precisions. AUv2, AUv3 and LV2 process 32-bit float audio. CLAP and
+      VST3 support both 32-bit and 64-bit float audio. For audio fixes, add a regression test and
+      compare with the original Airwindows code. The{' '}
       <a href={source('validation/README.md')}>comparison guide</a> covers both workflows. The{' '}
       <a href={source('VALIDATION.md')}>validation record</a> lists the signals, sample rates, known
       differences and limits of each comparison.

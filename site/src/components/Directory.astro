@@ -83,7 +83,7 @@ const types = categories.map((label) => ({
       ) : (
         <p>
           {effects.length} individual Airwindows effects for CLAP and VST3 on macOS, Windows and
-          Linux. Audio Units on macOS.
+          Linux. Audio Units on macOS and LV2 on Linux.
         </p>
       )}
       <div class="intro-links">
@@ -194,8 +194,9 @@ const types = categories.map((label) => ({
             <h3>Build saved plug-ins</h3>
             <p>
               Run this command in the <a href={url('start/')}>rsAirwindows folder</a> to build the
-              list in every per-effect format. The <a href={url('start/#auv3')}>AUv3 app</a> and{' '}
-              <a href={url('rack/')}>Rack package</a> each include the whole catalog.
+              list in every per-effect format. The <a href={url('start/#auv3')}>AUv3 app</a>,{' '}
+              <a href={url('start/#lv2')}>LV2 bundle</a> and <a href={url('rack/')}>Rack package</a>{' '}
+              each include the whole catalog.
             </p>
             <Copy command="" />
           </>

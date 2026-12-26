@@ -70,6 +70,8 @@ impl Package {
             #[cfg(target_os = "macos")]
             Format::Auv3 => &["auv3"],
             Format::Rack => &["rack"],
+            #[cfg(target_os = "linux")]
+            Format::Lv2 => &["lv2"],
             Format::Clap => &["clap"],
             Format::Vst3 => &["vst3"],
         }
@@ -100,6 +102,9 @@ enum Format {
     Au,
     /// VCV Rack 2 catalog (Mac arm64 or Linux x64, requires RACK_DIR).
     Rack,
+    /// The full catalog as one Linux LV2 bundle.
+    #[cfg(target_os = "linux")]
+    Lv2,
     /// CLAP only.
     Clap,
     /// VST3 only.

@@ -268,7 +268,7 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04]
-        format: [clap, vst3]
+        format: [clap, vst3, lv2]
         abi: [native, i686]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
@@ -324,7 +324,7 @@ jobs:
         uses: actions/cache@v6.1.0
         with:
           path: ci-dist
-          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.abi }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'catalog/**', 'plugins/**', 'packaging/**', 'build/**', 'host-kit/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
+          key: native-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.abi }}-${{ steps.image.outputs.version }}-${{ matrix.format }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}-${{ hashFiles('.github/workflows/rust.yml', '.cargo/**', 'rust-toolchain.toml', 'Cargo.*', 'dsp/**', 'editor/**', 'gpui/**', 'catalog/**', 'plugins/**', 'processors/**', 'packaging/**', 'build/**', 'host-kit/**', 'xtask/**', format('{0}/**', matrix.format), 'INSTALL.txt', 'LICENSE', 'THIRD_PARTY.txt') }}
       - name: Package and check the catalog or a representative selection
         shell: bash
         env:
@@ -340,28 +340,32 @@ jobs:
             target=(--target "$I686_TARGET")
           fi
           effects=()
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+          if [[ "$FORMAT" != lv2 && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
             effects=(BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono)
           fi
           if [[ "$CACHED" != true ]]; then
             cargo xtask package "$FORMAT" "${flags[@]}" --out ci-dist "${effects[@]}"
           fi
-          if [[ "$RUNNER_OS" == Linux || -n "$I686_TARGET" ]]; then
-            cargo xtask verify "$FORMAT" "${flags[@]}" --out ci-dist "${effects[@]}"
-          fi
-
           screen=()
           if [[ "$RUNNER_OS" == Linux ]]; then
             screen=(xvfb-run -a -s "-noreset -screen 0 1600x1000x24")
             export RSAIRWINDOWS_XVFB_DRAG=1
-            if [[ "$FORMAT" == clap ]]; then
-              "${screen[@]}" cargo test --locked "${target[@]}" --all-features \
-                -p airwindows-packaging -p airwindows-lv2-core -- --include-ignored
-            fi
           fi
-          export RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist"
-          "${screen[@]}" cargo test --locked "${target[@]}" -p airwindows-host \
-            --features editor-checks --test packaged -- --ignored --exact "$FORMAT"
+          if [[ "$FORMAT" == lv2 ]]; then
+            "${screen[@]}" cargo test --locked "${target[@]}" --all-features \
+              -p airwindows-lv2-core -p airwindows-lv2 --lib --bins -- --include-ignored
+            "${screen[@]}" cargo xtask verify lv2 "${flags[@]}" --out ci-dist
+          else
+            if [[ "$RUNNER_OS" == Linux || -n "$I686_TARGET" ]]; then
+              cargo xtask verify "$FORMAT" "${flags[@]}" --out ci-dist "${effects[@]}"
+            fi
+            if [[ "$RUNNER_OS" == Linux && "$FORMAT" == clap ]]; then
+              cargo test --locked "${target[@]}" --all-features -p airwindows-packaging -- --include-ignored
+            fi
+            export RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist"
+            "${screen[@]}" cargo test --locked "${target[@]}" -p airwindows-host \
+              --features editor-checks --test packaged -- --ignored --exact "$FORMAT"
+          fi
       - name: Swap Windows editor DLLs in one process
         if: runner.os == 'Windows' && matrix.format == 'clap'
         shell: bash
