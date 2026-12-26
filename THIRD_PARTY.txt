@@ -27,8 +27,10 @@ SOFTWARE.
 
 bitflags 2.13.2
 https://github.com/bitflags/bitflags
-
 Copyright (c) 2014 The Rust Project Developers
+
+lv2-sys 2.0.0, Jan-Oliver Opdenhövel
+https://github.com/RustAudio/rust-lv2
 
 Permission is hereby granted, free of charge, to any
 person obtaining a copy of this software and associated
@@ -2547,8 +2549,9 @@ SOFTWARE.
 
 Consolidated and its browser registry
 
-The offline browser, registry, Consolidated guides, screenshots and presets
-come from rsAirwindowsConsolidated and Airwindows Consolidated.
+The offline browser, registry, Consolidated guides, screenshots, presets,
+LV2 host support and Rack build tools include work adapted from
+rsAirwindowsConsolidated and Airwindows Consolidated.
 https://github.com/robhanlon22/rsAirwindowsConsolidated
 https://github.com/baconpaul/airwin2rack
 
