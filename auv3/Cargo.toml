@@ -1,0 +1,43 @@
+[package]
+name = "airwindows-auv3"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lints]
+workspace = true
+
+[[bin]]
+name = "rsAirwindowsAUv3"
+path = "src/main.rs"
+
+[[bin]]
+name = "rsAirwindows"
+path = "src/container.rs"
+
+[target.'cfg(target_os = "macos")'.dependencies]
+airwindows-au-core.workspace = true
+airwindows-auv3-core.workspace = true
+airwindows-catalog.workspace = true
+airwindows-dsp.workspace = true
+airwindows-editor.workspace = true
+airwindows-panel.workspace = true
+airwindows-processors.workspace = true
+atomic_refcell.workspace = true
+block2 = "0.6"
+raw-window-handle.workspace = true
+objc2.workspace = true
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSExtensionRequestHandling", "NSString", "NSValue", "NSGeometry", "NSURL"] }
+objc2-app-kit = { workspace = true, features = ["NSViewController", "NSLayoutAnchor", "NSLayoutConstraint", "NSAlert", "NSApplication", "NSWorkspace", "NSButton", "NSRunningApplication", "NSTextField", "NSControl"] }
+objc2-audio-toolbox = { workspace = true, features = ["AUAudioUnit", "AUAudioUnitImplementation", "AUParameters", "block2"] }
+objc2-core-audio-types.workspace = true
+objc2-core-audio-kit = { version = "0.3", default-features = false, features = ["std", "AUGenericViewController", "AUViewController", "objc2-app-kit", "objc2-audio-toolbox"] }
+objc2-avf-audio = { version = "0.3", default-features = false, features = ["std", "AVAudioFormat", "AVAudioTypes", "objc2-core-audio-types"] }
+
+[target.'cfg(target_os = "macos")'.dev-dependencies]
+allocation-counter.workspace = true
+airwindows-host-kit = { workspace = true, features = ["native"] }
+anyhow = "1"
+objc2-foundation = { version = "0.3", default-features = false, features = ["NSDate", "NSRunLoop", "NSPropertyList"] }
