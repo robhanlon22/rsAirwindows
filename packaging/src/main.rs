@@ -41,8 +41,8 @@ struct Selection {
 
 impl Selection {
     fn resolve(args: &Package) -> io::Result<Self> {
+        args.validate()?;
         let target = args.target();
-        target.triple()?;
         let formats = args.formats();
         // A trailing slash can cause lstat to follow the final link.
         let out = args.out.components().collect();
@@ -55,10 +55,16 @@ impl Selection {
         })
     }
 
-    fn stage(&self, root: &Path, binaries: &build::Artifacts, staging: &Path) -> io::Result<()> {
+    fn stage(&self, root: &Path, work: &Path, staging: &Path) -> io::Result<()> {
         for name in archive::DOCUMENTS {
             fs::copy(root.join(name), staging.join(name))?;
         }
+        #[cfg(target_os = "macos")]
+        if self.formats == ["auv3"] {
+            return bundle::auv3(root, &staging.join("auv3"));
+        }
+        let binaries = build::compile(root, work, &self.effects, self.formats, self.target)?;
+        let binaries = &binaries;
         // Each worker owns a distinct set of bundles. Bound concurrent invocations
         // of Apple's signing tools independently of the number of processors.
         let workers = thread::available_parallelism()?.get().min(8);
@@ -123,15 +129,17 @@ impl Selection {
             let directory = self.out.join(format);
             check_directory(&directory)?;
             let extension = if format == "au" { "component" } else { format };
-            let mut names = Vec::with_capacity(self.effects.len());
-            for effect in &self.effects {
-                names.push(bundle::preflight(
-                    self.target,
-                    &directory,
-                    format,
-                    effect.metadata,
-                )?);
-            }
+            let names = match format {
+                #[cfg(target_os = "macos")]
+                "auv3" => vec![bundle::preflight_app(&directory)?],
+                _ => self
+                    .effects
+                    .iter()
+                    .map(|effect| {
+                        bundle::preflight(self.target, &directory, format, effect.metadata)
+                    })
+                    .collect::<io::Result<_>>()?,
+            };
             archive::check(
                 &self.out.join(self.archive_name(format)),
                 format,
@@ -168,7 +176,7 @@ impl Selection {
             let archive = self.out.join(file);
             fs::rename(zip, &archive)?;
             println!(
-                "{} standalone {format} plug-ins in {}",
+                "{} {format} effects in {}",
                 self.effects.len(),
                 archive.display()
             );
@@ -254,16 +262,9 @@ fn main() -> io::Result<()> {
     let work = root.join("target/standalone");
     fs::create_dir_all(&work)?;
     let _lock = lock_build(&work)?;
-    let binaries = build::compile(
-        &root,
-        &work,
-        &selection.effects,
-        selection.formats,
-        selection.target,
-    )?;
     fs::create_dir_all(&selection.out)?;
     with_staging(&selection.out, |staging| {
-        selection.stage(&root, &binaries, staging)?;
+        selection.stage(&root, &work, staging)?;
         selection.publish(staging)
     })
 }
@@ -329,6 +330,42 @@ mod tests {
         let result = test(&dir, &selection);
         fs::remove_dir_all(dir)?;
         result
+    }
+
+    #[test]
+    #[cfg(target_os = "macos")]
+    fn auv3_is_one_native_catalog_with_its_own_identity() -> io::Result<()> {
+        for invalid in ["Slew4", "--i686"] {
+            let args = Package::try_parse_from(["package", "auv3", invalid]).unwrap();
+            assert!(Selection::resolve(&args).is_err());
+        }
+        temporary(|_, prior| {
+            let args = Package::try_parse_from(["package", "auv3"]).unwrap();
+            let mut selection = Selection::resolve(&args)?;
+            selection.out.clone_from(&prior.out);
+            assert_eq!(selection.effects.len(), CATALOG.len());
+            assert_eq!(
+                selection.preflight()?,
+                [("auv3", vec![PathBuf::from("rsAirwindows.app")])]
+            );
+            let app = selection.out.join("auv3/rsAirwindows.app/Contents");
+            let extension = app.join("PlugIns/rsAirwindowsAUv3.appex/Contents");
+            fs::create_dir_all(&extension)?;
+            let plist = |id| format!("<key>CFBundleIdentifier</key><string>{id}</string>");
+            let write = |dir: &Path, id| fs::write(dir.join("Info.plist"), plist(id));
+            write(&app, "unrelated")?;
+            write(&extension, "rsAirwindows.Suite.app.auv3")?;
+            assert!(selection.preflight().is_err());
+            write(&app, "rsAirwindows.Suite.app")?;
+            assert!(selection.preflight().is_ok());
+            write(&extension, "unrelated")?;
+            assert!(selection.preflight().is_err());
+            assert_eq!(
+                fs::read_to_string(extension.join("Info.plist"))?,
+                plist("unrelated")
+            );
+            Ok(())
+        })
     }
 
     #[test]

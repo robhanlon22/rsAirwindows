@@ -76,6 +76,7 @@ dependencies = [
  "airwindows-dsp",
  "airwindows-editor",
  "airwindows-host-kit",
+ "airwindows-packaging",
  "airwindows-panel",
  "airwindows-processors",
  "allocation-counter",
@@ -90,6 +91,7 @@ dependencies = [
  "objc2-core-audio-types",
  "objc2-foundation",
  "raw-window-handle",
+ "serde_json",
 ]
 
 [[package]]

@@ -1,5 +1,11 @@
 use airwindows_dsp::{Descriptor, Metadata};
 use airwindows_host_kit::Window;
+#[path = "bundle.rs"]
+mod bundle;
+#[path = "presets.rs"]
+mod presets;
+#[path = "registry.rs"]
+mod registry;
 #[path = "window.rs"]
 mod window;
 use anyhow::{Context, Result, anyhow, ensure};
@@ -68,7 +74,23 @@ fn create(
 
 pub(super) fn check() -> Result<()> {
     let main = MainThreadMarker::new().context("main thread")?;
-    let mut selected: Vec<_> = std::env::args().skip(1).collect();
+    let mut args = std::env::args_os().skip(1).peekable();
+    if args.next_if(|a| a == "--bundle").is_some() {
+        let app = args.next().context("supply the AUv3 app path")?;
+        bundle::verify(std::path::Path::new(&app))?;
+    }
+    if args.next_if(|a| a == "--presets").is_some() {
+        let root = args
+            .next()
+            .context("expected the built manual's presets directory")?;
+        NSApplication::sharedApplication(main).finishLaunching();
+        return presets::check(std::path::Path::new(&root));
+    }
+    if args.next_if(|a| a == "--registered").is_some() {
+        NSApplication::sharedApplication(main).finishLaunching();
+        return registry::verify();
+    }
+    let mut selected: Vec<_> = args.map(|s| s.to_string_lossy().into_owned()).collect();
     let window = if selected.first().is_some_and(|s| s == "--gui") {
         selected.remove(0);
         Some(Window::new(960, 550)?)

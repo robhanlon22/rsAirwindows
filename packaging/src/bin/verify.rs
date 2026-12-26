@@ -92,7 +92,25 @@ impl Verification {
 }
 
 fn main() -> io::Result<()> {
-    Verification::new(&Package::parse())?.run()
+    let args = Package::parse();
+    args.validate()?;
+    #[cfg(target_os = "macos")]
+    if args.formats() == ["auv3"] {
+        let root = std::env::current_dir()?;
+        let (mut host, _) = airwindows_package::catalog(&root, args.target(), "auv3", "run")?;
+        let app = std::path::absolute(&args.out)?.join("auv3/rsAirwindows.app");
+        let status = host
+            .args(["--example", "auv3_host", "--", "--bundle"])
+            .arg(app)
+            .arg("--gui")
+            .status()?;
+        return if status.success() {
+            Ok(())
+        } else {
+            Err(io::Error::other("AUv3 verification failed"))
+        };
+    }
+    Verification::new(&args)?.run()
 }
 
 #[cfg(test)]
