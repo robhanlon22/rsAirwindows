@@ -25,11 +25,9 @@ const { repo, url, name } = product(edition);
     <slot name="intro" />
     <h2 id="install">Install</h2>
     <p>
-      Download the <code>.vcvplugin</code> artifact from a successful{' '}
-      <a href={repo + '/actions/workflows/rust.yml?query=event%3Aworkflow_dispatch'}>
-        manual Rust build
-      </a>{' '}
-      or <a href="#build">build it locally</a>. Rack uses a separate 64-bit package.
+      <a href="#build">Build the Rack module</a> from the{' '}
+      <a href={repo + '/releases/latest'}>numbered source archive</a> or a local checkout. Rack uses
+      a separate 64-bit <code>.vcvplugin</code> package.
     </p>
     <p>
       In Rack, choose <strong>Help → Open user folder</strong>, then quit Rack. Copy the complete

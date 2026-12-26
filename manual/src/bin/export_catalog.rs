@@ -27,6 +27,10 @@ fn effect(entry: &Entry) -> String {
             "auSubtype",
             u32::from_be_bytes(desc.au_subtype()).to_string(),
         ),
+        (
+            "auv3Subtype",
+            u32::from_be_bytes(desc.auv3_subtype()).to_string(),
+        ),
         ("parent", desc.parent.map_or_else(|| "null".into(), quote)),
         ("module", quote(entry.module)),
         ("category", quote(entry.category)),

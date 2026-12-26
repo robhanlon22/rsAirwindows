@@ -20,8 +20,8 @@ rsAirwindows is a Rust port of Chris Johnson’s [Airwindows](https://github.com
 with **568 audio effects** for macOS, Windows and Linux. It includes the full 565-effect Mac
 catalog, [bug fixes](CHANGELOG.md) and [three fork variants](#fork-variants).
 
-Build **CLAP** and **VST3** on all three platforms, plus **Audio Units
-(AUv2)** on macOS. Each plug-in contains one processor. The `rs` prefix and
+Build **CLAP** and **VST3** on all three platforms, plus **AUv2** and
+**AUv3** on macOS. Each effect has its own host entry. The `rs` prefix and
 separate plug-in IDs let you compare the Rust and original versions side by
 side in the same session.
 
@@ -42,8 +42,7 @@ Choose the attached `rsAirwindows-*.tar.gz` to build with its release number.
 Higher numbers mean newer builds. Check the notes for changes to sound,
 sessions and the Rust API.
 
-The plug-ins support sample rates from 44.1 to 192 kHz. If you have a ZIP,
-follow the [installation instructions](INSTALL.txt).
+The plug-ins support sample rates from 44.1 to 192 kHz.
 
 Rust applications can [link processors directly](processors/README.md).
 Select any subset of the 568 processors with Cargo features. Each has a clean
@@ -82,7 +81,7 @@ if needed. Copy the whole bundle when the plug-in is a directory.
 | Windows | `%LOCALAPPDATA%\Programs\Common\CLAP\` | `%LOCALAPPDATA%\Programs\Common\VST3\` |
 | Linux | `~/.clap/` | `~/.vst3/` |
 
-On macOS, Audio Units go in `~/Library/Audio/Plug-Ins/Components/`. Mac
+On macOS, AUv2 components go in `~/Library/Audio/Plug-Ins/Components/`. Mac
 bundles are signed locally without notarization.
 
 Reopen your host and search for **rsPurestGain** under **rsAirwindows**.
@@ -102,17 +101,26 @@ Names are case-sensitive. Both `Slew4` and `rsSlew4` work.
 | What to build | Command |
 | --- | --- |
 | One CLAP | `cargo xtask package clap rsSlew4` |
-| One Audio Unit (Mac) | `cargo xtask package au rsSlew4` |
+| One AUv2 component (Mac) | `cargo xtask package au rsSlew4` |
+| AUv3 app with all 568 entries (Mac) | `cargo xtask package auv3` |
 | One VST3 | `cargo xtask package vst3 rsPocketVerbs` |
 | All three variants | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
 | All 568 effects | `cargo xtask package` |
 
-The last two commands select all native formats. On macOS, `both`
-selects AU and VST3 only. Each build creates a ZIP per format in
+The last two commands select the per-effect formats. On macOS, `both`
+selects AUv2 and VST3. Each build creates a ZIP per format in
 `dist/` with the plug-ins, [installation notes](INSTALL.txt) and licenses.
 Use `--out DIR` after the format to choose a different output
 directory. For ideas on what to try, browse Chris Johnson’s
 [effect notes](what.txt) or read the [Airwindopedia](Airwindopedia.txt).
+
+### Install the AUv3 catalog
+
+On macOS 14 or later, run `cargo xtask package auv3`. Move
+`dist/auv3/rsAirwindows.app` to Applications and open it once. Leave it
+there and rescan Audio Units in your host. It registers all 568 effects
+separately. AUv2 and AUv3 have different IDs. Use the preset for the
+format you loaded.
 
 ### Build for a 32-bit x86 host
 
@@ -131,16 +139,6 @@ cargo xtask verify all --i686 rsPurestGain
 Find the CLAP and VST3 builds under `dist/i686/`. Choose the architecture
 your host loads. If you use both widths, keep the two builds in separate
 scan folders. The plug-in names and IDs are identical.
-
-### Build on GitHub Actions
-
-Open the [Rust workflow](https://github.com/robhanlon22/rsAirwindows/actions/workflows/rust.yml)
-and choose **Run workflow** to package all 568 effects for macOS arm64,
-Windows x64 and i686, and Linux x64 and i686. From the run summary, download the
-`rsAirwindows-` ZIP for your computer and format. Extract it and follow
-[the installation instructions](INSTALL.txt). These temporary artifacts
-expire after seven days. Automatic checks on pull requests and pushes to
-`main` produce smaller `-selection-` archives containing eight effects.
 
 ## Fork variants
 
@@ -176,14 +174,16 @@ If your host waits for silence, choose an explicit export end time.
 
 ## Verify
 
-An earlier build of all 570 Audio Units passed Apple’s `auval` on Apple silicon. The native
-[AU](au/README.md), [VST3](vst3/README.md) and [CLAP](clap/README.md) checks
+The native
+[AUv2](au/README.md), [VST3](vst3/README.md) and [CLAP](clap/README.md) checks
 compare the plug-ins with their Rust processors at 44.1, 48, 88.2, 96, 132.3 and 192 kHz. See the [test results and limits](VALIDATION.md)
 and [how to compare renders with Airwindows](validation/README.md).
 
 To compare each local format with the Rust processor, run
 `cargo xtask verify all rsPurestGain` after building it. Omit the name
-to verify the full catalog. Verification leaves installed plug-ins alone.
+to verify all per-effect builds. For the AUv3 app, run
+`cargo xtask verify auv3` before moving it. Verification leaves installed
+plug-ins alone.
 
 The [local checks](CONTRIBUTING.md#local-checks) run the same tests as
 [CI](.github/workflows/rust.yml). The [full catalog checks](CONTRIBUTING.md#full-catalog-checks)

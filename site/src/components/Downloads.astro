@@ -15,11 +15,3 @@ const { name, repo } = product(Astro.props.edition);
   builds from its own main branch. A Git clone reports build 0. Check the included README for the
   formats and host architectures supported by that build.
 </p>
-<p>
-  For a prebuilt ZIP, sign in to GitHub and look under <strong>Artifacts</strong> on a successful{' '}
-  <a href={repo + '/actions/workflows/rust.yml?query=event%3Aworkflow_dispatch'}>
-    manual Rust build
-  </a>
-  . Choose your platform and processor. Extract the entire ZIP and follow the{' '}
-  <a href="#install">installation steps</a>. These downloads expire after seven days.
-</p>
