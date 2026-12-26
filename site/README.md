@@ -148,8 +148,23 @@ cargo test --locked -p rs-consolidated-editor previews -- --ignored
 Check the 1,200 × 750 PNGs in `target/previews/`. Copy the 14 matching
 filenames and inspect the controls, meters, and build number. The
 [original preview set](https://github.com/robhanlon22/rsAirwindowsConsolidated/tree/902ce584f16d5ec4f480f1a084f5b8585637bafb/site/public/screens)
-documents the earlier source. The [Meter image](public/meter/rsMeter.png)
-comes from [rsMeter](https://github.com/robhanlon22/rsMeter/blob/47fbe0bf5b719e3439a896890b832582e8fb56a9/docs/rsMeter.png).
+documents the earlier source.
+
+The [Meter image](public/meter/rsMeter.png) comes from the
+[rsMeter host example at `5215a55`](https://github.com/robhanlon22/rsMeter/blob/5215a55dceebe3b89c3f852e8876a59d5935b5a8/editor/examples/host.rs).
+On a Mac with a 2× display, run these commands from that rsMeter checkout.
+
+```sh
+mkdir -p target/previews
+cargo run --locked -p rs-meter-editor --example host -- target/previews
+```
+
+The example captures its own window. Open `target/previews/host.png` and
+check for four falling curves, rising peaks, and the striped cursor. Copy
+the 2,560 × 1,440 image to `site/public/meter/rsMeter.png` in this project.
+The [earlier capture](https://github.com/robhanlon22/rsMeter/blob/47fbe0bf5b719e3439a896890b832582e8fb56a9/docs/rsMeter.png)
+shows the previous display.
+
 Keep the [Consolidated](../manual/LICENSE) and
 [Meter](public/meter/LICENSE.txt) notices with the images.
 

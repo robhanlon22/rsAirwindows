@@ -35,7 +35,11 @@ const { source, url, api } = product('meter');
       </li>
     </ol>
     <p>
-      Resizing changes how many columns you see. The score always uses a 1,280-column cycle.
+      Resizing changes how many columns you see. The score always uses a 1,280-column cycle. The{' '}
+      <a href={source('PORTING.md') + '#ribbon-cursor'}>ribbon cursor</a> shows how the dots are
+      distributed across the rows used to calculate the score.
+    </p>
+    <p>
       Reopening the editor replays up to about 220 seconds of measurements. See the{' '}
       <a href={source('PORTING.md') + '#history-and-replay'}>history and replay notes</a> for what
       happens after a longer pass.
@@ -68,13 +72,20 @@ const { source, url, api } = product('meter');
       with the SDK.
     </p>
     <h2 id="contribute">Contribute</h2>
-    <p>
-      Read the <a href={source('CONTRIBUTING.md')}>contributor guide</a> for local checks and the{' '}
-      <a href={source('.agents/skills/airwindows-meter-sync/SKILL.md')}>Meter sync skill</a> for
-      reviewing upstream changes. Use the{' '}
-      <a href={product('suite').source('site/README.md')}>manual build instructions</a> to edit a
-      page or preview the site locally.
-    </p>
+    <ul>
+      <li>
+        Follow the <a href={source('CONTRIBUTING.md')}>contributing guide</a> to run local checks.
+      </li>
+      <li>
+        Use the{' '}
+        <a href={source('.agents/skills/airwindows-meter-sync/SKILL.md')}>upstream sync guide</a> to
+        review changes in Airwindows Meter and the shared rsAirwindows crates.
+      </li>
+      <li>
+        See the <a href={product('suite').source('site/README.md')}>manual build instructions</a> to
+        edit a page or preview the site locally.
+      </li>
+    </ul>
     <h2 id="credits">Sources and credits</h2>
     <p>
       Chris Johnson created <a href="https://github.com/airwindows/Meter">Airwindows Meter</a>. See
