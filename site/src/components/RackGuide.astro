@@ -1,0 +1,71 @@
+---
+import Copy from './Copy.astro';
+import Manual from '../layouts/Manual.astro';
+import { product } from '../lib/products';
+
+interface Props {
+  edition: 'consolidated' | 'meter';
+  title: string;
+  description: string;
+}
+const { edition, title, description } = Astro.props;
+const { repo, url, name } = product(edition);
+---
+
+<Manual
+  title="VCV Rack"
+  edition={edition}
+  guide={`${edition}/rack/`}
+  section="Get started"
+  description={description}
+>
+  <article class="guide">
+    <a href={url('start/#install')}>Get started with {name}</a>
+    <h1>{title} for VCV Rack 2</h1>
+    <slot name="intro" />
+    <h2 id="install">Install</h2>
+    <p>
+      Download the <code>.vcvplugin</code> artifact from a successful{' '}
+      <a href={repo + '/actions/workflows/rust.yml?query=event%3Aworkflow_dispatch'}>
+        manual Rust build
+      </a>{' '}
+      or <a href="#build">build it locally</a>. Rack uses a separate 64-bit package.
+    </p>
+    <p>
+      In Rack, choose <strong>Help → Open user folder</strong>, then quit Rack. Copy the complete
+      file to the matching subfolder. Rack extracts it on launch.
+    </p>
+    <ul>
+      <li>
+        On Apple silicon, put <code>-mac-arm64.vcvplugin</code> files in{' '}
+        <code>plugins-mac-arm64/</code>.
+      </li>
+      <li>
+        On x86-64 Linux, put <code>-lin-x64.vcvplugin</code> files in <code>plugins-lin-x64/</code>.
+      </li>
+    </ul>
+    <p>
+      See the <a href="https://vcvrack.com/manual/Installing">installation guide</a> and{' '}
+      <a href="https://vcvrack.com/manual/FAQ">user folder reference</a> for VCV Rack.
+    </p>
+    <slot />
+    <h2 id="build">Build</h2>
+    <p>
+      In the <a href={repo}>{name}</a> workspace, use a matching{' '}
+      <a href="https://vcvrack.com/manual/Building">Rack 2 SDK</a>, C++ compiler, GNU Make, jq,
+      rsync and zstd. Set <code>RACK_DIR</code> to the unpacked SDK.
+    </p>
+    <Copy
+      command={
+        'export RACK_DIR=/path/to/Rack-SDK\ncargo xtask package rack\ncargo xtask verify rack'
+      }
+    />
+    <p>
+      The build generates <code>plugin.json</code> and writes a <code>.vcvplugin</code> to{' '}
+      <code>dist/</code>. The <a href="https://vcvrack.com/manual/Manifest">Rack manifest</a> and
+      archive use version <code>2.N.0</code> for build <code>N</code>. Verification loads the staged
+      module directly and leaves your Rack user folder alone.
+    </p>
+    <slot name="credits" />
+  </article>
+</Manual>

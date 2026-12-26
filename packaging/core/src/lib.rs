@@ -3,14 +3,21 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+#[cfg(feature = "desktop")]
+pub mod desktop;
+#[cfg(target_os = "linux")]
+pub mod lv2;
+pub mod rack;
+mod target;
+pub use target::Target;
 #[cfg(target_os = "macos")]
 pub mod macos;
 
 use std::{
-    env::consts::ARCH,
     fs,
     io::{self, Error, ErrorKind},
-    path::{Path, PathBuf},
+    path::Path,
+    process::Command,
 };
 
 // Product names and direct archive members are always single path components,
@@ -74,31 +81,11 @@ pub fn notices(root: &Path, dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Path to a desktop product's native binary relative to the distribution root.
-///
-/// # Errors
-/// Rejects invalid names and unsupported desktop architectures.
-pub fn vst3_path(name: &str) -> io::Result<PathBuf> {
-    component(name)?;
-    let contents = PathBuf::from(format!("{name}.vst3/Contents"));
-    let path = if cfg!(target_os = "macos") {
-        contents.join("MacOS").join(name)
+fn run(command: &mut Command) -> io::Result<()> {
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
     } else {
-        let arch = match ARCH {
-            "aarch64" if cfg!(windows) => "arm64",
-            "arm64ec" if cfg!(windows) => "arm64ec",
-            "aarch64" | "x86_64" => ARCH,
-            other => {
-                return Err(Error::other(format!(
-                    "unsupported VST3 architecture {other}"
-                )));
-            }
-        };
-        if cfg!(windows) {
-            contents.join(format!("{arch}-win/{name}.vst3"))
-        } else {
-            contents.join(format!("{arch}-linux/{name}.so"))
-        }
-    };
-    Ok(path)
+        Err(Error::other(format!("{command:?} failed ({status})")))
+    }
 }

@@ -1,7 +1,7 @@
 //! Deterministic selection of release files, with a readback before publication.
-use crate::{NOTICES, component, reject_link, vst3_path};
+use crate::{NOTICES, Target, component, reject_link};
 use std::{
-    env::consts::{ARCH, OS},
+    env::consts::OS,
     fs::{self, File},
     io::{self, BufReader, BufWriter, Error, Write},
     path::{Path, PathBuf},
@@ -23,27 +23,37 @@ pub fn write(
     executable: impl Fn(&Path) -> bool,
 ) -> io::Result<()> {
     reject_link(root)?;
-    reject_link(dest)?;
     if !prefix.is_empty() {
         component(prefix)?;
     }
     for name in entries {
         component(name)?;
     }
+    publish(dest, |archive| {
+        for name in entries {
+            append(
+                archive,
+                root,
+                Path::new(prefix),
+                Path::new(name),
+                &executable,
+            )?;
+        }
+        Ok(())
+    })
+}
+
+fn publish(
+    dest: &Path,
+    build: impl FnOnce(&mut ZipWriter<BufWriter<&File>>) -> io::Result<()>,
+) -> io::Result<()> {
+    reject_link(dest)?;
     let dir = dest
         .parent()
         .ok_or_else(|| Error::other("missing archive directory"))?;
     let temporary = tempfile::NamedTempFile::new_in(dir)?;
     let mut archive = ZipWriter::new(BufWriter::new(temporary.as_file()));
-    for name in entries {
-        append(
-            &mut archive,
-            root,
-            Path::new(prefix),
-            Path::new(name),
-            &executable,
-        )?;
-    }
+    build(&mut archive)?;
     let mut output = archive.finish()?;
     output.flush()?;
     drop(output);
@@ -82,11 +92,7 @@ fn append(
         if relative.ends_with(".DS_Store") {
             return Ok(());
         }
-        let options = SimpleFileOptions::default()
-            .compression_method(zip::CompressionMethod::Deflated)
-            .unix_permissions(if executable(relative) { 0o755 } else { 0o644 });
-        zip.start_file_from_path(prefix.join(relative), options)?;
-        io::copy(&mut File::open(path)?, zip)?;
+        append_file(zip, &path, &prefix.join(relative), executable(relative))?;
     } else {
         return Err(Error::other(format!(
             "expected a regular file or directory at {}",
@@ -96,20 +102,39 @@ fn append(
     Ok(())
 }
 
-/// Archive a verified standalone app and its plug-ins. Pass the product's own
-/// release number. Only the Linux build of a product with LV2 sets the last flag.
+fn append_file(
+    zip: &mut ZipWriter<BufWriter<&File>>,
+    source: &Path,
+    member: &Path,
+    executable: bool,
+) -> io::Result<()> {
+    let options = SimpleFileOptions::default()
+        .compression_method(zip::CompressionMethod::Deflated)
+        .unix_permissions(if executable { 0o755 } else { 0o644 });
+    zip.start_file_from_path(member, options)?;
+    io::copy(&mut File::open(source)?, zip)?;
+    Ok(())
+}
+
+/// Archive the product's plug-ins and, for a 64-bit build, the standalone app.
+/// Linux always includes LV2. Set `lv2_presets` to include a required presets file.
+/// Windows and Linux use the exact file list for the selected architecture.
+/// macOS includes the resources and signatures of the selected bundles.
 ///
 /// # Errors
-/// Fails on an incomplete product (including the nested AUv3), missing notices,
-/// stale installation notes, invalid layout, link, non-executable app or archive error.
-pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<PathBuf> {
+/// Fails on incomplete products, mismatched builds, links or archive errors.
+pub fn desktop(
+    dist: &Path,
+    name: &str,
+    version: &str,
+    target: Target,
+    lv2_presets: bool,
+) -> io::Result<PathBuf> {
     component(name)?;
     if version.is_empty() || !version.bytes().all(|b| b.is_ascii_digit()) {
         return Err(Error::other("expected a numeric release number"));
     }
-    if lv2 && OS != "linux" {
-        return Err(Error::other("LV2 is a Linux bundle"));
-    }
+    target.triple()?;
     reject_link(dist)?;
     let install = dist.join("INSTALL.txt");
     let heading = format!("{name} {version}");
@@ -133,30 +158,37 @@ pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<
     let vst = format!("{name}.vst3");
     let au = format!("{name}.component");
     let bundle = format!("{name}.lv2");
-    let mut entries = vec![app.as_str(), &clap, &vst, "INSTALL.txt"];
-    entries.extend(NOTICES);
-    let mut required = vec![];
+    let mut binaries = Vec::new();
+    let mut documents = vec![PathBuf::from("INSTALL.txt")];
+    documents.extend(NOTICES.map(PathBuf::from));
     if OS == "macos" {
-        entries.push(&au);
         for item in [&app, &clap, &vst, &au] {
-            required.push(PathBuf::from(item).join("Contents/MacOS").join(name));
+            binaries.push(PathBuf::from(item).join("Contents/MacOS").join(name));
         }
         let extension =
             PathBuf::from(&app).join(format!("Contents/PlugIns/{name}AUv3.appex/Contents"));
-        required.push(extension.join("Info.plist"));
-        required.push(extension.join(format!("MacOS/{name}AUv3")));
+        documents.push(extension.join("Info.plist"));
+        binaries.push(extension.join(format!("MacOS/{name}AUv3")));
     } else {
-        required.extend([PathBuf::from(&app), PathBuf::from(&clap), vst3_path(name)?]);
+        if !target.is_i686() {
+            binaries.push(PathBuf::from(&app));
+        }
+        binaries.extend([PathBuf::from(&clap), target.vst3_path(name)?]);
     }
-    if lv2 {
-        entries.push(&bundle);
+    if OS == "linux" {
         let dir = Path::new(&bundle);
-        required.push(dir.join(format!("{name}.so")));
-        for file in ["manifest.ttl", "plugin.ttl", "presets.ttl"] {
-            required.push(dir.join(file));
+        binaries.push(dir.join(format!("{name}.so")));
+        documents.extend([dir.join("manifest.ttl"), dir.join("plugin.ttl")]);
+        if lv2_presets {
+            documents.push(dir.join("presets.ttl"));
         }
     }
-    for file in &required {
+    for file in binaries.iter().chain(&documents) {
+        // Checking only the last component would still follow a symlink
+        // at Contents, the architecture directory or the bundle itself.
+        for parent in file.ancestors().skip(1) {
+            reject_link(&dist.join(parent))?;
+        }
         let path = dist.join(file);
         let metadata = fs::symlink_metadata(&path)
             .map_err(|e| Error::new(e.kind(), format!("{}: {e}", path.display())))?;
@@ -167,26 +199,38 @@ pub fn desktop(dist: &Path, name: &str, version: &str, lv2: bool) -> io::Result<
             )));
         }
         #[cfg(unix)]
-        if required.first() == Some(file) {
+        if !target.is_i686() && binaries.first() == Some(file) {
             use std::os::unix::fs::PermissionsExt;
             if metadata.permissions().mode() & 0o111 == 0 {
                 return Err(Error::other("standalone app is not executable"));
             }
         }
     }
-    let arch = if ARCH == "aarch64" && OS != "linux" {
-        "arm64"
-    } else {
-        ARCH
-    };
-    let label = format!("{name}-{version}-{OS}-{arch}");
+    for file in &binaries {
+        target.verify_binary(&dist.join(file))?;
+    }
+    let label = format!("{name}-{version}-{OS}-{}", target.arch());
     let path = dist.join(format!("{label}.zip"));
-    write(dist, &path, &label, &entries, |p| {
-        required.iter().any(|binary| binary == p)
-            && !matches!(
-                p.extension().and_then(|ext| ext.to_str()),
-                Some("plist" | "ttl")
-            )
-    })?;
+    if OS == "macos" {
+        let mut entries = vec![app.as_str(), &clap, &vst, &au, "INSTALL.txt"];
+        entries.extend(NOTICES);
+        write(dist, &path, &label, &entries, |p| {
+            binaries.iter().any(|b| b == p)
+        })?;
+    } else {
+        // Desktop products share a persistent staging directory. Never walk
+        // an entire VST3 or LV2 directory into a single-architecture ZIP.
+        publish(&path, |archive| {
+            for file in binaries.iter().chain(&documents) {
+                append_file(
+                    archive,
+                    &dist.join(file),
+                    &Path::new(&label).join(file),
+                    binaries.contains(file),
+                )?;
+            }
+            Ok(())
+        })?;
+    }
     Ok(path)
 }

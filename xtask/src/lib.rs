@@ -1,6 +1,7 @@
 //! Package options shared by the task runner and the native packager.
 #![forbid(unsafe_code)]
 
+use airwindows_packaging::Target;
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 
@@ -11,8 +12,17 @@ pub struct Package {
     #[arg(value_enum, default_value = "all")]
     format: Format,
 
-    /// Base directory for packaged plug-ins.
-    #[arg(long, value_name = "DIR", default_value = "dist")]
+    /// Build or load 32-bit x86 plug-ins on Linux or Windows.
+    #[arg(long)]
+    pub i686: bool,
+
+    /// Base directory for packaged plug-ins (dist/i686 for --i686).
+    #[arg(
+        long,
+        value_name = "DIR",
+        default_value = "dist",
+        default_value_if("i686", "true", "dist/i686")
+    )]
     pub out: PathBuf,
 
     /// Case-sensitive names with or without the rs prefix. Omit to select all effects.
@@ -21,6 +31,16 @@ pub struct Package {
 }
 
 impl Package {
+    /// Architecture of the plug-ins and of the process that loads them.
+    #[must_use]
+    pub const fn target(&self) -> Target {
+        if self.i686 {
+            Target::I686
+        } else {
+            Target::Native
+        }
+    }
+
     /// Directories for the selected bundle formats, in build order.
     #[must_use]
     pub fn formats(&self) -> &'static [&'static str] {

@@ -18,6 +18,9 @@ impl Verification {
         let effects = select(&args.effects).map_err(io::Error::other)?;
         let mut command = Command::new(env!("CARGO"));
         command.args(["test", "--locked", "--release", "--lib", "--no-fail-fast"]);
+        if let Some(triple) = args.target().triple()? {
+            command.args(["--target", triple]);
+        }
         let mut expected = BTreeSet::new();
         for effect in effects {
             let package = effect.package_name();
@@ -36,6 +39,10 @@ impl Verification {
             command.arg(format!("native_{format}_matches_kernel"));
         }
         command
+            .env(
+                "RSAIRWINDOWS_HOST_BITS",
+                if args.target().is_i686() { "32" } else { "64" },
+            )
             .env_remove("RUST_TEST_NOCAPTURE")
             .env_remove("RSAIRWINDOWS_TEST_LIBS")
             .env("RSAIRWINDOWS_BUNDLES", std::path::absolute(&args.out)?);
@@ -91,6 +98,28 @@ fn main() -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn i686_uses_a_32_bit_test_host() -> io::Result<()> {
+        let args = Package::parse_from(["verify", "vst3", "PurestGain", "--i686"]);
+        let Ok(Some(triple)) = args.target().triple() else {
+            assert!(Verification::new(&args).is_err());
+            return Ok(());
+        };
+        let command = Verification::new(&args)?.command;
+        let parts: Vec<_> = command.get_args().collect();
+        assert!(
+            parts
+                .windows(2)
+                .any(|p| p[0] == "--target" && p[1] == triple)
+        );
+        assert!(
+            command.get_envs().any(
+                |(k, v)| k == "RSAIRWINDOWS_HOST_BITS" && v == Some(std::ffi::OsStr::new("32"))
+            )
+        );
+        Ok(())
+    }
 
     #[test]
     fn selects_only_the_requested_kernels_and_adapters() -> io::Result<()> {

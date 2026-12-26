@@ -1,19 +1,21 @@
 //! Run a processor and a separately constructed VST3 controller with a real view.
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+use super::Edit;
 use super::{
-    ComPtr, ComWrapper, Edit, Host, IAudioProcessorTrait, IComponent, IComponentHandler,
+    ComPtr, ComWrapper, Host, IAudioProcessorTrait, IComponent, IComponentHandler,
     IConnectionPoint, IConnectionPointTrait, IEditController, IEditControllerTrait,
     IHostApplication, IPluginBaseTrait, IPluginFactory, Metadata, Rc, RefCell, class_ids, create,
     kResultOk, null_mut,
 };
-use crate::editor::{HostWindow, Result};
 use crate::vst::{Format, Module, N, process_block};
-use objc2_foundation::NSSize;
+use airwindows_host_kit::{Vst3Frame, Window};
 use vst3::Steinberg::{
     IPlugViewTrait, ViewRect,
     Vst::{IComponentTrait, ProcessModes_, ProcessSetup},
+    int32,
 };
 
-pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
+pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Error>> {
     // SAFETY: Only trusted suite binaries are loaded. All derived interfaces
     // are dropped before this module, including on early return.
     let loaded = unsafe { Module::load(&crate::binary(desc, "vst3", "vst3")?) }?;
@@ -44,7 +46,7 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
     let editor = controller
         .cast::<IConnectionPoint>()
         .expect("controller link");
-    // SAFETY: All COM interfaces and the AppKit parent stay live for their
+    // SAFETY: All COM interfaces and the native parent stay live for their
     // respective calls. Release views, links and processor before unloading.
     unsafe {
         assert_eq!(component.initialize(context), kResultOk);
@@ -53,7 +55,7 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
         assert_eq!(editor.connect(processor.as_ptr()), kResultOk);
         assert_eq!(controller.setComponentHandler(handler.as_ptr()), kResultOk);
         let mut setup = ProcessSetup {
-            processMode: ProcessModes_::kOffline as i32,
+            processMode: ProcessModes_::kOffline as int32,
             symbolicSampleSize: Format::Double.sample_size(),
             maxSamplesPerBlock: N as i32,
             sampleRate: 48000.,
@@ -61,10 +63,12 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
         assert_eq!(host.processor.setupProcessing(&raw mut setup), kResultOk);
         assert_eq!(component.setActive(1), kResultOk);
         assert_eq!(host.processor.setProcessing(1), kResultOk);
-        for pass in 0..2 {
+        for _pass in 0..2 {
             let view =
                 ComPtr::from_raw(controller.createView(c"editor".as_ptr())).expect("IPlugView");
-            let platform = c"NSView".as_ptr();
+            let platform = Window::PLATFORM;
+            let (frame, ptr) = Vst3Frame::create().expect("frame");
+            assert_eq!(view.setFrame(ptr.as_ptr()), kResultOk);
             assert_eq!(view.isPlatformTypeSupported(platform), kResultOk);
             let mut rect = ViewRect {
                 left: 0,
@@ -73,12 +77,14 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
                 bottom: 0,
             };
             assert_eq!(view.getSize(&raw mut rect), kResultOk);
-            let parent = HostWindow::new(
-                NSSize::new(f64::from(rect.right), f64::from(rect.bottom)),
-                None,
-            );
-            assert_eq!(view.attached(parent.handle(), platform), kResultOk);
-            parent.child(true);
+            let mut parent = Window::new(
+                rect.right.try_into().expect("width"),
+                rect.bottom.try_into().expect("height"),
+            )
+            .expect("parent");
+            assert_eq!(view.attached(parent.ptr(), platform), kResultOk);
+            parent.verify_child().expect("attached editor");
+            frame.check(true).expect("attached timer");
             let previous = host.readings.get();
             for _ in 0..16 {
                 let output = process_block(
@@ -91,13 +97,32 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
                 .expect("render");
                 assert!(output.iter().flatten().all(|x| x.is_finite()));
             }
-            parent.pump();
+            // Pump native messages and drain X11 polls while the first reading
+            // travels back over the host's processor/controller connection.
             let metered = !matches!(desc.name, "ConsoleR" | "ConsoleRMono");
+            let start = std::time::Instant::now();
+            loop {
+                parent.verify_child().expect("visible editor");
+                frame.check(true).expect("editor timer");
+                if !metered || host.readings.get() > previous || start.elapsed().as_secs() >= 5 {
+                    break;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(25));
+            }
             assert_eq!(host.readings.get() > previous, metered, "meter link");
-            if pass == 0 {
-                let id = desc.params.len() as u32 - 1;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Some(id) = crate::gesture_id(desc, _pass) {
                 let before = controller.getParamNormalized(id);
-                parent.fader();
+                #[cfg(target_os = "macos")]
+                crate::editor::fader(parent.parent());
+                #[cfg(target_os = "linux")]
+                parent
+                    .drag((301, 319), (301, 278), _pass, || {
+                        frame.check(true).expect("poll gesture");
+                        let edits = host.edits.borrow();
+                        (edits.len(), matches!(edits.last(), Some(Edit::End(_))))
+                    })
+                    .expect("X11 knob drag");
                 let current = controller.getParamNormalized(id);
                 assert_ne!(before, current);
                 let edits = host.edits.take();
@@ -109,10 +134,16 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
             rect.bottom = rect.bottom * 4 / 5;
             assert_eq!(view.checkSizeConstraint(&raw mut rect), kResultOk);
             assert_eq!(view.onSize(&raw mut rect), kResultOk);
-            parent.resize(rect.right as u32, rect.bottom as u32);
-            parent.child(true);
+            parent
+                .resize_and_verify(
+                    rect.right.try_into().expect("width"),
+                    rect.bottom.try_into().expect("height"),
+                )
+                .expect("resized editor");
             assert_eq!(view.removed(), kResultOk);
-            parent.detached();
+            frame.check(false).expect("removed timer");
+            assert_eq!(view.setFrame(null_mut()), kResultOk);
+            parent.detached().expect("detached editor");
         }
         assert_eq!(host.processor.setProcessing(0), kResultOk);
         assert_eq!(component.setActive(0), kResultOk);

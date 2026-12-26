@@ -12,7 +12,8 @@ const { name, repo } = product(Astro.props.edition);
   <a href={repo + '/releases/latest'}>latest {name} release</a>. Extract it and run{' '}
   <code>cargo xtask package{Astro.props.edition === 'suite' ? ' all rsPurestGain' : ''}</code> in
   the source folder after installing the <a href="#build">build tools</a>. Each project numbers
-  builds from its own main branch. A Git clone reports build 0.
+  builds from its own main branch. A Git clone reports build 0. Check the included README for the
+  formats and host architectures supported by that build.
 </p>
 <p>
   For a prebuilt ZIP, sign in to GitHub and look under <strong>Artifacts</strong> on a successful{' '}

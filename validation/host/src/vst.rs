@@ -4,7 +4,7 @@
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
 mod setup;
-#[cfg(all(target_os = "macos", feature = "editor-checks"))]
+#[cfg(feature = "editor-checks")]
 pub(crate) use setup::editor::check_view;
 mod stream;
 use std::cell::Cell;
@@ -558,7 +558,7 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
 /// Panics if a host contract, latency or rendered sample check fails.
 pub fn check_bundle(root: &Path, desc: &Descriptor, rates: &[u32]) -> Result<(), Box<dyn Error>> {
     let name = desc.plugin_name();
-    let path = root.join(airwindows_catalog::vst3_binary(&name));
+    let path = root.join(airwindows_packaging::Target::Native.vst3_path(&name)?);
     // SAFETY: Only trusted suite binaries are loaded. All derived interfaces
     // are dropped before this module, including on early return.
     let loaded = unsafe { Module::load(&path) }?;

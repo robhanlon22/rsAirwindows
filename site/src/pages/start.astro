@@ -1,6 +1,7 @@
 ---
 import Listening from '../components/Listening.astro';
 import Downloads from '../components/Downloads.astro';
+import HostWidth from '../components/HostWidth.astro';
 import PluginFolders from '../components/PluginFolders.astro';
 import Copy from '../components/Copy.astro';
 import Manual from '../layouts/Manual.astro';
@@ -51,6 +52,8 @@ function plugin(name: string) {
       open <a href={url('?category=saved')}>Saved</a> to build them together.
     </p>
 
+    <HostWidth command="cargo xtask package all --i686 rsPurestGain" />
+
     <h2 id="install">Install for your account</h2>
     <p>
       Quit your host. Copy <code>dist/clap/rsPurestGain.clap</code>,{' '}
@@ -58,40 +61,7 @@ function plugin(name: string) {
       the folder for your format. Create the folder if needed. If the plug-in is a directory, copy
       it intact.
     </p>
-    <h3>macOS</h3>
-    <p>
-      In Finder, press <strong>Shift–Command–G</strong> and paste the path. Mac bundles are signed
-      locally without notarization.
-    </p>
-    <ul>
-      <li>
-        CLAP <code>~/Library/Audio/Plug-Ins/CLAP/</code>
-      </li>
-      <li>
-        VST3 <code>~/Library/Audio/Plug-Ins/VST3/</code>
-      </li>
-      <li>
-        Audio Units <code>~/Library/Audio/Plug-Ins/Components/</code>
-      </li>
-    </ul>
-    <h3>Windows</h3>
-    <ul>
-      <li>
-        CLAP <code>%LOCALAPPDATA%\Programs\Common\CLAP\</code>
-      </li>
-      <li>
-        VST3 <code>%LOCALAPPDATA%\Programs\Common\VST3\</code>
-      </li>
-    </ul>
-    <h3>Linux</h3>
-    <ul>
-      <li>
-        CLAP <code>~/.clap/</code>
-      </li>
-      <li>
-        VST3 <code>~/.vst3/</code>
-      </li>
-    </ul>
+    <PluginFolders />
     <h3>Find the effect</h3>
     <p>
       Reopen your host and search for <strong>rsPurestGain</strong> under{' '}

@@ -9,6 +9,9 @@ keeps its application delegate, menus and main event loop.
 
 Add `airwindows-gpui` as a path dependency or pin a Git revision of this repository.
 The crate re-exports its versions of `gpui`, `baseview` and `raw_window_handle`.
+Linux and 32-bit Windows use the [in-tree Baseview build](baseview/). It
+preserves the first drag across X11 focus transfers and corrects two
+pointer-width assumptions on x86. Other targets use crates.io.
 
 ```rust
 use airwindows_gpui::{Editor, baseview::{WindowSettings, dpi::NativeSize}};
@@ -44,6 +47,10 @@ On X11 the bridge uses GPUI’s default hardware selection. With Mesa’s
 llvmpipe software driver it uses EGL/OpenGL, since software Vulkan can
 report a successful draw while leaving the child black. This fallback
 needs a working EGL driver. It does not change the host’s environment.
+
+On Windows, if GPUI cannot initialize its default Vulkan or OpenGL
+renderer, the bridge retries with Direct3D 12 for this child only.
+The fallback uses the existing wgpu dependency and permits software adapters.
 
 ## Ownership
 

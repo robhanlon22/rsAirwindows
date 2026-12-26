@@ -22,7 +22,12 @@ pub(super) fn create(staging: &Path, path: &Path, format: &str) -> io::Result<()
 }
 
 /// Recognize prior archives by inventory without extracting or executing them.
-pub(super) fn check(path: &Path, format: &str, extension: &str) -> io::Result<()> {
+pub(super) fn check(
+    path: &Path,
+    format: &str,
+    extension: &str,
+    target: airwindows_packaging::Target,
+) -> io::Result<()> {
     let Some(kind) = existing(path)? else {
         return Ok(());
     };
@@ -45,9 +50,10 @@ pub(super) fn check(path: &Path, format: &str, extension: &str) -> io::Result<()
             let file = if cfg!(target_os = "macos") {
                 format!("{name}.{extension}/Contents/Info.plist")
             } else if format == "vst3" {
-                airwindows_catalog::vst3_binary(&name)
-                    .to_string_lossy()
-                    .replace('\\', "/")
+                let Ok(binary) = target.vst3_path(&name) else {
+                    return false;
+                };
+                binary.to_string_lossy().replace('\\', "/")
             } else {
                 format!("{name}.{extension}")
             };

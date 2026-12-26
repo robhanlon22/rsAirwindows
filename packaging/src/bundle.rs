@@ -10,7 +10,12 @@ use std::io::{self, Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-pub(super) fn preflight(directory: &Path, format: &str, desc: &Metadata) -> io::Result<PathBuf> {
+pub(super) fn preflight(
+    _: airwindows_packaging::Target,
+    directory: &Path,
+    format: &str,
+    desc: &Metadata,
+) -> io::Result<PathBuf> {
     let extension = if format == "au" { "component" } else { format };
     let name = format!("{}.{extension}", desc.plugin_name());
     let identifier = format!("{}.{format}", desc.id());
@@ -44,6 +49,7 @@ fn check_bundle(path: &Path, identifier: &str) -> io::Result<()> {
 /// Only the staged executable is modified. Keep the original dylib for
 /// symbol inspection and validation.
 pub(super) fn package(
+    _: airwindows_packaging::Target,
     root: &Path,
     binary: &Path,
     out: &Path,

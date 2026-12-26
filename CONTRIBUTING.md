@@ -24,10 +24,14 @@ audio processing and independent host checks.
   [VST3](vst3/core) provides single and split factories and class IDs.
   [AUv2](au/core) validates planar buffers, pulls audio, manages render
   timestamps and delivers notifications on macOS.
+  [LV2](lv2/core) shares feature lookup, stereo scratch buffers and X11 UI support.
 - [airwindows-host-kit](host-kit) loads trusted VST3 modules. The optional
-  `native` feature supports validation in a real parent window.
+  `native` feature checks editor attachment, resizing and host timers in a real parent window.
 - [airwindows-packaging](packaging/core) stages bundles and checks archives.
-  App builds use its `desktop` feature. [airwindows-build](build) stamps and
+  `Target` determines the binary architecture and VST3 bundle path. The crate
+  also verifies staged LV2 bundles with Lilv and Rack packages with the Rack SDK.
+  Desktop products use [the shared format selector and packager](packaging/core/src/desktop.rs)
+  behind the `desktop` feature. [airwindows-build](build) stamps and
   publishes the calling repository's release. Always pass the product's
   own version and keep build tools out of plug-ins and DSP dependencies.
 - [airwindows-manual](manual/README.md) builds the native browser and web
@@ -162,14 +166,16 @@ unit and integration tests run separately. Local `cargo xtask test` still
 runs every suite.
 
 The native builds package eight effects per format on pull requests
-and pushes to `main`. A manual run packages all 568. Linux checks the selected
-packages against the Rust processors. macOS and Windows load and render four
-representative plug-ins per format. These checks also run on a package cache
-hit. The ZIP files are temporary Actions artifacts and expire after seven days.
+and pushes to `main`. A manual run packages all 568. Linux and Windows
+exercise both x64 and i686 plug-ins in matching host processes, including
+the ConsoleX2Pre editor. Linux and 32-bit Windows also compare the selected
+bundles with the Rust processors. macOS loads and renders four plug-ins per
+format. These checks also run on a package cache hit. The ZIP files expire
+after seven days. See [32-bit verification](VALIDATION.md#32-bit-hosts).
 
 The `main` ruleset requires code scanning and `verify-linux`. The latter waits for the Linux checks,
 including the action lockfile, documentation, tests, C++ comparisons and
-both Linux package formats. Windows and macOS run in a separate optional
+both Linux package formats at both widths. Windows and macOS run in a separate optional
 matrix. Their queues and failures never delay merging or publishing the
 manual. A manual full-catalog run still reports failures on every platform.
 

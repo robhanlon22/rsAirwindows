@@ -119,6 +119,7 @@ const files = [
   'consolidated/rack/index.html',
   'meter/index.html',
   'meter/start/index.html',
+  'meter/rack/index.html',
   'meter/developers/index.html',
   ...catalog.map(({ slug }) => 'plugins/' + slug + '/index.html'),
 ];

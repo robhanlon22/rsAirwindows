@@ -10,6 +10,7 @@ mod bundle;
 mod bundle;
 
 use airwindows_catalog::{CATALOG, Entry, select};
+use airwindows_packaging::Target;
 use clap::Parser;
 use object::{NameOrOrdinal, Object};
 use std::fs;
@@ -32,6 +33,7 @@ fn export_names<'a>(image: &impl Object<'a>) -> io::Result<Vec<String>> {
 }
 
 struct Selection {
+    target: Target,
     formats: &'static [&'static str],
     out: PathBuf,
     effects: Vec<Entry>,
@@ -39,11 +41,14 @@ struct Selection {
 
 impl Selection {
     fn resolve(args: &Package) -> io::Result<Self> {
+        let target = args.target();
+        target.triple()?;
         let formats = args.formats();
         // A trailing slash can cause lstat to follow the final link.
         let out = args.out.components().collect();
         let effects = select(&args.effects).map_err(Error::other)?.collect();
         Ok(Self {
+            target,
             formats,
             out,
             effects,
@@ -66,8 +71,9 @@ impl Selection {
                         for &effect in chunk {
                             for &format in self.formats {
                                 let binary = binaries.binary(effect, format);
-                                build::audit(root, &binary, effect.module, format)?;
+                                build::audit(root, &binary, effect.module, format, self.target)?;
                                 bundle::package(
+                                    self.target,
                                     root,
                                     &binary,
                                     &staging.join(format),
@@ -94,10 +100,7 @@ impl Selection {
     }
 
     fn archive_name(&self, format: &str) -> String {
-        let arch = match std::env::consts::ARCH {
-            "aarch64" => "arm64",
-            other => other,
-        };
+        let arch = self.target.arch();
         let subset = if self.effects.len() < CATALOG.len() {
             "-selection"
         } else {
@@ -122,9 +125,19 @@ impl Selection {
             let extension = if format == "au" { "component" } else { format };
             let mut names = Vec::with_capacity(self.effects.len());
             for effect in &self.effects {
-                names.push(bundle::preflight(&directory, format, effect.metadata)?);
+                names.push(bundle::preflight(
+                    self.target,
+                    &directory,
+                    format,
+                    effect.metadata,
+                )?);
             }
-            archive::check(&self.out.join(self.archive_name(format)), format, extension)?;
+            archive::check(
+                &self.out.join(self.archive_name(format)),
+                format,
+                extension,
+                self.target,
+            )?;
             plans.push((format, names));
         }
         Ok(plans)
@@ -241,7 +254,13 @@ fn main() -> io::Result<()> {
     let work = root.join("target/standalone");
     fs::create_dir_all(&work)?;
     let _lock = lock_build(&work)?;
-    let binaries = build::compile(&root, &work, &selection.effects, selection.formats)?;
+    let binaries = build::compile(
+        &root,
+        &work,
+        &selection.effects,
+        selection.formats,
+        selection.target,
+    )?;
     fs::create_dir_all(&selection.out)?;
     with_staging(&selection.out, |staging| {
         selection.stage(&root, &binaries, staging)?;
@@ -489,9 +508,30 @@ mod tests {
             fs::copy(stage.join(vst).join("Info.plist"), foreign)?;
             selection.publish(&stage)?;
             assert!(!original.exists());
-            archive::check(&out.join(selection.archive_name("au")), "au", "component")?;
+            archive::check(
+                &out.join(selection.archive_name("au")),
+                "au",
+                "component",
+                selection.target,
+            )?;
             Ok(())
         })
+    }
+
+    #[test]
+    fn i686_has_its_own_default_directory_and_archive() -> io::Result<()> {
+        let args = Package::parse_from(["package", "clap", "--i686", "PurestGain"]);
+        assert_eq!(args.out, Path::new("dist/i686"));
+        if cfg!(target_os = "macos") {
+            assert!(Selection::resolve(&args).is_err());
+            return Ok(());
+        }
+        let choice = Selection::resolve(&args)?;
+        assert!(choice.archive_name("clap").ends_with("-i686.zip"));
+        assert_eq!(choice.effects[0].module, "purest_gain");
+        let args = Package::parse_from(["package", "clap", "--i686", "--out", "other"]);
+        assert_eq!(args.out, Path::new("other"));
+        Ok(())
     }
 
     #[test]

@@ -67,7 +67,7 @@ cd rsAirwindows
 cargo xtask package all rsPurestGain
 ```
 
-This builds every supported format for the current machine in `dist/`.
+This builds the individual plug-ins for the current machine in `dist/`.
 To build just CLAP, use `cargo xtask package clap rsPurestGain`.
 
 ### Install
@@ -114,11 +114,29 @@ Use `--out DIR` after the format to choose a different output
 directory. For ideas on what to try, browse Chris Johnson’s
 [effect notes](what.txt) or read the [Airwindopedia](Airwindopedia.txt).
 
+### Build for a 32-bit x86 host
+
+Use `--i686` for a 32-bit Windows or Linux **host process**. The plug-ins
+still accept both single and double precision audio. On Windows, install
+the Visual Studio x86 C++ tools and run `rustup target add i686-pc-windows-msvc`.
+On x86-64 Linux, install a multilib linker (Ubuntu uses `gcc-multilib`)
+and run `rustup target add i686-unknown-linux-gnu`. Linux console editors
+also need 32-bit X11, xkbcommon and graphics libraries.
+
+```sh
+cargo xtask package all --i686 rsPurestGain
+cargo xtask verify all --i686 rsPurestGain
+```
+
+Find the CLAP and VST3 builds under `dist/i686/`. Choose the architecture
+your host loads. If you use both widths, keep the two builds in separate
+scan folders. The plug-in names and IDs are identical.
+
 ### Build on GitHub Actions
 
 Open the [Rust workflow](https://github.com/robhanlon22/rsAirwindows/actions/workflows/rust.yml)
 and choose **Run workflow** to package all 568 effects for macOS arm64,
-Windows x64 and Linux x64. From the run summary, download the
+Windows x64 and i686, and Linux x64 and i686. From the run summary, download the
 `rsAirwindows-` ZIP for your computer and format. Extract it and follow
 [the installation instructions](INSTALL.txt). These temporary artifacts
 expire after seven days. Automatic checks on pull requests and pushes to

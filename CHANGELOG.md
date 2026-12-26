@@ -2,6 +2,8 @@
 
 ## Numbered releases
 
+- Fixed a lost first drag in X11 editors. Clicking a control in an unfocused editor now keeps the gesture active while the child receives keyboard focus. Moving focus away still ends the edit.
+- Windows and Linux now build [32-bit x86 CLAP and VST3 plug-ins](README.md#build-for-a-32-bit-x86-host) with `--i686`. The plug-ins use the same kernels, editors and IDs as their 64-bit counterparts.
 - The [manual](https://robhanlon22.github.io/rsAirwindows/) now covers individual plug-ins, [Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/) and [Meter](https://robhanlon22.github.io/rsAirwindows/meter/). Search original articles and guides, open the same effect in either directory and download the preset for the right product and AU format.
 - [airwindows-manual](manual/README.md) supplies the offline browser and web directory from one catalog. The projects share host adapters, native validation helpers, packaging and release tools. The processor kernels, plug-in IDs and automation mappings are unchanged.
 - Each project numbers releases from its own main branch. Download the named source archive for a stamped build. A Git checkout reports build 0.

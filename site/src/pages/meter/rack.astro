@@ -1,0 +1,60 @@
+---
+import RackGuide from '../../components/RackGuide.astro';
+import { product } from '../../lib/products';
+const { url } = product('meter');
+---
+
+<RackGuide
+  edition="meter"
+  title="rsMeter"
+  description="Patch a stereo meter in VCV Rack, watch one polyphonic voice, freeze the sweep with a gate and reset it with a trigger."
+>
+  <p class="lead" slot="intro">
+    Watch one voice while every channel passes through at its original voltage. Hold a transient on
+    screen or trigger a fresh sweep at the beginning of each phrase.
+  </p>
+  <h2 id="patch">Patch the meter</h2>
+  <ol>
+    <li>
+      Add <strong>rsAirwindows → Meter</strong> and connect your signal to <strong>IN L</strong> and{' '}
+      <strong>IN R</strong>.
+    </li>
+    <li>
+      Patch <strong>THRU L</strong> and <strong>THRU R</strong> to the next module, or leave the
+      outputs unconnected to monitor in parallel. Meter copies each input in the same processing
+      step, including during hold, reset and bypass. Rack delays each cable by{' '}
+      <a href="https://vcvrack.com/manual/VoltageStandards">one sample</a>. Monitoring in parallel
+      keeps the timing of the original path.
+    </li>
+    <li>
+      Use <strong>CH</strong> to select a pair of channels from 1 to 16. Changing channels starts a
+      fresh trace. Follow the <a href={url('#sweep')}>zero-crossing, peak and slew lanes</a> to read
+      the signal. The meter treats ±5 V as full scale.
+    </li>
+  </ol>
+  <h2 id="polyphony">Mono and polyphonic signals</h2>
+  <p>
+    One input cable feeds both sides of the measurement. Its signal still leaves only the
+    corresponding output. A mono cable supplies the same reading for every CH setting. A polyphonic
+    cable contributes zero for a missing voice.
+  </p>
+  <p>
+    For example, connect a four-voice chord to the left input and a mono bass to the right. Turn CH
+    from 1 to 4 to compare each note with the same bass. The left output still carries all four
+    notes.
+  </p>
+  <h2 id="hold">Hold and reset</h2>
+  <p>
+    Press <strong>HOLD</strong> to freeze or resume the sweep. A high signal at{' '}
+    <strong>GATE</strong> also freezes it. A manual hold stays on when the gate falls.
+  </p>
+  <p>
+    Press <strong>RESET</strong> or send a rising edge to <strong>TRIG</strong> to clear the sweep,
+    the partial measurement window, the score and manual hold. A high gate keeps the fresh display
+    frozen. Both CV inputs switch on at 1 V and rearm at 0.1 V.
+  </p>
+  <p slot="credits">
+    Chris Johnson created <a href="https://github.com/airwindows/Meter">Airwindows Meter</a>.{' '}
+    <a href="https://www.patreon.com/airwindows">Support Chris on Patreon</a>.
+  </p>
+</RackGuide>

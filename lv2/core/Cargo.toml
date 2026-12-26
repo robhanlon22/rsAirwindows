@@ -1,0 +1,21 @@
+[package]
+name = "airwindows-lv2-core"
+edition.workspace = true
+rust-version.workspace = true
+version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+ui = ["dep:raw-window-handle", "dep:x11rb"]
+
+[target.'cfg(target_os = "linux")'.dependencies]
+lv2-sys.workspace = true
+raw-window-handle = { workspace = true, optional = true }
+x11rb = { version = "0.13.2", optional = true }
+
+[target.'cfg(target_os = "linux")'.dev-dependencies]
+allocation-counter.workspace = true
+
+[lints]
+workspace = true

@@ -67,6 +67,26 @@ dependencies = [
 ]
 
 [[package]]
+name = "airwindows-baseview"
+version = "0.0.0"
+dependencies = [
+ "bytemuck",
+ "calloop",
+ "dpi",
+ "keyboard-types",
+ "libloading",
+ "percent-encoding",
+ "raw-window-handle",
+ "tracing",
+ "windows",
+ "windows-core",
+ "windows-sys 0.61.2",
+ "x11-dl",
+ "x11rb",
+ "xkbcommon-dl",
+]
+
+[[package]]
 name = "airwindows-build"
 version = "0.0.0"
 dependencies = [
@@ -131,6 +151,7 @@ dependencies = [
 name = "airwindows-gpui"
 version = "0.0.0"
 dependencies = [
+ "airwindows-baseview",
  "anyhow",
  "baseview",
  "futures",
@@ -154,6 +175,7 @@ dependencies = [
  "airwindows-catalog",
  "airwindows-dsp",
  "airwindows-host-kit",
+ "airwindows-packaging",
  "clack-extensions",
  "clack-host",
  "libloading",
@@ -173,6 +195,7 @@ version = "0.0.0"
 dependencies = [
  "anyhow",
  "clack-extensions",
+ "clack-host",
  "libloading",
  "objc2",
  "objc2-app-kit",
@@ -180,6 +203,16 @@ dependencies = [
  "objc2-quartz-core",
  "vst3",
  "windows-sys 0.101.0",
+ "x11rb",
+]
+
+[[package]]
+name = "airwindows-lv2-core"
+version = "0.0.0"
+dependencies = [
+ "allocation-counter",
+ "lv2-sys",
+ "raw-window-handle",
  "x11rb",
 ]
 
@@ -209,6 +242,8 @@ dependencies = [
 name = "airwindows-packaging"
 version = "0.0.0"
 dependencies = [
+ "object",
+ "serde_json",
  "tempfile",
  "tiny-skia",
  "zip",
@@ -2500,6 +2535,12 @@ checksum = "0fae87c125b03c1d2c0150c90365d7d6bcc53fb73a9acaef207d2d065860f062"
 dependencies = [
  "imgref",
 ]
+
+[[package]]
+name = "lv2-sys"
+version = "2.0.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9dd0f9e7de3649dcec348de51cbf611ab88688b97c0ce038f8c07b996b2a8e30"
 
 [[package]]
 name = "lyon_geom"
@@ -11787,6 +11828,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "airwindows-build",
+ "airwindows-packaging",
  "clap",
 ]
 

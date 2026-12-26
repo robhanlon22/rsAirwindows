@@ -12,6 +12,35 @@ mod editor;
 pub use editor::check_console_views;
 mod vst;
 
+#[cfg(all(feature = "editor-checks", target_os = "macos"))]
+fn gesture_id(desc: &Metadata, pass: usize) -> Option<u32> {
+    (pass == 0).then(|| desc.params.len() as u32 - 1)
+}
+
+#[cfg(all(feature = "editor-checks", target_os = "linux"))]
+fn gesture_id(desc: &Metadata, _: usize) -> Option<u32> {
+    // Never synthesize input on a regular desktop. The dedicated Xvfb test
+    // opts in explicitly and always uses the 815 x 736 ConsoleX2Pre layout.
+    (desc.name == "ConsoleX2Pre" && std::env::var("RSAIRWINDOWS_XVFB_DRAG").as_deref() == Ok("1"))
+        .then_some(2)
+}
+
+/// Exercise a packaged console in a real X11 or Win32 host.
+///
+/// # Errors
+/// Returns an error on a missing GUI, an unsupported format or a native fault.
+///
+/// # Panics
+/// Panics on an unexpected host interface, meter reading or child lifetime.
+#[cfg(all(feature = "editor-checks", not(target_os = "macos")))]
+pub fn check_console_view(desc: &Metadata, format: &str) -> Result<(), Box<dyn std::error::Error>> {
+    match format {
+        "clap" => clap::check_view(desc),
+        "vst3" => vst::check_view(desc),
+        _ => Err("expected clap or vst3".into()),
+    }
+}
+
 pub use clap::{ClapStream, check_bundle as check_clap, check_controls as check_clap_controls};
 
 #[cfg(target_os = "macos")]
@@ -71,7 +100,7 @@ fn binary(desc: &Metadata, format: &str, extension: &str) -> io::Result<PathBuf>
     let relative = if format == "clap" {
         format!("{name}.clap").into()
     } else if format == "vst3" {
-        airwindows_catalog::vst3_binary(&name)
+        airwindows_packaging::Target::Native.vst3_path(&name)?
     } else {
         format!("{name}.{extension}/Contents/MacOS/{name}").into()
     };
