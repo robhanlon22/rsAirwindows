@@ -9,7 +9,7 @@ default-run = "airwindows-package"
 [dependencies]
 clap.workspace = true
 zip.workspace = true
-airwindows-packaging.workspace = true
+airwindows-packaging = { workspace = true, features = ["desktop"] }
 xtask = { path = "../xtask" }
 airwindows-dsp.workspace = true
 airwindows-catalog.workspace = true

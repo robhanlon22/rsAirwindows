@@ -312,7 +312,7 @@ jobs:
       - name: Check Mac-only code
         if: matrix.format == 'au'
         run: |
-          adapters=(-p airwindows-au -p airwindows-au-core -p airwindows-host-kit -p airwindows-package -p airwindows-packaging)
+          adapters=(-p airwindows-au -p airwindows-au-core -p airwindows-auv3 -p airwindows-auv3-core -p airwindows-host-kit -p airwindows-package -p airwindows-packaging)
           cargo clippy --locked --all-targets --all-features "${adapters[@]}" -p airwindows-host -- -D warnings
           cargo test --locked --all-features "${adapters[@]}"
       - name: Identify the native build environment
@@ -383,6 +383,32 @@ jobs:
         uses: actions/upload-artifact@v7.0.2
         with:
           path: ci-dist/*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+      - name: Build, sign and verify the AUv3 app
+        if: matrix.format == 'au'
+        run: |
+          cargo xtask package auv3 --out ci-auv3
+          cargo xtask verify auv3 --out ci-auv3
+      - name: Discover all AUv3 components and render through the extension
+        if: matrix.format == 'au'
+        timeout-minutes: 5
+        run: |
+          app="$GITHUB_WORKSPACE/ci-auv3/auv3/rsAirwindows.app"
+          ext="$app/Contents/PlugIns/rsAirwindowsAUv3.appex"
+          registry=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          trap 'pluginkit -r "$ext" || true; "$registry" -u "$app" || true' EXIT
+          "$registry" -f "$app"
+          pluginkit -a "$ext"
+          host=$(rustc -vV | awk '/^host:/{print $2}')
+          "target/catalog/$host/release/examples/auv3_host" --registered
+      - name: Retain the tested AUv3 build
+        if: matrix.format == 'au'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          path: ci-auv3/*.zip
           archive: false
           if-no-files-found: error
           retention-days: 7

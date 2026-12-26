@@ -5,7 +5,7 @@ use airwindows_packaging::Target;
 use clap::{Parser, ValueEnum};
 use std::path::PathBuf;
 
-/// Select standalone plug-ins by format, directory and effect.
+/// Select individual plug-ins or a complete catalog bundle.
 #[derive(Debug, Parser)]
 pub struct Package {
     /// Plug-in format.
@@ -25,7 +25,7 @@ pub struct Package {
     )]
     pub out: PathBuf,
 
-    /// Case-sensitive names with or without the rs prefix. Omit to select all effects.
+    /// Case-sensitive names with or without the rs prefix. Omit for catalog bundles.
     #[arg(value_name = "EFFECT")]
     pub effects: Vec<String>,
 }
@@ -41,6 +41,20 @@ impl Package {
         }
     }
 
+    /// Validate format-specific restrictions before building or launching a host.
+    ///
+    /// # Errors
+    /// Rejects unavailable architectures and selections within a shared bundle.
+    pub fn validate(&self) -> std::io::Result<()> {
+        self.target().triple()?;
+        if !self.effects.is_empty() && !self.formats().iter().all(|f| NATIVE_FORMATS.contains(f)) {
+            return Err(std::io::Error::other(
+                "this format always contains the whole catalog",
+            ));
+        }
+        Ok(())
+    }
+
     /// Directories for the selected bundle formats, in build order.
     #[must_use]
     pub fn formats(&self) -> &'static [&'static str] {
@@ -50,6 +64,8 @@ impl Package {
             Format::Both => &["au", "vst3"],
             #[cfg(target_os = "macos")]
             Format::Au => &["au"],
+            #[cfg(target_os = "macos")]
+            Format::Auv3 => &["auv3"],
             Format::Clap => &["clap"],
             Format::Vst3 => &["vst3"],
         }
@@ -67,12 +83,15 @@ pub const NATIVE_FORMATS: &[&str] = &[
 /// Native plug-in formats supported by the packager.
 #[derive(Clone, Copy, Debug, ValueEnum)]
 enum Format {
-    /// All formats supported on this platform.
+    /// All per-effect formats supported on this platform.
     All,
-    /// Audio Units and VST3 (legacy Mac selection).
+    /// AUv2 and VST3 components.
     #[cfg(target_os = "macos")]
     Both,
-    /// Audio Units only.
+    /// The full catalog as an AUv3 extension in one app.
+    #[cfg(target_os = "macos")]
+    Auv3,
+    /// AUv2 components only.
     #[cfg(target_os = "macos")]
     Au,
     /// CLAP only.

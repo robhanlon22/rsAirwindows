@@ -45,20 +45,29 @@ pub(super) fn check(
         || names
             .iter()
             .any(|name| !name.starts_with(&prefix) || name.contains("/../") || name.contains('\\'))
-        || !CATALOG.iter().any(|desc| {
-            let name = desc.plugin_name();
-            let file = if cfg!(target_os = "macos") {
-                format!("{name}.{extension}/Contents/Info.plist")
-            } else if format == "vst3" {
-                let Ok(binary) = target.vst3_path(&name) else {
-                    return false;
+        || if format == "auv3" {
+            ![
+                "rsAirwindows.app/Contents/Info.plist",
+                "rsAirwindows.app/Contents/PlugIns/rsAirwindowsAUv3.appex/Contents/Info.plist",
+            ]
+            .iter()
+            .all(|name| names.contains(format!("{prefix}{name}").as_str()))
+        } else {
+            !CATALOG.iter().any(|desc| {
+                let name = desc.plugin_name();
+                let file = if cfg!(target_os = "macos") {
+                    format!("{name}.{extension}/Contents/Info.plist")
+                } else if format == "vst3" {
+                    let Ok(binary) = target.vst3_path(&name) else {
+                        return false;
+                    };
+                    binary.to_string_lossy().replace('\\', "/")
+                } else {
+                    format!("{name}.{extension}")
                 };
-                binary.to_string_lossy().replace('\\', "/")
-            } else {
-                format!("{name}.{extension}")
-            };
-            names.contains(format!("{prefix}{file}").as_str())
-        })
+                names.contains(format!("{prefix}{file}").as_str())
+            })
+        }
     {
         return Err(conflict(path));
     }
