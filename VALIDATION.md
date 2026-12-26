@@ -1,5 +1,19 @@
 # Local verification
 
+Start with [one packaged effect](validation/README.md#verify-a-package)
+to check a host adapter. Use the [Rust comparison](validation/README.md#comparing-rust-revisions)
+to check a refactor or the [C++ comparison](validation/README.md#compare-with-c)
+to measure a port. The [provenance ledger](validation/PROVENANCE.md)
+explains the deliberate differences from Airwindows.
+
+This file records how to test the catalog packages and what changed in
+specific builds. Jump to [LV2](#lv2-on-linux), [VCV Rack 2](#vcv-rack-2),
+[AUv3](#auv3-on-macos), or [32-bit hosts](#32-bit-hosts). The
+[console editors](#0100), [direct processors](#080), [fork variants](#fork-variants),
+and [original AU settings](#original-au-settings) have separate checks.
+Historical counts and measurements describe the revisions tested.
+For current build commands, see [Contributing](CONTRIBUTING.md#build-a-format).
+
 ## LV2 on Linux
 
 Install the Lilv command-line tools (`lilv-utils` on Debian and Ubuntu).
@@ -33,8 +47,8 @@ pointer and changes focus. Leave it off on a shared desktop.
 
 ## VCV Rack 2
 
-Use [the Rack build instructions](rack/README.md#build-and-verify) on
-macOS arm64 or Linux x64. Run `cargo xtask verify rack` from the same
+Use [the Rack build instructions](rack/README.md#build) on
+Apple silicon or x86-64 Linux. Run `cargo xtask verify rack` from the same
 checkout and output directory as `cargo xtask package rack`. The verifier
 compares the archive with the staging tree, then the [SDK host](validation/rack.cpp)
 loads the staged library through its exported `init` function. It checks all
@@ -197,7 +211,7 @@ At 48 kHz, play the mean of six sines at 110, 164.81, 220, 277, 330 and 523.25 H
 | --- | ---: | ---: | ---: |
 | [Ultralight](https://www.airwindows.com/ultralight/) · 0, 0, 1, 1, 0, 1, 0 | −1.32 | −9.59 | −6.62 |
 | [Ultralight2](https://www.airwindows.com/ultralight2/) · 0.11, 0, 0, 0, 1, 0 | −20.90 | −20.93 | −20.90 |
-| [Ultralight3](https://www.airwindows.com/ultralight3/) · 0.11, 0, 0, 0, 1, 0, 0, 0.125 | −19.09 | −20.71 | −19.10 |
+| [Ultralight3](https://github.com/airwindows/airwindows/blob/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89/plugins/LinuxVST/src/Ultralight3/Ultralight3Proc.cpp) · 0.11, 0, 0, 0, 1, 0, 0, 0.125 | −19.09 | −20.71 | −19.10 |
 
 Ultralight at maximum decay remains deliberately quieter. A constant 0.125 for three seconds followed by one second of silence peaked at 22.60 upstream and 1.65 in both Rust builds. A 0.125 impulse on tick two reached 112,906 upstream over 21 seconds. Both Rust builds stayed below 0.058. The [feedback test](dsp/src/reverb/ultralight.rs) exercises isolated and simultaneous returns separately. The [monitor test](validation/host/tests/native/delay_history.rs) checks the hidden tail on reopening.
 
@@ -2671,7 +2685,7 @@ At the time of these checks, each generated crate imported the selected processo
 
 An earlier clean source checkout built Biquad, Noise, PocketVerbs, Reverb, SampleUndelay and Slew4 for both formats, using paths containing spaces. All twelve bundles passed their native tests. A second build selected only Slew4 in each format. Both selection archives contained only that bundle and the accompanying notices.
 
-To exercise mixed spellings in the current source ZIP, extract it to a clean directory and run `cargo xtask package both rsSlew4 PurestGain rsEveryConsole rsSampleUndelay rsSoftClock3 rskCathedral3 rsuLawEncode`. Compare the fourteen bundle manifests with the corresponding full release entries.
+To exercise mixed spellings in that source snapshot, extract it to a clean directory and run `cargo xtask package both rsSlew4 PurestGain rsEveryConsole rsSampleUndelay rsSoftClock3 rskCathedral3 rsuLawEncode`. Compare the fourteen bundle manifests with the corresponding full release entries.
 
 The two plug-in ZIPs were unpacked and checked against the staged binaries. All 1,134 signatures verified after extraction. Each arm64 executable had exactly its own install name and only system library dependencies. Each AU exported just the factory. Each VST3 exported the three host entry points. Every AU manifest declared `rsAirwindows: rs<Name>` with the expected type, subtype and manufacturer code. All 1,134 bundle identifiers were unique.
 

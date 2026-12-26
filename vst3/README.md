@@ -1,41 +1,47 @@
 # VST3 plug-ins
 
-Each effect has its own module under `dist/vst3/`. Both the processor and
-controller report the same effect name and vendor `rsAirwindows`. The module
-layout depends on the OS. For example, inside `rsPocketVerbs.vst3/` the native
-binary on each CI runner is
+Each module in `dist/vst3/` exposes one processor and its edit
+controller. Both report the effect name and the vendor `rsAirwindows`.
+Install the whole `.vst3` folder, including its platform directory.
+
+## Build and verify
+
+From the workspace root, build two effects, test the adapter, and
+compare the packaged plug-ins with their Rust processors.
+
+```sh
+cargo xtask package vst3 rsPocketVerbs rsSlew4
+cargo test --locked -p airwindows-vst3
+cargo xtask verify vst3 rsPocketVerbs rsSlew4
+```
+
+The verifier loads trusted local modules without installing them. Give
+both commands the same names and `--out DIR` if you use a custom folder.
+Omit effect names for the complete catalog. For a
+[32-bit x86 host](../CONTRIBUTING.md#32-bit-hosts), add `--i686` to both
+`package` and `verify`. The default output then moves to `dist/i686/vst3/`.
+
+### Find the binary
+
+Inside `rsPocketVerbs.vst3/`, the module path follows the
+[host architecture](../packaging/core/src/target.rs).
 
 | Platform | Binary |
 | --- | --- |
 | macOS | `Contents/MacOS/rsPocketVerbs` |
-| Windows x64 | `Contents/x86_64-win/rsPocketVerbs.vst3` |
-| Linux x64 | `Contents/x86_64-linux/rsPocketVerbs.so` |
+| Windows x86-64 | `Contents/x86_64-win/rsPocketVerbs.vst3` |
+| Windows 32-bit x86 | `Contents/x86-win/rsPocketVerbs.vst3` |
+| Linux x86-64 | `Contents/x86_64-linux/rsPocketVerbs.so` |
+| Linux 32-bit x86 | `Contents/i686-linux/rsPocketVerbs.so` |
 
 On macOS the packager sets the bundle ID `rsAirwindows.PocketVerbs.vst3`,
-signs the bundle ad hoc and verifies the signature. On Windows the SDK uses
-COM byte order for class IDs. The bytes written to saved state stay the same
-across platforms.
+signs the bundle ad hoc, and verifies the signature. Windows uses COM
+byte order for class IDs. Saved state keeps the same bytes on all platforms.
 
-Run these commands from the workspace root to package and test the full
-catalog. The test host loads the binaries directly without installation.
+### What the host checks
 
-```sh
-cargo xtask package vst3
-cargo test --locked -p airwindows-vst3
-cargo xtask verify vst3
-```
-
-To verify selected bundles in `dist/vst3/`, give the verifier the same
-format and effect names you built. Original case-sensitive names also work.
-For custom output, pass the same `--out DIR` to both commands.
-
-```sh
-cargo xtask package vst3 rsPocketVerbs rsSlew4
-cargo xtask verify vst3 rsPocketVerbs rsSlew4
-```
-
-The [native host](../validation/host/src/vst.rs)
-loads each trusted local bundle in the corresponding effect’s test executable.
+The [test host](../validation/host/src/vst.rs) runs in the selected
+effect’s test executable.
 It compares 64 variable-size blocks with the Rust kernel and repeats the
 sequence after resetting both instances.
 
@@ -59,8 +65,14 @@ independent comparisons with upstream.
   The controller maps normalized automation to linear plain values or menu
   indices. Nonlinear controls keep normalized travel and format their values
   in the declared units. Text edits use the same scale as the readout.
-- The host provides the parameter editor. Automation points take effect at
-  their sample offsets. The final parameter controls bypass. Effects continue
+- The [edit controller](src/view.rs) opens custom views for the 13
+  consoles. Hosts can expose the same parameters in a generic editor.
+  The Linux view needs a host run loop and an X11 parent.
+- The [automation reader](core/src/automation.rs) interpolates continuous
+  controls from the previous value to the last point at each offset.
+  Menus and bypass step at their offsets. A zero-frame call can flush
+  the queues.
+- The final parameter controls bypass. Effects continue
   processing during bypass to preserve their history. A bypass point switches
   between delayed dry and processed audio without splitting the wet render.
   A repeated control value also leaves an existing filter ramp intact.
@@ -76,7 +88,7 @@ independent comparisons with upstream.
   updating parameters. Delay lines and other signal history remain transient.
 - BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono and RightoMono
   report zero tail. Meltdown, SampleDelay and SampleUndelay report a bound
-  in frames at the current sample rate. The other 561 effects report
+  in frames at the current sample rate. Effects without a bound report
   `kInfiniteTail`. Choose an explicit export end time if the host waits
   for automatic tail detection.
 

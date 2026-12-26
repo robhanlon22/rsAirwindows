@@ -1,36 +1,57 @@
-# rsAirwindows for Rack 2
+# rsAirwindows for VCV Rack 2
 
-The [Rack guide](https://robhanlon22.github.io/rsAirwindows/rack/) covers installation,
-modulation, polyphony and MixMaster routing. Search for **rsAirwindows** in
-the module browser. Each effect has its own module and patch identity.
+Choose any of 568 effects in the module browser. Each has its own
+patch identity. Every effect parameter has a knob, a depth control,
+and a control voltage (CV) input. To switch effects inside one module,
+use [Consolidated for Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
 
-## Try rsPurestGain
+## Install the module
 
-1. Set Rack's sample rate between 44.1 and 192 kHz. Turn down the monitors.
-   The module treats 5 V as digital full scale.
-2. Patch a mono signal to the left input. Connect both outputs to the mixer.
-   The left input feeds both channels until you patch the right input.
-3. Turn Gain to change the level. Patch a slow bipolar LFO into its blue
-   CV jack. Raise the adjacent depth knob a little to hear the modulation.
+Use the complete `.vcvplugin` file from [your local build](#build).
+In Rack, choose **Help → Open user folder**, then quit Rack. Copy the
+file into the matching folder and relaunch Rack. Rack unpacks it for you.
 
-The right-click menu selects routing and block size. Four samples add three
-samples of buffering. The processor can have its own delay as well.
+| Platform | File ending | Folder inside the Rack user folder |
+| --- | --- | --- |
+| Apple silicon | `-mac-arm64.vcvplugin` | `plugins-mac-arm64/` |
+| x86-64 Linux | `-lin-x64.vcvplugin` | `plugins-lin-x64/` |
 
-## Build and verify
+## Modulate a gain control
 
-Use a matching Rack 2 SDK on macOS arm64 or Linux x64. From the repository
-root, set `RACK_DIR` to the SDK folder that contains `plugin.mk`.
+1. Set Rack to 44.1–192 kHz. Turn down your monitors. The module treats
+   ±5 V as digital full scale.
+2. Add **rsAirwindows → rsPurestGain**. Patch a mono source to **L IN**
+   and both outputs to a mixer. The left input feeds both sides until
+   you patch **R IN**.
+3. Leave **Slow Fade** fully clockwise. Turn **Gain** left to reduce the
+   level, then bring it back to the center.
+4. Patch a slow bipolar LFO into the blue jack next to **Gain**. Turn the
+   blue depth knob slightly clockwise. The level should rise and fall.
+   Move left of center to reverse the modulation.
+
+Right-click the panel for **Routing** and **Block size**. A four-frame
+block adds three samples of delay, plus the effect’s own latency.
+The [Rack guide](https://robhanlon22.github.io/rsAirwindows/rack/)
+covers larger blocks, the six routing modes, polyphonic CV, and MixMaster.
+
+## Build
+
+Start in the [rsAirwindows source folder](https://github.com/robhanlon22/rsAirwindows#build).
+Follow the [Rack build requirements](https://github.com/robhanlon22/rsAirwindows/blob/main/CONTRIBUTING.md#vcv-rack-2).
+Set `RACK_DIR` to the unpacked Rack 2 SDK directory containing `plugin.mk`,
+then run both commands from the workspace root.
 
 ```sh
-export RACK_DIR=/path/to/Rack-SDK
 cargo xtask package rack
 cargo xtask verify rack
 ```
 
-The local package is `dist/rsAirwindows-2.N.0-PLATFORM.vcvplugin`. The
-SDK reserves major version 2, so N is the suite's build number.
-The SDK test host loads the staged module directly.
+The local package is `dist/rsAirwindows-2.N.0-PLATFORM.vcvplugin`.
+Rack reserves major version 2. `N` is the suite’s build number, and
+`PLATFORM` matches the table above. Verification loads the staged module
+with the SDK and leaves your Rack user folder alone.
 
-Chris Johnson wrote the original Airwindows processors. The routing and
-CV handling draw on Paul Walker's Airwindows Consolidated for Rack.
-See [the notices](../THIRD_PARTY.txt) for licenses and source links.
+Chris Johnson wrote the Airwindows processors. Routing and CV handling
+draw on Paul Walker’s Airwindows Consolidated for Rack. See the
+[dependency notices](../THIRD_PARTY.txt)
+for licenses and sources.

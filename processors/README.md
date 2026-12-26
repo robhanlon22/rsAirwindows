@@ -1,109 +1,155 @@
 # Airwindows processors for Rust
 
-Link the full catalog or select individual processors. The library requires
-Rust 1.101.0 or newer and uses the same source files as the native plug-ins.
-It needs no host, plug-in SDK or installed bundles.
+Use `airwindows-processors` to render audio in a Rust graph or offline
+tool. It compiles the same kernels as the [native plug-ins](../README.md).
+You can select just the effects you use. The library needs Rust 1.101.0 or
+later and brings in no editor, plug-in SDK, or installed bundles.
 
-For a sibling checkout, add this to your application's `Cargo.toml`.
+[API reference](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/) ·
+[Timing and controls](#planning-a-graph) · [Consumer tests](tests/)
+
+## Render a delayed impulse
+
+This example sends the first frame through PurestDrive with different
+intensities on the two channels. It passes the result through ToTape6 at
+0% wet. The dry signal should arrive intact at the reported delay.
+
+From the directory **containing** the `rsAirwindows` source folder, run
+`cargo new --bin tape-check`. Append this table to `tape-check/Cargo.toml`.
+Adjust `path` if your source folder has a build number in its name.
 
 ```toml
 [dependencies.airwindows-processors]
 path = "../rsAirwindows/processors"
 default-features = false
-features = ["to_tape6", "purest_drive"]
+features = ["purest_drive", "to_tape6"]
 ```
 
-Omit the last two lines for all processors. Feature names match the directories
-under [plugins](../plugins). `entries()` lists the linked subset in catalog
-order. `find` accepts an exact name such as `ToTape6` or `rsToTape6`.
+Replace `tape-check/src/main.rs` with the following program.
 
 ```rust
 use airwindows_processors::{Controls, Mode, find};
 
-fn render() -> Result<(), Box<dyn std::error::Error>> {
-    let tape = find("ToTape6").ok_or("ToTape6 is not linked")?;
-    let delay = tape.latency_frames(48_000., Mode::Seeded(42))? as usize;
-    let mut processor = tape.prepare(48_000., Mode::Seeded(42))?;
-    let mut left = [0.2; 128];
-    let mut right = [-0.3; 128];
-    let knobs = [0.5, 0.5, 0.5, 0.4, 0.5, 1.];
-    processor.process(Controls::Shared(&knobs), &mut left, &mut right)?;
-    assert_eq!(delay, 53);
-    processor.reset();
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    let rate = 48_000.0;
+    let drive = find("PurestDrive").ok_or("missing PurestDrive")?;
+    let mut drive = drive.prepare(rate, Mode::Clean)?;
+    let intensity = Controls::Independent(&[[0.25, 0.75]]);
+    let hit = drive.process_frame([0.2, -0.3], intensity)?;
 
-    let drive = find("PurestDrive").ok_or("PurestDrive is not linked")?;
-    let mut drive = drive.prepare(48_000., Mode::Clean)?;
-    let depth = [0.25, 0.75];
-    let frame = drive.process_frame([left[delay], right[delay]], Controls::Independent(&[depth]))?;
-    assert!(frame.iter().all(|x| x.is_finite()));
+    let tape = find("ToTape6").ok_or("missing ToTape6")?;
+    let mode = Mode::Seeded(42);
+    let delay = tape.latency_frames(rate, mode)? as usize;
+    let mut tape = tape.prepare(rate, mode)?;
+    let dry = Controls::Shared(&[0.5, 0.5, 0.5, 0.4, 0.5, 0.0]);
+
+    let mut left = vec![0.0; delay + 1];
+    let mut right = vec![0.0; delay + 1];
+    left[0] = hit[0];
+    right[0] = hit[1];
+    tape.process(dry, &mut left, &mut right)?;
+    assert_eq!([left[delay], right[delay]], hit);
+    println!("Dry signal arrived after {delay} frames");
     Ok(())
 }
 ```
 
+Run `cargo run --manifest-path tape-check/Cargo.toml`. At 48 kHz the
+program prints `Dry signal arrived after 53 frames`. Change `rate` to
+`44_100.0` and run again to see zero frames of tape delay.
+
+`find` accepts exact catalog names with or without `rs`. A missing entry
+usually means the feature was omitted. Feature names match the
+[plug-in directories](../plugins/). Remove `default-features` and
+`features` from the table to link all 568. `entries()` iterates the linked
+subset in catalog order.
+
 ## Choosing a path
 
-| Mode | Availability | Behavior |
+| Goal | Mode | Limits |
 | --- | --- | --- |
-| `Plugin` | All 568, 44.1–192 kHz | Original double path with shared controls, host noise, ramps and block timing |
-| `Clean` | All 568 at 44.1–192 kHz, 541 down to 8 kHz | Repeatable frame processing with incidental noise and output dither disabled |
-| `Seeded(u32)` | 80 processors, same rates as their clean path | A caller-selected starting point for randomness that affects the sound |
+| Compare with the native double path, including ramps, noise, and callback timing | `Mode::Plugin` | All 568 at 44.1–192 kHz. Shared controls only. |
+| Render reproducibly without incidental input noise or output dither | `Mode::Clean` | All 568 at 44.1–192 kHz. 541 also run down to 8 kHz. |
+| Select the starting sequence for a random process that affects the sound | `Mode::Seeded(u32)` | 80 processors, at the same rates as their clean paths. |
 
-`entry.rates(mode)` returns the supported range in Hz or a capability error.
-`entry.activation_rate(rate, mode)` gives the rate passed to the kernel.
-Below 44.1 kHz some kernels run directly and others run inside a band-limited
-round trip to 44.1 kHz. The processor retains its own internal design clocks.
-`processor.latency_frames()` includes conversion and lookahead in graph frames.
+Ask `entry.rates(mode)` before preparing. It returns an inclusive range
+in Hz or a capability error. `entry.activation_rate(rate, mode)` gives the
+clock passed to the kernel. Below 44.1 kHz, some kernels run directly
+and others use a band-limited round trip to 44.1 kHz. The kernel can
+still have its own internal [design clock](../PORTING.md#measurements-and-timing).
 
-The remaining 27 processors require at least 44.1 kHz. These are [output
-quantizers](profiles.rs) whose word grid a return filter would change, plus
-Madoggy with setup-dependent delay. For Madoggy, resample the branch to a
-supported rate and compensate both converters. For exact output codes,
-quantize last at a supported delivery rate. No path silently substitutes a rate.
+The other 27 require at least 44.1 kHz. A return filter would change
+the exact output codes of the [quantizers](profiles.rs). Apply those
+last at a supported delivery rate. For Madoggy’s setup-dependent delay,
+resample the branch to a supported rate and compensate both converters.
+An unsupported request returns `Error::UnsupportedRate`.
 
 ## Planning a graph
 
-Call `entry.latency_frames(rate, mode)` for defaults or
-`entry.configured_latency_frames(rate, mode, controls)` for a complete control
-slice. Both queries are allocation-free and return graph frames. The second
-checks every control even when the delay is fixed. For example, at 8 kHz
-ADClip7 reports zero plug-in frames through its descriptor and 47 graph
-frames in clean mode. Use the graph value to align parallel branches.
+1. Choose the rate and mode. Use `entry.descriptor().params` for control
+   names and normalized defaults in declaration order.
+2. Ask for `entry.latency_frames(rate, mode)` at defaults or
+   `entry.configured_latency_frames(rate, mode, controls)` with a full
+   set of controls. Both calls return graph frames without allocating a
+   processor. The second validates every control even for fixed delay.
+3. Align parallel paths using that graph delay. For example, at 8 kHz
+   ADClip7 has zero intrinsic plug-in delay. Its clean graph path needs
+   47 frames for conversion.
+4. Prepare and drop each processor off the audio thread. Prepare a new
+   instance for a rate change. Reuse the existing instance across blocks.
 
-Use `entry.descriptor().setup_parameter()` to separate setup from automation.
-It returns an optional index in descriptor order. Keep that value stable
-during playback and recalculate compensation before switching it. Madoggy’s
-Oversampling menu is the only setup control in this catalog. Its Input Circuit
-menu can change each frame. The [crate example](src/lib.rs) selects 8× with
-`menu_value` and predicts the resulting delay. A prepared processor reports
-the default until the first nonempty call and again after reset. An empty
-block cannot install a setting.
-
-All other controls accept a new value each frame through `process_frame`.
-Clean and seeded rendering give identical results for equivalent block splits.
-Kernels can still ramp, quantize or read settings on internal design ticks.
-There is no general smoothing bypass or guarantee that a change is audible
-on that frame. In plug-in mode each frame call is a separate native callback.
-
-`Controls::Shared` uses one value per parameter. Check
-`entry.supports_independent(mode)` before passing one `[left, right]` pair per
-parameter. Duplicate shared values in both lanes. Setup values must agree
-exactly. Stereo kernels with linked histories cannot generally be split into
-independent channels without changing their sound.
+Use `entry.descriptor().setup_parameter()` to find a control that must
+stay fixed until you can update compensation. Only Madoggy’s
+**Oversampling** menu needs this. Its **Input Circuit** menu can change
+every frame. The [crate example](src/lib.rs) uses `menu_value` to select
+8× and predict the delay. A prepared `processor.latency_frames()` reports
+the default until the first nonempty render and again after `reset()`.
+An empty block cannot install a setup value.
 
 ## Rendering
 
-- Prepare and drop off the audio thread. Create a new instance for a rate change. Call `reset()` to clear histories and restore the initial seed without reallocating. Zero selects the original seed. Some algorithms use a smaller state space or draw only after a phase wrap.
-- Pass normalized `f32` settings in `entry.descriptor().params` order. Finite values clamp to 0–1. Both channels must have equal length. Invalid calls leave audio and history untouched. Clean inputs outside ±`f32::MAX` or nonfinite become zero.
-- `entry.may_generate()` identifies intentional output from silence, including dither modes, clocks, tape dust and room tone. A silent input can also follow a live signal. Continue feeding zeros to render tails.
-- `entry.dry_setting()` returns an optional `(parameter_index, normalized_value)` for exact, latency-aligned dry samples in clean and seeded modes. The wet kernel keeps running. A centered mix can use 0.5. Controls that retain gain, distance or difference monitoring can have no exact dry setting.
+`process` replaces two equal-length `f64` slices in place. Controls are
+normalized `f32` values held for that call. Split at each edit or use
+`process_frame` for a different setting every frame.
 
-## Tape and drive
+- `Controls::Shared` takes one value per parameter. For
+  `Controls::Independent`, check `entry.supports_independent(mode)` and
+  pass one `[left, right]` pair per parameter. Repeat a shared setting in
+  both lanes. Setup values must match exactly.
+- Finite controls clamp to 0–1. Unequal lengths, unsupported independent
+  controls, wrong control counts, and nonfinite settings return an error
+  before changing audio or history. Clean and seeded paths replace
+  nonfinite inputs and magnitudes above `f32::MAX` with zero.
+- Clean and seeded renders give identical results across block splits
+  for the same control timeline. A kernel may still smooth, quantize, or
+  read settings on internal ticks. In plug-in mode, a one-frame call
+  counts as a separate callback.
+- `reset()` clears history and restores the initial seed without
+  reallocating. Seed zero selects the original sequence. Some processors
+  use only part of a seed or draw at phase wraps.
 
-ToTape6 takes Input, Soften, Head Bump, Flutter, Output and Dry/Wet.
-Convert either gain with `db / 24.0 + 0.5`. One seeded flutter trajectory drives
-both channels. Seed zero uses 123456789. The wet mix follows the delayed input
-even when edited every frame. Delay parallel branches by `latency_frames()`.
+### Silence, tails, and the dry path
 
-PurestDrive accepts separate intensities on every frame and has zero latency.
-Both specialized paths apply frame controls without host ramps. Supply your
-own smoothing for abrupt edits.
+`entry.may_generate()` identifies intentional output from silence after
+reset, including clocks, tape dust, room tone, and dither effects. A
+processor without that flag can still have a live tail. Keep sending
+zeros when rendering the decay.
+
+`entry.dry_setting()` returns a parameter index and normalized value for
+exact, latency-aligned dry audio in clean and seeded modes, if available.
+The wet kernel continues running. The dry point can be 0.5 on a centered
+mix control. A mix that retains gain, distance, or difference monitoring
+may offer no exact dry point.
+
+### Tape and drive
+
+ToTape6 takes **Input**, **Soften**, **Head Bump**, **Flutter**, **Output**,
+and **Dry/Wet**, in that order. Convert either gain with `db / 24.0 + 0.5`.
+One flutter trajectory drives both channels. Seed zero uses 123456789.
+The mix travels with the delayed input even when edited every frame.
+
+PurestDrive has zero latency and accepts separate intensities on each
+frame. Both specialized paths accept frame controls without host ramps.
+Smooth abrupt edits in the caller if needed. The
+[tape and drive tests](tests/clean.rs) show linked flutter replay, dry
+alignment through mix changes, and rendering without allocation.

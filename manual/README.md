@@ -1,36 +1,68 @@
 # airwindows-manual
 
-The native browser and web directory use the same entries. The crate reads
-metadata without creating audio processors. It has no GUI, host SDK or
-network dependency. Use `entries()` to iterate, `find("Galactic")` to look
-up an effect, or `Browser::results()` and `Browser::neighbor()` for a
-filtered view. Search runs on the UI thread. Persist effect names or keys
-because array indices apply only to the current build.
+Search the rsAirwindows catalog inside a Rust app without loading any
+processors or contacting a server. The offline browser and the
+[web directory](https://robhanlon22.github.io/rsAirwindows/) share the
+same names, controls, listening guides, and original articles.
+
+## Find an effect by its controls
+
+Add `airwindows-manual` as a path dependency on this folder or pin the
+same Git revision as your other rsAirwindows crates. This program finds
+**PurestGain** by the name of its second control.
+
+```rust
+use airwindows_manual::{Browser, Collection};
+
+fn main() {
+    let browser = Browser {
+        collection: Collection::All,
+        query: "Slow Fade".into(),
+        ..Browser::default()
+    };
+    for entry in browser.results() {
+        println!("{} — {}", entry.metadata.name, entry.summary);
+    }
+}
+```
+
+Search runs on the UI thread and allocates a result list. Each word must
+match the name, category, or a control. The browser groups by category
+and can sort alphabetically or in Chris’s order within each category.
+`Browser::neighbor` wraps inside the current results.
+
+Use `entries()` for the complete catalog or `find("Galactic")` for a
+known name. Save canonical names or metadata keys. Array positions are
+local to a build. See [Entry](https://robhanlon22.github.io/rsAirwindows/api/airwindows_manual/struct.Entry.html)
+for the fields available without an audio engine.
 
 ## Sources and updates
 
-- The [catalog](../catalog) owns names, controls, defaults, timing and which
-  processors have custom editors. The
-  [editorial files](../site/src/data) supply descriptions, listening guides
-  and signal paths. Edit them once for the offline and web readers.
-- [Airwindopedia](../Airwindopedia.txt) by Chris Johnson supplies the original
-  articles. Consecutive headings share the text that follows. Added variants
-  use a parent's article when one exists. A missing article stays empty.
-- [registry.tsv](registry.tsv) records menu order, collections and mono
-  compatibility from Paul Walker's
-  [Airwindows Consolidated](https://github.com/baconpaul/airwin2rack/tree/3117e4ac6f89dea46070b18054a5388c2239dc4f),
-  imported with the browser from
-  [rsAirwindowsConsolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated/tree/902ce58/catalog).
-  See the [MIT notice](LICENSE). When updating the source revision, compare
-  all rows and collection counts, check unclassified effects in
-  [build.rs](build.rs) and test native and web searches. Mono compatibility
-  describes suitable input material. A mono processor has its own metadata.
-- The optional `consolidated-presets` feature exposes the actual
-  [Consolidated downloads](../site/public/consolidated/presets) to the
-  independent native host tests. Regenerate them with Consolidated's
-  `au_starts` example. Each effect in [au-starts.json](../site/src/data/au-starts.json)
-  needs both its AUv2 and AUv3 files. The [individual plug-ins](../site/public/presets)
-  have different IDs and state.
+| Data | Source |
+| --- | --- |
+| Controls, defaults, timing, and console support | [Catalog](../catalog/) |
+| Summaries, listening exercises, and signal paths | [Editorial files](../site/src/data/) |
+| Chris Johnson’s original articles | [Airwindopedia](../Airwindopedia.txt) |
+| Menu order, collections, and suitability for mono input | [Registry](registry.tsv) and [supplemental assignments](build.rs) |
 
-Run `cargo test --locked -p airwindows-manual --all-features` and the
-[site checks](../site/README.md) after edits.
+Consecutive Airwindopedia headings share the article that follows.
+Added variants use their parent’s article when available. A missing
+article leaves `entry.article` empty. `entry.mono` describes suitable
+source material. Use `entry.metadata.mono` to check the processor layout.
+
+The [Airwindows Consolidated registry](https://github.com/baconpaul/airwin2rack/tree/3117e4ac6f89dea46070b18054a5388c2239dc4f)
+and browser came through [rsAirwindowsConsolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated/tree/902ce584f16d5ec4f480f1a084f5b8585637bafb/catalog).
+Keep the [MIT notice](LICENSE). When updating the revision, compare each
+row and the collection counts. Check unclassified effects in `build.rs`
+and test searches in both directories.
+
+## Check a change
+
+Run `cargo test --locked -p airwindows-manual --all-features` from the
+workspace root, then [build the manual](../site/README.md#preview-a-complete-build).
+The optional `consolidated-presets` feature exposes the two actual
+[Consolidated presets](../site/public/consolidated/presets/) per listed
+effect for independent AUv2 and AUv3 host tests. Use the
+[preset instructions](../site/README.md#update-a-preset) to regenerate
+them. The [individual plug-in presets](../site/public/presets/) use
+different component IDs and state.

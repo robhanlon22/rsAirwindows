@@ -1,47 +1,83 @@
 # airwindows-gpui
 
-An embedded [GPUI](https://gpui.rs/) window for Rust audio plug-ins. This crate
-has no Airwindows DSP, plug-in SDK or product UI dependencies. It uses Baseview
-for AppKit, Win32 and X11 children, Metal on macOS and wgpu elsewhere. The DAW
-keeps its application delegate, menus and main event loop.
+Embed a [GPUI](https://gpui.rs/) view in a window supplied by an audio
+host. Baseview creates a child on AppKit, Win32, or X11. The host keeps
+its application delegate, menus, and main event loop. This crate depends
+on neither a plug-in SDK nor the Airwindows audio processors.
 
-## Use
+## Choose an entry point
 
-Add `airwindows-gpui` as a path dependency or pin a Git revision of this repository.
-The crate re-exports its versions of `gpui`, `baseview` and `raw_window_handle`.
-Linux and 32-bit Windows use the [in-tree Baseview build](baseview/). It
-preserves the first drag across X11 focus transfers and corrects two
-pointer-width assumptions on x86. Other targets use crates.io.
+| Use | When to choose it |
+| --- | --- |
+| [`Editor::attach`](src/lib.rs) | Render a `gpui::Render` view, handle primary mouse input, and refresh on a timer. |
+| [`Editor::attach_scene`](src/lib.rs) | Draw your own `gpui::Scene` and handle raw Baseview events, including keyboard input. The [console desks](../editor/README.md#embedding-a-desk-in-a-gpui-scene) use this path. |
 
-```rust
-use airwindows_gpui::{Editor, baseview::{WindowSettings, dpi::NativeSize}};
-use std::time::Duration;
+Add `airwindows-gpui` as a path dependency or pin a Git revision of
+rsAirwindows. Import its re-exports of `gpui`, `baseview`, and
+`raw_window_handle` to match the types in the bridge.
 
-let settings = WindowSettings::new()
-    .with_size(NativeSize::new(800, 400))
-    .with_min_size(NativeSize::new(400, 200));
-let editor = Editor::attach(
-    parent,
-    settings,
-    Duration::from_millis(33),
-    move |_| Monitor::new(reader),
-    Monitor::tick,
-    move |accepted| state.remember_size(accepted),
-)?;
-editor.show();
+## Attach a view
+
+The [AppKit example](examples/embedded.rs) creates a parent, attaches a
+view twice, and checks clicks, resizing, visibility, and teardown. Run
+it on a logged-in Mac from the workspace root.
+
+```sh
+cargo run --locked -p airwindows-gpui --example embedded
 ```
 
-`Monitor` implements `gpui::Render`. Its `tick(&mut self, cx: &mut Context<'_, Self>)`
-reads new observations and calls `cx.notify()` when the view changes. The
-[AppKit example](examples/embedded.rs) is a complete host and view.
-Run it on macOS with `cargo run --locked -p airwindows-gpui --example embedded`.
-On Linux, `xvfb-run -a cargo test --locked -p airwindows-gpui --test x11 -- --ignored`
-checks actual pixels, timer ticks, hide/show, resize and teardown.
+The example’s `Probe` implements `gpui::Render`. In this excerpt,
+`handle` borrows the parent and `build` and `size` share the test state.
+The callbacks record timer ticks and the width AppKit accepted.
 
-Use `Editor::attach_scene` for a custom drawing loop with raw Baseview events.
-The supplied `Surface` implements `gpui::PlatformWindow`. Use its atlas and
-`draw` method for a GPUI scene. Both entry points start hidden and share the
-same renderer, scaling, visibility and timer handling.
+```rust
+let editor = Editor::attach(
+    handle,
+    WindowSettings::new()
+        .with_size(NativeSize::new(640, 360))
+        .with_min_size(NativeSize::new(160, 90))
+        .with_max_size(NativeSize::new(960, 540)),
+    Duration::from_millis(20),
+    move |_| Probe(build),
+    |v, _| {
+        v.0.ticks.fetch_add(1, Relaxed);
+    },
+    move |s| size.width.store(s.width as usize, Relaxed),
+)?;
+```
+
+1. Create the editor on the host UI thread. Both entry points return a
+   hidden child. Call `show()` after attachment. Keep the editor and
+   parent alive for the entire session.
+2. Read observations in the timer callback. Call `cx.notify()` when
+   the view changes. For a scene, use the supplied `Surface` and its
+   atlas with `gpui::PlatformWindow::draw`.
+3. Request a size with `resize()`. Remember the accepted size from the
+   callback, in AppKit points or Windows and X11 physical pixels.
+   `hide()` suspends refresh while preserving the view.
+4. Drop the editor on the host UI thread before releasing the parent or
+   unloading the module. On X11, closing the child or failing to start it
+   joins the child’s event thread.
+
+## Ownership
+
+Keep host pointers out of closures sent to X11’s event thread. The
+adapter owns automation, parameters, and transport. Pass observations
+through a thread-safe snapshot or queue. Keep blocking work and detached
+tasks out of the child loop.
+
+Embedded views support clicks, double-clicks, drag, modifiers, and the
+wheel. System dialogs, clipboard, menus, and application commands stay
+with the host.
+
+## Rendering and teardown
+
+Linux and 32-bit Windows use the [in-tree Baseview build](baseview/).
+It preserves the first drag across X11 focus transfers and fixes two
+pointer-width assumptions on x86. Other targets use crates.io.
+
+On macOS the child owns its Metal layer. AppKit sizes the child, so
+the [renderer](src/surface.rs) avoids applying a parent resize twice.
 
 On X11 the bridge uses GPUI’s default hardware selection. With Mesa’s
 llvmpipe software driver it uses EGL/OpenGL, since software Vulkan can
@@ -59,18 +95,12 @@ previous work up to 16 ms to finish before clearing the cache. This
 keeps GPUI’s reclaim worker from running after the host unloads the
 plug-in. Ordinary draws and the audio thread do not wait for eviction.
 
-## Ownership
+On Linux, run the [X11 test](tests/x11.rs) with a virtual display.
+It checks pixels, ticks, hide and show, resize, and shutdown.
 
-- Create, resize, show, hide and drop the editor on the host UI thread. Keep
-  the native parent alive until the editor is dropped. Sizes are AppKit
-  points or physical pixels on Windows and X11.
-- The host adapter handles automation, parameters and audio transport. X11
-  runs the child on a separate thread. Keep host pointers out of closures
-  sent to it. Poll a thread-safe snapshot or queue from the editor timer.
-- Embedded views support primary mouse clicks, drag, modifiers, wheel and
-  double-click. Use the scene entry point for raw keyboard and other input.
-  System dialogs, clipboard, menus and application commands are unavailable.
-  UI tasks run on the child event loop. Avoid blocking work and detached tasks.
+```sh
+xvfb-run -a cargo test --locked -p airwindows-gpui --test x11 -- --ignored
+```
 
-The embedded platform was adapted from the [rsMeter](https://github.com/robhanlon22/rsMeter)
-host. See [LICENSE](LICENSE).
+The embedded platform adapts the [rsMeter](https://github.com/robhanlon22/rsMeter)
+host. See the [MIT license](LICENSE).
