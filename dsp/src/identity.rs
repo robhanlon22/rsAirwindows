@@ -49,20 +49,28 @@ impl Metadata {
         format!("{VENDOR}.{}", self.name)
     }
 
-    /// Only AU needs a four-character subtype. Use the last four base-36
-    /// digits of the key. Catalog tests check for collisions.
+    /// AUv2 subtype, the last four base-36 digits of the binary key.
     pub const fn au_subtype(&self) -> [u8; 4] {
-        const DIGITS: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        let mut value = u64::from_be_bytes(self.key);
-        let mut code = [0; 4];
-        let mut i = code.len();
-        while i > 0 {
-            i -= 1;
-            code[i] = DIGITS[(value % 36) as usize];
-            value /= 36;
-        }
-        code
+        subtype(u64::from_be_bytes(self.key))
     }
+
+    /// AUv3 subtype. Hash the same identity with the suffix `.AUv3` so a
+    /// host can list both the extension and the individual AUv2 component.
+    pub const fn auv3_subtype(&self) -> [u8; 4] {
+        subtype(extend(u64::from_be_bytes(self.key), b".AUv3"))
+    }
+}
+
+const fn subtype(mut value: u64) -> [u8; 4] {
+    const DIGITS: &[u8; 36] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    let mut code = [0; 4];
+    let mut i = code.len();
+    while i > 0 {
+        i -= 1;
+        code[i] = DIGITS[(value % 36) as usize];
+        value /= 36;
+    }
+    code
 }
 
 #[cfg(test)]
@@ -75,5 +83,6 @@ mod tests {
         assert_eq!(EXAMPLE.id(), "rsAirwindows.PurestGain");
         assert_eq!(EXAMPLE.key, 0xa593_381b_5edf_5069_u64.to_be_bytes());
         assert_eq!(EXAMPLE.au_subtype(), *b"D9PL");
+        assert_eq!(EXAMPLE.auv3_subtype(), *b"PHXO");
     }
 }

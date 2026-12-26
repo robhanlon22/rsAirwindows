@@ -50,7 +50,9 @@ fn every_plugin_crate_is_registered() -> std::io::Result<()> {
 fn catalog_is_complete() {
     let mut ids = HashSet::new();
     let mut keys = HashSet::new();
-    let mut subtypes = HashSet::new();
+    // The same manufacturer also ships Meter and Consolidated. Reserve
+    // their AUv2 and AUv3 subtypes alongside this suite's identifiers.
+    let mut subtypes = HashSet::from([*b"EOMK", *b"EOM3", *b"Z3OG", *b"Z3O3"]);
     let mut names = HashSet::new();
     let upstream: HashSet<_> = CATALOG
         .iter()
@@ -83,12 +85,15 @@ fn catalog_is_complete() {
             d.name
         );
         assert!(keys.insert(d.key), "duplicate binary key for {}", d.name);
-        assert!(
-            subtypes.insert(d.au_subtype()),
-            "duplicate AU subtype for {}",
-            d.name
-        );
-        assert!(d.au_subtype().iter().all(u8::is_ascii_alphanumeric));
+        for subtype in [d.au_subtype(), d.auv3_subtype()] {
+            assert!(
+                subtypes.insert(subtype),
+                "duplicate AU subtype for {}",
+                d.name
+            );
+            assert!(subtype.iter().all(u8::is_ascii_alphanumeric));
+        }
+        assert!(d.params.len() <= airwindows_catalog::MAX_PARAMETERS);
         for p in d.params {
             assert!(
                 !p.name.is_empty() && (0.0..=1.0).contains(&p.default),
