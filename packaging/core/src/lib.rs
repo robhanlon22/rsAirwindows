@@ -3,6 +3,8 @@
 #![forbid(unsafe_code)]
 
 pub mod archive;
+#[cfg(feature = "desktop")]
+pub mod desktop;
 #[cfg(target_os = "linux")]
 pub mod lv2;
 pub mod rack;
@@ -15,6 +17,7 @@ use std::{
     fs,
     io::{self, Error, ErrorKind},
     path::Path,
+    process::Command,
 };
 
 // Product names and direct archive members are always single path components,
@@ -76,4 +79,13 @@ pub fn notices(root: &Path, dest: &Path) -> io::Result<()> {
         copy(&root.join(file), dest.join(file))?;
     }
     Ok(())
+}
+
+fn run(command: &mut Command) -> io::Result<()> {
+    let status = command.status()?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(Error::other(format!("{command:?} failed ({status})")))
+    }
 }

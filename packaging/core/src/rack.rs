@@ -1,6 +1,6 @@
 //! Build and verify one Rack 2 plug-in with the SDK selected by the caller.
 //! The product owns its model list, native bridge, notices and SDK test host.
-use crate::{Target, component, copy, reject_link};
+use crate::{Target, component, copy, reject_link, run};
 use std::{
     collections::HashSet,
     env, fs,
@@ -147,15 +147,6 @@ impl Rack<'_> {
             }
         }
         Ok(())
-    }
-}
-
-fn run(command: &mut Command) -> io::Result<()> {
-    let status = command.status()?;
-    if status.success() {
-        Ok(())
-    } else {
-        Err(Error::other(format!("{command:?} failed ({status})")))
     }
 }
 

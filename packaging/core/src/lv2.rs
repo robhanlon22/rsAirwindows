@@ -1,11 +1,33 @@
 //! Independent metadata discovery with Lilv on a staged LV2 bundle.
 //! Used by explicit validation only. Packaging itself does not require Lilv.
+use crate::{Target, component, copy, reject_link, run};
 use std::{
     io::{self, Error},
     os::unix::fs::symlink,
-    path::Path,
+    path::{Path, PathBuf},
     process::Command,
 };
+
+/// Stage a product's LV2 library and run its adjacent lv2_manifest exporter.
+/// Only invoke this with trusted local build outputs.
+///
+/// # Errors
+/// Rejects invalid paths, symlinks, mismatched architectures and exporter failures.
+pub fn stage(file: &Path, dist: &Path, abi: Target, name: &str) -> io::Result<PathBuf> {
+    component(name)?;
+    let bundle = dist.join(format!("{name}.lv2"));
+    let exporter = file.with_file_name("lv2_manifest");
+    abi.verify_binary(file)?;
+    abi.verify_binary(&exporter)?;
+    reject_link(dist)?;
+    reject_link(&bundle)?;
+    for item in ["manifest.ttl", "plugin.ttl", "presets.ttl"] {
+        reject_link(&bundle.join(item))?;
+    }
+    copy(file, bundle.join(format!("{name}.so")))?;
+    run(Command::new(exporter).arg(&bundle))?;
+    Ok(bundle)
+}
 
 /// Ask `lv2info` to describe one URI using only the selected bundle.
 ///
@@ -56,6 +78,29 @@ fn discover(bundle: &Path, command: &mut Command) -> io::Result<String> {
 mod tests {
     use super::*;
     use std::fs;
+
+    #[test]
+    fn exporter_cannot_write_through_a_link() -> io::Result<()> {
+        let dir = tempfile::tempdir()?;
+        let dist = dir.path().join("dist");
+        let bundle = dist.join("Sound.lv2");
+        fs::create_dir_all(&bundle)?;
+        let file = dir.path().join("module.so");
+        let exporter = file.with_file_name("lv2_manifest");
+        // Use a real native image to get past the ABI check. No process
+        // should be launched and no partial bundle should be copied.
+        let image = std::env::current_exe()?;
+        symlink(&image, &file)?;
+        symlink(&image, &exporter)?;
+        let sentinel = dir.path().join("kept");
+        fs::write(&sentinel, "keep")?;
+        symlink(&sentinel, bundle.join("plugin.ttl"))?;
+        let err = stage(&file, &dist, Target::Native, "Sound").expect_err("symlink");
+        assert!(err.to_string().contains("symlink"));
+        assert!(!bundle.join("Sound.so").exists());
+        assert_eq!(fs::read_to_string(sentinel)?, "keep");
+        Ok(())
+    }
 
     #[test]
     #[ignore = "requires lilv-utils"]

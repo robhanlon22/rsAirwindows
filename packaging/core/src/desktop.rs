@@ -1,0 +1,263 @@
+//! Shared desktop product builds. The caller supplies its product name, Cargo
+//! package prefix and (on macOS) its bundle and Audio Component identities.
+use crate::{Target, component, copy, notices, reject_link, run};
+use std::{
+    env, fs,
+    io::{self, Error},
+    path::{Path, PathBuf},
+    process::Command,
+};
+
+/// Components available on the current operating system. Rack uses its own SDK.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Format {
+    /// Standalone app, including its AUv3 extension on macOS.
+    App,
+    /// CLAP plug-in.
+    Clap,
+    /// VST3 plug-in.
+    Vst3,
+    /// LV2 bundle with a shared X11 editor.
+    #[cfg(target_os = "linux")]
+    Lv2,
+    /// AUv2 component.
+    #[cfg(target_os = "macos")]
+    Au,
+}
+
+impl Format {
+    const ALL: &[Self] = &[
+        Self::App,
+        Self::Clap,
+        Self::Vst3,
+        #[cfg(target_os = "linux")]
+        Self::Lv2,
+        #[cfg(target_os = "macos")]
+        Self::Au,
+    ];
+
+    fn id(self) -> &'static str {
+        match self {
+            Self::App => "app",
+            Self::Clap => "clap",
+            Self::Vst3 => "vst3",
+            #[cfg(target_os = "linux")]
+            Self::Lv2 => "lv2",
+            #[cfg(target_os = "macos")]
+            Self::Au => "au",
+        }
+    }
+
+    fn binary(self, name: &str, prefix: &str) -> String {
+        use env::consts::{DLL_PREFIX, DLL_SUFFIX, EXE_SUFFIX};
+        if self == Self::App {
+            format!("{name}{EXE_SUFFIX}")
+        } else {
+            let stem = prefix.replace('-', "_");
+            format!("{DLL_PREFIX}{stem}_{}{DLL_SUFFIX}", self.id())
+        }
+    }
+}
+
+/// Resolve an ordered, deduplicated selection after the caller handles --i686.
+/// An empty list or "all" selects every applicable desktop component.
+///
+/// # Errors
+/// Rejects unavailable formats and any request to build a 32-bit app.
+pub fn formats(target: Target, args: &[String]) -> io::Result<Vec<Format>> {
+    target.triple()?;
+    let mut selected = Vec::new();
+    let mut all = false;
+    for arg in args {
+        match arg.as_str() {
+            "--debug" => {}
+            "all" => all = true,
+            _ => {
+                let Some(&format) = Format::ALL.iter().find(|format| arg == format.id()) else {
+                    return Err(Error::other(format!("unknown or unavailable format {arg}")));
+                };
+                if target.is_i686() && format == Format::App {
+                    return Err(Error::other("the i686 build contains plug-ins only"));
+                }
+                if !selected.contains(&format) {
+                    selected.push(format);
+                }
+            }
+        }
+    }
+    if all || selected.is_empty() {
+        return Ok(Format::ALL
+            .iter()
+            .copied()
+            .filter(|f| !target.is_i686() || *f != Format::App)
+            .collect());
+    }
+    Ok(selected)
+}
+
+/// Base distribution directory shared by the build, archive and test host.
+#[must_use]
+pub fn distribution(root: &Path, target: Target, debug: bool) -> PathBuf {
+    let mut dist = root.join("dist");
+    if debug {
+        dist.push("debug");
+    }
+    if target.is_i686() {
+        dist.push("i686");
+    }
+    dist
+}
+
+/// Build and stage the requested desktop formats from a native Cargo xtask.
+/// The prefix names the Cargo packages, e.g. rs-meter for rs-meter-clap.
+/// The app executable has the product name. On macOS it embeds the AUv3.
+///
+/// # Errors
+/// Fails on invalid input, a failed build, architecture mismatch or staging error.
+pub fn package(
+    root: &Path,
+    target: Target,
+    args: &[String],
+    name: &str,
+    prefix: &str,
+    #[cfg(target_os = "macos")] product: crate::macos::Desktop<'_>,
+) -> io::Result<()> {
+    component(name)?;
+    component(prefix)?;
+    #[cfg(target_os = "macos")]
+    if product.name != name {
+        return Err(Error::other("inconsistent desktop product names"));
+    }
+    let debug = args.iter().any(|arg| arg == "--debug");
+    let selected = formats(target, args)?;
+    let mut artifacts = env::current_exe()?
+        .parent()
+        .and_then(Path::parent)
+        .ok_or_else(|| Error::other("missing xtask target directory"))?
+        .to_owned();
+    let dist = distribution(root, target, debug);
+    let mut build = Command::new(env::var_os("CARGO").unwrap_or_else(|| "cargo".into()));
+    build.current_dir(root).args(["build", "--locked"]);
+    if let Some(triple) = target.triple()? {
+        build.args(["--target", triple]);
+        artifacts.push(triple);
+    }
+    artifacts.push(if debug { "debug" } else { "release" });
+    if !debug {
+        build.arg("--release");
+    }
+    for format in &selected {
+        build.arg("-p").arg(format!("{prefix}-{}", format.id()));
+    }
+    #[cfg(target_os = "macos")]
+    if selected.contains(&Format::App) {
+        build.arg("-p").arg(format!("{prefix}-auv3"));
+    }
+    run(&mut build)?;
+    for dir in dist.ancestors().take_while(|d| *d != root) {
+        reject_link(dir)?;
+    }
+    fs::create_dir_all(&dist)?;
+    for format in selected {
+        let file = artifacts.join(format.binary(name, prefix));
+        target.verify_binary(&file)?;
+        #[cfg(target_os = "macos")]
+        let artifact = product.bundle(root, &file, &dist, format.id())?;
+        #[cfg(not(target_os = "macos"))]
+        let artifact = portable(&file, &dist, target, format, name)?;
+        println!("{}", artifact.display());
+    }
+    copy(&root.join("INSTALL.txt"), dist.join("INSTALL.txt"))?;
+    notices(root, &dist)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn portable(
+    file: &Path,
+    dist: &Path,
+    abi: Target,
+    format: Format,
+    name: &str,
+) -> io::Result<PathBuf> {
+    let path = match format {
+        Format::App => dist.join(format!("{name}{}", env::consts::EXE_SUFFIX)),
+        Format::Clap => dist.join(format!("{name}.clap")),
+        Format::Vst3 => dist.join(abi.vst3_path(name)?),
+        #[cfg(target_os = "linux")]
+        Format::Lv2 => return crate::lv2::stage(file, dist, abi, name),
+    };
+    for dir in path.ancestors().skip(1).take_while(|d| *d != dist) {
+        reject_link(dir)?;
+    }
+    copy(file, &path)?;
+    Ok(path)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn availability_and_order() -> io::Result<()> {
+        let target = Target::Native;
+        assert_eq!(
+            formats(target, &["vst3".into(), "clap".into(), "vst3".into()])?,
+            [Format::Vst3, Format::Clap]
+        );
+        assert_eq!(
+            formats(target, &[])?,
+            formats(target, &["all".into(), "--debug".into()])?
+        );
+        assert_eq!(
+            formats(target, &[])?.contains(&Format::App),
+            !target.is_i686()
+        );
+        for arg in ["--other", "rack", "auv3"] {
+            assert!(formats(target, &[arg.into()]).is_err());
+        }
+        let prefix = env::consts::DLL_PREFIX;
+        let suffix = env::consts::DLL_SUFFIX;
+        assert_eq!(
+            Format::Vst3.binary("Sound", "rs-sound"),
+            format!("{prefix}rs_sound_vst3{suffix}")
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn x86_is_separate_and_plugins_only() -> io::Result<()> {
+        let target = Target::I686;
+        assert!(formats(target, &["all".into(), "app".into()]).is_err());
+        let root = Path::new("root");
+        assert_eq!(
+            distribution(root, target, true),
+            root.join("dist/debug/i686")
+        );
+        assert_eq!(distribution(root, target, false), root.join("dist/i686"));
+        if target.triple().is_ok() {
+            assert_eq!(formats(target, &[])?, Format::ALL[1..]);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn stage_one_vst3_width_without_clobbering_another() -> io::Result<()> {
+        use std::os::unix::fs::symlink;
+        let root = tempfile::tempdir()?;
+        let src = root.path().join("source");
+        fs::write(&src, "test module")?;
+        let dist = root.path().join("dist");
+        let other = dist.join("Sound.vst3/Contents/x86_64-linux/Sound.so");
+        fs::create_dir_all(other.parent().expect("VST3 directory"))?;
+        fs::write(&other, "different module")?;
+        let path = portable(&src, &dist, Target::I686, Format::Vst3, "Sound")?;
+        assert_eq!(fs::read_to_string(other)?, "different module");
+        assert_eq!(fs::read_to_string(path)?, "test module");
+        symlink(root.path(), dist.join("Other.vst3"))?;
+        assert!(portable(&src, &dist, Target::I686, Format::Vst3, "Other").is_err());
+        assert!(!root.path().join("Contents").exists());
+        Ok(())
+    }
+}
