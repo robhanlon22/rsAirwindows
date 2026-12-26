@@ -43,18 +43,24 @@ import '../../styles/effect.css';
             lane. Follow a kick down the same column to see its peak and how sharply it starts.
             Click the plot to hold that moment.
           </p>
-          <a
-            class="preview"
-            href={url('rsMeter.png')}
-            aria-label="Open the full-size rsMeter screenshot"
-          >
-            <img
-              src={url('rsMeter.png')}
-              width="2560"
-              height="1440"
-              alt="A stereo test signal with four repeating bass sweeps above the peak and slew traces"
-            />
-          </a>
+          <figure class="desk">
+            <a
+              class="preview"
+              href={url('rsMeter.png')}
+              aria-label="Open the full-size rsMeter screenshot"
+            >
+              <img
+                src={url('rsMeter.png')}
+                width="2560"
+                height="1440"
+                alt="Four falling Zero cross traces line up with rising peaks below a blue ribbon and its striped cursor"
+              />
+            </a>
+            <figcaption>
+              Follow a white curve down toward 100 Hz in <strong>Zero cross</strong>. In the same
+              columns below, the peak rises toward −6 dB while the slew drops.
+            </figcaption>
+          </figure>
         </section>
         <section id="sweep">
           <h2>Read the sweep</h2>
@@ -69,23 +75,25 @@ import '../../styles/effect.css';
             the same interval.
           </p>
           <p>
-            <strong>Peak.</strong> Each channel leaves a dot for its highest absolute sample. Peaks
-            near full scale leave red streaks that rise from the bottom of the lane. Lower the level
-            before the meter to see them recede.
+            <strong>Peak.</strong> Each dot marks a channel’s highest absolute sample. Near silence,
+            the dots and white trace disappear. Peaks near full scale leave red streaks that rise
+            from the bottom of the lane. Lower the level before the meter to see them recede.
           </p>
           <p>
             <strong>Slew.</strong> Larger changes between adjacent samples reach higher. Compare the
             attack of a kick with its tail. Two sounds can reach the same peak with very different
-            slew. Very sharp changes also leave strokes along the bottom edge.
+            slew. A sharp transient can put a slew dot above the top of its lane.
           </p>
         </section>
         <section id="score">
           <h2>How the score works</h2>
           <p>
-            Watch the moving bars and the dark dots in the ribbon at the top. When the bars line up,
-            the meter flashes. The score also reflects where those dots land. An even spread across
-            the height of the ribbon lowers the score compared with a tight band. Quiet parts of a
-            fade carry extra weight.
+            Follow the striped cursor across the ribbon at the top. Darker stripes show where the
+            dots cluster. The cursor widens as the dots spread more evenly across the rows.
+          </p>
+          <p>
+            The meter flashes when the three moving bars line up. Close alignment and an even spread
+            of ribbon dots both tend to lower the score. Quiet parts of a fade carry extra weight.
           </p>
           <p>
             The score accumulates over time and has no loudness units. A dash means the score is
