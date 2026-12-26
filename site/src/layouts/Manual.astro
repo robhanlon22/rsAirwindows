@@ -100,6 +100,17 @@ function alternate(path: string) {
             </a>
           ))}
         </nav>
+        <button
+          id="menu"
+          class="icon"
+          aria-label="Navigation"
+          aria-controls="nav"
+          aria-expanded="false"
+          hidden
+        >
+          <Menu class="hamburger" size={22} />
+          <X class="close" size={22} />
+        </button>
         <nav id="nav" aria-label="Manual">
           {nav.map(([label, path]) => (
             <a
@@ -114,22 +125,59 @@ function alternate(path: string) {
             GitHub <ArrowUpRight size={16} />
           </a>
         </nav>
-        <button id="theme" class="icon" aria-label="Toggle color theme">
+        <button id="theme" class="icon" aria-label="Toggle color theme" hidden>
           <Moon size={19} class="moon" />
           <Sun size={19} class="sun" />
         </button>
-        <button
-          id="menu"
-          class="icon"
-          aria-label="Navigation"
-          aria-controls="nav"
-          aria-expanded="false"
-        >
-          <Menu class="hamburger" size={22} />
-          <X class="close" size={22} />
-        </button>
       </div>
     </header>
+    <script is:inline>
+      // Enhance the header before the much longer directory starts rendering.
+      {
+        const theme = document.getElementById('theme');
+        const root = document.documentElement;
+        theme.onclick = () => {
+          const mode = getComputedStyle(root).colorScheme === 'dark' ? 'light' : 'dark';
+          root.dataset.mode = mode;
+          try {
+            localStorage.setItem('rsaw-theme', mode);
+          } catch {}
+        };
+        theme.hidden = false;
+
+        const menu = document.getElementById('menu');
+        const nav = document.getElementById('nav');
+        const expanded = () => menu.getAttribute('aria-expanded') === 'true';
+        const toggle = (open) => {
+          menu.setAttribute('aria-expanded', String(open));
+        };
+        menu.onclick = () => toggle(!expanded());
+        document.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape' && expanded()) {
+            toggle(false);
+            menu.focus();
+          }
+        });
+        const closeOutside = (event) => {
+          const target = event.target;
+          if (
+            expanded() &&
+            target instanceof Node &&
+            !menu.contains(target) &&
+            !nav.contains(target)
+          ) {
+            toggle(false);
+          }
+        };
+        document.addEventListener('focusin', closeOutside);
+        document.addEventListener('pointerdown', closeOutside);
+        window.matchMedia('(max-width: 1110px)').addEventListener('change', ({ matches }) => {
+          toggle(matches && nav.contains(document.activeElement));
+        });
+        // Only collapse links once the disclosure works.
+        menu.hidden = false;
+      }
+    </script>
     <main
       class="wrap"
       id="main"
@@ -172,27 +220,6 @@ function alternate(path: string) {
           else link.removeAttribute('aria-current');
         }
       }
-      const theme = document.querySelector<HTMLButtonElement>('#theme')!;
-      const menu = document.querySelector<HTMLButtonElement>('#menu')!;
-      const root = document.documentElement;
-      theme.onclick = () => {
-        const mode = getComputedStyle(root).colorScheme === 'dark' ? 'light' : 'dark';
-        root.dataset.mode = mode;
-        try {
-          localStorage.setItem('rsaw-theme', mode);
-        } catch {}
-      };
-      const toggle = (open: boolean) => {
-        menu.setAttribute('aria-expanded', String(open));
-        document.querySelector('#nav')!.classList.toggle('open', open);
-      };
-      menu.onclick = () => toggle(menu.getAttribute('aria-expanded') !== 'true');
-      document.addEventListener('keydown', (e) => {
-        if (e.key === 'Escape' && menu.getAttribute('aria-expanded') === 'true') {
-          toggle(false);
-          menu.focus();
-        }
-      });
     </script>
   </body>
 </html>

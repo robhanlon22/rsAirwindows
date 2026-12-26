@@ -25,6 +25,8 @@ Open `/rsAirwindows/` on the local server. Search for `Madoggy`, save it and ope
 
 Switch to Consolidated. **Saved** should now offer `favorite=Madoggy` to paste into `browser.txt`. Search notes for `ribbon` and open the Meter guide. Check the product switcher and a console preview at desktop and phone widths. [The build checks](scripts/finish.mjs) verify local links and anchors, effect identities, source links, editor images, original articles and all three sets of presets.
 
+For header changes, reload each product at 320, 360, 768 and 1440 pixels with JavaScript disabled. Tab to **Developers** and follow it, then try a tap. The links should fit without horizontal scrolling and the menu and theme buttons should be absent. Repeat with scripts blocked. With scripts enabled on a phone, Enter or Space opens the menu, Tab reaches its first link and Escape returns focus to the button. Widen the page to check that the desktop links stay visible.
+
 For layout work, run `npm run dev` in this directory. Restart it after changing the catalog or editorial data. Use the full build for the search index, license files and Rust API. If rustdoc files are missing, check that Cargo writes to the workspace’s default `target/` directory.
 
 ## Update a plug-in page
