@@ -1,9 +1,7 @@
 ---
-import { renderMarkdown } from '../../lib/markdown';
 import RackGuide from '../../components/RackGuide.astro';
 import { product } from '../../lib/products';
-const { source } = product('consolidated');
-const content = renderMarkdown('src/content/rack.md', source('rack/README.md'));
+const suite = product('suite');
 ---
 
 <RackGuide
@@ -11,10 +9,32 @@ const content = renderMarkdown('src/content/rack.md', source('rack/README.md'));
   title="Consolidated"
   description="Patch a stereo voice, add CV to the first ten controls or route polyphonic signals through Consolidated for VCV Rack 2."
 >
-  <Fragment set:html={content} />
-  <p slot="credits">
-    Chris Johnson created <a href="https://www.airwindows.com/">Airwindows</a>. Paul Walker designed{' '}
-    <a href="https://github.com/baconpaul/airwin2rack">Airwin2Rack</a>.{' '}
-    <a href="https://www.patreon.com/airwindows">Support Chris on Patreon</a>.
+  <p class="lead" slot="intro">
+    Browse all the effects from one module. For a separate module per effect and a CV input for
+    every control, see <a href={suite.url('rack/')}>rsAirwindows for Rack</a>.
+  </p>
+  <h2 id="first-patch">First patch</h2>
+  <p>
+    Insert <strong>rsAirwindows → Consolidated</strong>. Patch the left input for mono or connect
+    both inputs for stereo. A 5 V signal corresponds to digital full scale. Begin at low monitoring
+    levels. Switching to a generator or an extreme gain setting can produce a loud signal.
+  </p>
+  <p>
+    Click <strong>Galactic</strong> to browse by category. Type a name or control and open{' '}
+    <strong>Search results</strong> to choose among matches. Enter loads the first match. The arrows
+    step through the current collection. Right-click the face to change collections or use Chris’s
+    order within each category. <strong>Lock effect</strong> protects the choice while you randomize
+    controls.
+  </p>
+  <p>
+    Click <strong>Guide</strong> in the upper right to read the listening notes, signal path and
+    Chris’s Airwindopedia article. Scroll inside the guide. Click outside to return to the patch.
+    The same text is available offline in the standalone app and DAW plug-ins.
+  </p>
+  <p>
+    The ten orange knobs follow the first ten controls of the effect. Each has a blue depth control
+    and CV jack. Click <strong>+ more</strong> for additional controls, including those on the
+    ConsoleX desks. Rack uses its native controls and ports on every effect. The custom GPUI desks
+    appear in the standalone app and DAW plug-ins.
   </p>
 </RackGuide>

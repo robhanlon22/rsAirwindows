@@ -47,6 +47,7 @@ for (const {
     html.includes(id) && html.includes('rsAirwindows.Consolidated'),
     'Check both plug-in identities for ' + name
   );
+  assert(html.includes('href="/rsAirwindows/rack/">Patch ' + plugin + ' in VCV Rack</a>'), slug);
   assert(html.includes('cargo run --locked --release -p rs-consolidated-app -- --effect ' + name));
   assert.equal(
     html.includes('id="airwindopedia"'),
@@ -113,6 +114,7 @@ const files = [
   'index.html',
   '404.html',
   'start/index.html',
+  'rack/index.html',
   'developers/index.html',
   'changelog/index.html',
   'consolidated/index.html',

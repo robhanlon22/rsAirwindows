@@ -1,0 +1,42 @@
+---
+import RackGuide from '../components/RackGuide.astro';
+import { effects, url } from '../lib/manual';
+import { product } from '../lib/products';
+const consolidated = product('consolidated');
+---
+
+<RackGuide
+  edition="suite"
+  title="rsAirwindows"
+  description="Patch individual Airwindows modules in VCV Rack 2. Use a CV jack for every control, process up to 16 stereo voices and route MixMaster cables."
+>
+  <p class="lead" slot="intro">
+    One package adds {effects.length} separate modules to the browser. Pick a sound by name. Each
+    control has its own knob, modulation depth and CV input. To switch effects inside one module,
+    use <a href={consolidated.url('rack/')}>Consolidated for Rack</a>.
+  </p>
+  <h2 id="patch">Modulate a gain control</h2>
+  <ol>
+    <li>
+      Set Rack to 44.1–192 kHz and turn down your monitors. Search for{' '}
+      <a href={url('plugins/purestgain/')}>rsPurestGain</a> in the module browser.
+    </li>
+    <li>
+      Patch a mono signal to <strong>L IN</strong> and connect both outputs to a mixer. The right
+      input follows the left until you patch it. A signal at ±5 V reaches digital full scale.
+    </li>
+    <li>
+      Leave <strong>Slow Fade</strong> fully clockwise. Turn <strong>Gain</strong> a little to the
+      left. Listen for a quieter signal, then reset Gain to its center.
+    </li>
+    <li>
+      Patch a slow bipolar LFO to the blue jack on the Gain row. Turn the small blue knob slightly
+      clockwise. The output should rise and fall. Move it left of center to reverse the motion.
+    </li>
+  </ol>
+  <p>
+    <strong>IN</strong> and <strong>OUT</strong> adjust the level before and after processing. Fully
+    clockwise is unity gain. On effects with no parameters these are the only knobs. Consoles use
+    Rack controls and patch points. The custom desks appear in the DAW plug-ins.
+  </p>
+</RackGuide>

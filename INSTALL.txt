@@ -38,6 +38,13 @@ Reopen the host and rescan. Search for the effect with its rs prefix,
 for example rsSlew4, under rsAirwindows. To uninstall it, close the host
 and remove that file or bundle. Use sample rates from 44.1 to 192 kHz.
 
+VCV Rack 2
+    On Apple silicon or x86-64 Linux, set RACK_DIR to the matching Rack SDK.
+    Run cargo xtask package rack, then cargo xtask verify rack. In Rack,
+    choose Help > Open user folder and quit. Copy the .vcvplugin from dist/
+    to plugins-mac-arm64/ or plugins-lin-x64/ in that folder and reopen Rack.
+    https://robhanlon22.github.io/rsAirwindows/rack/
+
 Using the plug-ins
 ------------------
 

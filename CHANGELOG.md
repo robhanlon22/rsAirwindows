@@ -2,6 +2,8 @@
 
 ## Numbered releases
 
+- [VCV Rack 2](rack/README.md) on Apple silicon and x86-64 Linux now offers one module per effect, with a CV input per parameter, up to 16 stereo voices and six routing modes.
+- Windows editors now use Vulkan or Direct3D 12. Windows and Linux editors release GPU resources without starting detached cleanup threads. On X11, closing a window or failing to open one waits for its thread to finish before the host can unload the plug-in.
 - On macOS 14 or later, [one AUv3 extension](README.md#install-the-auv3-catalog) registers all 568 effects separately. Each has its own subtype and uses the same processor as its AUv2 counterpart. The manual offers separate presets for each format.
 - Fixed a lost first drag in X11 editors. Clicking a control in an unfocused editor now keeps the gesture active while the child receives keyboard focus. Moving focus away still ends the edit.
 - Windows and Linux now build [32-bit x86 CLAP and VST3 plug-ins](README.md#build-for-a-32-bit-x86-host) with `--i686`. The plug-ins use the same kernels, editors and IDs as their 64-bit counterparts.

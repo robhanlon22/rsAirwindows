@@ -28,6 +28,7 @@ export function product(key: Product) {
 export const guides = {
   'start/': 'Build and install individual plug-ins',
   'developers/': 'Plug-in development and validation',
+  'rack/': 'Individual modules for VCV Rack, CV and routing',
   'consolidated/start/': 'Consolidated browser, WAV playback and setup',
   'consolidated/rack/': 'Consolidated for VCV Rack',
   'consolidated/developers/': 'Consolidated development and validation',

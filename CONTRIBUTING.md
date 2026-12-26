@@ -36,6 +36,10 @@ audio processing and independent host checks.
   behind the `desktop` feature. [airwindows-build](build) stamps and
   publishes the calling repository's release. Always pass the product's
   own version and keep build tools out of plug-ins and DSP dependencies.
+- [airwindows-rack-core](rack/core) buffers up to 16 stereo voices and
+  applies the controls and CV for each block. The [Rack adapter](rack/src)
+  owns the model slugs, native widgets and patch keys. Keep parameter
+  indices in descriptor order, followed by the CV depths and two trims.
 - [airwindows-manual](manual/README.md) builds the native browser and web
   catalog from the same notes. Run its tests with `--all-features` to
   include the downloadable Consolidated presets.
@@ -177,11 +181,12 @@ the ConsoleX2Pre editor. Linux and 32-bit Windows also compare the selected
 bundles with the Rust processors. macOS loads and renders four plug-ins per
 individual format. These checks also run on a package cache hit. See
 [32-bit verification](VALIDATION.md#32-bit-hosts). The Mac AU job also
-checks the complete [AUv3 catalog](VALIDATION.md#auv3-on-macos).
+checks the complete [AUv3 catalog](VALIDATION.md#auv3-on-macos). Separate
+[Rack host checks](VALIDATION.md#vcv-rack-2) run on Linux x64 and Mac arm64.
 
 The `main` ruleset requires code scanning and `verify-linux`. The latter waits for the Linux checks,
 including the action lockfile, documentation, tests, C++ comparisons and
-both Linux package formats at both widths. Windows and macOS run in a separate optional
+CLAP and VST3 at both widths, and the 64-bit Rack package. Windows and macOS run in a separate optional
 matrix. Their queues and failures never delay merging or publishing the
 manual. A manual full-catalog run still reports failures on every platform.
 

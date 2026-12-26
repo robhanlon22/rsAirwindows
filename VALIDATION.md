@@ -1,5 +1,28 @@
 # Local verification
 
+## VCV Rack 2
+
+Use [the Rack build instructions](rack/README.md#build-and-verify) on
+macOS arm64 or Linux x64. Run `cargo xtask verify rack` from the same
+checkout and output directory as `cargo xtask package rack`. The verifier
+compares the archive with the staging tree, then the [SDK host](validation/rack.cpp)
+loads the staged library through its exported `init` function. It checks all
+568 model slugs, control defaults, CV labels, stereo renders and bypass.
+BitShiftGain exercises patch settings, per-voice inverted modulation, trims,
+16 voices, five rates including 47952.05 Hz and block sizes from 4 to 64.
+
+Set `RACK_DISPLAY_FONT` to a TrueType font file before verification to add
+the [offscreen panel check](validation/rack_display.cpp). Linux needs a
+working X11 display, for example `xvfb-run -a cargo xtask verify rack`.
+It constructs every browser preview, checks that controls and ports fit
+without overlap, then renders four panels through NanoVG and checks the
+pixels at the jacks. The PNGs go to `rack/build/`.
+
+The [Rust tests](rack/src/tests.rs) compare samples with the corresponding
+kernel and check that processing allocates nothing. To exercise the bank
+exchange, CV and MixMaster routing without the SDK, run
+`cargo test --locked -p airwindows-rack -p airwindows-rack-core`.
+
 ## AUv3 on macOS
 
 On macOS 14 or later, build and check the complete catalog before moving
