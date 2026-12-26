@@ -1,5 +1,6 @@
 ---
 import Listening from '../../components/Listening.astro';
+import HostWidth from '../../components/HostWidth.astro';
 import Downloads from '../../components/Downloads.astro';
 import PluginFolders from '../../components/PluginFolders.astro';
 import Copy from '../../components/Copy.astro';
@@ -64,6 +65,9 @@ function plugin(name: string) {
       <code>lv2</code> or <code>au</code> after <code>package</code>. The builds appear in{' '}
       <code>dist/</code>.
     </p>
+
+    <HostWidth command="cargo xtask package --i686" />
+    <p>The standalone app is included in the 64-bit build.</p>
 
     <h2 id="install">Install for your account</h2>
     <p>

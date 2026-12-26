@@ -189,7 +189,7 @@ jobs:
             sudo apt-get update -qq
             sudo apt-get install -y --no-install-recommends "${packages[@]}"
           fi
-          xvfb-run -a cargo test --locked -p airwindows-gpui --test x11 -- --ignored
+          xvfb-run -a -s "-noreset -screen 0 1280x800x24" cargo test --locked -p airwindows-gpui --test x11 -- --ignored
       - name: Run host integration tests
         env:
           RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
@@ -352,7 +352,7 @@ jobs:
 
           screen=()
           if [[ "$RUNNER_OS" == Linux ]]; then
-            screen=(xvfb-run -a -s "-screen 0 1600x1000x24")
+            screen=(xvfb-run -a -s "-noreset -screen 0 1600x1000x24")
             export RSAIRWINDOWS_XVFB_DRAG=1
             if [[ "$FORMAT" == clap ]]; then
               "${screen[@]}" cargo test --locked "${target[@]}" --all-features \

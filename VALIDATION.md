@@ -1,5 +1,36 @@
 # Local verification
 
+## 32-bit hosts
+
+Set up the [i686 target and native tools](README.md#build-for-a-32-bit-x86-host).
+The build tool checks the binary architecture. The verification command runs
+a 32-bit test executable and compares both audio precisions with the Rust
+kernel. The separate [packaged host](validation/host/tests/packaged.rs)
+opens ConsoleX2Pre twice in a native parent, renders audio, tests the VST3
+meter connection, checks resizing and releases the child and any timers.
+
+```sh
+cargo xtask package all --i686 Madoggy PurestGain ToTape9Mono ConsoleX2Pre
+cargo xtask verify all --i686 Madoggy PurestGain ToTape9Mono ConsoleX2Pre
+export RSAIRWINDOWS_BUNDLES="$PWD/dist/i686"
+RSAIRWINDOWS_XVFB_DRAG=1 xvfb-run -a -s "-noreset -screen 0 1600x1000x24" \
+  cargo test --locked -p airwindows-host \
+  --features editor-checks --test packaged --target i686-unknown-linux-gnu \
+  -- --ignored --test-threads=1
+```
+
+On Windows, set `RSAIRWINDOWS_BUNDLES` to the absolute path of `dist/i686`,
+run the last Cargo command directly and substitute `i686-pc-windows-msvc`.
+Windows checks the visible HWND and its client bounds. X11 also checks
+painted pixels. Set `RSAIRWINDOWS_XVFB_DRAG=1` only on a private virtual
+display. This opts in to XTest pointer and focus changes. The test holds
+the High knob for 900 ms before moving it, then checks the host edit.
+On reopen, moving focus away must end the drag before release.
+The i686 Linux run under QEMU with Xvfb and software OpenGL
+passed all eight kernel comparisons and both editor checks. Both first drags
+and focus-loss completion passed at both Linux widths. The same held drag
+failed to produce an edit in each 32-bit format before the X11 focus fix.
+
 ## 0.10.0
 
 The [console tests](editor/src/tests/audio.rs) compare the observed and unobserved kernels for all 13 consoles at 44,100 and 192,000 Hz in single precision and at 50,003 and 96,000 Hz in double precision. Samples matched bit for bit with no audio-thread allocations during processing, including one-frame blocks, control edits and reset. A second reader on another instance received no updates. See [display calibration](validation/PROVENANCE.md#console-displays-in-0100).
@@ -20,7 +51,7 @@ cargo xtask verify all "${consoles[@]}" --out target/console-native
 RSAIRWINDOWS_BUNDLES="$PWD/target/console-native" cargo run --locked -p airwindows-host --features editor-checks --example console-views
 ```
 
-On Linux, `xvfb-run -a cargo test --locked -p airwindows-gpui --test x11 -- --ignored` checks the displayed pixel value before and after resizing and hiding, timer suspension, resume and teardown. A separate X11 CLAP host exercised ConsoleX3 fader gestures on the host thread and verified two open/close cycles on Debian ARM64 with Mesa llvmpipe. Windows was cross-checked at compile time.
+On Linux, `xvfb-run -a -s "-noreset -screen 0 1280x800x24" cargo test --locked -p airwindows-gpui --test x11 -- --ignored` checks the displayed pixel value before and after resizing and hiding, timer suspension, resume and teardown. A separate X11 CLAP host exercised ConsoleX3 fader gestures on the host thread and verified two open/close cycles on Debian ARM64 with Mesa llvmpipe. Windows was cross-checked at compile time.
 
 ## 0.9.0
 

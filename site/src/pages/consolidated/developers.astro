@@ -87,9 +87,10 @@ const catalog = suiteUrl('api/airwindows_manual/struct.Entry.html');
     </p>
     <Copy command="cargo run --locked -p rs-consolidated-auv3 --example auv3_host" />
     <p>
-      On Linux, install Lilv’s command-line tools and run <code>python3 -B validation/lv2.py</code>.
-      It checks the X11 editor and state declarations, port order, latency port and every LV2
-      factory preset against the app’s directory.
+      On Linux, install Lilv’s command-line tools and run <code>cargo xtask verify --lv2-info</code>
+      . For 32-bit Windows or Linux plug-ins, add <code>--i686</code> to both the package and
+      verification commands. The LV2 check covers the X11 editor and state declarations, port order,
+      latency port and every LV2 factory preset against the app’s directory.
     </p>
     <p>
       For <a href={url('rack/')}>VCV Rack</a>, the{' '}

@@ -1,20 +1,20 @@
 ---
 import { renderMarkdown } from '../../lib/markdown';
-import Manual from '../../layouts/Manual.astro';
+import RackGuide from '../../components/RackGuide.astro';
 import { product } from '../../lib/products';
-const { source, url } = product('consolidated');
+const { source } = product('consolidated');
 const content = renderMarkdown('src/content/rack.md', source('rack/README.md'));
 ---
 
-<Manual
-  title="VCV Rack"
+<RackGuide
   edition="consolidated"
-  guide="consolidated/rack/"
-  section="Get started"
+  title="Consolidated"
   description="Patch a stereo voice, add CV to the first ten controls or route polyphonic signals through Consolidated for VCV Rack 2."
 >
-  <article class="guide">
-    <a href={url('start/#install')}>Get started with Consolidated</a>
-    <Fragment set:html={content} />
-  </article>
-</Manual>
+  <Fragment set:html={content} />
+  <p slot="credits">
+    Chris Johnson created <a href="https://www.airwindows.com/">Airwindows</a>. Paul Walker designed{' '}
+    <a href="https://github.com/baconpaul/airwin2rack">Airwin2Rack</a>.{' '}
+    <a href="https://www.patreon.com/airwindows">Support Chris on Patreon</a>.
+  </p>
+</RackGuide>

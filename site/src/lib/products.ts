@@ -32,6 +32,7 @@ export const guides = {
   'consolidated/rack/': 'Consolidated for VCV Rack',
   'consolidated/developers/': 'Consolidated development and validation',
   'meter/': 'Read the sweep and compare Meter scores',
+  'meter/rack/': 'Meter for VCV Rack, polyphonic signals and CV hold',
   'meter/start/': 'Meter setup, WAV analysis and live input',
   'meter/developers/': 'Meter development and comparison tests',
 };

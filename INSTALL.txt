@@ -2,6 +2,10 @@ rsAirwindows 0
 ==============
 
 Choose the ZIP for your operating system, architecture and plug-in format.
+For a 32-bit Windows or Linux host choose i686, even on a 64-bit computer.
+Use x86_64 for a 64-bit x86 host. These choices are independent of the
+audio sample precision. Keep the two builds in separate scan folders.
+
 Extract it and close your audio host. Copy the effects you want from clap/,
 vst3/ or au/ to the matching user folder below. Create the folder if needed.
 
@@ -40,6 +44,7 @@ The ConsoleH, ConsoleR, ConsoleX, ConsoleX2 and ConsoleX3 families include
 custom editors. Drag or scroll a control, hold Shift for smaller changes,
 or double-click to reset it. If the editor cannot open, use your host's
 generic controls. Linux editors need an X11 parent and host timer support.
+An i686 build needs 32-bit X11, xkbcommon and graphics libraries.
 
 Stop the transport before changing rsMadoggy's Oversampling. A CLAP host
 must reactivate the plug-in to apply this change and update delay

@@ -1,20 +1,3 @@
-# Consolidated for VCV Rack 2
-
-## Install
-
-Download the Rack artifact for your operating system and CPU from a
-successful manual [Rust build](https://github.com/robhanlon22/rsAirwindowsConsolidated/actions/workflows/rust.yml) or use
-the `.vcvplugin` from the [local build](#build). In Rack, choose **Help →
-Open user folder**. Quit Rack, place the complete file in the matching
-folder below and reopen Rack. Rack extracts it on launch. See the
-[VCV installation guide](https://vcvrack.com/manual/Installing) and
-[user folder reference](https://vcvrack.com/manual/FAQ).
-
-| Archive suffix | Folder under the Rack user folder |
-| --- | --- |
-| `-mac-arm64.vcvplugin` | `plugins-mac-arm64/` |
-| `-lin-x64.vcvplugin` | `plugins-lin-x64/` |
-
 The first ten parameters, depth controls, trims,
 CV ports and effect names retain their original positions and patch keys.
 
@@ -65,24 +48,3 @@ samples to the effect’s own delay. Start at 4. Larger blocks reduce
 callback overhead. **Clear effect history** silences tails without changing
 the controls. A new routing mode, effect, rate or block size starts with a
 fresh history.
-
-## Build
-
-With a matching [Rack 2 SDK](https://vcvrack.com/manual/Building), a C++
-compiler, GNU Make, jq, rsync and zstd, run these from the workspace root.
-
-```sh
-export RACK_DIR=/path/to/Rack-SDK
-cargo xtask package rack
-cargo xtask verify rack
-```
-
-The build generates `plugin.json` and writes a `.vcvplugin` to `dist/`.
-The [Rack manifest](https://vcvrack.com/manual/Manifest) uses the SDK major
-version. Consolidated release `N` therefore uses `2.N.0` in the manifest and
-archive name. The SDK test host loads the staged binary directly. Both
-commands leave your Rack user folder alone.
-
-Chris Johnson created [Airwindows](https://www.airwindows.com/). Paul
-Walker designed [Airwin2Rack](https://github.com/baconpaul/airwin2rack).
-[Support Chris on Patreon](https://www.patreon.com/airwindows).

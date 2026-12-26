@@ -1,4 +1,5 @@
 ---
+import HostWidth from '../../components/HostWidth.astro';
 import Downloads from '../../components/Downloads.astro';
 import PluginFolders from '../../components/PluginFolders.astro';
 import Manual from '../../layouts/Manual.astro';
@@ -18,7 +19,8 @@ const { source, url, repo } = product('meter');
     <h1>Set up rsMeter</h1>
     <p class="lead">
       Use rsMeter on its own to inspect a file or input. To watch a mix as it plays, install the
-      plug-in in your audio host.
+      plug-in in your audio host. For a modular patch, see{' '}
+      <a href={url('rack/')}>Meter for VCV Rack 2</a>.
     </p>
     <Downloads edition="meter" />
     <p>Mac builds require macOS 14 or later. They use ad-hoc signatures without notarization.</p>
@@ -54,6 +56,11 @@ const { source, url, repo } = product('meter');
         app.
       </p>
     </PluginFolders>
+    <p>
+      For LV2 on Linux, copy the whole <code>rsMeter.lv2</code> folder to <code>~/.lv2/</code>. The
+      editor uses X11 or XWayland. The optional time input follows playback. Without transport
+      information the sweep runs freely.
+    </p>
     <h2 id="check">Check the plug-in</h2>
     <p>
       Reopen your host and rescan if needed. Look for <strong>rsMeter</strong> under{' '}
@@ -71,8 +78,10 @@ const { source, url, repo } = product('meter');
     <Copy command={`git clone ${repo}.git\ncd rsMeter\ncargo xtask package`} />
     <p>
       Look in <code>dist/</code> for the app and plug-ins. For just one format, append{' '}
-      <code>app</code>, <code>clap</code>, <code>vst3</code> or, on macOS, <code>au</code>. Follow
-      the <a href="#install">installation steps</a> above.
+      <code>app</code>, <code>clap</code>, <code>vst3</code>, <code>lv2</code> on Linux or{' '}
+      <code>au</code> on macOS. Follow the <a href="#install">installation steps</a> above.
     </p>
+    <HostWidth command="cargo xtask package --i686" />
+    <p>The standalone app is included in the 64-bit build.</p>
   </article>
 </Manual>
