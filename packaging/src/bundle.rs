@@ -23,7 +23,7 @@ pub(super) fn preflight(
     Ok(name.into())
 }
 
-fn check_bundle(path: &Path, identifier: &str) -> io::Result<()> {
+pub(super) fn check_bundle(path: &Path, identifier: &str) -> io::Result<()> {
     if !check_directory(path)? {
         return Ok(());
     }
@@ -164,27 +164,17 @@ fn expected_exports(names: &[String], format: &str) -> bool {
 }
 
 fn au_entry(desc: &Metadata, name: &str) -> String {
-    let version = Metadata::AU_VERSION;
     let subtype = desc
         .au_subtype()
         .map(char::from)
         .into_iter()
         .collect::<String>();
-    format!(
-        r"    <key>AudioComponents</key>
-    <array>
-        <dict>
-            <key>type</key><string>aufx</string>
-            <key>manufacturer</key><string>rsAw</string>
-            <key>subtype</key><string>{subtype}</string>
-            <key>name</key><string>{VENDOR}: {name}</string>
-            <key>version</key><integer>{version}</integer>
-            <key>factoryFunction</key><string>rsAirwindowsFactory</string>
-            <key>sandboxSafe</key><true/>
-            <key>tags</key><array><string>Effects</string></array>
-        </dict>
-    </array>
-"
+    macos::audio_components(
+        [(name, subtype)],
+        VENDOR,
+        "rsAw",
+        Metadata::AU_VERSION,
+        "rsAirwindowsFactory",
     )
 }
 

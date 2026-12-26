@@ -1,5 +1,5 @@
 //! Desktop products share the same app/extension layout and icon.
-use super::{audio_component, manifest, run, sign, xml};
+use super::{audio_components, manifest, run, sign, xml};
 use crate::{component, copy, notices, reject_link};
 use std::{
     fs,
@@ -54,53 +54,117 @@ impl Desktop<'_> {
         format: &str,
     ) -> io::Result<PathBuf> {
         component(self.name)?;
-        let ext = match format {
-            "au" => "component",
-            "app" | "clap" | "vst3" => format,
+        let app = App {
+            name: self.name,
+            identifier: self.identifier,
+            version: self.version,
+            build: self.build,
+            controller: self.controller,
+            microphone: Some(self.microphone),
+        };
+        let (ext, extra) = match format {
+            "app" => {
+                return app.bundle(
+                    root,
+                    source,
+                    dist,
+                    &self.component(self.auv3_subtype, self.controller),
+                    &crate::NOTICES,
+                );
+            }
+            "au" => ("component", self.component(self.au_subtype, self.factory)),
+            "clap" | "vst3" => (format, String::new()),
             _ => return Err(Error::other(format!("unsupported bundle {format}"))),
         };
-        let name = self.name;
-        let path = dist.join(format!("{name}.{ext}"));
+        let path = dist.join(format!("{}.{ext}", self.name));
         let contents = contents(&path)?;
         let resources = contents.join("Resources");
         reject_link(&resources)?;
-        copy(source, contents.join("MacOS").join(name))?;
+        copy(source, contents.join("MacOS").join(self.name))?;
         notices(root, &resources)?;
-        let (kind, extra) = match format {
-            "app" => {
-                self.extension(root, source, &contents)?;
-                let icon_file = resources.join(format!("{name}.icns"));
-                reject_link(&icon_file)?;
-                fs::write(icon_file, icon()?)?;
-                (
-                    "APPL",
-                    format!(
-                        r"    <key>CFBundleIconFile</key><string>{}.icns</string>
-    <key>NSHighResolutionCapable</key><true/>
-    <key>NSMicrophoneUsageDescription</key><string>{}</string>
-",
-                        xml(name),
-                        xml(self.microphone)
-                    ),
-                )
-            }
-            "au" => ("BNDL", self.component(self.au_subtype, self.factory)),
-            _ => ("BNDL", String::new()),
-        };
-        let metadata = self.metadata(name, format, kind, &extra);
-        finish(&path, &metadata, None)?;
+        finish(
+            &path,
+            &app.metadata(self.name, format, "BNDL", &extra),
+            None,
+        )?;
         Ok(path)
     }
 
     fn component(&self, subtype: &str, factory: &str) -> String {
-        audio_component(
-            self.name,
+        audio_components(
+            [(self.name, subtype)],
             self.vendor,
             self.manufacturer,
-            subtype,
             self.au_version,
             factory,
         )
+    }
+}
+
+/// An app containing one Audio Unit extension with one or many components.
+/// The suite's container has no audio input. Standalone apps request it.
+#[derive(Debug, Clone, Copy)]
+pub struct App<'a> {
+    /// App executable, also used as the prefix of its AUv3 executable.
+    pub name: &'a str,
+    /// Identifier before the .app suffix.
+    pub identifier: &'a str,
+    /// Three-component bundle version.
+    pub version: &'a str,
+    /// First-parent release number.
+    pub build: &'a str,
+    /// Principal AUAudioUnitFactory class.
+    pub controller: &'a str,
+    /// Microphone permission text for apps that capture audio.
+    pub microphone: Option<&'a str>,
+}
+
+impl App<'_> {
+    /// Sign and package a containing app and its sibling AUv3 executable.
+    /// Pass trusted XML from [audio_components] and the product's notices.
+    ///
+    /// # Errors
+    /// Rejects invalid names. Fails on missing inputs or invalid signatures.
+    pub fn bundle(
+        &self,
+        root: &Path,
+        source: &Path,
+        dist: &Path,
+        components: &str,
+        documents: &[&str],
+    ) -> io::Result<PathBuf> {
+        let name = self.name;
+        component(name)?;
+        let path = dist.join(format!("{name}.app"));
+        let contents = contents(&path)?;
+        let resources = contents.join("Resources");
+        reject_link(&resources)?;
+        copy(source, contents.join("MacOS").join(name))?;
+        for &doc in documents {
+            component(doc)?;
+            copy(&root.join(doc), resources.join(doc))?;
+        }
+        self.extension(root, source, &contents, components)?;
+        let icon_file = resources.join(format!("{name}.icns"));
+        reject_link(&icon_file)?;
+        fs::create_dir_all(&resources)?;
+        fs::write(icon_file, icon()?)?;
+        let mut extra = format!(
+            r"    <key>CFBundleIconFile</key><string>{}.icns</string>
+    <key>NSHighResolutionCapable</key><true/>
+",
+            xml(name)
+        );
+        if let Some(text) = self.microphone {
+            use std::fmt::Write;
+            let _ = writeln!(
+                extra,
+                "    <key>NSMicrophoneUsageDescription</key><string>{}</string>",
+                xml(text)
+            );
+        }
+        finish(&path, &self.metadata(name, "app", "APPL", &extra), None)?;
+        Ok(path)
     }
 
     fn metadata(&self, name: &str, id: &str, kind: &str, extra: &str) -> String {
@@ -109,7 +173,7 @@ impl Desktop<'_> {
         manifest(name, &id, kind, self.version, self.build, &extra)
     }
 
-    fn extension(&self, root: &Path, source: &Path, app: &Path) -> io::Result<()> {
+    fn extension(&self, root: &Path, source: &Path, app: &Path, component: &str) -> io::Result<()> {
         let executable = format!("{}AUv3", self.name);
         let plugins = app.join("PlugIns");
         reject_link(&plugins)?;
@@ -119,7 +183,6 @@ impl Desktop<'_> {
             &source.with_file_name(&executable),
             dir.join("MacOS").join(&executable),
         )?;
-        let component = self.component(self.auv3_subtype, self.controller);
         let controller = xml(self.controller);
         let extension = format!(
             r"    <key>NSExtension</key>
