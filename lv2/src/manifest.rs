@@ -16,13 +16,41 @@ const PREFIXES: &str = r"@prefix doap: <http://usefulinc.com/ns/doap#> .
 @prefix pprops: <http://lv2plug.in/ns/ext/port-props#> .
 @prefix rdf: <http://www.w3.org/1999/02/22-rdf-syntax-ns#> .
 @prefix rdfs: <http://www.w3.org/2000/01/rdf-schema#> .
-@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .";
+@prefix ui: <http://lv2plug.in/ns/extensions/ui#> .
+@prefix units: <http://lv2plug.in/ns/extensions/units#> .";
 
 fn escape(s: &str) -> String {
     s.replace('\\', "\\\\")
         .replace('"', "\\\"")
         .replace('\n', "\\n")
         .replace('\r', "\\r")
+}
+
+// Only label linear ports in physical units. The LV2 port of a nonlinear
+// control carries normalized travel even if its readout has a unit.
+fn unit(out: &mut impl Write, label: &str) -> io::Result<()> {
+    let name = match label {
+        "" => return Ok(()),
+        "%" => "pc",
+        "dB" => "db",
+        "Hz" => "hz",
+        "kHz" => "khz",
+        "ms" => "ms",
+        "s" => "s",
+        "min" => "min",
+        "BPM" => "bpm",
+        "°" => "degree",
+        "×" => "coef",
+        "semitones" => "semitone12TET",
+        _ => {
+            let symbol = escape(label);
+            return write!(
+                out,
+                r#" ; units:unit [ a units:Unit ; rdfs:label "{symbol}" ; units:symbol "{symbol}" ]"#
+            );
+        }
+    };
+    write!(out, " ; units:unit units:{name}")
 }
 
 fn ports(out: &mut impl Write, desc: &Metadata) -> io::Result<()> {
@@ -39,8 +67,8 @@ fn ports(out: &mut impl Write, desc: &Metadata) -> io::Result<()> {
         )?;
     }
     for (i, p) in desc.params.iter().enumerate() {
-        let lo = plain(p, 0.);
-        let hi = plain(p, 1.);
+        let lo = plain(desc, i, 0.);
+        let hi = plain(desc, i, 1.);
         write!(
             out,
             r#"    [ a lv2:ControlPort, lv2:InputPort ; lv2:index {} ; lv2:symbol "p{}" ; lv2:name "{}" ;
@@ -50,8 +78,11 @@ fn ports(out: &mut impl Write, desc: &Metadata) -> io::Result<()> {
             escape(p.name),
             lo.min(hi),
             lo.max(hi),
-            plain(p, p.default)
+            plain(desc, i, p.default)
         )?;
+        if p.linear_range().is_some() {
+            unit(out, desc.unit(i))?;
+        }
         if let Some(menu) = desc.menu(i) {
             write!(
                 out,
@@ -77,7 +108,7 @@ fn ports(out: &mut impl Write, desc: &Metadata) -> io::Result<()> {
         r#"    [ a lv2:ControlPort, lv2:InputPort ; lv2:index {enabled} ; lv2:symbol "enabled" ; lv2:name "Enabled" ;
       lv2:designation lv2:enabled ; lv2:portProperty lv2:toggled ; lv2:minimum 0.0 ; lv2:maximum 1.0 ; lv2:default 1.0 ],
     [ a lv2:ControlPort, lv2:OutputPort ; lv2:index {latency} ; lv2:symbol "latency" ; lv2:name "Latency" ;
-      lv2:designation lv2:latency ; lv2:portProperty lv2:reportsLatency, lv2:integer ] ."#
+      lv2:designation lv2:latency ; units:unit units:frame ; lv2:portProperty lv2:reportsLatency, lv2:integer ] ."#
     )
 }
 
@@ -153,9 +184,9 @@ mod tests {
         for entry in entries() {
             let d = entry.metadata;
             for (i, p) in d.params.iter().enumerate() {
-                let value = plain(p, p.default);
+                let value = plain(d, i, p.default);
                 assert_eq!(normalized(d, i, value), Some(p.default));
-                let (a, b) = (plain(p, 0.), plain(p, 1.));
+                let (a, b) = (plain(d, i, 0.), plain(d, i, 1.));
                 assert!(
                     a.is_finite() && b.is_finite() && a != b,
                     "{} {}",
@@ -164,16 +195,47 @@ mod tests {
                 );
                 assert!((a.min(b)..=a.max(b)).contains(&value));
                 assert!(normalized(d, i, f32::NAN).is_none());
+                if p.linear_range().is_some() {
+                    assert_eq!(a, p.numeric(0.) as f32);
+                    assert_eq!(b, p.numeric(1.) as f32);
+                    assert_eq!(normalized(d, i, a), Some(0.));
+                    assert_eq!(normalized(d, i, b), Some(1.));
+                } else if d.menu(i).is_none() {
+                    assert_eq!((a, b), (0., 1.));
+                }
                 if let Some(menu) = d.menu(i) {
                     for k in 0..menu.labels.len() {
                         let v = normalized(d, i, k as f32).expect("menu index");
-                        assert_eq!(plain(p, v), k as f32, "{} {}", d.name, p.name);
+                        assert_eq!(plain(d, i, v), k as f32, "{} {}", d.name, p.name);
                     }
                 }
                 count += 1;
             }
         }
         assert_eq!(count, 2204);
+    }
+
+    #[test]
+    fn trims_use_the_physical_range_and_leave_clap_automation_unchanged() -> io::Result<()> {
+        let d = entries()
+            .find(|e| e.metadata.name == "BussColors4")
+            .unwrap()
+            .metadata;
+        for i in [1, 2] {
+            let trim = &d.params[i];
+            assert_eq!(trim.host_value(1.), 18.);
+            assert_eq!(plain(d, i, 1.), 180. / 7.);
+            assert_eq!(plain(d, i, 0.), -180. / 7.);
+            assert_eq!(normalized(d, i, 0.), Some(0.5));
+            assert_eq!(normalized(d, i, 90. / 7.), Some(0.75));
+            assert_eq!(normalized(d, i, plain(d, i, 1.)), Some(1.));
+        }
+        let mut data = Vec::new();
+        ports(&mut data, d)?;
+        let table = String::from_utf8(data).unwrap();
+        assert_eq!(table.matches("units:unit units:db").count(), 2);
+        assert_eq!(table.matches("units:unit units:pc").count(), 1);
+        Ok(())
     }
 
     #[test]

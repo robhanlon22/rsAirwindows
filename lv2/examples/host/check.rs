@@ -128,7 +128,14 @@ fn render(api: &LV2_Descriptor, path: &CStr, d: &Descriptor, rate: f64, n: usize
     let mut controls: Vec<_> = d
         .params
         .iter()
-        .map(|p| p.host_value(f64::from(p.default)) as f32)
+        .enumerate()
+        .map(|(i, p)| {
+            if p.linear_range().is_some() || d.menu(i).is_some() {
+                p.numeric(f64::from(p.default)) as f32
+            } else {
+                p.default
+            }
+        })
         .collect();
     controls.extend([1., -1.]);
     let input: [Vec<f32>; 2] = std::array::from_fn(|ch| {
@@ -171,12 +178,21 @@ fn render(api: &LV2_Descriptor, path: &CStr, d: &Descriptor, rate: f64, n: usize
                     ((controls[i] as usize + 1) % menu.labels.len()) as f32
                 } else {
                     let x = if param.default >= 0.5 { 0.25 } else { 0.75 };
-                    param.host_value(x + (i % 8) as f64 / 64.) as f32
+                    let x = x + (i % 8) as f64 / 64.;
+                    if param.linear_range().is_some() {
+                        param.numeric(x) as f32
+                    } else {
+                        x as f32
+                    }
                 };
                 controls[i] = value;
-                params[i] = param
-                    .normalize_host_value(f64::from(value))
-                    .context("host value")? as f32;
+                params[i] = if d.menu(i).is_some() {
+                    d.menu_value(i, value as usize).context("menu index")? as f32
+                } else if let Some((lo, hi)) = param.linear_range() {
+                    ((f64::from(value) - lo) / (hi - lo)) as f32
+                } else {
+                    value
+                };
             }
             for (out, source) in signal.iter_mut().zip(&input) {
                 out.copy_from_slice(source);

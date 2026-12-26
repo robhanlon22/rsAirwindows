@@ -92,7 +92,7 @@ unsafe extern "C" fn open(
                 match edit {
                     Edit::Set(i, v) => {
                         changes[i].store(v.to_bits(), Relaxed);
-                        let value = plain(&desc.params[i], v);
+                        let value = plain(desc, i, v);
                         // SAFETY: UI notifications run on the host UI thread. Protocol
                         // zero lends the float for this synchronous write only.
                         unsafe {

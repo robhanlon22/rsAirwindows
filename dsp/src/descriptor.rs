@@ -415,6 +415,17 @@ impl Parameter {
         }
     }
 
+    /// Physical endpoints of a control declared with [Self::linear].
+    /// Hosts with a continuous linear port can use these values and its
+    /// displayed unit. Menus and nonlinear readouts need their own mapping.
+    #[must_use]
+    pub const fn linear_range(&self) -> Option<(f64, f64)> {
+        match self.scale {
+            Scale::Linear { min, span } => Some((min, min + span)),
+            _ => None,
+        }
+    }
+
     /// Preserve the numeric CLAP event range of an existing parameter
     /// when correcting the physical calibration of its displayed value.
     ///

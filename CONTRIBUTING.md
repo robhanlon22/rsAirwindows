@@ -120,6 +120,11 @@ The LV2 URI uses the effect's source name, as in
 stereo input and output. Processor controls follow in declaration order
 with symbols `p1`, `p2`, and so on. The last two ports are `enabled` and
 `latency`. A console editor adds `-ui` to the plug-in URI.
+Controls declared with `Parameter::linear` use the physical endpoints
+and the matching [LV2 unit](https://lv2plug.in/ns/extensions/units).
+For example, BussColors4 uses ±25.71 dB for both trims. Its CLAP event
+range of ±18 applies only to CLAP. Nonlinear controls keep normalized
+travel so that hosts can reach plateaus and silent endpoints.
 
 Run [catalog tests](catalog/tests/catalog.rs) to catch duplicate names, keys
 and subtypes. Changing a canonical name changes every format’s identity.
