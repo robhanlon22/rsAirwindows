@@ -9,8 +9,12 @@ Baseview. Both licenses are included here.
 [Upstream sources](src/upstream) come from the crates.io archive
 `baseview-0.4.2.crate`, SHA-256
 `5d74c34d835411d7fcc30896cd37d28f0f6f11415ac116898546c6e019762a7d`.
-The macOS and AppKit modules are omitted. The three local platform fixes are listed below.
+The macOS and AppKit modules are omitted. The local platform fixes are listed below.
 
+- [X11 teardown](src/upstream/platform/x11/window_thread.rs) joins the
+  window thread after a startup failure and on close. Dropping the request
+  sender also wakes a newly started loop. The host can unload the plug-in
+  as soon as the close call returns.
 - [X11 focus](src/upstream/platform/x11/event_loop.rs) follows the
   [X11 focus rules](https://xorg.freedesktop.org/archive/X11R7.7/doc/xproto/x11protocol.html)
   and checks the server's
