@@ -23,6 +23,10 @@ fn normal(x: f32) -> f32 {
 }
 
 impl Stereo {
+    /// Maximum number of frames in one render callback. Additional delay
+    /// or mixing scratch can be allocated once at instantiation.
+    pub const CAPACITY: usize = CHUNK;
+
     /// Port order is left in, right in, left out, right out. A missing port
     /// skips the block. Invalid and subnormal samples are replaced with zero.
     /// The callback receives the number of frames left after each chunk so a
