@@ -108,6 +108,9 @@ fn desktop_checks_the_app_extension_notices_and_lv2() -> io::Result<()> {
         binary(&format!("{ext}/MacOS/SoundAUv3"))?;
         assert!(archive::desktop(&out, "Sound", "46", Target::Native, false).is_err());
         fixture(&out, &format!("{ext}/Info.plist"))?;
+        fixture(&out, "Sound.app/Contents/Resources/guide.txt")?;
+    } else {
+        fixture(&out, "Sound.vst3/Contents/other/Sound.old")?;
     }
     let lv2 = cfg!(target_os = "linux");
     if lv2 {
@@ -118,6 +121,14 @@ fn desktop_checks_the_app_extension_notices_and_lv2() -> io::Result<()> {
         assert!(archive::desktop(&out, "Sound", "46", Target::Native, true).is_err());
         archive::desktop(&out, "Sound", "46", Target::Native, false)?;
         fixture(&out, "Sound.lv2/presets.ttl")?;
+        fixture(&out, "Sound.lv2/lib-old.so")?;
+        let path = archive::desktop(&out, "Sound", "46", Target::Native, false)?;
+        let zip = ZipArchive::new(File::open(path)?)?;
+        assert_eq!(zip.len(), 10);
+        assert!(
+            !zip.file_names()
+                .any(|n| n.is_ok_and(|s| s.ends_with("presets.ttl")))
+        );
     }
     for wrong in ["Sound 45", "Sound 460", "Another 46", ""] {
         fs::write(&instructions, wrong)?;
@@ -138,12 +149,31 @@ fn desktop_checks_the_app_extension_notices_and_lv2() -> io::Result<()> {
         0
     );
     assert!(zip.by_name(&format!("{label}/old-build")).is_err());
+    if cfg!(target_os = "macos") {
+        zip.by_name(&format!("{label}/Sound.app/Contents/Resources/guide.txt"))?;
+    } else {
+        assert_eq!(zip.len(), if lv2 { 11 } else { 7 });
+        assert!(out.join("Sound.vst3/Contents/other/Sound.old").is_file());
+    }
     assert_eq!(
         zip.by_name(&format!("{label}/Sound.lv2/presets.ttl"))
             .is_ok(),
         lv2
     );
     drop(zip);
+    #[cfg(unix)]
+    {
+        // A link to an otherwise valid tree is never an archive source.
+        let contents = out.join("Sound.vst3/Contents");
+        let moved = out.join("stashed");
+        let previous = fs::read(&path)?;
+        fs::rename(&contents, &moved)?;
+        std::os::unix::fs::symlink(&moved, &contents)?;
+        assert!(archive::desktop(&out, "Sound", "46", Target::Native, lv2).is_err());
+        assert_eq!(fs::read(&path)?, previous);
+        fs::remove_file(&contents)?;
+        fs::rename(moved, contents)?;
+    }
     let bad = out.join(Target::Native.vst3_path("Sound")?);
     fs::write(&bad, b"incorrect executable")?;
     assert!(archive::desktop(&out, "Sound", "46", Target::Native, lv2).is_err());
@@ -179,7 +209,25 @@ fn x86_archive_contains_only_plugins_for_a_32_bit_host() -> io::Result<()> {
         fs::create_dir_all(path.parent().expect("parent"))?;
         fs::copy(std::env::current_exe()?, path)?;
     }
+    let other = if cfg!(windows) {
+        "Sound.vst3/Contents/x86_64-win/Sound.vst3"
+    } else {
+        "Sound.vst3/Contents/x86_64-linux/Sound.so"
+    };
+    fixture(&dist, other)?;
+    if cfg!(target_os = "linux") {
+        fixture(&dist, "Sound.lv2/lib-old.so")?;
+        fixture(&dist, "Sound.lv2/presets.ttl")?;
+    }
     let archive = archive::desktop(&dist, "Sound", "42", Target::I686, false)?;
+    assert_eq!(fs::read_to_string(dist.join(other))?, other);
+    if cfg!(target_os = "linux") {
+        assert_eq!(
+            fs::read_to_string(dist.join("Sound.lv2/lib-old.so"))?,
+            "Sound.lv2/lib-old.so"
+        );
+        assert!(dist.join("Sound.lv2/presets.ttl").is_file());
+    }
     let label = format!("Sound-42-{}-i686", std::env::consts::OS);
     assert!(archive.ends_with(format!("{label}.zip")));
     let mut zip = ZipArchive::new(File::open(&archive)?)?;
