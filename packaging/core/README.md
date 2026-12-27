@@ -26,6 +26,13 @@ Consolidated and Meter supply the product name, build number, full version,
 component IDs, permission text, and build paths. The `desktop` feature
 adds macOS app packaging with an embedded AUv3 extension.
 
+Choose the Dock icon in `macos::App` or `macos::Desktop` with
+[`macos::Icon`](src/macos/icon.rs). The suite uses `Square`,
+Consolidated uses `Stack`, and Meter uses `Ring`. During packaging,
+`iconutil` compiles the standard and Retina artwork before the app is signed.
+
+![The blue square, plum stack and green ring at 128, 32 and 16 pixels](icons.png)
+
 [`archive::desktop`](src/archive.rs) checks that `INSTALL.txt` starts
 with the product name and build number and checks the architecture of
 each required binary. Windows and Linux archives include only the files
@@ -35,6 +42,7 @@ when requested. [VCV Rack 2](src/rack.rs) uses a separate `.vcvplugin`
 package.
 
 Run `cargo test --locked -p airwindows-packaging --all-features` to check
-layout and archive handling. The icon, entitlements layout, and desktop
+layout and archive handling. On macOS the tests also unpack each icon
+and check every size. The original app packaging, entitlements layout and desktop
 inventory adapt [rsMeter](https://github.com/robhanlon22/rsMeter/tree/47fbe0b/xtask)
 under its [MIT license](LICENSE).

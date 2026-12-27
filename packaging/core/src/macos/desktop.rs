@@ -1,5 +1,5 @@
-//! Desktop products share the same app/extension layout and icon.
-use super::{audio_components, manifest, run, sign, xml};
+//! Desktop products share the same app/extension layout.
+use super::{Icon, audio_components, manifest, run, sign, xml};
 use crate::{component, copy, notices, reject_link};
 use std::{
     fs,
@@ -7,7 +7,6 @@ use std::{
     path::{Path, PathBuf},
     process::Command,
 };
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 /// Identity, release and user-facing text supplied by the desktop product.
 /// Names and versions belong to the packaged workspace, not the build tool.
@@ -17,6 +16,8 @@ pub struct Desktop<'a> {
     pub name: &'a str,
     /// Display vendor.
     pub vendor: &'a str,
+    /// Artwork for the containing app.
+    pub icon: Icon,
     /// Identifier before the format suffix.
     pub identifier: &'a str,
     /// Three-component bundle version.
@@ -56,6 +57,7 @@ impl Desktop<'_> {
         component(self.name)?;
         let app = App {
             name: self.name,
+            icon: self.icon,
             identifier: self.identifier,
             version: self.version,
             build: self.build,
@@ -107,6 +109,8 @@ impl Desktop<'_> {
 pub struct App<'a> {
     /// App executable, also used as the prefix of its AUv3 executable.
     pub name: &'a str,
+    /// Artwork for the containing app.
+    pub icon: Icon,
     /// Identifier before the .app suffix.
     pub identifier: &'a str,
     /// Three-component bundle version.
@@ -148,7 +152,7 @@ impl App<'_> {
         let icon_file = resources.join(format!("{name}.icns"));
         reject_link(&icon_file)?;
         fs::create_dir_all(&resources)?;
-        fs::write(icon_file, icon()?)?;
+        fs::write(icon_file, self.icon.icns()?)?;
         let mut extra = format!(
             r"    <key>CFBundleIconFile</key><string>{}.icns</string>
     <key>NSHighResolutionCapable</key><true/>
@@ -220,66 +224,4 @@ fn finish(path: &Path, metadata: &str, entitlements: Option<&Path>) -> io::Resul
     fs::write(&plist, metadata)?;
     run(Command::new("/usr/bin/plutil").arg("-lint").arg(&plist))?;
     sign(path, entitlements)
-}
-
-// Reuse the editor's three strokes on the Dock. Each native size gets its own render.
-fn icon() -> io::Result<Vec<u8>> {
-    let mut bytes = b"icns\0\0\0\0".to_vec();
-    for (code, size) in [
-        (b"icp4", 16),
-        (b"icp5", 32),
-        (b"icp6", 64),
-        (b"ic07", 128),
-        (b"ic08", 256),
-        (b"ic09", 512),
-        (b"ic10", 1024),
-    ] {
-        let mut pixels =
-            Pixmap::new(size, size).ok_or_else(|| Error::other("allocating app icon"))?;
-        let scale = size as f32 / 64.;
-        let mut paint = Paint::default();
-        paint.set_color_rgba8(27, 31, 33, 255);
-        let mut bg = PathBuilder::new();
-        bg.move_to(18., 6.);
-        bg.line_to(46., 6.);
-        bg.cubic_to(54., 6., 58., 10., 58., 18.);
-        bg.line_to(58., 46.);
-        bg.cubic_to(58., 54., 54., 58., 46., 58.);
-        bg.line_to(18., 58.);
-        bg.cubic_to(10., 58., 6., 54., 6., 46.);
-        bg.line_to(6., 18.);
-        bg.cubic_to(6., 10., 10., 6., 18., 6.);
-        bg.close();
-        let transform = Transform::from_scale(scale, scale);
-        pixels.fill_path(
-            &bg.finish().ok_or_else(|| Error::other("icon face"))?,
-            &paint,
-            FillRule::Winding,
-            transform,
-            None,
-        );
-        let mut strokes = PathBuilder::new();
-        for x in [15.5, 24.5, 33.5] {
-            strokes.move_to(x, 41.5);
-            strokes.line_to(x + 10., 22.5);
-            strokes.line_to(x + 15., 22.5);
-            strokes.line_to(x + 5., 41.5);
-            strokes.close();
-        }
-        paint.set_color_rgba8(255, 144, 61, 255);
-        pixels.fill_path(
-            &strokes.finish().ok_or_else(|| Error::other("icon mark"))?,
-            &paint,
-            FillRule::Winding,
-            transform,
-            None,
-        );
-        let png = pixels.encode_png().map_err(Error::other)?;
-        bytes.extend(code);
-        bytes.extend(((png.len() + 8) as u32).to_be_bytes());
-        bytes.extend(png);
-    }
-    let len = bytes.len() as u32;
-    bytes[4..8].copy_from_slice(&len.to_be_bytes());
-    Ok(bytes)
 }

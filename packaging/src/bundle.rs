@@ -92,6 +92,7 @@ pub(super) fn auv3(root: &Path, out: &Path) -> io::Result<()> {
     }
     macos::App {
         name: VENDOR,
+        icon: macos::Icon::Square,
         identifier: APPLICATION,
         controller: CONTROLLER,
         build: env!("CARGO_PKG_VERSION_MAJOR"),
