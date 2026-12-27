@@ -43,11 +43,19 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
     let factory: Retained<NSObject> = unsafe { msg_send![class, new] };
     for pass in 0..2 {
         autoreleasepool(|_| -> Result<()> {
-            // SAFETY: The unit is live and the view is retained through detachment.
-            let view: Retained<NSView> = unsafe {
-                msg_send![&*factory,uiViewForAudioUnit:unit.handle,withSize:NSSize::new(0.,0.)]
+            let preferred = if pass == 0 {
+                NSSize::ZERO
+            } else {
+                NSSize::new(640., 360.)
             };
+            // SAFETY: The unit is live and the view is retained through detachment.
+            let view: Retained<NSView> =
+                unsafe { msg_send![&*factory,uiViewForAudioUnit:unit.handle,withSize:preferred] };
             let size = view.bounds().size;
+            assert!(size.width > 0. && size.height > 0.);
+            if pass == 1 {
+                assert!(size.width <= preferred.width && size.height <= preferred.height);
+            }
             let parent = Window::new(size.width as u16, size.height as u16)?;
             parent.parent().addSubview(&view);
             parent.verify(&view)?;

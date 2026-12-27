@@ -5,6 +5,10 @@
 #![cfg(target_os = "macos")]
 #![deny(unsafe_op_in_unsafe_fn, clippy::undocumented_unsafe_blocks)]
 
+#[cfg(feature = "cocoa")]
+mod cocoa;
+#[cfg(feature = "cocoa")]
+pub use cocoa::opening_size;
 mod listeners;
 pub use listeners::{ListenerProc, Listeners};
 mod stream;
@@ -249,6 +253,8 @@ pub unsafe fn notify(
 }
 
 /// Check planar output headers, including the unit's allocation policy.
+/// Fill in the channel count for a blank header requesting a loan. A
+/// non-null buffer must already describe exactly one channel.
 /// `bytes` is the required capacity of each non-null plane.
 ///
 /// # Safety
@@ -278,13 +284,19 @@ pub unsafe fn output(
         std::slice::from_raw_parts_mut(first, channels as usize)
     };
     for out in output.iter() {
-        let writable = if out.mData.is_null() {
-            can_allocate
+        let valid = if out.mData.is_null() {
+            can_allocate && out.mNumberChannels <= 1
         } else {
-            out.mDataByteSize >= bytes
+            out.mNumberChannels == 1 && out.mDataByteSize >= bytes
         };
-        if out.mNumberChannels != 1 || !writable {
+        if !valid {
             return Err(au::kAudioUnitErr_FormatNotSupported);
+        }
+    }
+    // Leave the caller's headers untouched if any plane failed validation.
+    for out in output.iter_mut() {
+        if out.mData.is_null() {
+            out.mNumberChannels = 1;
         }
     }
     Ok(output)

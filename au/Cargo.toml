@@ -13,7 +13,7 @@ airwindows-panel.workspace = true
 raw-window-handle.workspace = true
 airwindows-dsp = { workspace = true, features = ["process-tables"] }
 atomic_refcell.workspace = true
-airwindows-au-core.workspace = true
+airwindows-au-core = { workspace = true, features = ["cocoa"] }
 libc = "0.2"
 objc2.workspace = true
 objc2-app-kit.workspace = true
