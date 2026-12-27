@@ -35,7 +35,8 @@ struct Layout
 
 static const NVGcolor paper = nvgRGB(228, 230, 227);
 static const NVGcolor secondary = nvgRGB(166, 174, 180);
-static const NVGcolor orange = nvgRGB(255, 145, 73);
+static const NVGcolor silver = nvgRGB(203, 209, 210);
+static const NVGcolor warning = nvgRGB(255, 144, 157);
 static const NVGcolor blue = nvgRGB(101, 186, 242);
 
 void rect(NVGcontext *vg, float x, float y, float w, float h, NVGcolor color)
@@ -84,7 +85,7 @@ void dial(NVGcontext *vg, Vec at, float size, float position, bool atten)
     arc(-range, range, nvgRGB(80, 89, 95));
     float zero = atten ? 0.f : -range;
     if (std::abs(angle - zero) > .001f)
-        arc(std::min(zero, angle), std::max(zero, angle), atten ? blue : orange);
+        arc(std::min(zero, angle), std::max(zero, angle), atten ? blue : silver);
     disc(vg, 0, 1, r - 2, nvgRGB(9, 12, 14));
     disc(vg, 0, 0, r - 3, nvgRGB(52, 57, 62));
     nvgRotate(vg, angle);
@@ -111,10 +112,9 @@ void paint(NVGcontext *vg, int font, const Spec &s, const Layout &grid, unsigned
     rect(vg, 0, 326, w, 54, nvgRGB(23, 26, 29));
     rect(vg, 0, 0, 1, 380, nvgRGB(76, 81, 87));
     rect(vg, w - 1, 0, 1, 380, nvgRGB(12, 14, 17));
-    caption(vg, 10, 12, 130, 10, "rsAirwindows", secondary, NVG_ALIGN_LEFT);
+    caption(vg, 10, 21, w - (s.count ? 58 : 20), 16, s.slug.substr(2), paper, NVG_ALIGN_LEFT);
     if (s.count)
-        caption(vg, w - 10, 12, 42, 10, "± CV", blue, NVG_ALIGN_RIGHT);
-    caption(vg, 10, 28, w - 20, 16, s.slug.substr(2), paper, NVG_ALIGN_LEFT);
+        caption(vg, w - 10, 21, 34, 10, "± CV", blue, NVG_ALIGN_RIGHT);
 
     for (unsigned c = 1; c < grid.columns; ++c)
         rect(vg, c * grid.pitch, 46, 1, 232, nvgRGB(60, 65, 70));
@@ -143,13 +143,13 @@ void paint(NVGcontext *vg, int font, const Spec &s, const Layout &grid, unsigned
     }
     else
     {
-        caption(vg, w / 2, y, w - 114, 10, "RATE", orange);
+        caption(vg, w / 2, y, w - 114, 10, "RATE", warning);
     }
     for (unsigned i = 0; i < 4; ++i)
     {
         Vec p = grid.audio(i);
         static const char *ports[] = {"L IN", "R IN", "L OUT", "R OUT"};
-        caption(vg, p.x, 337, 29, 10, ports[i], i >= 2 ? orange : secondary);
+        caption(vg, p.x, 337, 29, 10, ports[i], i >= 2 ? paper : secondary);
     }
     nvgRestore(vg);
 }
@@ -175,7 +175,7 @@ struct Jack : app::PortWidget
     Jack() { box.size = Vec(24, 24); }
     void draw(const DrawArgs &args) override
     {
-        auto color = type == engine::Port::OUTPUT ? orange : portId < 2 ? secondary : blue;
+        auto color = type == engine::Port::OUTPUT ? paper : portId < 2 ? secondary : blue;
         app::PortWidget::draw(args);
         socketRing(args.vg, box.size.div(2), color);
     }
