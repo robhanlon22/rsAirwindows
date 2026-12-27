@@ -45,14 +45,14 @@ pub(crate) fn hidden(parent: &NSView) {
 
 pub(crate) fn fader(parent: &NSView) {
     let view = parent.subviews().firstObject().expect("child");
-    let x = parent.bounds().size.width - 65.;
-    // All consoles put the fader in the final strip. Use the lower
+    let x = parent.bounds().size.width - 29.;
+    // All portrait desks put the fader in the bottom-right block. Use the lower
     // part of its track, avoiding its center and double-click reset.
     for (kind, y) in [
-        (NSEventType::MouseMoved, 70.),
-        (NSEventType::LeftMouseDown, 70.),
-        (NSEventType::LeftMouseDragged, 85.),
-        (NSEventType::LeftMouseUp, 85.),
+        (NSEventType::MouseMoved, 35.),
+        (NSEventType::LeftMouseDown, 35.),
+        (NSEventType::LeftMouseDragged, 50.),
+        (NSEventType::LeftMouseUp, 50.),
     ] {
         let event=NSEvent::mouseEventWithType_location_modifierFlags_timestamp_windowNumber_context_eventNumber_clickCount_pressure(
                 kind,NSPoint::new(x,y),NSEventModifierFlags::empty(),0.,parent.window().expect("live host").windowNumber(),None,0,1,0.

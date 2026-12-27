@@ -8,7 +8,17 @@ use airwindows_panel::Reading;
 use spectrum::{Column, Tone};
 use strip::Strip;
 
-const EDGE: f32 = 38.;
+fn edge(area: Rect) -> f32 {
+    if area.w >= 180. && area.h >= 40. {
+        38.
+    } else {
+        0.
+    }
+}
+
+fn plot_width(area: Rect, zoom: f32) -> f32 {
+    (area.w - edge(area) * 2.) * zoom
+}
 const LEVELS: [f32; 7] = [60., 101.02, 130.02, 150.2, 164.9, 175.2, 182.5];
 const DB: [&str; 7] = ["−6", "−12", "−18", "−24", "−30", "−36", "−42"];
 
@@ -43,6 +53,23 @@ impl<T: Copy + Default> History<T> {
         }
     }
 
+    fn resize(&mut self, width: f32) {
+        let width = (width as usize).clamp(1, 5150);
+        let old = self.columns.len();
+        if width == old {
+            return;
+        }
+        // Preserve the most recent measurements and leave the write head
+        // where it was if it still fits on the screen.
+        let cursor = self.cursor % width;
+        let mut columns = vec![T::default(); width];
+        for age in 1..=old.min(width) {
+            columns[(cursor + width - age) % width] = self.columns[(self.cursor + old - age) % old];
+        }
+        self.cursor = cursor;
+        self.columns = columns;
+    }
+
     fn push(&mut self, frame: T) {
         self.columns[self.cursor] = frame;
         self.cursor = (self.cursor + 1) % self.columns.len();
@@ -50,25 +77,35 @@ impl<T: Copy + Default> History<T> {
 
     fn draw(&self, c: &mut Canvas<'_>, area: Rect, paint: impl Fn(&mut Canvas<'_>, Rect, T)) {
         c.clip(area, |c| {
+            let step = area.w / self.columns.len() as f32;
             for (i, &frame) in self.columns.iter().enumerate() {
-                let x = area.x + i as f32;
-                paint(c, Rect::new(x, area.y, 1., area.h), frame);
+                let x = area.x + i as f32 * step;
+                paint(c, Rect::new(x, area.y, step, area.h), frame);
             }
-            let x = area.x + self.cursor as f32;
-            c.line([x, area.y], [x, area.y + area.h], 1., 0x919a9c);
+            let x = area.x + self.cursor as f32 * step;
+            c.line([x, area.y], [x, area.y + area.h], 1., 0xd5dbdd);
         });
     }
 }
 
 impl Meter {
-    pub(crate) fn new(name: &str, area: Rect) -> Self {
+    pub(crate) fn new(name: &str, area: Rect, zoom: f32) -> Self {
         match name {
             "ConsoleR" | "ConsoleRMono" => Self::None,
             "ConsoleXChannel" | "ConsoleXPre" | "ConsoleXBuss" => Self::Strip(Box::default()),
             "ConsoleX3" | "ConsoleX3Mono" => {
-                Self::Tone(History::new(area.w - EDGE * 2.), Box::default())
+                Self::Tone(History::new(plot_width(area, zoom)), Box::default())
             }
-            _ => Self::Dots(History::new(area.w - EDGE * 2.)),
+            _ => Self::Dots(History::new(plot_width(area, zoom))),
+        }
+    }
+
+    pub(crate) fn resize(&mut self, area: Rect, zoom: f32) {
+        let width = plot_width(area, zoom);
+        match self {
+            Self::Dots(history) => history.resize(width),
+            Self::Tone(history, _) => history.resize(width),
+            Self::None | Self::Strip(_) => (),
         }
     }
 
@@ -82,7 +119,8 @@ impl Meter {
     }
 
     pub(crate) fn draw(&self, c: &mut Canvas<'_>, area: Rect, blend: f32) {
-        let plot = Rect::new(area.x + EDGE, area.y, area.w - EDGE * 2., area.h);
+        let edge = edge(area);
+        let plot = Rect::new(area.x + edge, area.y, area.w - edge * 2., area.h);
         match self {
             Self::None => (),
             Self::Strip(strip) => strip.draw(c, area),
@@ -135,13 +173,20 @@ fn legends(
     b: &str,
     color: u32,
 ) {
+    if edge(area) == 0. {
+        return;
+    }
     for (x, unit, labels) in [(area.x + 19., a, left), (area.x + area.w - 19., b, right)] {
         c.label(unit, [x, area.y + 11.], 11., true, color);
         let mut last = area.y + 11.;
         for (y, label) in LEVELS.into_iter().zip(labels) {
-            // Leave room for every marking in the tightly spaced bottom octaves.
-            last = (area.y + area.h * y / 200. - 4.).max(last + 10.);
-            c.label(label, [x, last], 10., true, color);
+            // Thin the labels on short displays. Moving a label to make
+            // it fit can put it on a different grid line.
+            let tick = area.y + area.h * y / 200.;
+            if tick >= last + 9. && tick <= area.y + area.h - 5. {
+                c.label(label, [x, tick], 10., true, color);
+                last = tick;
+            }
         }
     }
 }
@@ -164,7 +209,7 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
         if peak > 196. {
             let excess = (peak - 196.).min(196.) * scale;
             c.rect(
-                Rect::new(area.x, area.y + area.h - excess, 1., excess),
+                Rect::new(area.x, area.y + area.h - excess, area.w, excess),
                 0xff0000,
             );
         }
@@ -174,7 +219,7 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
                 Rect::new(
                     area.x,
                     area.y + y * scale,
-                    rms * 1.618 + 1.,
+                    (rms * 1.618 + 1.) * area.w,
                     (8. * rms * scale).max(1.),
                 ),
                 rgb([dot * 0.1, dot * 0.33, dot]),
@@ -194,7 +239,12 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
             };
             let h = (dot * scale).max(1.).max(frame.peak[i] * 4. * scale);
             c.rect(
-                Rect::new(area.x, area.y + (200. - peak) * scale, rms * 1.618 + 1., h),
+                Rect::new(
+                    area.x,
+                    area.y + (200. - peak) * scale,
+                    (rms * 1.618 + 1.) * area.w,
+                    h,
+                ),
                 color,
             );
         }
@@ -204,6 +254,23 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changing_width_keeps_the_newest_columns_in_write_order() {
+        let mut history = History::new(5.);
+        for i in 1..=8 {
+            history.push(i);
+        }
+        history.resize(3.);
+        assert_eq!(history.columns, [6, 7, 8]);
+        history.push(9);
+        history.resize(7.);
+        assert_eq!(history.cursor, 1);
+        assert_eq!(history.columns, [9, 0, 0, 0, 0, 7, 8]);
+        history.push(10);
+        history.resize(2.);
+        assert_eq!(history.columns, [9, 10]);
+    }
 
     #[test]
     fn history_overwrites_at_display_width_and_has_the_original_cap() {

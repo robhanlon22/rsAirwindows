@@ -51,6 +51,11 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<()> {
             let parent = Window::new(size.width as u16, size.height as u16)?;
             parent.parent().addSubview(&view);
             parent.verify(&view)?;
+            for (width, height) in crate::editor_sizes(desc) {
+                parent.resize(width.into(), height.into());
+                view.setFrameSize(parent.parent().bounds().size);
+                parent.verify(&view)?;
+            }
             for block in 0..16 {
                 let offset = (16 * pass + block) * 257;
                 unit.supply(offset, [&[0.125; 257], &[-0.25; 257]]);

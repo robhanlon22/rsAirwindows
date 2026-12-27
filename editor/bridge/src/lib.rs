@@ -30,14 +30,16 @@ impl Size {
         }
     }
 
-    /// Constrain a host request to the desk's aspect ratio.
+    /// Bound each axis independently. A narrow strip, a full-width console
+    /// and (on X3) a compact meter are all valid host requests.
     pub fn fit(self, requested: Self) -> Self {
-        let ratio = |a, b| f64::from(a) / f64::from(b);
-        self.scaled(
-            ratio(requested.width, self.width)
-                .min(ratio(requested.height, self.height))
-                .clamp(0.75, 4.),
-        )
+        let axis = |value: u32, natural: u32, minimum| {
+            value.clamp(minimum, natural.saturating_mul(4).max(minimum))
+        };
+        Self {
+            width: axis(requested.width, self.width, 128),
+            height: axis(requested.height, self.height, 96),
+        }
     }
 }
 
@@ -104,5 +106,42 @@ impl Factory {
     pub fn stream(editor: Option<Self>, desc: &Metadata) -> Option<Arc<Feed>> {
         (editor.is_some() && !matches!(desc.name, "ConsoleR" | "ConsoleRMono"))
             .then(|| Arc::new(Feed::default()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Size;
+
+    #[test]
+    fn fit_limits_each_axis_independently() {
+        let natural = Size {
+            width: 982,
+            height: 736,
+        };
+        for (width, height) in [(128, 2100), (1200, 96), (170, 170), (720, 360)] {
+            let size = Size { width, height };
+            assert_eq!(natural.fit(size), size);
+        }
+        assert_eq!(
+            natural.fit(Size {
+                width: 0,
+                height: u32::MAX
+            }),
+            Size {
+                width: 128,
+                height: 2944
+            }
+        );
+        assert_eq!(
+            natural.fit(Size {
+                width: u32::MAX,
+                height: 0
+            }),
+            Size {
+                width: 3928,
+                height: 96
+            }
+        );
     }
 }

@@ -28,6 +28,8 @@ struct Editor {
     connection: Rc<Connection>,
     feed: Option<Arc<Feed>>,
     size: Cell<Size>,
+    #[cfg(not(target_os = "macos"))]
+    scale: Cell<f64>,
     child: RefCell<Option<Rc<dyn View>>>,
     frame: RefCell<Option<ComPtr<IPlugFrame>>>,
     #[cfg(target_os = "linux")]
@@ -47,6 +49,8 @@ pub(super) fn create(
         connection,
         feed,
         size,
+        #[cfg(not(target_os = "macos"))]
+        scale: Cell::new(1.),
         child: RefCell::default(),
         frame: RefCell::default(),
         #[cfg(target_os = "linux")]
@@ -128,12 +132,15 @@ impl vst3::Steinberg::IPlugViewContentScaleSupportTrait for Editor {
         if !(0.75..=4.).contains(&factor) {
             return kInvalidArgument;
         }
-        let size = (self.factory.size)(self.state.desc).scaled(f64::from(factor));
+        let scale = f64::from(factor);
+        let current = self.size.get().scaled(scale / self.scale.get());
+        let size = (self.factory.size)(self.state.desc).fit(current);
         let child = self.child.borrow().clone();
         if child.is_some_and(|c| !c.resize(size)) {
             return kResultFalse;
         }
         self.size.set(size);
+        self.scale.set(scale);
         kResultOk
     }
 }

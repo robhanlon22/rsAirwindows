@@ -146,10 +146,15 @@ pub(super) fn check(
             ensure!(poll(view) == 0);
             ensure!(resize(view, -1, h) != 0);
         }
+        for (width, height) in [(1120, 245), (320, 720)] {
+            // SAFETY: Both the child and resize interface remain live.
+            ensure!(unsafe { resize(view, width, height) } == 0);
+            parent.resize_and_verify(width.try_into()?, height.try_into()?)?;
+        }
         if desc.name == "ConsoleX2Pre" {
             // Port 6 is the third control, High, expressed as a percentage.
             // A stopped engine must still show incoming automation.
-            let knob = (278, 295, 45, 45);
+            let knob = (16, 239, 61, 63);
             let before = parent.plot(knob)?;
             let value = if pass == 0 { 20_f32 } else { 35_f32 };
             // SAFETY: Protocol zero borrows a single float for this synchronous call.
@@ -157,7 +162,7 @@ pub(super) fn check(
             parent.verify_update(knob, &before)?;
             ensure!(host.value.get().is_none(), "echoed the host change");
             if std::env::var("RSAIRWINDOWS_XVFB_DRAG").as_deref() == Ok("1") {
-                parent.drag((301, 319), (301, 278), pass, || {
+                parent.drag((46, 268), (46, 227), pass, || {
                     // SAFETY: Idle is called on the UI thread before cleanup.
                     unsafe { poll(view) };
                     let count = usize::from(host.begin.get().is_some())

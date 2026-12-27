@@ -33,15 +33,22 @@ pub(super) fn check(
         Ok(())
     };
     verify()?;
-    let size = NSSize::new(720., 420.);
-    controller.setPreferredContentSize(size);
-    window.resize(size.width, size.height);
-    verify()?;
-    ensure!(
-        parent.bounds().size == size,
-        "resize left {:?} bounds",
-        parent.bounds()
-    );
+    let sizes: &[_] = if console {
+        &[(1120., 245.), (640., 150.), (320., 720.)]
+    } else {
+        &[(720., 420.)]
+    };
+    for &(w, h) in sizes {
+        let size = NSSize::new(w, h);
+        controller.setPreferredContentSize(size);
+        window.resize(size.width, size.height);
+        verify()?;
+        ensure!(
+            parent.bounds().size == size,
+            "resize left {:?} bounds",
+            parent.bounds()
+        );
+    }
     window.set_controller(None);
     ensure!(parent.subviews().is_empty(), "orphaned editor");
     window.set_controller(Some(controller));
