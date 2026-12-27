@@ -529,7 +529,7 @@ source archive, and publishes the draft. Published releases are immutable.
 ### Publish the shared manual
 
 The [manual repository](https://github.com/robhanlon22/rsAirwindowsDocs)
-checks all three projects for new source releases every ten minutes.
+is scheduled to check all three projects for new releases every ten minutes.
 It builds the site and Rust reference from verified source archives.
 The [Pages workflow](.github/workflows/manual.yml) here checks for a new
 manual on a separate ten-minute schedule. It verifies the release,
@@ -582,16 +582,26 @@ image match. VST3 uses optimization level 1 for long tests with debug
 assertions and overflow checks. Workspace, native, recovery, and the
 two C++ comparison jobs run separately.
 
-On pull requests and pushes to `main`, native jobs build eight effects
-per individual format. Linux and Windows exercise x86-64 and i686
+For code changes and every push to `main`, native jobs build eight
+effects per individual format. Linux and Windows exercise x86-64 and i686
 plug-ins in matching hosts, including the ConsoleX2Pre editor. Linux
 and 32-bit Windows compare the selection with Rust. macOS renders four
 plug-ins per individual format. These checks also run on a package cache
 hit. The AUv3, LV2, and Rack jobs check complete catalogs.
 
-Merging and publishing require code scanning and `verify-linux`.
-The latter waits for workflow pins, lint, docs, tests, C++ comparisons,
-CLAP, VST3, and LV2 at both widths, and the 64-bit Linux Rack package.
-Windows and macOS jobs run separately and are optional. A manual
-full-catalog run packages all 568 effects per format and reports failures
-on every platform.
+Merging and publishing require CodeQL and `verify`. Verification covers
+workflow pins, lint, release rehearsal, Rustdoc, the shared guide parser,
+processor and host tests, both C++ comparisons, CLAP and VST3 on Linux
+and Windows at both widths, Linux LV2 at both widths, and Linux Rack.
+
+[Prose-only pull requests](.github/workflows/changes.yml) keep the checks
+and documentation jobs and skip native builds and processor tests.
+Changes to presets, screenshots, packaging notices or workflow files
+still run the full matrix. The [guide checker](https://github.com/robhanlon22/rsAirwindowsDocs#check-one-product)
+uses the same renderer as the site.
+
+The [macOS workflow](.github/workflows/macos.yml) reports its own results.
+A missing runner leaves Mac coverage unconfirmed without delaying a
+source release. One Mac checks the desktop plug-ins and AUv3, another
+checks Rack. A manual Rust run requires every platform and packages all
+568 effects per format, with separate workers for the Mac formats.

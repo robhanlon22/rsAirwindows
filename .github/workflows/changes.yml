@@ -1,0 +1,43 @@
+name: Classify product changes
+
+# Both platform workflows use the same filter. Check the actual merge tree
+# against its base, including both sides of renames and every changed path.
+on:
+  workflow_call:
+    outputs:
+      prose:
+        description: Only guide and project Markdown changed in this pull request
+        value: ${{ jobs.classify.outputs.prose }}
+
+permissions:
+  contents: read
+
+jobs:
+  classify:
+    runs-on: ubuntu-24.04
+    outputs:
+      prose: ${{ steps.files.outputs.prose }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        if: github.event_name == 'pull_request'
+        with:
+          persist-credentials: false
+          fetch-depth: 2
+      - id: files
+        name: Identify prose-only pull requests
+        env:
+          BASE: ${{ github.event.pull_request.base.sha }}
+        run: |
+          prose=false
+          if [[ "$GITHUB_EVENT_NAME" == pull_request ]]; then
+            git diff --no-renames --name-only -z "$BASE" HEAD -- > "$RUNNER_TEMP/paths"
+            while IFS= read -r -d '' path; do
+              case "$path" in
+                README.md|AGENTS.md|CHANGELOG.md|CONTRIBUTING.md|PORTING.md|VALIDATION.md|\
+                docs/manual/README.md|docs/manual/start.md|docs/manual/developers.md|\
+                docs/manual/rack.md|docs/manual/index.md) prose=true ;;
+                *) prose=false; break ;;
+              esac
+            done < "$RUNNER_TEMP/paths"
+          fi
+          echo "prose=$prose" >> "$GITHUB_OUTPUT"

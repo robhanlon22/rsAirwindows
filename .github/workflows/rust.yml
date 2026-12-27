@@ -18,6 +18,9 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  changes:
+    uses: ./.github/workflows/changes.yml
+
   codeql:
     if: github.event_name == 'push'
     permissions:
@@ -54,6 +57,13 @@ jobs:
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           cache-workspace-crates: "true"
+      - uses: actions/setup-node@v7.2.0
+        with:
+          node-version: 26
+          package-manager-cache: false
+      - uses: robhanlon22/rsAirwindowsDocs/.github/actions/check-guides@v7
+        with:
+          product: suite
       - name: Check documentation
         run: cargo doc --locked --workspace --all-features --no-deps
         env:
@@ -61,7 +71,8 @@ jobs:
 
   # The final pattern includes any future name outside a-p, including digits.
   kernels:
-    if: github.event_name != 'workflow_dispatch'
+    needs: changes
+    if: needs.changes.outputs.prose == 'false' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -82,7 +93,8 @@ jobs:
   # comparisons, so optimize those renders and distribute the extra compile
   # work. Keep dev assertions and overflow checks on in both formats.
   libraries:
-    if: github.event_name != 'workflow_dispatch'
+    needs: changes
+    if: needs.changes.outputs.prose == 'false' && github.event_name != 'workflow_dispatch'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -220,7 +232,7 @@ jobs:
           path: |
             target/${{ matrix.dir }}/*.bin
             target/${{ matrix.dir }}/*.txt
-          key: cpp-${{ matrix.precision }}-${{ env.UPSTREAM }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('validation/*.h', 'validation/*.hpp', 'validation/src/lib.rs', 'validation/src/reference.rs', 'validation/src/corrections*', 'validation/src/corrections/**', 'validation/au-only.txt') }}
+          key: cpp-${{ matrix.precision }}-${{ env.UPSTREAM }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('validation/*.h', 'validation/*.hpp', 'validation/src/lib.rs', 'validation/src/reference.rs', 'validation/src/continuous.rs', 'validation/src/corrections*', 'validation/src/corrections/**', 'validation/au-only.txt') }}
       - uses: actions/checkout@v7.0.1
         if: steps.fixtures.outputs.cache-hit != 'true'
         with:
@@ -247,17 +259,21 @@ jobs:
           RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
         run: cargo run --locked --release -p airwindows-validation -- ${{ matrix.flags }}
 
-  # Keep the required matrix independent of Windows and macOS runner queues.
   build:
+    needs: changes
+    if: needs.changes.outputs.prose == 'false'
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04]
-        format: [clap, vst3, lv2]
+        os: [ubuntu-24.04, windows-2025]
+        format: [clap, vst3]
         abi: [native, i686]
+        include:
+          - { os: ubuntu-24.04, format: lv2, abi: native }
+          - { os: ubuntu-24.04, format: lv2, abi: i686 }
     runs-on: ${{ matrix.os }}
     timeout-minutes: 240
-    steps: &native-steps
+    steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
@@ -294,12 +310,6 @@ jobs:
         with:
           key: ${{ matrix.format }}-${{ matrix.abi }}-${{ github.event_name == 'workflow_dispatch' && 'catalog' || 'selection' }}
           cache-workspace-crates: "true"
-      - name: Check Mac-only code
-        if: matrix.format == 'au'
-        run: |
-          adapters=(-p airwindows-au -p airwindows-au-core -p airwindows-auv3 -p airwindows-auv3-core -p airwindows-host-kit -p airwindows-package -p airwindows-packaging)
-          cargo clippy --locked --all-targets --all-features "${adapters[@]}" -p airwindows-host -- -D warnings
-          cargo test --locked --all-features "${adapters[@]}"
       - name: Identify the native build environment
         id: image
         shell: bash
@@ -376,90 +386,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-      - name: Build, sign and verify the AUv3 app
-        if: matrix.format == 'au'
-        run: |
-          cargo xtask package auv3 --out ci-auv3
-          cargo xtask verify auv3 --out ci-auv3
-      - name: Discover all AUv3 components and render through the extension
-        if: matrix.format == 'au'
-        timeout-minutes: 5
-        run: |
-          app="$GITHUB_WORKSPACE/ci-auv3/auv3/rsAirwindows.app"
-          ext="$app/Contents/PlugIns/rsAirwindowsAUv3.appex"
-          registry=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
-          trap 'pluginkit -r "$ext" || true; "$registry" -u "$app" || true' EXIT
-          "$registry" -f "$app"
-          pluginkit -a "$ext"
-          host=$(rustc -vV | awk '/^host:/{print $2}')
-          "target/catalog/$host/release/examples/auv3_host" --registered
-      - name: Retain the tested AUv3 build
-        if: matrix.format == 'au'
-        uses: actions/upload-artifact@v7.0.2
-        with:
-          path: ci-auv3/*.zip
-          archive: false
-          if-no-files-found: error
-          retention-days: 7
-
-  # Manual catalog builds should still report any missing platform artifacts.
-  build-optional:
-    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
-    strategy:
-      fail-fast: false
-      matrix:
-        os: [windows-2025, macos-15]
-        format: [clap, vst3]
-        abi: [native]
-        include:
-          - { os: windows-2025, format: clap, abi: i686 }
-          - { os: windows-2025, format: vst3, abi: i686 }
-          - { os: macos-15, format: au, abi: native }
-    runs-on: ${{ matrix.os }}
-    timeout-minutes: 240
-    steps: *native-steps
-
   rack-linux:
+    needs: changes
+    if: needs.changes.outputs.prose == 'false'
     runs-on: ubuntu-24.04
     timeout-minutes: 40
-    env:
-      SDK: lin-x64
-      CHECKSUM: 420da2452def7b195f98e3a0650c35f1e0f058a98a71840b4347d3d203618532
-    steps: &rack-steps
+    steps:
       - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Install the Linux SDK host and display dependencies
-        if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y --no-install-recommends jq rsync zstd libgl-dev libasound2-dev \
-            libjack-jackd2-0 libpulse0 libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev \
-            xvfb xauth fonts-dejavu-core libgl1-mesa-dri
-      - name: Fetch and verify Rack SDK 2.6.6
-        working-directory: ${{ runner.temp }}
-        run: |
-          curl --fail --location --proto '=https' --retry 2 \
-            "https://vcvrack.com/downloads/Rack-SDK-2.6.6-$SDK.zip" -o rack.zip
-          echo "$CHECKSUM  rack.zip" | shasum -a 256 --check
-          unzip -q rack.zip
+      - uses: ./.github/actions/setup-rack
       - uses: Swatinem/rust-cache@v2.9.3
         with:
           key: rack
           cache-workspace-crates: "true"
       - name: Load every model in the Rack SDK and render the panels
+        env:
+          RACK_DISPLAY_FONT: /usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
         run: |
-          export RACK_DIR="$RUNNER_TEMP/Rack-SDK"
           cargo xtask release --stamp
           cargo xtask package rack
-          if [[ "$RUNNER_OS" == Linux ]]; then
-            export RACK_DISPLAY_FONT=/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf
-            xvfb-run -a cargo xtask verify rack
-          else
-            export RACK_DISPLAY_FONT=/System/Library/Fonts/Supplemental/Arial.ttf
-            cargo xtask verify rack
-          fi
+          xvfb-run -a cargo xtask verify rack
       - uses: actions/upload-artifact@v7.0.2
         if: github.event_name == 'workflow_dispatch'
         with:
@@ -468,27 +416,28 @@ jobs:
           if-no-files-found: error
           retention-days: 7
 
-  rack-macos:
-    continue-on-error: ${{ github.event_name != 'workflow_dispatch' }}
-    runs-on: macos-15
-    timeout-minutes: 40
-    env:
-      SDK: mac-arm64
-      CHECKSUM: 29414e52417992cbafa47e30f947c3c0c7a34e5c424bb83c5a0af8c24840481f
-    steps: *rack-steps
+  macos:
+    if: github.event_name == 'workflow_dispatch'
+    uses: ./.github/workflows/macos.yml
 
-  verify-linux:
+  verify:
     if: always()
-    needs: [checks, docs, kernels, libraries, tests, references, build, rack-linux]
-    runs-on: ubuntu-latest
+    needs: [changes, checks, docs, kernels, libraries, tests, references, build, rack-linux]
+    runs-on: ubuntu-24.04
     steps:
-      - name: Require every Linux job scheduled for this event
+      - name: Require every check selected for this event
         env:
-          BUILDS: ${{ needs.build.result }} ${{ needs.rack-linux.result }}
+          CHANGES: ${{ needs.changes.result }}
+          PROSE: ${{ needs.changes.outputs.prose }}
+          CHECKS: ${{ needs.checks.result }} ${{ needs.docs.result }}
+          NATIVE: ${{ needs.build.result }} ${{ needs.rack-linux.result }}
           RESULTS: ${{ join(needs.*.result, ' ') }}
         run: |
+          [[ "$CHANGES" == success ]] || exit 1
           if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
-            RESULTS="$BUILDS"
+            RESULTS="$NATIVE"
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request && "$PROSE" == true ]]; then
+            RESULTS="$CHECKS"
           fi
           [[ -n "$RESULTS" ]] || exit 1
           for result in $RESULTS; do
@@ -496,7 +445,7 @@ jobs:
           done
 
   release:
-    needs: [verify-linux, codeql]
+    needs: [verify, codeql]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     concurrency:

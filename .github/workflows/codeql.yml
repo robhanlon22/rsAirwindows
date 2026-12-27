@@ -41,15 +41,22 @@ jobs:
         with:
           persist-credentials: false
 
+      - uses: ./.github/actions/setup-rack
+        if: matrix.language == 'c-cpp'
+
       - uses: github/codeql-action/init@v4.39.7
         with:
           languages: ${{ matrix.language }}
           build-mode: ${{ matrix.build-mode }}
 
-      # The validation host includes both adapters. No upstream checkout is needed.
-      - name: Compile the C++ reference host
+      - name: Compile the reference host, shipped Rack bridge and SDK hosts
         if: matrix.language == 'c-cpp'
-        run: clang++ -std=c++20 validation/host_test.cpp -o "$RUNNER_TEMP/host_test"
+        run: |
+          clang++ -std=c++20 validation/host_test.cpp -o "$RUNNER_TEMP/host_test"
+          for source in rack/src/bridge.cpp validation/rack.cpp validation/rack_display.cpp; do
+            g++ -std=c++17 -fPIC -fno-gnu-unique -I"$RACK_DIR/include" -I"$RACK_DIR/dep/include" \
+              -c "$source" -o "$RUNNER_TEMP/$(basename "$source").o"
+          done
 
       - uses: github/codeql-action/analyze@v4.39.7
         with:
