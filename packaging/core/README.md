@@ -28,10 +28,17 @@ adds macOS app packaging with an embedded AUv3 extension.
 
 Choose the Dock icon in `macos::App` or `macos::Desktop` with
 [`macos::Icon`](src/macos/icon.rs). The suite uses `Square`,
-Consolidated uses `Stack`, and Meter uses `Ring`. During packaging,
-`iconutil` compiles the standard and Retina artwork before the app is signed.
+Consolidated uses `Stack`, and Meter uses `Ring`. Each opening is a
+half-size copy of the top face, centered on the same vertical seam.
 
-![The blue square, plum stack and green ring at 128, 32 and 16 pixels](icons.png)
+![Light and dark Dock icons for the suite, Consolidated and Meter](icons.png)
+
+All builds include standard and Retina icons compiled with `iconutil`.
+With Xcode 26 or later selected, the packager also compiles an
+[Icon Composer](https://developer.apple.com/icon-composer/) catalog
+with `actool` before signing. On macOS 26 or later, this lets the Dock
+use the light or dark background chosen in System Settings. If Xcode
+reports missing components, finish its first-launch setup.
 
 [`archive::desktop`](src/archive.rs) checks that `INSTALL.txt` starts
 with the product name and build number and checks the architecture of
@@ -42,7 +49,8 @@ when requested. [VCV Rack 2](src/rack.rs) uses a separate `.vcvplugin`
 package.
 
 Run `cargo test --locked -p airwindows-packaging --all-features` to check
-layout and archive handling. On macOS the tests also unpack each icon
-and check every size. The original app packaging, entitlements layout and desktop
+layout and archive handling. On macOS the tests also measure the
+artwork, unpack each icon and check the available appearances.
+The original app packaging, entitlements layout and desktop
 inventory adapt [rsMeter](https://github.com/robhanlon22/rsMeter/tree/47fbe0b/xtask)
 under its [MIT license](LICENSE).

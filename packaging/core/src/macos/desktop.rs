@@ -153,12 +153,16 @@ impl App<'_> {
         reject_link(&icon_file)?;
         fs::create_dir_all(&resources)?;
         fs::write(icon_file, self.icon.icns()?)?;
+        let catalog = self.icon.catalog(&resources)?;
         let mut extra = format!(
             r"    <key>CFBundleIconFile</key><string>{}.icns</string>
     <key>NSHighResolutionCapable</key><true/>
 ",
             xml(name)
         );
+        if catalog {
+            extra.push_str("    <key>CFBundleIconName</key><string>AppIcon</string>\n");
+        }
         if let Some(text) = self.microphone {
             use std::fmt::Write;
             let _ = writeln!(
