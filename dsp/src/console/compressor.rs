@@ -26,6 +26,12 @@ pub(crate) struct Response {
 }
 
 impl Response {
+    #[cfg(feature = "meters")]
+    pub(super) fn periods_ms(&self) -> [f64; 2] {
+        let frames = (1. / self.attack.step).round();
+        [frames, 1. / self.release].map(|n| 1000. * n / self.rate)
+    }
+
     /// The standalone dynamics processors have an integer attack window
     /// and a linear release. Compute both, including the slowest settings,
     /// at the ratio origin before changing units. The console strips have

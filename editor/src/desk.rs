@@ -7,6 +7,14 @@ use airwindows_panel::{Edit, Panel};
 use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use std::time::{Duration, Instant};
 
+// Keep subpixel precision until both the parent's scale and the desk's
+// local origin have been removed. Baseview supplies physical f64 positions.
+fn local([x, y]: [f64; 2], origin: [f32; 2], scale: f32, zoom: f32) -> [f32; 2] {
+    let axis =
+        |v: f64, start: f32| ((v / f64::from(scale) - f64::from(start)) / f64::from(zoom)) as f32;
+    [axis(x, origin[0]), axis(y, origin[1])]
+}
+
 struct Drag {
     index: usize,
     raw: f32,
@@ -20,6 +28,7 @@ pub(crate) struct Desk {
     pub(crate) meter: Meter,
     pub(crate) lights: [f32; 4],
     pub(crate) focus: Option<usize>,
+    keyboard_focus: bool,
     pub(crate) hover: Option<usize>,
     pub(crate) typing: Option<String>,
     pub(crate) invalid: bool,
@@ -34,7 +43,7 @@ pub(crate) struct Desk {
 impl Desk {
     pub(crate) fn new(panel: Panel) -> Self {
         let layout = Layout::new(panel.desc);
-        let meter = Meter::new(panel.desc.name, layout.meter);
+        let meter = Meter::new(panel.desc.name, layout.meter, layout.zoom);
         let values = (0..panel.desc.params.len()).map(&panel.value).collect();
         Self {
             panel,
@@ -44,6 +53,7 @@ impl Desk {
             blend: 0.25,
             lights: [0.; 4],
             focus: None,
+            keyboard_focus: false,
             hover: None,
             cursor: [-1.; 2],
             click: None,
@@ -52,6 +62,24 @@ impl Desk {
             invalid: false,
             edits: Vec::new(),
         }
+    }
+
+    pub(crate) fn resize(&mut self, size: Size) {
+        if self.layout.size == size {
+            return;
+        }
+        let next = Layout::at(self.panel.desc, size);
+        // Close the old gesture before its target moves or disappears.
+        // Keyboard order is stable across all nonempty arrangements.
+        self.end();
+        self.hover = None;
+        self.click = None;
+        self.cursor = [-1.; 2];
+        if next.controls.is_empty() {
+            self.cancel();
+        }
+        self.meter.resize(next.meter, next.zoom);
+        self.layout = next;
     }
 
     pub(crate) fn refresh(&mut self) -> bool {
@@ -85,6 +113,10 @@ impl Desk {
             .or_else(|| self.typing.as_ref().and(self.focus))
             .or(self.hover)
             .or(self.focus)
+    }
+
+    pub(crate) fn inspecting(&self) -> bool {
+        self.hover.is_some() || self.drag.is_some() || self.typing.is_some() || self.keyboard_focus
     }
 
     pub(crate) fn value(&self, id: usize) -> f32 {
@@ -167,6 +199,8 @@ impl Desk {
     pub(crate) fn cancel(&mut self) {
         self.end();
         self.focus = None;
+        self.hover = None;
+        self.keyboard_focus = false;
         self.typing = None;
         self.invalid = false;
         self.click = None;
@@ -174,6 +208,7 @@ impl Desk {
 
     fn begin(&mut self, reset: bool, fine: bool) {
         self.end();
+        self.keyboard_focus = false;
         self.typing = None;
         self.invalid = false;
         let now = Instant::now();
@@ -187,7 +222,7 @@ impl Desk {
         self.focus = self.hover;
         let Some(index) = self.hover else {
             if twice && self.layout.meter.contains(self.cursor) {
-                self.meter = Meter::new(self.panel.desc.name, self.layout.meter);
+                self.meter = Meter::new(self.panel.desc.name, self.layout.meter, self.layout.zoom);
                 self.lights = [0.; 4];
             }
             return;
@@ -212,6 +247,7 @@ impl Desk {
 
     fn move_to(&mut self, point: [f32; 2], fine: bool) {
         let previous = std::mem::replace(&mut self.cursor, point);
+        self.keyboard_focus = false;
         self.hover = self.layout.hit(point);
         let Some(drag) = &mut self.drag else { return };
         let ctrl = self.layout.controls[drag.index];
@@ -240,7 +276,8 @@ impl Desk {
     }
 
     fn key(&mut self, event: &KeyboardEvent) -> bool {
-        if self.drag.is_some()
+        if self.layout.controls.is_empty()
+            || self.drag.is_some()
             || event.state != KeyState::Down
             || event.modifiers.ctrl()
             || event.modifiers.meta()
@@ -257,6 +294,7 @@ impl Desk {
                 (None, false) => 0,
             });
             self.hover = None;
+            self.keyboard_focus = true;
             self.typing = None;
             self.invalid = false;
             return true;
@@ -264,7 +302,6 @@ impl Desk {
         let Some(index) = self.focus else {
             return false;
         };
-        self.hover = None;
         let id = self.layout.controls[index].id;
         match &event.key {
             Key::Named(NamedKey::Escape) => self.cancel(),
@@ -277,7 +314,7 @@ impl Desk {
             }
             Key::Named(NamedKey::Enter) if id != DISPLAY => {
                 if let Some(text) = &self.typing {
-                    if let Some(value) = self.panel.desc.parse_display(id, text) {
+                    if let Some(value) = crate::units::parse(self.panel.desc, id, text) {
                         self.set(id, value as f32, true);
                         self.typing = None;
                         self.invalid = false;
@@ -289,7 +326,13 @@ impl Desk {
                 }
             }
             Key::Character(s)
-                if id != DISPLAY && s.chars().all(|c| "0123456789.-+".contains(c)) =>
+                if id != DISPLAY
+                    && crate::units::accepts(
+                        self.panel.desc,
+                        id,
+                        self.typing.as_deref().unwrap_or(""),
+                        s,
+                    ) =>
             {
                 let text = self.typing.get_or_insert_default();
                 text.extend(s.chars().take(12usize.saturating_sub(text.len())));
@@ -297,6 +340,8 @@ impl Desk {
             }
             _ => return false,
         }
+        self.hover = None;
+        self.keyboard_focus = self.focus.is_some();
         true
     }
 
@@ -307,7 +352,7 @@ impl Desk {
                 modifiers,
             }) => {
                 self.move_to(
-                    [position.x as f32 / scale, position.y as f32 / scale],
+                    local([position.x, position.y], [0.; 2], scale, self.layout.zoom),
                     modifiers.shift(),
                 );
             }
@@ -344,10 +389,10 @@ impl Desk {
 }
 
 pub(crate) fn fader_span(control: Control) -> f32 {
-    control.area.h - 82.
+    control.area.h - 2. * (control.area.h * 0.285).min(32.)
 }
 pub(crate) fn fader_y(control: Control, value: f32) -> f32 {
-    control.area.y + 36. + (1. - value) * fader_span(control)
+    control.area.mid()[1] + (0.5 - value) * fader_span(control)
 }
 
 use crate::{Canvas, Rect};
@@ -355,8 +400,10 @@ use airwindows_panel::Size;
 
 /// A stateful console desk for a parent-owned GPUI scene and event loop.
 pub struct Console {
-    desk: Desk,
-    pointer: Option<[f32; 2]>,
+    // Painting and input can be the first callback after a parent resize.
+    // They share one cached layout, including in the shared (&self) draw API.
+    desk: std::cell::RefCell<Desk>,
+    pointer: Option<[f64; 2]>,
 }
 
 impl Console {
@@ -379,32 +426,38 @@ impl Console {
             return None;
         }
         Some(Self {
-            desk: Desk::new(panel),
+            desk: std::cell::RefCell::new(Desk::new(panel)),
             pointer: None,
         })
     }
 
-    /// Natural logical size including the header.
+    /// Preferred logical size before the parent assigns its own rectangle.
     pub fn size(&self) -> Size {
-        self.desk.layout.size
+        crate::layout::size(self.desk.borrow().panel.desc)
     }
 
-    fn fit(&self, area: Rect) -> Option<(Rect, f32)> {
-        let size = self.size();
-        let (w, h) = (size.width as f32, size.height as f32);
-        let zoom = (area.w / w).min(area.h / h);
-        let [x, y] = area.mid();
-        if zoom <= 0. || !zoom.is_finite() || !x.is_finite() || !y.is_finite() {
+    fn size_in(area: Rect) -> Option<Size> {
+        if !area.x.is_finite()
+            || !area.y.is_finite()
+            || !(64.0..=16384.).contains(&area.w)
+            || !(64.0..=16384.).contains(&area.h)
+        {
             return None;
         }
-        let (w, h) = (w * zoom, h * zoom);
-        Some((Rect::new(x - w / 2., y - h / 2., w, h), zoom))
+        Some(Size {
+            width: area.w.round() as u32,
+            height: area.h.round() as u32,
+        })
     }
 
-    /// Center the complete desk in a parent logical rectangle, preserving aspect ratio.
+    /// Reflow the desk in the parent logical rectangle and clip to its edges.
     pub fn paint(&self, canvas: &mut Canvas<'_>, area: Rect) {
-        if let Some((frame, zoom)) = self.fit(area) {
-            canvas.desk(frame, zoom, |c| self.desk.paint(c));
+        let mut desk = self.desk.borrow_mut();
+        if let Some(size) = Self::size_in(area) {
+            desk.resize(size);
+            canvas.desk(area, desk.layout.zoom, |c| desk.paint(c));
+        } else {
+            desk.cancel();
         }
     }
 
@@ -421,7 +474,7 @@ impl Console {
         }
         if matches!(event, Event::Mouse(MouseEvent::CursorLeft)) {
             self.pointer = None;
-            self.desk.hover = None;
+            self.desk.get_mut().hover = None;
             return true;
         }
         if matches!(
@@ -431,50 +484,54 @@ impl Console {
                 ..
             })
         ) {
-            return self.desk.drag.is_some() && self.desk.event(event, scale);
+            let desk = self.desk.get_mut();
+            return desk.drag.is_some() && desk.event(event, scale);
         }
-        let Some((frame, zoom)) = self.fit(area) else {
+        let Some(size) = Self::size_in(area) else {
+            self.cancel();
             return false;
         };
         if !scale.is_finite() || scale <= 0. {
             return false;
         }
+        let desk = self.desk.get_mut();
+        desk.resize(size);
+        let zoom = desk.layout.zoom;
         if let Event::Mouse(mouse) = event {
             if let MouseEvent::CursorMoved { position, .. } = mouse {
-                self.pointer = Some([position.x as f32, position.y as f32]);
+                self.pointer = Some([position.x, position.y]);
             }
-            let Some([x, y]) = self.pointer else {
+            let Some(pointer) = self.pointer else {
                 return false;
             };
-            let parent = [x / scale, y / scale];
-            let local = [(parent[0] - frame.x) / zoom, (parent[1] - frame.y) / zoom];
+            let parent = local(pointer, [0.; 2], scale, 1.);
+            let local = local(pointer, [area.x, area.y], scale, zoom);
             if let MouseEvent::CursorMoved { modifiers, .. } = mouse {
-                self.desk.move_to(local, modifiers.shift());
-                return frame.contains(parent) || self.desk.drag.is_some();
+                desk.move_to(local, modifiers.shift());
+                return area.contains(parent) || desk.drag.is_some();
             }
-            if !frame.contains(parent) {
+            if !area.contains(parent) {
                 return false;
             }
             // Buttons and wheel events carry no position. Reproject after resize.
-            self.desk.cursor = local;
+            desk.cursor = local;
         }
-        self.desk.event(event, scale)
+        desk.event(event, scale)
     }
 
     /// Poll the panel and meter feed. Returns whether a redraw is needed.
     pub fn refresh(&mut self) -> bool {
-        self.desk.refresh()
+        self.desk.get_mut().refresh()
     }
 
     /// Drain queued automation in order before calling back into the host.
     pub fn edits(&mut self) -> Vec<Edit> {
-        self.desk.edits()
+        self.desk.get_mut().edits()
     }
 
     /// Clear focus and finish a gesture. Drain edits before discarding the desk.
     pub fn cancel(&mut self) {
-        self.desk.cancel();
-        self.desk.hover = None;
+        self.desk.get_mut().cancel();
         self.pointer = None;
     }
 }
@@ -482,8 +539,8 @@ impl Console {
 impl std::fmt::Debug for Console {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Console")
-            .field("name", &self.desk.panel.desc.name)
-            .field("focus", &self.desk.focus)
+            .field("name", &self.desk.borrow().panel.desc.name)
+            .field("focus", &self.desk.borrow().focus)
             .finish_non_exhaustive()
     }
 }

@@ -212,10 +212,7 @@ fn split_controls(controls: [f64; 8]) -> ([f64; 4], [f64; 4]) {
 
 impl Equalizer {
     fn set_gains(&mut self, gains: [f64; 4]) {
-        self.gains = gains.map(|x| {
-            let gain = (x - 0.5) * 2.0;
-            1.0 + gain * gain.abs() * gain.abs()
-        });
+        self.gains = gains.map(super::strip::tone_gain);
     }
     fn update_sections(&mut self, frequencies: [f64; 4], rate: f64) {
         let [treble, upper, lower, bass] = frequencies.map(|x| x - 0.5);
@@ -330,6 +327,11 @@ pub struct Dynamics {
 }
 
 impl Dynamics {
+    #[cfg(feature = "meters")]
+    pub(super) fn periods_ms(&self, rate: f64) -> [f64; 2] {
+        [self.attack, self.release].map(|step| 1000. / (rate * step))
+    }
+
     pub fn new(threshold: f64, attack: f64, release: f64, gate: f64, scale: f64) -> Self {
         // Linked edits share the same control law before the clock and
         // threshold scales diverge.

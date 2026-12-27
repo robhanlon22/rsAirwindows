@@ -80,6 +80,28 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
                 bottom: 0,
             };
             assert_eq!(view.getSize(&raw mut rect), kResultOk);
+            #[cfg(not(target_os = "macos"))]
+            {
+                use vst3::Steinberg::{
+                    IPlugViewContentScaleSupport, IPlugViewContentScaleSupportTrait,
+                };
+                let dpi = view
+                    .cast::<IPlugViewContentScaleSupport>()
+                    .expect("host scaling");
+                let mut strip = ViewRect {
+                    left: 0,
+                    top: 0,
+                    right: 320,
+                    bottom: 720,
+                };
+                assert_eq!(view.onSize(&raw mut strip), kResultOk);
+                for (factor, w, h) in [(1.25, 400, 900), (1.25, 400, 900), (1., 320, 720)] {
+                    assert_eq!(dpi.setContentScaleFactor(factor), kResultOk);
+                    assert_eq!(view.getSize(&raw mut strip), kResultOk);
+                    assert_eq!((strip.right, strip.bottom), (w, h));
+                }
+                assert_eq!(view.onSize(&raw mut rect), kResultOk);
+            }
             let mut parent = Window::new(
                 rect.right.try_into().expect("width"),
                 rect.bottom.try_into().expect("height"),
@@ -88,6 +110,17 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
             assert_eq!(view.attached(parent.ptr(), platform), kResultOk);
             parent.verify_child().expect("attached editor");
             frame.check(true).expect("attached timer");
+            assert_eq!(view.canResize(), kResultOk);
+            for (w, h) in crate::editor_sizes(desc) {
+                rect.right = w.into();
+                rect.bottom = h.into();
+                assert_eq!(view.checkSizeConstraint(&raw mut rect), kResultOk);
+                assert_eq!((rect.right, rect.bottom), (w.into(), h.into()));
+                assert_eq!(view.onSize(&raw mut rect), kResultOk);
+                parent.resize_and_verify(w, h).expect("resized editor");
+                assert_eq!(view.getSize(&raw mut rect), kResultOk);
+                assert_eq!((rect.right, rect.bottom), (w.into(), h.into()));
+            }
             let previous = host.readings.get();
             for _ in 0..16 {
                 let output = process_block(
@@ -120,7 +153,7 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
                 crate::editor::fader(parent.parent());
                 #[cfg(target_os = "linux")]
                 parent
-                    .drag((301, 319), (301, 278), _pass, || {
+                    .drag((46, 268), (46, 227), _pass, || {
                         frame.check(true).expect("poll gesture");
                         let edits = host.edits.borrow();
                         (edits.len(), matches!(edits.last(), Some(Edit::End(_))))
@@ -133,16 +166,6 @@ fn exercise(factory: &ComPtr<IPluginFactory>, desc: &Metadata) {
                 assert_eq!(edits.last(), Some(&Edit::End(id)));
                 assert_eq!(edits[edits.len() - 2], Edit::Value(id, current));
             }
-            rect.right = rect.right * 4 / 5;
-            rect.bottom = rect.bottom * 4 / 5;
-            assert_eq!(view.checkSizeConstraint(&raw mut rect), kResultOk);
-            assert_eq!(view.onSize(&raw mut rect), kResultOk);
-            parent
-                .resize_and_verify(
-                    rect.right.try_into().expect("width"),
-                    rect.bottom.try_into().expect("height"),
-                )
-                .expect("resized editor");
             assert_eq!(view.removed(), kResultOk);
             frame.check(false).expect("removed timer");
             assert_eq!(view.setFrame(null_mut()), kResultOk);

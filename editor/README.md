@@ -6,11 +6,26 @@ Thirteen rsAirwindows plug-ins have resizable desks. Try
 The host’s parameter list and the desk use the same controls, defaults,
 and automation lanes.
 
-![ConsoleX3 displaying a blend of peak and slew with the Display dial at 50% slew](ConsoleX3.png)
+![ConsoleX3 displaying an equal blend of peak and slew with Tape Drive at 6 dB](ConsoleX3.png)
+
+## Resize the desk
+
+Drag an edge or corner of the editor in a host that supports resizing.
+A [tall ConsoleX3](ConsoleX3-portrait.png) stacks the EQ bands from
+high to low. A wide one puts
+bass on the left and treble on the right, with the fader at the end of
+the row. Each console has its own arrangements.
+
+![The same ConsoleX3 in one row below a shallow meter](ConsoleX3-wide.png)
+
+On **ConsoleX3** and **ConsoleX3Mono**, shrink either dimension below 170
+host units to leave [just the meter](ConsoleX3-meter.png). Enlarge it again to restore the
+controls. The meter retains as much recent history as fits. Resizing
+finishes a drag without changing the value under the new pointer position.
 
 ## Reading the meters
 
-Play a drum loop with a bass line through ConsoleX3. Turn **Display**
+Play a drum loop with a bass line through ConsoleX3. Drag **Display**
 slowly from **Peak** to **Slew** to **Zero**. A loud note can have a
 rounded attack, while a quieter click can produce a large change between
 adjacent samples. That change is **slew**.
@@ -25,6 +40,18 @@ adjacent samples. That change is **slew**.
 Use the Hz markings as a guide to low-frequency content. In a mix,
 several signals can combine to produce a long gap between sign changes.
 
+The small squares show the activity of individual stages.
+
+- On **X3**, the input and fader lamps read the signal before those
+  controls. The threshold lamp shows gain reduction. **Tape Drive** gives
+  the drive in dB. Its lamp follows the signal driving the tape stage,
+  goes dark on silence or bypass, and turns red at full scale. Mute the
+  fader to see what still reaches the tape stage.
+- On **H** and **X2** Channel and Pre, the four dynamics lamps follow
+  compression, gate, attack and release. H Channel’s pan light changes
+  color with position. On both Buss desks the pan light marks clipping.
+- On **X**, each Fire and Stone threshold has its own compressor or gate lamp.
+
 **Display** affects only the open window. Reopening ConsoleX3 clears its
 history and restores the initial Peak/Slew blend. Neither the blend nor
 the history changes audio, presets, or automation. Meter colors stay dark
@@ -32,14 +59,26 @@ and the editors do not load upstream skins.
 
 ## Editing
 
-- Hover over a control to see its full name and value in the header.
-- Drag up or right to increase a knob. Drag the fader vertically or click
-  its track. Scroll over a control to change it. Hold Shift for smaller moves.
+- Hover or tab to a control. At small sizes a larger readout appears on
+  the opposite edge of the desk.
+- Drag up or right to increase a knob or horizontal control. Drag the
+  fader vertically or click its track. Scroll over a control to change
+  it. Hold Shift for smaller moves.
 - Double-click or Alt/Option-click a control to restore the default.
   Double-click the signal display to clear its history.
 - If the host forwards keys, use Tab and Shift+Tab to move, the arrow keys
   to adjust, and Home to reset. For a parameter, type a value in the
   displayed units and press Enter to apply it. Escape cancels entry.
+
+Type `-6` for a 6 dB cut on the fader, `-inf` to mute it, or `7.25k`
+for 7,250 Hz on a frequency control. For **Exp / Comp**, negative
+percentages expand, zero is dry and positive percentages compress.
+Append `%` to enter the host percentage where available.
+
+Gain is relative to the control’s unity setting. Band gains describe an
+isolated band through all EQ passes. Times describe detector or smoothing
+periods. Use the meter to check the result on your signal. A control
+that shifts several crossovers at once still reads in percent.
 
 ## Host support
 
@@ -78,8 +117,9 @@ console.paint(&mut canvas, area);
 surface.draw(&canvas.finish());
 ```
 
-Use parent logical units for `bounds` and `area`. The desk fits its natural
-`size()` uniformly, centers itself and leaves any margins untouched.
+Use parent logical units for `bounds` and `area`. Use `size()` for a
+preferred opening size. The controls reflow to fill `area`. Each axis
+must be between 64 and 16,384 logical units.
 Pass the same `area` to `console.event(&event, scale, area)`. Both calls
 use the parent’s physical pixels per logical unit for `scale`. Forward
 Baseview cursor moves and releases even outside the desk. Button and wheel
@@ -88,6 +128,7 @@ events use the last pointer position. Route keys to the focused desk only.
 Redraw after handled input, when the pointer leaves the desk to clear a
 highlight, and when `console.refresh()` reports new values or meter data.
 Call `console.cancel()` before switching effects or dropping a focused desk.
-After events and cancellation, drain `console.edits()`, release any mutable
-borrow of the editor, then deliver the edits in order to the host. The host
+Drain `console.edits()` after events, cancellation and any paint that
+changes the desk’s size. A resize can end a gesture. Release any mutable
+borrow of the editor, then deliver the edits in order to the host, which
 can call back synchronously.

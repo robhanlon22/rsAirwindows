@@ -3,7 +3,7 @@ use airwindows_host_kit::Window;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 use clack_extensions::params::PluginParams;
 use clack_extensions::{
-    gui::{GuiApiType, GuiConfiguration, GuiSize, PluginGui},
+    gui::{AspectRatioStrategy, GuiApiType, GuiConfiguration, GuiSize, PluginGui},
     timer::PluginTimer,
 };
 #[cfg(any(target_os = "macos", target_os = "linux"))]
@@ -47,7 +47,27 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Erro
         let handle = instance.plugin_handle();
         gui.create(&handle, api)?;
         timers.verify(true)?;
+        assert!(gui.can_resize(&handle));
+        let hints = gui.get_resize_hints(&handle).expect("resize hints");
+        assert!(hints.can_resize_horizontally && hints.can_resize_vertically);
+        assert!(matches!(hints.strategy, AspectRatioStrategy::Disregard));
         let natural = gui.get_size(&handle).ok_or("CLAP editor size")?;
+        #[cfg(not(target_os = "macos"))]
+        {
+            gui.set_size(
+                &handle,
+                GuiSize {
+                    width: 320,
+                    height: 720,
+                },
+            )?;
+            for (factor, w, h) in [(1.25, 400, 900), (1.25, 400, 900), (1., 320, 720)] {
+                gui.set_scale(&handle, factor)?;
+                let size = gui.get_size(&handle).ok_or("scaled editor size")?;
+                assert_eq!((size.width, size.height), (w, h));
+            }
+            gui.set_size(&handle, natural)?;
+        }
         let mut parent = Window::new(natural.width.try_into()?, natural.height.try_into()?)?;
         // SAFETY: The native parent lives through gui.destroy.
         unsafe {
@@ -57,6 +77,17 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Erro
         crate::editor::hidden(parent.parent());
         gui.show(&handle)?;
         parent.verify_child()?;
+        for (w, h) in crate::editor_sizes(desc) {
+            let request = GuiSize {
+                width: w.into(),
+                height: h.into(),
+            };
+            let size = gui.adjust_size(&handle, request).expect("adjust");
+            assert_eq!(size, request);
+            gui.set_size(&handle, size)?;
+            parent.resize_and_verify(w, h)?;
+            assert_eq!(gui.get_size(&handle), Some(request));
+        }
         super::render::probe_blocks(&mut instance, 16)?;
         let handle = instance.plugin_handle();
         if let Some(id) = timers.active() {
@@ -98,7 +129,7 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Erro
             }
             #[cfg(target_os = "linux")]
             {
-                parent.drag((301, 319), (301, 278), _pass, &mut flush)?;
+                parent.drag((46, 268), (46, 227), _pass, &mut flush)?;
             }
             let handle = instance.plugin_handle();
             assert_eq!(buffer.len(), 3);
@@ -112,17 +143,6 @@ pub(crate) fn check_view(desc: &Metadata) -> Result<(), Box<dyn std::error::Erro
             assert!(buffer[2].as_event::<ParamGestureEndEvent>().is_some());
         }
         let handle = instance.plugin_handle();
-        let size = gui
-            .adjust_size(
-                &handle,
-                GuiSize {
-                    width: natural.width * 4 / 5,
-                    height: natural.height * 4 / 5,
-                },
-            )
-            .expect("adjust");
-        gui.set_size(&handle, size)?;
-        parent.resize_and_verify(size.width.try_into()?, size.height.try_into()?)?;
         gui.hide(&handle)?;
         #[cfg(target_os = "macos")]
         crate::editor::hidden(parent.parent());

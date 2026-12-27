@@ -24,6 +24,12 @@ fn run(desc: &Metadata, rate: f64, single: bool) {
         let n = [1, 128, 491, 257][block % 4];
         if block == 20 {
             controls[1] = 0.67;
+            if desc.name.starts_with("ConsoleX3") {
+                controls[15] = 0.75;
+            }
+        }
+        if block == 65 && desc.name.starts_with("ConsoleX3") {
+            controls[15] = 0.;
         }
         if block == 48 {
             observed.reset();
@@ -123,6 +129,42 @@ fn x3_lamps_precede_their_controls_while_the_graph_follows_the_fader() {
 }
 
 #[test]
+fn x3_tape_lamp_measures_the_drive_signal_and_clears_after_bypass() {
+    for desc in consoles().filter(|d| d.name.starts_with("ConsoleX3")) {
+        for single in [true, false] {
+            let feed = Factory::stream(Some(EDITOR), desc);
+            let mut reader = Feed::subscribe(feed.as_ref());
+            let mut effect = Feed::observe(feed.as_ref(), activate(desc, 96_000.));
+            let mut params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+            // Mute the output. The lamp measures the tape stage before the fader.
+            *params.last_mut().expect("fader") = 0.;
+            let mut level = |drive, input| {
+                params[15] = drive;
+                let mut reading = None;
+                for _ in 0..3 {
+                    let mut left = vec![0.; 4096];
+                    let mut right = vec![input; 4096];
+                    if single {
+                        effect.process_f32(96_000., &params, &mut left, &mut right);
+                    } else {
+                        effect.process(96_000., &params, &mut left, &mut right);
+                    }
+                    reader.drain(|value| reading = Some(value.lights[2]));
+                }
+                reading.expect("tape meter")
+            };
+            assert_eq!(level(0., 0.125), 0.);
+            assert_eq!(level(0.5, 0.), 0.);
+            let quiet = level(0.5, 0.0625);
+            let loud = level(0.5, 0.125);
+            assert!(quiet > 0. && loud > quiet, "{}: {quiet} {loud}", desc.name);
+            assert!(level(1., 0.125) > loud);
+            assert_eq!(level(0., 0.125), 0.);
+        }
+    }
+}
+
+#[test]
 fn a_sibling_does_not_publish_to_another_window() {
     let desc = consoles().find(|e| e.name == "ConsoleX3").expect("X3");
     let a = Arc::new(Feed::default());
@@ -148,7 +190,15 @@ pub(super) fn populate(desk: &mut crate::desk::Desk) {
     };
     let mut effect = Feed::observe(Some(&feed), activate(desc, 96_000.));
     desk.panel.reader = Feed::subscribe(Some(&feed));
-    let params: Vec<_> = desc.params.iter().map(|p| p.default).collect();
+    if desc.name.starts_with("ConsoleX3") {
+        // Drive the tape stage at +6 dB. The panel and the audio processor
+        // must use the same control values in the published capture.
+        desk.panel.value = Box::new(move |i| match i {
+            15 => 1. / 3.,
+            _ => desc.params[i].default,
+        });
+    }
+    let params: Vec<_> = (0..desc.params.len()).map(&desk.panel.value).collect();
     let mut seed = 3591_u32;
     let mut prev = [0.; 2];
     let mut left = vec![0.; 4096];
@@ -183,5 +233,8 @@ pub(super) fn populate(desk: &mut crate::desk::Desk) {
         }
         effect.process(96_000., &params, &mut left, &mut right);
         assert!(desk.refresh(), "{} missing increment {i}", desc.name);
+    }
+    if desc.name.starts_with("ConsoleX3") {
+        assert!(desk.lights[2] > 0.);
     }
 }

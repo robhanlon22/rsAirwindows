@@ -7,6 +7,7 @@ mod meter;
 mod paint;
 #[cfg(test)]
 mod tests;
+mod units;
 mod window;
 
 /// Embedded GPUI editor for ConsoleX, H, X2, X3 and R.

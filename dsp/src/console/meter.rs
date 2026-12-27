@@ -6,6 +6,26 @@ use std::cell::RefCell;
 const RATE: f64 = 96_000.;
 const WINDOW: f64 = 1881. * RATE / 44_100.;
 
+/// Integration window and full-scale linear release of H and X2, in ms.
+pub fn dynamics_ms(attack: f64, release: f64) -> [f64; 2] {
+    super::x2::Dynamics::new(0., attack, release, 0., crate::math::scale(RATE)).periods_ms(RATE)
+}
+
+/// Attack window, full-scale release and smoothing period in milliseconds.
+/// R uses 48 kHz as both its reference rate and its processing clock.
+/// X3 uses the 96 kHz clock and the original 44.1 kHz reference.
+pub fn bezier_ms<const R: bool>(attack: f64, release: f64, smooth: f64) -> [f64; 3] {
+    let (rate, scale) = if R {
+        (48_000., 1.)
+    } else {
+        (RATE, crate::math::scale(RATE))
+    };
+    let response = super::compressor::Response::new(rate, scale, attack, release);
+    let [attack, release] = response.periods_ms();
+    let frames = (1. / super::Timing::smoothing(scale, smooth).step).round();
+    [attack, release, 1000. * frames / rate]
+}
+
 /// One Airwindows display increment. Peak and RMS are already square rooted.
 /// Slew is scaled to the family's reference rate. Zero is in 44.1 kHz ticks.
 #[derive(Debug, Default, Clone, Copy, PartialEq)]
@@ -161,6 +181,20 @@ pub(super) fn reduction(value: f64) {
     update(|w| {
         let lights = w.lights.get_or_insert([0.; 4]);
         lights[1] = lights[1].max(value);
+    });
+}
+
+// X3 sends a tape lamp to the UI but never updates maxTape upstream.
+// Measure the actual peak driving the shaper, weighted by the wet ramp.
+// Ignore the input's denormal guard below -120 dBFS.
+#[inline]
+pub(super) fn tape<const N: usize>(feed: [f64; N], gain: f64) {
+    update(|w| {
+        let peak = crate::math::peak(feed) * gain;
+        if peak > 1e-6 {
+            let lights = w.lights.get_or_insert([0.; 4]);
+            lights[2] = lights[2].max(peak);
+        }
     });
 }
 

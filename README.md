@@ -21,7 +21,7 @@ It includes all 565 effects in that macOS catalog and
 [Rust API](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/) ·
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-![ConsoleX3 showing a blend of peak and slew above the input, equalizer, dynamics, filters, and output controls](editor/ConsoleX3.png)
+![ConsoleX3 showing peak and slew above four EQ bands, dynamics, filters, input and fader](editor/ConsoleX3.png)
 
 ## Build
 
@@ -68,8 +68,10 @@ With the effect on, the level should settle 6 dB below the bypassed signal.
 
 Most effects use your host’s controls. [Thirteen consoles](editor/README.md)
 also have resizable editors built with [GPUI](https://gpui.rs).
-On ConsoleX3, turn **Display** to see the same sound in terms of level,
-the change between samples, or the time between zero crossings.
+Try a narrow channel strip or widen the window to put related controls
+side by side. On ConsoleX3, drag **Display** to blend level, change between
+samples and time between zero crossings. Shrink the window further to
+leave just the meter.
 
 ## Build more effects
 

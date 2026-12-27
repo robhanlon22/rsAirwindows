@@ -56,7 +56,12 @@ impl Column {
         for dot in self.0 {
             if let Some(y) = dot.clip {
                 c.rect(
-                    Rect::new(area.x, area.y + scale * y, 1.9, (201.9 - y) * scale),
+                    Rect::new(
+                        area.x,
+                        area.y + scale * y,
+                        1.9 * area.w,
+                        (201.9 - y) * scale,
+                    ),
                     0xff0000,
                 );
             }
@@ -65,7 +70,7 @@ impl Column {
             }
             let mut paint = |y: f32, width, height: f32, opacity| {
                 c.tint(
-                    Rect::new(area.x, area.y + y * scale, width, height * scale),
+                    Rect::new(area.x, area.y + y * scale, width * area.w, height * scale),
                     dot.ink,
                     opacity,
                 );

@@ -53,6 +53,12 @@ impl LinearControl {
     }
 }
 
+/// Multiplier for one pass through H's tone bank or X2's equalizer.
+pub fn tone_gain(control: f64) -> f64 {
+    let x = (control - 0.5) * 2.0;
+    1.0 + x * x.abs() * x.abs()
+}
+
 pub fn fader_gain(gain: f64) -> f64 {
     if gain > 1.0 {
         gain * gain

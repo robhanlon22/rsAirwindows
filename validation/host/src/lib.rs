@@ -12,6 +12,16 @@ mod editor;
 pub use editor::check_console_views;
 mod vst;
 
+// Finish in portrait so the edit probes address actual reflowed controls.
+// X3 must also survive the transition to a meter and back.
+#[cfg(feature = "editor-checks")]
+fn editor_sizes(desc: &Metadata) -> impl Iterator<Item = (u16, u16)> {
+    [(1120, 245)]
+        .into_iter()
+        .chain(matches!(desc.name, "ConsoleX3" | "ConsoleX3Mono").then_some((640, 148)))
+        .chain([(320, 720)])
+}
+
 #[cfg(all(feature = "editor-checks", target_os = "macos"))]
 fn gesture_id(desc: &Metadata, pass: usize) -> Option<u32> {
     (pass == 0).then(|| desc.params.len() as u32 - 1)
@@ -20,7 +30,7 @@ fn gesture_id(desc: &Metadata, pass: usize) -> Option<u32> {
 #[cfg(all(feature = "editor-checks", target_os = "linux"))]
 fn gesture_id(desc: &Metadata, _: usize) -> Option<u32> {
     // Never synthesize input on a regular desktop. The dedicated Xvfb test
-    // opts in explicitly and always uses the 815 x 736 ConsoleX2Pre layout.
+    // opts in explicitly and targets High in the first cell of the 320 × 720 desk.
     (desc.name == "ConsoleX2Pre" && std::env::var("RSAIRWINDOWS_XVFB_DRAG").as_deref() == Ok("1"))
         .then_some(2)
 }

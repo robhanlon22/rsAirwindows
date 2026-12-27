@@ -19,9 +19,19 @@ struct Contents {
 
 impl Contents {
     fn resize(&mut self, window: WindowSize) {
-        let natural = self.desk.layout.size;
-        self.scale = (window.physical.width as f32 / natural.width as f32)
-            .min(window.physical.height as f32 / natural.height as f32);
+        let native = window.to_native_size::<u32>();
+        let size = Size {
+            width: native.width,
+            height: native.height,
+        };
+        // A host can briefly collapse a view to zero during attachment.
+        if !(64..=16_384).contains(&size.width) || !(64..=16_384).contains(&size.height) {
+            self.scale = 0.;
+            self.desk.cancel();
+            return;
+        }
+        self.scale = window.physical.width as f32 / size.width as f32;
+        self.desk.resize(size);
     }
 
     fn paint(&mut self, surface: &Surface) {
@@ -84,6 +94,9 @@ impl WindowHandler for Handler {
     fn resized(&self, new_size: WindowSize) -> Result<(), HandlerError> {
         if let Ok(mut surface) = self.contents.try_borrow_mut() {
             surface.resize(new_size);
+            let edits = surface.desk.edits();
+            drop(surface);
+            self.send(edits);
         }
         self.surface.context().request_redraw();
         Ok(())

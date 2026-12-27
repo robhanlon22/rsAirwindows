@@ -50,6 +50,7 @@ impl Shared {
 #[derive(Default)]
 pub(super) struct Gui {
     child: Child<Size, dyn View>,
+    scale: std::cell::Cell<Option<f64>>,
     lifetime: Rc<()>,
 }
 
@@ -96,6 +97,7 @@ impl PluginGuiImpl for Main<'_> {
     }
 
     fn destroy(&self) {
+        self.gui.scale.set(None);
         #[cfg(target_os = "linux")]
         self.gui.child.destroy_with_timer(&self.host);
         #[cfg(not(target_os = "linux"))]
@@ -106,8 +108,13 @@ impl PluginGuiImpl for Main<'_> {
         if !scale.is_finite() || !(0.75..=4.).contains(&scale) || cfg!(target_os = "macos") {
             return Err(INVALID);
         }
-        let Size { width, height } = self.natural()?.scaled(scale);
-        self.set_size(GuiSize { width, height })
+        // A monitor change must preserve the shape the user chose.
+        let current = self.gui.child.size().ok_or(INVALID)?;
+        let ratio = scale / self.gui.scale.get().unwrap_or(1.);
+        let Size { width, height } = self.natural()?.fit(current.scaled(ratio));
+        self.set_size(GuiSize { width, height })?;
+        self.gui.scale.set(Some(scale));
+        Ok(())
     }
 
     fn get_size(&self) -> Option<GuiSize> {
@@ -122,11 +129,11 @@ impl PluginGuiImpl for Main<'_> {
     }
 
     fn get_resize_hints(&self) -> Option<GuiResizeHints> {
-        let Size { width, height } = self.natural().ok()?;
+        self.binding().ok()?;
         Some(GuiResizeHints {
             can_resize_horizontally: true,
             can_resize_vertically: true,
-            strategy: AspectRatioStrategy::Preserve { width, height },
+            strategy: AspectRatioStrategy::Disregard,
         })
     }
 

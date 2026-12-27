@@ -5,7 +5,7 @@ use crate::{
     layout::{DISPLAY, consoles},
 };
 use airwindows_dsp::Metadata;
-use airwindows_panel::{Edit, Feed, Panel};
+use airwindows_panel::{Edit, Feed, Panel, Size};
 use keyboard_types::{Key, NamedKey};
 
 fn desk(desc: &'static Metadata) -> Desk {
@@ -34,7 +34,10 @@ fn key(desk: &mut Desk, key: Key) {
 fn move_to(desk: &mut Desk, [x, y]: [f32; 2]) {
     desk.event(
         &Event::Mouse(MouseEvent::CursorMoved {
-            position: crate::baseview::dpi::PhysicalPosition::new(f64::from(x), f64::from(y)),
+            position: crate::baseview::dpi::PhysicalPosition::new(
+                f64::from(x) * f64::from(desk.layout.zoom),
+                f64::from(y) * f64::from(desk.layout.zoom),
+            ),
             modifiers: Default::default(),
         }),
         1.,
@@ -77,7 +80,7 @@ fn gestures_have_one_begin_and_end_and_are_closed_on_focus_loss() {
 fn typed_values_follow_the_host_parser_and_display_is_editor_local() {
     let mut d = desk(consoles().find(|e| e.name == "ConsoleX3").expect("X3"));
     key(&mut d, Key::Named(NamedKey::Tab));
-    key(&mut d, Key::Character("72".into()));
+    key(&mut d, Key::Character("72%".into()));
     key(&mut d, Key::Named(NamedKey::Enter));
     assert_eq!(
         d.edits(),
@@ -113,13 +116,17 @@ fn render_consoles() {
     let mut fonts = Type::new().expect("text");
     for desc in consoles() {
         let mut d = desk(desc);
-        let dims = d.layout.size;
         for (suffix, scale) in [
             ("", 1.),
             ("-active", 1.),
             ("-active@2x", 2.),
             ("-signal", 1.),
             ("-compact", 0.75),
+            ("-wide", 1.),
+            ("-portrait", 1.),
+            ("-small", 1.),
+            ("-detail", 1.),
+            ("-meter", 1.),
         ] {
             if suffix == "-signal" {
                 d = desk(desc);
@@ -147,6 +154,23 @@ fn render_consoles() {
                 d.lights = [0.7, 0.45, 0., 0.82];
             }
 
+            let resized = match suffix {
+                "-portrait" => Some((292, 940)),
+                "-wide" => Some((1380, 274)),
+                "-small" => Some((618, 375)),
+                "-detail" => Some((320, 720)),
+                "-meter" if matches!(desc.name, "ConsoleX3" | "ConsoleX3Mono") => Some((768, 142)),
+                "-meter" => continue,
+                _ => None,
+            };
+            if let Some((width, height)) = resized {
+                d.resize(airwindows_panel::Size { width, height });
+            }
+            if suffix == "-detail" {
+                let control = d.layout.controls[0];
+                move_to(&mut d, control.area.mid());
+            }
+            let dims = d.layout.size;
             let scene = d.scene(scale, renderer.sprite_atlas().as_ref(), &mut fonts);
             let pixels = |n: u32| DevicePixels((n as f32 * scale) as i32);
             let frame = renderer
@@ -176,7 +200,7 @@ fn only_catalog_consoles_open() {
 }
 
 #[test]
-fn embedded_gestures_match_standalone_at_both_fit_limits() {
+fn embedded_gestures_match_standalone_in_portrait_and_landscape() {
     let down = Event::Mouse(MouseEvent::ButtonPressed {
         button: MouseButton::Left,
         modifiers: Default::default(),
@@ -186,21 +210,17 @@ fn embedded_gestures_match_standalone_at_both_fit_limits() {
         modifiers: Default::default(),
     });
     for desc in consoles() {
-        for (dx, dy) in [(80., 0.), (0., 60.)] {
+        for (width, height) in [(984, 412), (296, 937)] {
             let mut reference = desk(desc);
             let mut console = Console::new(panel(desc)).expect("console");
-            let size = console.size();
-            let area = Rect::new(
-                31.,
-                27.,
-                size.width as f32 * 0.5 + dx,
-                size.height as f32 * 0.5 + dy,
-            );
+            let area = Rect::new(31., 27., width as f32, height as f32);
+            reference.resize(Size { width, height });
+            let zoom = reference.layout.zoom;
             let cursor = |x: f32, y: f32| {
                 Event::Mouse(MouseEvent::CursorMoved {
                     position: crate::baseview::dpi::PhysicalPosition::new(
-                        f64::from((area.x + dx / 2. + x / 2.) * 1.5),
-                        f64::from((area.y + dy / 2. + y / 2.) * 1.5),
+                        (f64::from(area.x) + f64::from(x) * f64::from(zoom)) * 1.5,
+                        (f64::from(area.y) + f64::from(y) * f64::from(zoom)) * 1.5,
                     ),
                     modifiers: Default::default(),
                 })
@@ -220,7 +240,7 @@ fn embedded_gestures_match_standalone_at_both_fit_limits() {
                 assert!(console.event(&cursor(x, next), 1.5, area));
             }
             reference.cancel();
-            if dx > 0. {
+            if width > height {
                 let release = Event::Mouse(MouseEvent::ButtonReleased {
                     button: MouseButton::Left,
                     modifiers: Default::default(),
@@ -251,15 +271,18 @@ fn render_embedded_consoles() {
     let mut fonts = Type::new().expect("text");
     for desc in consoles() {
         let console = Console::new(panel(desc)).expect("console");
-        let dims = console.size();
-        let (w, h) = (dims.width as f32 / 2., dims.height as f32 / 2.);
+        let dims = Size {
+            width: 478,
+            height: 380,
+        };
+        let (w, h) = (dims.width as f32, dims.height as f32);
         let root = Rect::new(0., 0., w + 160., h + 60.);
         let atlas = renderer.sprite_atlas();
         let mut canvas = Canvas::new(root, 2., atlas.as_ref(), &mut fonts);
         canvas.rect(root, 0x123456);
-        // A half-size desk on a Retina surface has the standalone 1x raster.
+        // A clipped desk must reflow just like a standalone Retina surface.
         canvas.clip(Rect::new(130., 30., w - 10., h), |c| {
-            console.paint(c, Rect::new(100., 30., w + 40., h));
+            console.paint(c, Rect::new(120., 30., w, h));
         });
         canvas.dial(Rect::new(5., 5., 90., 110.), "Freq", "440 Hz", 0.5, true);
         let frame = renderer
@@ -271,13 +294,15 @@ fn render_embedded_consoles() {
                 ),
             )
             .expect("embedded");
-        let scene = desk(desc).scene(1., renderer.sprite_atlas().as_ref(), &mut fonts);
+        let mut standalone = desk(desc);
+        standalone.resize(dims);
+        let scene = standalone.scene(2., renderer.sprite_atlas().as_ref(), &mut fonts);
         let reference = renderer
             .render_scene_to_image(
                 &scene,
                 size(
-                    DevicePixels(dims.width as i32),
-                    DevicePixels(dims.height as i32),
+                    DevicePixels(2 * dims.width as i32),
+                    DevicePixels(2 * dims.height as i32),
                 ),
             )
             .expect("standalone");
@@ -292,9 +317,79 @@ fn render_embedded_consoles() {
         }
         // Subpixel rounding of translated paths can change edge coverage.
         assert!(
-            differences < dims.width * dims.height / 100,
+            differences < 4 * dims.width * dims.height / 100,
             "{}: {differences} pixels",
             desc.name
         );
+    }
+}
+
+#[test]
+fn resizing_closes_an_edit_once_and_disables_hidden_controls() {
+    for desc in consoles() {
+        let mut desk = desk(desc);
+        let ctrl = desk.layout.controls[0];
+        let [x, y] = ctrl.area.mid();
+        move_to(&mut desk, [x, y]);
+        down(&mut desk);
+        move_to(&mut desk, [x, y + 12.]);
+        move_to(&mut desk, [x, y - 12.]);
+        desk.resize(Size {
+            width: 167,
+            height: 960,
+        });
+        desk.resize(Size {
+            width: 760,
+            height: 169,
+        });
+        let edits = desk.edits();
+        assert_eq!(edits.first(), Some(&Edit::Begin(ctrl.id)), "{}", desc.name);
+        assert_eq!(edits.last(), Some(&Edit::End(ctrl.id)));
+        assert_eq!(
+            edits.iter().filter(|e| matches!(e, Edit::End(_))).count(),
+            1
+        );
+        if desc.name.starts_with("ConsoleX3") {
+            assert!(desk.layout.controls.is_empty());
+            assert_eq!(desk.active(), None);
+            key(&mut desk, Key::Named(NamedKey::Tab));
+            key(&mut desk, Key::Named(NamedKey::ArrowUp));
+            move_to(&mut desk, [120., 80.]);
+            down(&mut desk);
+            move_to(&mut desk, [120., 50.]);
+            assert!(desk.edits().is_empty());
+            desk.resize(Size {
+                width: 760,
+                height: 170,
+            });
+            assert_eq!(desk.layout.controls.len(), desc.params.len() + 1);
+        }
+        desk.cancel();
+        assert!(desk.edits().is_empty());
+    }
+}
+
+#[test]
+fn native_host_probe_points_land_on_the_expected_controls_after_reflow() {
+    for desc in consoles() {
+        let mut d = desk(desc);
+        d.resize(Size {
+            width: 320,
+            height: 720,
+        });
+        let hit = |x, y| {
+            d.layout
+                .hit([x / d.layout.zoom, y / d.layout.zoom])
+                .map(|i| d.layout.controls[i].id)
+        };
+        assert_eq!(
+            hit(291., 685.),
+            Some(desc.params.len() - 1),
+            "{}",
+            desc.name
+        );
+        if desc.name == "ConsoleX2Pre" {
+            assert_eq!(hit(46., 268.), Some(2));
+        }
     }
 }
