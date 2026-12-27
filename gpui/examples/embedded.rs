@@ -10,14 +10,16 @@ fn main() -> anyhow::Result<()> {
     use anyhow::{Context as _, ensure};
     use baseview::{WindowSettings, dpi::NativeSize};
     use gpui::{
-        Context, InteractiveElement, IntoElement, MouseButton, Render, Styled, Window, div,
+        Context, InteractiveElement, IntoElement, MouseButton, ParentElement, Render,
+        StatefulInteractiveElement, Styled, Window, WindowAppearance, div,
     };
     use objc2::{MainThreadMarker, MainThreadOnly};
     use objc2_app_kit::{
+        NSAppearance, NSAppearanceCustomization, NSAppearanceNameAqua, NSAppearanceNameDarkAqua,
         NSApplication, NSBackingStoreType, NSEvent, NSEventModifierFlags, NSEventType, NSWindow,
         NSWindowStyleMask,
     };
-    use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize};
+    use objc2_foundation::{NSDate, NSPoint, NSRect, NSRunLoop, NSSize, NSString};
     use raw_window_handle::{AppKitWindowHandle, WindowHandle};
     use std::{
         ptr::NonNull,
@@ -31,7 +33,9 @@ fn main() -> anyhow::Result<()> {
     #[derive(Default)]
     struct State {
         ticks: AtomicUsize,
+        appearance: AtomicUsize,
         clicks: AtomicUsize,
+        activated: AtomicUsize,
         width: AtomicUsize,
         closed: AtomicUsize,
     }
@@ -43,14 +47,28 @@ fn main() -> anyhow::Result<()> {
         }
     }
     impl Render for Probe {
-        fn render(&mut self, _: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
+        fn render(&mut self, window: &mut Window, cx: &mut Context<'_, Self>) -> impl IntoElement {
             let state = Arc::clone(&self.0);
-            div().size_full().bg(gpui::rgb(0x101418)).on_mouse_down(
-                MouseButton::Left,
-                cx.listener(move |_, event: &gpui::MouseDownEvent, _, _| {
-                    state.clicks.store(event.click_count, Relaxed);
-                }),
-            )
+            let palette = airwindows_gpui::Palette::jade(window.appearance());
+            state.appearance.store(palette.surface as usize, Relaxed);
+            div()
+                .size_full()
+                .bg(gpui::rgb(palette.surface))
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |_, event: &gpui::MouseDownEvent, _, _| {
+                        state.clicks.store(event.click_count, Relaxed);
+                    }),
+                )
+                .children((1..=2).map(|n| {
+                    div()
+                        .id(n)
+                        .tab_index(n as isize)
+                        .size(gpui::px(20.))
+                        .on_click(cx.listener(move |probe, _: &gpui::ClickEvent, _, _| {
+                            probe.0.activated.store(n, Relaxed);
+                        }))
+                }))
         }
     }
 
@@ -71,6 +89,13 @@ fn main() -> anyhow::Result<()> {
         window
     };
     let parent = window.contentView().context("no parent")?;
+    // SAFETY: AppKit exports these immutable names for the process lifetime.
+    let (light, dark) = unsafe {
+        (
+            NSAppearance::appearanceNamed(NSAppearanceNameAqua).context("no Aqua")?,
+            NSAppearance::appearanceNamed(NSAppearanceNameDarkAqua).context("no Dark Aqua")?,
+        )
+    };
     let raw = AppKitWindowHandle::new(NonNull::from(&*parent).cast());
     // SAFETY: The host view is retained for the duration of the test.
     let handle = unsafe { WindowHandle::borrow_raw(raw.into()) };
@@ -78,7 +103,11 @@ fn main() -> anyhow::Result<()> {
         || NSRunLoop::currentRunLoop().runUntilDate(&NSDate::dateWithTimeIntervalSinceNow(0.12));
     window.orderBack(None);
     for width in [320, 480] {
+        parent.setAppearance(Some(&light));
         let state = Arc::new(State::default());
+        let painted = |mode| {
+            state.appearance.load(Relaxed) == airwindows_gpui::Palette::jade(mode).surface as usize
+        };
         let build = Arc::clone(&state);
         let size = Arc::clone(&state);
         let editor = Editor::attach(
@@ -98,12 +127,57 @@ fn main() -> anyhow::Result<()> {
         ensure!(child.isHidden() && editor.show());
         pump();
         ensure!(!child.isHidden() && state.ticks.load(Relaxed) > 0);
+        ensure!(painted(WindowAppearance::Light), "failed to inherit Aqua");
+        parent.setAppearance(Some(&dark));
+        for _ in 0..8 {
+            pump();
+            if painted(WindowAppearance::Dark) {
+                break;
+            }
+        }
+        ensure!(
+            painted(WindowAppearance::Dark),
+            "static view did not redraw in Dark Aqua"
+        );
         ensure!(editor.resize(NativeSize::new(width, 180)));
         window.setContentSize(NSSize::new(f64::from(width), 180.));
         pump();
         ensure!(state.width.load(Relaxed) == width as usize);
         ensure!(child.frame() == parent.bounds());
         ensure!(child.layer().context("no layer")?.frame() == child.bounds());
+        let key = |code, text: &str, shift: bool| -> anyhow::Result<()> {
+            let text = NSString::from_str(text);
+            let flags = if shift {
+                NSEventModifierFlags::Shift
+            } else {
+                NSEventModifierFlags::empty()
+            };
+            for kind in [NSEventType::KeyDown, NSEventType::KeyUp] {
+                let event = NSEvent::keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode(
+                    kind, NSPoint::ZERO, flags, 0., window.windowNumber(), None,
+                    &text, &text, false, code,
+                ).context("no key event")?;
+                if kind == NSEventType::KeyDown {
+                    child.keyDown(&event);
+                } else {
+                    child.keyUp(&event);
+                }
+            }
+            pump();
+            Ok(())
+        };
+        key(48, "\t", false)?;
+        key(36, "\r", false)?;
+        ensure!(state.activated.load(Relaxed) == 1, "Tab and Return");
+        key(48, "\t", false)?;
+        key(49, " ", false)?;
+        ensure!(state.activated.load(Relaxed) == 2, "next button and Space");
+        key(48, "\t", true)?;
+        key(36, "\r", false)?;
+        ensure!(state.activated.load(Relaxed) == 1, "Shift-Tab and Return");
+        key(53, "\u{1b}", false)?;
+        key(49, " ", false)?;
+        ensure!(state.activated.load(Relaxed) == 1, "Escape releases focus");
         for count in 1..=2 {
             for kind in [
                 NSEventType::MouseMoved,
@@ -125,12 +199,17 @@ fn main() -> anyhow::Result<()> {
             );
         }
         ensure!(editor.hide() && child.isHidden());
+        parent.setAppearance(Some(&light));
         let before = state.ticks.load(Relaxed);
         pump();
         ensure!(before == state.ticks.load(Relaxed));
         ensure!(editor.show());
         pump();
         ensure!(before < state.ticks.load(Relaxed));
+        ensure!(
+            painted(WindowAppearance::Light),
+            "show did not refresh Aqua"
+        );
         drop(child);
         drop(editor);
         pump();
@@ -141,6 +220,6 @@ fn main() -> anyhow::Result<()> {
         );
     }
     window.close();
-    println!("Embedded GPUI passed resize, input, visibility, teardown and reopen.");
+    println!("Embedded GPUI passed appearance, resize, input, visibility, teardown and reopen.");
     Ok(())
 }

@@ -1,5 +1,5 @@
 //! ConsoleX's 33 by 4, centre-out colour strip.
-use super::{Canvas, Reading, Rect, rgb, zero};
+use super::{Canvas, Reading, Rect, emission, zero};
 use std::f32::consts::PI;
 
 #[derive(Debug)]
@@ -58,14 +58,21 @@ impl Strip {
     }
 
     pub(super) fn draw(&self, c: &mut Canvas<'_>, area: Rect) {
-        c.rect(area, 0x060809);
+        c.rect(
+            area,
+            if c.colors.dark {
+                0x060809
+            } else {
+                c.colors.line
+            },
+        );
         let w = area.w / 33.;
         let h = area.h / 4.;
         for (i, [middle, edge]) in self.data.iter().enumerate() {
             for (j, row) in [edge, middle, middle, edge].into_iter().enumerate() {
                 c.rect(
                     Rect::new(area.x + w * i as f32, area.y + h * j as f32, w - 0.8, h),
-                    rgb(*row),
+                    emission(*row, c.colors.dark),
                 );
             }
         }

@@ -8,16 +8,14 @@ use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
 
 mod catalog;
 
-/// Choose the artwork explicitly when packaging an app.
+/// Product artwork and dark tile color. The drawing callback runs once per
+/// icon resolution on a 64-unit square. Colors use opaque sRGB `0xRRGGBB`.
 #[derive(Clone, Copy, Debug)]
-#[non_exhaustive]
-pub enum Icon {
-    /// Blue square with an open center.
-    Square,
-    /// Stacked plum layers.
-    Stack,
-    /// Green ring.
-    Ring,
+pub struct Icon {
+    /// The dark appearance of the tile behind the mark.
+    pub dark_background: u32,
+    /// Draw the product's silhouette, sides and rim, back to front.
+    pub draw: fn(&mut Artwork<'_>) -> io::Result<()>,
 }
 
 const RIM: u32 = 0xfffef9;
@@ -53,36 +51,70 @@ impl Icon {
         let mut image =
             Pixmap::new(size, size).ok_or_else(|| Error::other("allocating app icon"))?;
         let scale = size as f32 / 64.;
-        let mut art = Art {
+        let mut art = Artwork {
             image: &mut image,
             transform: Transform::from_scale(scale, scale),
         };
         if background {
             art.tile()?;
         }
-        match self {
-            Self::Square => art.square()?,
-            Self::Stack => art.stack()?,
-            Self::Ring => art.ring()?,
-        }
+        (self.draw)(&mut art)?;
         Ok(image)
+    }
+
+    /// Check a family member's common 39 × 46 silhouette and aperture seam.
+    /// This check is for product tests. Packaging also accepts custom icons.
+    ///
+    /// # Errors
+    /// Returns an error if rendering fails or the edges are misaligned.
+    pub fn check_alignment(self) -> io::Result<()> {
+        let image = self.render(1024, false)?;
+        let mut extent = (1024, 1024, 0, 0);
+        for (index, pixel) in image.pixels().iter().enumerate() {
+            if pixel.alpha() >= 128 {
+                let (x, y) = (index % 1024, index / 1024);
+                extent.0 = extent.0.min(x);
+                extent.1 = extent.1.min(y);
+                extent.2 = extent.2.max(x);
+                extent.3 = extent.3.max(y);
+            }
+        }
+        if extent != (200, 144, 823, 879) {
+            return Err(Error::other(format!("unexpected icon bounds {extent:?}")));
+        }
+        for y in 280..450 {
+            let at = |x| image.pixel(x, y);
+            if at(509) != at(511) || at(511) == at(512) || at(512) != at(514) {
+                return Err(Error::other(format!("off-center icon seam at row {y}")));
+            }
+        }
+        Ok(())
     }
 }
 
-struct Art<'a> {
+/// Fills product-supplied vector paths at each requested output resolution.
+#[derive(Debug)]
+pub struct Artwork<'a> {
     image: &'a mut Pixmap,
     transform: Transform,
 }
 
-fn polygon(path: &mut PathBuilder, points: &[(f32, f32)]) {
+fn polygon(path: &mut PathBuilder, points: &[(f32, f32)]) -> io::Result<()> {
+    if points.len() < 3 {
+        return Err(Error::other("expected three or more icon vertices"));
+    }
     path.move_to(points[0].0, points[0].1);
     for &(x, y) in &points[1..] {
         path.line_to(x, y);
     }
     path.close();
+    Ok(())
 }
 
-impl Art<'_> {
+impl Artwork<'_> {
+    /// Left, back, right and front corners of the shared rectangular projection.
+    pub const TOP: [(f32, f32); 4] = TOP;
+
     fn fill(&mut self, rgb: u32, path: PathBuilder) -> io::Result<()> {
         let [_, r, g, b] = rgb.to_be_bytes();
         let mut paint = Paint::default();
@@ -95,9 +127,13 @@ impl Art<'_> {
         Ok(())
     }
 
-    fn face(&mut self, color: u32, points: &[(f32, f32)]) -> io::Result<()> {
+    /// Fill a closed polygon with an opaque color.
+    ///
+    /// # Errors
+    /// Returns an error for an invalid path or fewer than three vertices.
+    pub fn face(&mut self, color: u32, points: &[(f32, f32)]) -> io::Result<()> {
         let mut path = PathBuilder::new();
-        polygon(&mut path, points);
+        polygon(&mut path, points)?;
         self.fill(color, path)
     }
 
@@ -116,157 +152,66 @@ impl Art<'_> {
         self.fill(0xdeded8, base)
     }
 
-    fn top(&mut self, shadow: u32) -> io::Result<()> {
+    /// Finish a rectangular solid with the shared rim and left inner wall.
+    /// The face underneath supplies the right edge of the opening.
+    ///
+    /// # Errors
+    /// Returns an error if the path cannot be drawn.
+    pub fn top(&mut self, shadow: u32) -> io::Result<()> {
         let mid = (TOP[1].1 + TOP[3].1) / 2.;
         let opening = TOP.map(|(x, y)| ((x + AXIS) / 2., (y + mid) / 2.));
-        // The face underneath supplies the right edge of the opening.
         self.face(shadow, &[opening[0], opening[1], opening[3]])?;
-        let mut rim = PathBuilder::new();
-        polygon(&mut rim, &TOP);
-        polygon(&mut rim, &opening);
-        self.fill(RIM, rim)
+        self.rim(&TOP, &opening)
     }
 
-    fn square(&mut self) -> io::Result<()> {
-        let [left, back, right, _] = TOP;
-        let foot = (left.0, left.1 + 19.);
-        let far = (right.0, right.1 + 19.);
-        self.face(0x5778cf, &[left, back, right, far, (AXIS, 55.), foot])?;
-        self.face(0x17295e, &[left, (AXIS, 25.), (AXIS, 29.5), foot])?;
-        self.face(0x96bdeb, &[foot, (AXIS, 29.5), far, (AXIS, 55.)])?;
-        self.face(0x2d45a3, &[left, (22.25, 27.), (22.25, 46.), foot])?;
-        self.top(0x17295e)
+    /// Cut an opening out of a white rim using the even-odd fill rule.
+    ///
+    /// # Errors
+    /// Returns an error if either polygon cannot be drawn.
+    pub fn rim(&mut self, face: &[(f32, f32)], opening: &[(f32, f32)]) -> io::Result<()> {
+        let mut path = PathBuilder::new();
+        polygon(&mut path, face)?;
+        polygon(&mut path, opening)?;
+        self.fill(RIM, path)
     }
+}
 
-    fn stack(&mut self) -> io::Result<()> {
-        for level in (0..3).rev() {
-            let face = TOP.map(|(x, y)| (x, y + level as f32 * 7.5));
-            let [left, back, right, front] = face;
-            let below = |(x, y)| (x, y + 4.);
-            self.face(
-                0xb15d98,
-                &[left, back, right, below(right), below(front), below(left)],
-            )?;
-            self.face(0x7e3472, &[left, front, below(front), below(left)])?;
-            if level > 0 {
-                self.face(0xe6afca, &face)?;
-            }
-        }
-        self.top(0x411b4c)
-    }
+#[cfg(test)]
+const SAMPLE: Icon = Icon {
+    dark_background: 0x123456,
+    draw: |art| art.face(0x123456, &[(10., 10.), (54., 10.), (54., 54.), (10., 54.)]),
+};
 
-    fn ring(&mut self) -> io::Result<()> {
-        // A half-scale ellipse meets the outer ellipse's 120° point at
-        // the same x. Split the base there so the side cannot leak light.
-        let point = |y: f32, scale: f32, angle: i16| {
-            let (sin, cos) = f32::from(angle).to_radians().sin_cos();
-            (AXIS + 19.5 * scale * cos, y + 15. * scale * sin)
-        };
-        let mut body = PathBuilder::new();
-        body.move_to(12.5, 40.);
-        body.line_to(12.5, 24.);
-        body.line_to(AXIS, 13.);
-        body.line_to(51.5, 24.);
-        body.line_to(51.5, 40.);
-        body.close();
-        self.fill(0x103c40, body)?;
-        self.face(
-            0x24978b,
-            &[(AXIS, 16.), (43., 16.), (43., 32.), (AXIS, 32.)],
-        )?;
-
-        let mut floor = PathBuilder::new();
-        floor.move_to(22.25, 36.);
-        floor.line_to(AXIS, 32.);
-        for angle in 0..=120 {
-            let (x, y) = point(40., 1., angle);
-            floor.line_to(x, y);
-        }
-        floor.close();
-        self.fill(0x86cfb7, floor)?;
-        let mut side = PathBuilder::new();
-        side.move_to(12.5, 24.);
-        side.line_to(22.25, 36.);
-        for angle in 120..=180 {
-            let (x, y) = point(40., 1., angle);
-            side.line_to(x, y);
-        }
-        side.close();
-        self.fill(0x096364, side)?;
-
-        let mut rim = PathBuilder::new();
-        for scale in [1., 0.5] {
-            let (x, y) = point(24., scale, 0);
-            rim.move_to(x, y);
-            for angle in 1..360 {
-                let (x, y) = point(24., scale, angle);
-                rim.line_to(x, y);
-            }
-            rim.close();
-        }
-        self.fill(RIM, rim)
-    }
+#[test]
+fn invalid_artwork_is_rejected() {
+    assert!(SAMPLE.check_alignment().is_err());
+    let empty = Icon {
+        draw: |art| art.face(0, &[]),
+        ..SAMPLE
+    };
+    assert!(empty.render(16, true).is_err());
 }
 
 #[test]
 fn macos_recognizes_each_dock_and_finder_size() -> io::Result<()> {
-    for icon in [Icon::Square, Icon::Stack, Icon::Ring] {
-        let dir = tempfile::tempdir()?;
-        fs::write(dir.path().join("App.icns"), icon.icns()?)?;
-        super::run(
-            Command::new("/usr/bin/iconutil")
-                .current_dir(dir.path())
-                .args(["-c", "iconset", "App.icns"]),
-        )?;
-        for size in [16, 32, 128, 256, 512] {
-            for (suffix, scale) in [("", 1), ("@2x", 2)] {
-                let filename = format!("App.iconset/icon_{size}x{size}{suffix}.png");
-                let image = Pixmap::load_png(dir.path().join(filename)).map_err(Error::other)?;
-                let width = size * scale;
-                assert_eq!((image.width(), image.height()), (width, width));
-                assert_eq!(image.pixels()[0].alpha(), 0);
-                assert_eq!(
-                    image.pixel(width / 2, width / 2).expect("center").alpha(),
-                    255
-                );
-            }
-        }
-    }
-    Ok(())
-}
-
-#[test]
-fn the_faces_share_a_rim_and_all_three_seams_stay_centered() -> io::Result<()> {
-    let square = Icon::Square.render(1024, false)?;
-    let stack = Icon::Stack.render(1024, false)?;
-    let ring = Icon::Ring.render(1024, false)?;
-    let white =
-        |p: &tiny_skia::PremultipliedColorU8| [p.red(), p.green(), p.blue()] == [255, 254, 249];
-    assert!(
-        square
-            .pixels()
-            .iter()
-            .map(white)
-            .eq(stack.pixels().iter().map(white))
-    );
-    for image in [&square, &stack, &ring] {
-        // A shared 39 × 46 silhouette centered on a 64-unit tile.
-        let mut extent = (1024, 1024, 0, 0);
-        for (index, pixel) in image.pixels().iter().enumerate() {
-            if pixel.alpha() >= 128 {
-                let (x, y) = (index % 1024, index / 1024);
-                extent.0 = extent.0.min(x);
-                extent.1 = extent.1.min(y);
-                extent.2 = extent.2.max(x);
-                extent.3 = extent.3.max(y);
-            }
-        }
-        assert_eq!(extent, (200, 144, 823, 879));
-        for y in 280..450 {
-            let at = |x| image.pixel(x, y).expect("inside the opening");
-            assert_eq!(at(509), at(511));
-            assert_ne!(at(511), at(512));
-            assert_eq!(at(512), at(514));
+    let dir = tempfile::tempdir()?;
+    fs::write(dir.path().join("App.icns"), SAMPLE.icns()?)?;
+    super::run(
+        Command::new("/usr/bin/iconutil")
+            .current_dir(dir.path())
+            .args(["-c", "iconset", "App.icns"]),
+    )?;
+    for size in [16, 32, 128, 256, 512] {
+        for (suffix, scale) in [("", 1), ("@2x", 2)] {
+            let filename = format!("App.iconset/icon_{size}x{size}{suffix}.png");
+            let image = Pixmap::load_png(dir.path().join(filename)).map_err(Error::other)?;
+            let width = size * scale;
+            assert_eq!((image.width(), image.height()), (width, width));
+            assert_eq!(image.pixels()[0].alpha(), 0);
+            assert_eq!(
+                image.pixel(width / 2, width / 2).expect("center").alpha(),
+                255
+            );
         }
     }
     Ok(())

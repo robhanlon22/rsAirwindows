@@ -26,12 +26,12 @@ Consolidated and Meter supply the product name, build number, full version,
 component IDs, permission text, and build paths. The `desktop` feature
 adds macOS app packaging with an embedded AUv3 extension.
 
-Choose the Dock icon in `macos::App` or `macos::Desktop` with
-[`macos::Icon`](src/macos/icon.rs). The suite uses `Square`,
-Consolidated uses `Stack`, and Meter uses `Ring`. Each opening is a
-half-size copy of the top face, centered on the same vertical seam.
+Each app supplies its own [drawing](../src/bundle/icon.rs) and dark tile
+color through [`macos::Icon`](src/macos/icon.rs). Draw on a 64-unit square.
+The square and stacked marks use the same top face and half-size opening.
+The suite’s square appears here in both modes.
 
-![Light and dark Dock icons for the suite, Consolidated and Meter](icons.png)
+![Light square](../icon-light.png) ![Dark square](../icon-dark.png)
 
 All builds include standard and Retina icons compiled with `iconutil`.
 With Xcode 26 or later selected, the packager also compiles an
@@ -49,8 +49,10 @@ when requested. [VCV Rack 2](src/rack.rs) uses a separate `.vcvplugin`
 package.
 
 Run `cargo test --locked -p airwindows-packaging --all-features` to check
-layout and archive handling. On macOS the tests also measure the
-artwork, unpack each icon and check the available appearances.
+layout and archive handling. On macOS the tests also unpack each icon
+size and check the available appearances. Run
+`cargo test --locked -p airwindows-package the_opening_meets_the_center_seam`
+to check the suite artwork’s bounds and center seam.
 The original app packaging, entitlements layout and desktop
 inventory adapt [rsMeter](https://github.com/robhanlon22/rsMeter/tree/47fbe0b/xtask)
 under its [MIT license](LICENSE).

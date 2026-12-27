@@ -11,7 +11,7 @@ mod icon;
 #[cfg(feature = "desktop")]
 pub use desktop::{App, Desktop};
 #[cfg(feature = "desktop")]
-pub use icon::Icon;
+pub use icon::{Artwork, Icon};
 
 fn xml(value: &str) -> String {
     value

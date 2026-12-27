@@ -36,6 +36,7 @@ static void render(Face &face, NVGcontext *vg, int font, const std::string &dir)
     assert(glGetError() == GL_NO_ERROR);
     // Check the ring, centre and face contrast on every jack. A clear
     // framebuffer, missing child or clipped column must fail the render.
+    assert((pixels[4 * 4] < 100) == settings::preferDarkPanels);
     constexpr int ringOffset = 18;
     for (auto port : face.getPorts())
     {
@@ -44,9 +45,10 @@ static void render(Face &face, NVGcontext *vg, int font, const std::string &dir)
         assert(x >= 0 && x < w - ringOffset && y >= 0 && y < h);
         const auto index = (h - 1 - y) * stride + 4 * x;
         assert(pixels[index + 2] < 45);
-        assert(pixels[index + 4 * ringOffset + 2] > 55);
+        const auto ring = pixels[index + 4 * ringOffset + 2];
+        assert(ring > 30 && (ring > 150) == settings::preferDarkPanels);
     }
-    auto path = dir + "/" + face.spec.slug + ".png";
+    auto path = dir + "/" + face.spec.slug + (settings::preferDarkPanels ? ".png" : "-light.png");
     const auto *lastRow = pixels.data() + (h - 1) * stride;
     assert(stbi_write_png(path.c_str(), w, h, 4, lastRow, -int(stride)));
     nvgluBindFramebuffer(nullptr);
@@ -106,16 +108,20 @@ int main(int argc, char **argv)
             if ((!empty && !s.count) || (!largest && s.count == Slots) ||
                 s.slug == "rsPurestGain" || s.slug == "rsGalactic")
             {
-                render(*view, vg, font, argv[2]);
-                ++painted;
+                for (bool dark : {true, false})
+                {
+                    settings::preferDarkPanels = dark;
+                    render(*view, vg, font, argv[2]);
+                    ++painted;
+                }
             }
             empty |= s.count == 0;
             largest |= s.count == Slots;
         }
-        assert(painted == 4 && empty && largest);
+        assert(painted == 8 && empty && largest);
     }
     contextSet(nullptr);
-    std::printf("%u module browser layouts and four panel renders passed on %s.\n", rsaw_count(),
+    std::printf("%u module browser layouts and eight panel renders passed on %s.\n", rsaw_count(),
                 glGetString(GL_RENDERER));
     nvgDeleteGL2(vg);
 #ifdef __APPLE__

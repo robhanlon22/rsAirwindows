@@ -27,6 +27,33 @@ fn rgb([r, g, b]: [f32; 3]) -> u32 {
     byte(r) << 16 | byte(g) << 8 | byte(b)
 }
 
+// Keep hue and channel ratios. On white, attenuate bright greens more
+// than blues so the overlaid traces stay distinct from the paper.
+fn ink(color: u32, dark: bool) -> u32 {
+    if dark {
+        return color;
+    }
+    let [_, r, g, b] = color.to_be_bytes();
+    let brightness = (f32::from(r) + 2. * f32::from(g) + f32::from(b)) / (4. * 255.);
+    let scale = (0.78 - 0.38 * brightness) / 255.;
+    rgb([r, g, b].map(|byte| f32::from(byte) * scale))
+}
+
+// A fading emitter approaches black. On light paper the same envelope
+// must instead fade into white, without reversing red and green.
+fn emission(channels: [f32; 3], dark: bool) -> u32 {
+    if dark {
+        return rgb(channels);
+    }
+    let value = channels.map(|v| v.clamp(0., 1.));
+    let level = value.into_iter().fold(0., f32::max);
+    rgb(value.map(|v| 1. - level + 0.54 * v))
+}
+
+fn clip(dark: bool) -> u32 {
+    if dark { 0xff0000 } else { 0xc61724 }
+}
+
 fn zero(x: f32) -> f32 {
     (x.sqrt() * 6. - 6.).min(192.)
 }
@@ -83,7 +110,7 @@ impl<T: Copy + Default> History<T> {
                 paint(c, Rect::new(x, area.y, step, area.h), frame);
             }
             let x = area.x + self.cursor as f32 * step;
-            c.line([x, area.y], [x, area.y + area.h], 1., 0xd5dbdd);
+            c.line([x, area.y], [x, area.y + area.h], 1., c.colors.ink);
         });
     }
 }
@@ -121,12 +148,17 @@ impl Meter {
     pub(crate) fn draw(&self, c: &mut Canvas<'_>, area: Rect, blend: f32) {
         let edge = edge(area);
         let plot = Rect::new(area.x + edge, area.y, area.w - edge * 2., area.h);
+        let (paper, rule, label) = if c.colors.dark {
+            (0x080b0d, 0x384145, 0xc2ccce)
+        } else {
+            (c.colors.well, 0xc1c8cd, c.colors.secondary)
+        };
         match self {
             Self::None => (),
             Self::Strip(strip) => strip.draw(c, area),
             Self::Dots(history) => {
-                c.rect(area, 0x080b0d);
-                grid(c, plot, 0x384145);
+                c.rect(area, paper);
+                grid(c, plot, rule);
                 history.draw(c, plot, dots);
                 legends(
                     c,
@@ -135,13 +167,13 @@ impl Meter {
                     DB,
                     "Hz",
                     "dB",
-                    0xc2ccce,
+                    label,
                 );
             }
             Self::Tone(history, tone) => {
-                c.rect(area, 0x080b0d);
+                c.rect(area, paper);
                 tone.backdrop(c, plot);
-                grid(c, plot, 0x384145);
+                grid(c, plot, rule);
                 history.draw(c, plot, |c, column, frame| frame.draw(c, column, blend));
                 legends(
                     c,
@@ -150,7 +182,7 @@ impl Meter {
                     ["900", "210", "100", "60", "45", "35", "30"],
                     "dB",
                     "Hz",
-                    0xc2ccce,
+                    label,
                 );
             }
         }
@@ -210,7 +242,7 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
             let excess = (peak - 196.).min(196.) * scale;
             c.rect(
                 Rect::new(area.x, area.y + area.h - excess, area.w, excess),
-                0xff0000,
+                clip(c.colors.dark),
             );
         }
         if rms > 0. {
@@ -222,7 +254,7 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
                     (rms * 1.618 + 1.) * area.w,
                     (8. * rms * scale).max(1.),
                 ),
-                rgb([dot * 0.1, dot * 0.33, dot]),
+                emission([dot * 0.1, dot * 0.33, dot], c.colors.dark),
             );
         }
         if peak > 1. && peak < 196. {
@@ -245,7 +277,7 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
                     (rms * 1.618 + 1.) * area.w,
                     h,
                 ),
-                color,
+                ink(color, c.colors.dark),
             );
         }
     }
@@ -254,6 +286,25 @@ fn dots(c: &mut Canvas<'_>, area: Rect, frame: Reading) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_strips_decay_to_their_own_paper_without_reversing_hue() {
+        for dark in [false, true] {
+            let paper = if dark { 0 } else { 0xffffff };
+            assert_eq!(emission([0.; 3], dark), paper);
+            for channel in 0..3 {
+                let mut previous = 0;
+                for step in 1..=64 {
+                    let mut light = [0.; 3];
+                    light[channel] = step as f32 / 64.;
+                    let cell = emission(light, dark).to_be_bytes();
+                    let strength = cell[channel + 1] - cell[(channel + 1) % 3 + 1];
+                    assert!(strength > previous);
+                    previous = strength;
+                }
+            }
+        }
+    }
 
     #[test]
     fn changing_width_keeps_the_newest_columns_in_write_order() {

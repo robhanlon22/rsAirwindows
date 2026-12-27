@@ -16,6 +16,7 @@ use std::{
     cell::{Cell, RefCell},
     rc::Rc,
     sync::Arc,
+    time::{Duration, Instant},
 };
 
 #[cfg(not(target_os = "macos"))]
@@ -137,6 +138,9 @@ struct State {
     renderer: RefCell<Renderer>,
     atlas: Arc<dyn PlatformAtlas>,
     dimensions: Cell<WindowSize>,
+    appearance: Cell<WindowAppearance>,
+    sampled: Cell<Instant>,
+    appearance_changed: RefCell<Option<Box<dyn FnMut()>>>,
     mouse: Cell<Point<Pixels>>,
     #[cfg(not(target_os = "macos"))]
     retry_draw: Cell<bool>,
@@ -181,6 +185,11 @@ impl Surface {
         let surface = Self(Rc::new(State {
             renderer: RefCell::new(renderer),
             atlas,
+            appearance: Cell::new(
+                crate::appearance::current(&ctx).unwrap_or(WindowAppearance::Dark),
+            ),
+            sampled: Cell::new(Instant::now()),
+            appearance_changed: RefCell::default(),
             ctx,
             dimensions: Cell::new(dimensions),
             mouse: Cell::default(),
@@ -192,6 +201,30 @@ impl Surface {
         }));
         surface.resized(dimensions);
         Ok(surface)
+    }
+
+    // Reuse the child's UI timer. Desktop notifications must never outlive
+    // the plug-in, and opening an editor must not change the host's theme.
+    pub(super) fn refresh_appearance(&self, showing: bool) {
+        let interval = if cfg!(target_os = "linux") {
+            1_000
+        } else {
+            250
+        };
+        if !showing && self.0.sampled.get().elapsed() < Duration::from_millis(interval) {
+            return;
+        }
+        self.0.sampled.set(Instant::now());
+        if let Some(next) = crate::appearance::current(self.context())
+            && next != self.0.appearance.get()
+            && let Ok(mut observer) = self.0.appearance_changed.try_borrow_mut()
+        {
+            self.0.appearance.set(next);
+            if let Some(changed) = observer.as_mut() {
+                changed();
+            }
+            self.0.ctx.request_redraw();
+        }
     }
 
     #[cfg(target_os = "macos")]
@@ -298,7 +331,7 @@ impl PlatformWindow for Surface {
         self.0.dimensions.get().scale_factor as f32
     }
     fn appearance(&self) -> WindowAppearance {
-        WindowAppearance::Dark
+        self.0.appearance.get()
     }
     fn display(&self) -> Option<Rc<dyn PlatformDisplay>> {
         None
@@ -394,7 +427,9 @@ impl PlatformWindow for Surface {
     fn on_should_close(&self, _: Box<dyn FnMut() -> bool>) {}
     fn on_hit_test_window_control(&self, _: Box<dyn FnMut() -> Option<WindowControlArea>>) {}
     fn on_close(&self, _: Box<dyn FnOnce()>) {}
-    fn on_appearance_changed(&self, _: Box<dyn FnMut()>) {}
+    fn on_appearance_changed(&self, callback: Box<dyn FnMut()>) {
+        *self.0.appearance_changed.borrow_mut() = Some(callback);
+    }
     #[cfg(target_os = "windows")]
     fn get_raw_handle(&self) -> windows::Win32::Foundation::HWND {
         if let Ok(handle) = self.window_handle()

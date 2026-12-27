@@ -463,7 +463,8 @@ impl Console {
 
     /// Route a baseview event. Scale is physical pixels per parent logical unit.
     /// Forward moves and releases outside the desk too, so drags can finish.
-    /// Returns whether the desk handled the event.
+    /// Returns whether the desk handled the event. Tab past either end
+    /// releases focus and returns false so the parent can continue navigation.
     pub fn event(&mut self, event: &Event, scale: f32, area: Rect) -> bool {
         if matches!(
             event,
@@ -496,6 +497,22 @@ impl Console {
         }
         let desk = self.desk.get_mut();
         desk.resize(size);
+        if let Event::Keyboard(key) = event
+            && key.state == KeyState::Down
+            && key.key == Key::Named(NamedKey::Tab)
+            && !key.modifiers.ctrl()
+            && !key.modifiers.meta()
+            && desk.drag.is_none()
+            && let Some(i) = desk.focus
+            && if key.modifiers.shift() {
+                i == 0
+            } else {
+                i + 1 == desk.layout.controls.len()
+            }
+        {
+            desk.cancel();
+            return false;
+        }
         let zoom = desk.layout.zoom;
         if let Event::Mouse(mouse) = event {
             if let MouseEvent::CursorMoved { position, .. } = mouse {

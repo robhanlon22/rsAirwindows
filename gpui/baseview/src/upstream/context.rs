@@ -13,7 +13,7 @@ use std::time::Duration;
 /// use to perform various operations on the window itself.
 #[derive(Clone)]
 pub struct WindowContext {
-    inner: platform::WindowContext,
+    pub(crate) inner: platform::WindowContext,
 }
 
 impl WindowContext {

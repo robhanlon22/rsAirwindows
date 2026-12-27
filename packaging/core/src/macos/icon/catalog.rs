@@ -45,11 +45,9 @@ impl Icon {
         self.render(1024, false)?
             .save_png(source.join("Assets/Solid.png"))
             .map_err(Error::other)?;
-        let night = match self {
-            Self::Square => "srgb:0.14510,0.16863,0.23922,1.00000",
-            Self::Stack => "srgb:0.22353,0.14902,0.22353,1.00000",
-            Self::Ring => "srgb:0.08627,0.19216,0.20000,1.00000",
-        };
+        let [_, r, g, b] = self.dark_background.to_be_bytes();
+        let [r, g, b] = [r, g, b].map(|value| f64::from(value) / 255.);
+        let night = format!("srgb:{r:.5},{g:.5},{b:.5},1.00000");
         let document = json!({
             "fill-specializations": [
                 {"value": {"solid": "srgb:0.87059,0.87059,0.84706,1.00000"}},
@@ -89,27 +87,25 @@ impl Icon {
 
 #[test]
 fn both_appearances_are_compiled_into_the_app_catalog() -> io::Result<()> {
-    for icon in [Icon::Square, Icon::Stack, Icon::Ring] {
-        let dir = tempfile::tempdir()?;
-        if !icon.catalog(dir.path())? {
-            return Ok(());
-        }
-        let info = Command::new("/usr/bin/assetutil")
-            .current_dir(dir.path())
-            .args(["--info", "Assets.car"])
-            .output()?;
-        assert!(info.status.success());
-        let assets: Vec<serde_json::Value> = serde_json::from_slice(&info.stdout)?;
-        for mode in ["NSAppearanceNameAqua", "NSAppearanceNameDarkAqua"] {
-            assert!(
-                assets.iter().any(|asset| {
-                    asset["Name"] == "AppIcon"
-                        && asset["Appearance"] == mode
-                        && asset["AssetType"] == "IconImageStack"
-                }),
-                "missing {mode} for {icon:?}"
-            );
-        }
+    let dir = tempfile::tempdir()?;
+    if !super::SAMPLE.catalog(dir.path())? {
+        return Ok(());
+    }
+    let info = Command::new("/usr/bin/assetutil")
+        .current_dir(dir.path())
+        .args(["--info", "Assets.car"])
+        .output()?;
+    assert!(info.status.success());
+    let assets: Vec<serde_json::Value> = serde_json::from_slice(&info.stdout)?;
+    for mode in ["NSAppearanceNameAqua", "NSAppearanceNameDarkAqua"] {
+        assert!(
+            assets.iter().any(|asset| {
+                asset["Name"] == "AppIcon"
+                    && asset["Appearance"] == mode
+                    && asset["AssetType"] == "IconImageStack"
+            }),
+            "missing {mode}"
+        );
     }
     Ok(())
 }

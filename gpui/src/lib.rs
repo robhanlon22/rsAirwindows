@@ -6,16 +6,21 @@
 //! On X11, the child has its own event thread. Send observations to that thread
 //! and route host-only work back to the host, never through the audio callback.
 //!
-//! A view gets one opaque window, mouse input and a configurable refresh timer.
+//! A view gets one opaque window, mouse input, keyboard navigation for buttons
+//! and a configurable refresh timer. Choose a [Palette] for the window's current
+//! appearance at render time.
 //! Menus, application shutdown, credentials, file dialogs and clipboard access
 //! stay with the host. Views must not start long-running or detached workers.
 
+mod appearance;
 mod embedded;
+mod palette;
 mod platform;
 mod surface;
 
 pub use baseview;
 pub use gpui;
+pub use palette::Palette;
 pub use raw_window_handle;
 pub use surface::Surface;
 
@@ -161,6 +166,7 @@ impl<H: WindowHandler> WindowHandler for Driver<H> {
             #[cfg(target_os = "macos")]
             self.surface.show_child(visible);
             if visible {
+                self.surface.refresh_appearance(true);
                 self.surface.context().request_redraw();
             }
         }
@@ -183,6 +189,7 @@ impl<H: WindowHandler> WindowHandler for Driver<H> {
 
     fn on_timer(&self, timer: &TimerHandle) {
         if self.requested.load(Relaxed) {
+            self.surface.refresh_appearance(false);
             #[cfg(not(target_os = "macos"))]
             self.surface.retry();
             self.inner.on_timer(timer);

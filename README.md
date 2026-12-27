@@ -21,7 +21,10 @@ It includes all 565 effects in that macOS catalog and
 [Rust API](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/) ·
 [Changelog](CHANGELOG.md) · [Contributing](CONTRIBUTING.md)
 
-![ConsoleX3 showing peak and slew above four EQ bands, dynamics, filters, input and fader](editor/ConsoleX3.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="editor/ConsoleX3-light.png">
+  <img alt="ConsoleX3 showing peak and slew above four EQ bands, dynamics, filters, input and fader" src="editor/ConsoleX3.png">
+</picture>
 
 ## Build
 

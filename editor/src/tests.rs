@@ -31,6 +31,30 @@ fn key(desk: &mut Desk, key: Key) {
     );
 }
 
+#[test]
+fn embedded_tab_returns_to_the_parent_at_both_ends_of_every_desk() {
+    use keyboard_types::{KeyState, KeyboardEvent, Modifiers};
+    for desc in consoles() {
+        let mut console = Console::new(panel(desc)).unwrap();
+        let size = console.size();
+        let rect = Rect::new(0., 0., size.width as f32, size.height as f32);
+        let count = desc.params.len() + usize::from(desc.name.starts_with("ConsoleX3"));
+        for modifiers in [Modifiers::empty(), Modifiers::SHIFT] {
+            let tab = Event::Keyboard(KeyboardEvent {
+                key: Key::Named(NamedKey::Tab),
+                state: KeyState::Down,
+                modifiers,
+                ..Default::default()
+            });
+            for _ in 0..count {
+                assert!(console.event(&tab, 1., rect), "{}", desc.name);
+            }
+            assert!(!console.event(&tab, 1., rect), "{}", desc.name);
+            assert!(console.edits().is_empty());
+        }
+    }
+}
+
 fn move_to(desk: &mut Desk, [x, y]: [f32; 2]) {
     desk.event(
         &Event::Mouse(MouseEvent::CursorMoved {
@@ -119,8 +143,10 @@ fn render_consoles() {
         for (suffix, scale) in [
             ("", 1.),
             ("-active", 1.),
+            ("-light", 1.),
             ("-active@2x", 2.),
             ("-signal", 1.),
+            ("-signal-light", 1.),
             ("-compact", 0.75),
             ("-wide", 1.),
             ("-portrait", 1.),
@@ -171,7 +197,17 @@ fn render_consoles() {
                 move_to(&mut d, control.area.mid());
             }
             let dims = d.layout.size;
-            let scene = d.scene(scale, renderer.sprite_atlas().as_ref(), &mut fonts);
+            let appearance = if suffix.ends_with("-light") {
+                crate::gpui::WindowAppearance::Light
+            } else {
+                crate::gpui::WindowAppearance::Dark
+            };
+            let scene = d.scene(
+                scale,
+                renderer.sprite_atlas().as_ref(),
+                &mut fonts,
+                appearance,
+            );
             let pixels = |n: u32| DevicePixels((n as f32 * scale) as i32);
             let frame = renderer
                 .render_scene_to_image(&scene, size(pixels(dims.width), pixels(dims.height)))
@@ -278,7 +314,13 @@ fn render_embedded_consoles() {
         let (w, h) = (dims.width as f32, dims.height as f32);
         let root = Rect::new(0., 0., w + 160., h + 60.);
         let atlas = renderer.sprite_atlas();
-        let mut canvas = Canvas::new(root, 2., atlas.as_ref(), &mut fonts);
+        let mut canvas = Canvas::new(
+            root,
+            2.,
+            atlas.as_ref(),
+            &mut fonts,
+            crate::Palette::cobalt(crate::gpui::WindowAppearance::Dark),
+        );
         canvas.rect(root, 0x123456);
         // A clipped desk must reflow just like a standalone Retina surface.
         canvas.clip(Rect::new(130., 30., w - 10., h), |c| {
@@ -296,7 +338,12 @@ fn render_embedded_consoles() {
             .expect("embedded");
         let mut standalone = desk(desc);
         standalone.resize(dims);
-        let scene = standalone.scene(2., renderer.sprite_atlas().as_ref(), &mut fonts);
+        let scene = standalone.scene(
+            2.,
+            renderer.sprite_atlas().as_ref(),
+            &mut fonts,
+            crate::gpui::WindowAppearance::Dark,
+        );
         let reference = renderer
             .render_scene_to_image(
                 &scene,

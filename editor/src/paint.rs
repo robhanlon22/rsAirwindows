@@ -1,20 +1,12 @@
-//! Graphite desk, shared type, scales and controls.
-use crate::gpui::{PlatformAtlas, Scene};
+//! Desk type, scales and controls. Live measurements keep their own colors.
+use crate::Palette;
+use crate::gpui::{PlatformAtlas, Scene, WindowAppearance};
 use crate::units::{entry_unit, readout};
 use crate::{
     canvas::{Canvas, Rect, Type},
     desk::{Desk, fader_y},
     layout::Control,
 };
-
-const SURFACE: u32 = 0x1b1f21;
-const SILK: u32 = 0xf1f0eb;
-const SOFT: u32 = 0xcbd1d2;
-const RULE: u32 = 0x727d80;
-const FREQUENCY: u32 = 0x99becd;
-const FOCUS: u32 = 0x80d4f3;
-const SIGNAL: u32 = 0x90e3bb;
-const OFF: u32 = 0x080b0c;
 
 fn arc(c: &mut Canvas<'_>, origin: [f32; 2], radius: f32, end: f32, width: f32, color: u32) {
     let count = (72. * end).ceil() as usize;
@@ -78,19 +70,32 @@ fn short_label<'a>(c: &mut Canvas<'_>, label: &'a str, size: f32, width: f32) ->
     }
 }
 
-fn lamp(c: &mut Canvas<'_>, [x, y]: [f32; 2], light: Option<(u32, f32)>) {
-    if let Some((color, level)) = light {
+#[derive(Clone, Copy)]
+struct Lamp {
+    color: u32,
+    level: f32,
+    clip: bool,
+}
+
+fn lamp(c: &mut Canvas<'_>, [x, y]: [f32; 2], light: Option<Lamp>) {
+    if let Some(Lamp { color, level, clip }) = light {
         let rect = Rect::new(x - 3., y - 3., 6., 6.);
-        c.rect(rect, 0x393f40);
+        c.rect(rect, if c.colors.dark { 0x393f40 } else { 0xc7cdd0 });
         c.tint(rect, color, level.clamp(0., 1.));
+        if clip && level > 0. {
+            // A cap is still visible when the red tint is faint.
+            c.rect(Rect::new(x - 4., y - 6., 8., 2.), c.colors.ink);
+        }
     }
 }
 
-fn tint(label: &str, active: bool) -> u32 {
+fn tones(colors: Palette, label: &str, active: bool) -> (u32, u32) {
     match label.rsplit(' ').next() {
-        _ if active => FOCUS,
-        Some("Freq" | "Frequency" | "Highpass" | "Lowpass" | "Crossover" | "Display") => FREQUENCY,
-        _ => SOFT,
+        _ if active => (colors.focus, colors.focus),
+        Some("Freq" | "Frequency" | "Highpass" | "Lowpass" | "Crossover" | "Display") => {
+            (colors.frequency, colors.frequency)
+        }
+        _ => (colors.accent, colors.fill),
     }
 }
 
@@ -127,9 +132,9 @@ fn dial(
     value: f32,
     text: &str,
     highlight: bool,
-    light: Option<(u32, f32)>,
+    light: Option<Lamp>,
 ) {
-    let tint = tint(label, highlight);
+    let (tint, fill) = tones(c.colors, label, highlight);
     let compact = area.h < 78.;
     let geometry = Dial::new(area);
     let center = geometry.center;
@@ -143,17 +148,17 @@ fn dial(
             geometry.label,
             label_size,
             true,
-            if highlight { tint } else { SILK },
+            if highlight { tint } else { c.colors.ink },
         );
     }
-    let stroke = (radius * 0.11).clamp(1.5, 3.);
-    arc(c, center, radius, 1., 1.5, RULE);
-    arc(c, center, radius, value, stroke, tint);
+    let stroke = (radius * 0.115).clamp(1.75, 4.);
+    arc(c, center, radius, 1., 1.5, c.colors.track);
+    arc(c, center, radius, value, stroke, fill);
     c.line(
         polar(center, radius * 0.58, value),
         polar(center, radius + 2., value),
-        stroke,
-        SILK,
+        stroke.min(3.),
+        c.colors.ink,
     );
     lamp(c, center, light);
     let font_size = fit_text(c, text, area.w - 4., if compact { 12. } else { 14. });
@@ -166,10 +171,10 @@ fn strip(
     value: f32,
     text: &str,
     highlight: bool,
-    light: Option<(u32, f32)>,
+    light: Option<Lamp>,
 ) {
     let area = ctrl.area;
-    let color = tint(ctrl.label, highlight);
+    let (color, fill) = tones(c.colors, ctrl.label, highlight);
     let inset = if area.w < 144. { 4. } else { 8. };
     let left = area.x + inset;
     let right = area.x + area.w - inset;
@@ -187,16 +192,16 @@ fn strip(
         [left + offset + w / 2., y],
         size,
         true,
-        if highlight { color } else { SILK },
+        if highlight { color } else { c.colors.ink },
     );
     let height = fit_text(c, text, right - left - w - offset - 4., size);
     let width = c.width(text, height, true);
     c.label(text, [right - width / 2., y], height, true, color);
     let y = (y + size * 0.8).min(area.y + area.h - 2.);
     let x = left + (right - left) * value;
-    c.line([left, y], [right, y], 1., RULE);
-    c.line([left, y], [x, y], 2., color);
-    c.line([x, y - 2.], [x, y + 2.], 2., SILK);
+    c.line([left, y], [right, y], 1., c.colors.track);
+    c.line([left, y], [x, y], 2., fill);
+    c.line([x, y - 2.], [x, y + 2.], 2., c.colors.ink);
 }
 
 fn fader(
@@ -205,7 +210,7 @@ fn fader(
     value: f32,
     text: &str,
     highlight: bool,
-    light: Option<(u32, f32)>,
+    light: Option<Lamp>,
     marks: &[(f32, &str)],
 ) {
     let area = ctrl.area;
@@ -215,7 +220,7 @@ fn fader(
     let labels = area.w >= 82.;
     let track = x + if labels { 13. } else { 5. };
     let height = fit_text(c, text, area.w - 3., 14.);
-    let color = tint(ctrl.label, highlight);
+    let (color, fill) = tones(c.colors, ctrl.label, highlight);
     c.label(text, [x, area.y + area.h - 10.], height, true, color);
     if !ctrl.label.is_empty() {
         c.label(
@@ -223,15 +228,23 @@ fn fader(
             [x, area.y + 10.],
             13.,
             true,
-            if highlight { FOCUS } else { SILK },
+            if highlight {
+                c.colors.focus
+            } else {
+                c.colors.ink
+            },
         );
     }
     lamp(c, [track, area.y + 10.], light);
-    c.line([track, y0], [track, y1], 5., OFF);
+    c.line([track, y0], [track, y1], 5., c.colors.track);
     for &(pos, label) in marks {
         let y = fader_y(ctrl, pos);
         let reference = label == "0";
-        let color = if reference { SILK } else { SOFT };
+        let color = if reference {
+            c.colors.ink
+        } else {
+            c.colors.secondary
+        };
         let length = if reference { 17. } else { 9. };
         c.line([track - 9. - length, y], [track - 9., y], 1., color);
         if labels {
@@ -239,19 +252,23 @@ fn fader(
         }
     }
     let y = fader_y(ctrl, value);
-    c.rect(Rect::new(track - 16., y - 3., 32., 6.), color);
+    c.rect(Rect::new(track - 16., y - 3., 32., 6.), fill);
 }
 
 impl Desk {
-    fn entry(&self, ctrl: Control, typing: &str) -> (String, u32) {
+    fn entry(&self, ctrl: Control, typing: &str, colors: Palette) -> (String, u32) {
         let unit = if typing.ends_with('%') {
             ""
         } else {
             entry_unit(self.panel.desc, ctrl.id)
         };
         (
-            format!("{typing}▏{unit}"),
-            if self.invalid { 0xff909d } else { FOCUS },
+            format!("{}{typing}▏{unit}", if self.invalid { "! " } else { "" }),
+            if self.invalid {
+                colors.error
+            } else {
+                colors.focus
+            },
         )
     }
 
@@ -264,9 +281,9 @@ impl Desk {
         let font = 12. / zoom;
         let padding = 6. / zoom;
         let (value, color) = if let Some(typing) = &self.typing {
-            self.entry(ctrl, typing)
+            self.entry(ctrl, typing, c.colors)
         } else {
-            (readout(desc, ctrl.id, self.value(ctrl.id)), FOCUS)
+            (readout(desc, ctrl.id, self.value(ctrl.id)), c.colors.focus)
         };
         let value_w = c.width(&value, font, true);
         let names = desc
@@ -287,14 +304,14 @@ impl Desk {
         } else {
             0.
         };
-        c.rect(Rect::new(x, y, w, h), OFF);
+        c.rect(Rect::new(x, y, w, h), c.colors.well);
         if width > 0. {
             c.label(
                 name,
                 [x + padding + width / 2., y + h / 2.],
                 font,
                 true,
-                SILK,
+                c.colors.ink,
             );
         }
         c.label(
@@ -306,9 +323,21 @@ impl Desk {
         );
     }
 
-    pub(crate) fn scene(&self, scale: f32, atlas: &dyn PlatformAtlas, fonts: &mut Type) -> Scene {
+    pub(crate) fn scene(
+        &self,
+        scale: f32,
+        atlas: &dyn PlatformAtlas,
+        fonts: &mut Type,
+        appearance: WindowAppearance,
+    ) -> Scene {
         let area = self.bounds();
-        let mut c = Canvas::new(area, scale * self.layout.zoom, atlas, fonts);
+        let mut c = Canvas::new(
+            area,
+            scale * self.layout.zoom,
+            atlas,
+            fonts,
+            Palette::cobalt(appearance),
+        );
         self.paint(&mut c);
         c.finish()
     }
@@ -323,24 +352,37 @@ impl Desk {
         )
     }
 
-    fn indicator(&self, ctrl: Control, value: f32) -> Option<(u32, f32)> {
+    fn indicator(&self, ctrl: Control, value: f32, dark: bool) -> Option<Lamp> {
         if self.panel.desc.name == "ConsoleHChannel" && ctrl.label == "Pan" {
             // H's pan lamp crossfades squared red and green. The Buss
             // versions instead show the signal lost to clipping.
             let red = (value.powi(2) * 255.).round() as u32;
             let green = ((1. - value).powi(2) * 255.).round() as u32;
-            Some((red << 16 | green << 8, 1.))
+            Some(Lamp {
+                color: red << 16 | green << 8,
+                level: 1.,
+                clip: false,
+            })
         } else {
             ctrl.lamp.map(|idx| {
                 let level = self.lights[idx];
                 let clip = ctrl.label == "Pan" || (ctrl.label == "Tape Drive" && level >= 1.);
-                (if clip { 0xff584b } else { SIGNAL }, level)
+                let (warning, signal) = if dark {
+                    (0xff584b, 0x90e3bb)
+                } else {
+                    (0xbc1725, 0x006345)
+                };
+                Lamp {
+                    color: if clip { warning } else { signal },
+                    level,
+                    clip,
+                }
             })
         }
     }
 
     pub(crate) fn paint(&self, c: &mut Canvas<'_>) {
-        c.rect(self.bounds(), SURFACE);
+        c.rect(self.bounds(), c.colors.surface);
         self.meter.draw(c, self.layout.meter, self.blend);
         let active = self.active();
         let compact = self.layout.zoom < 0.875 && self.inspecting();
@@ -354,11 +396,15 @@ impl Desk {
                 .filter(|ctrl| r.contains(ctrl.area.mid()));
             let (title, color) =
                 if let (Some(ctrl), Some(typing), false) = (current, &self.typing, compact) {
-                    self.entry(ctrl, typing)
+                    self.entry(ctrl, typing, c.colors)
                 } else {
                     (
                         section.title.to_uppercase(),
-                        if current.is_some() { SILK } else { SOFT },
+                        if current.is_some() {
+                            c.colors.ink
+                        } else {
+                            c.colors.secondary
+                        },
                     )
                 };
             let font = fit_text(c, &title, r.w - 10., 13.);
@@ -368,7 +414,7 @@ impl Desk {
             let highlight = Some(i) == active;
             let value = self.value(ctrl.id);
             let text = readout(desc, ctrl.id, value);
-            let light = self.indicator(ctrl, value);
+            let light = self.indicator(ctrl, value, c.colors.dark);
             c.clip(ctrl.area, |c| {
                 if ctrl.fader {
                     fader(c, ctrl, value, &text, highlight, light, &self.layout.marks);
@@ -378,9 +424,18 @@ impl Desk {
                     dial(c, ctrl.area, ctrl.label, value, &text, highlight, light);
                 }
                 if Some(i) == self.focus {
-                    let [x, _] = ctrl.area.mid();
-                    let y = ctrl.area.y + ctrl.area.h - 1.;
-                    c.line([x - 12., y], [x + 12., y], 2., FOCUS);
+                    let area = ctrl.area;
+                    let mark = if ctrl.strip {
+                        Rect::new(area.x, area.y + 1., 3., area.h - 2.)
+                    } else {
+                        Rect::new(
+                            area.x + area.w * 0.2,
+                            area.y + area.h - 3.,
+                            area.w * 0.6,
+                            3.,
+                        )
+                    };
+                    c.rect(mark, c.colors.focus);
                 }
             });
         }

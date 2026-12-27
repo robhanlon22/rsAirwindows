@@ -1,6 +1,6 @@
 //! ConsoleX3. Three overlapping point fields and the colour of the
 //! accumulated fourteen-bin scores. All three keep running at every blend.
-use super::{Canvas, Reading, Rect, rgb, zero};
+use super::{Canvas, Reading, Rect, clip, ink, rgb, zero};
 use std::f32::consts::{GOLDEN_RATIO, PI};
 
 const BINS: usize = 14;
@@ -62,16 +62,17 @@ impl Column {
                         1.9 * area.w,
                         (201.9 - y) * scale,
                     ),
-                    0xff0000,
+                    clip(c.colors.dark),
                 );
             }
             if dot.peak <= 1. {
                 continue;
             }
+            let color = ink(dot.ink, c.colors.dark);
             let mut paint = |y: f32, width, height: f32, opacity| {
                 c.tint(
                     Rect::new(area.x, area.y + y * scale, width * area.w, height * scale),
-                    dot.ink,
+                    color,
                     opacity,
                 );
             };
@@ -178,10 +179,9 @@ impl Tone {
         Column(dots)
     }
 
-    // Map the original white balance onto graphite. Neutral stays dark,
-    // and even a sustained single-colour score cannot brighten the panel
-    // past the contrast needed for the three overlaid dot fields.
-    fn background(&self, y: f32) -> u32 {
+    // A single-color score adds that hue to graphite or absorbs the other
+    // channels from white. Neutral scores leave either paper unchanged.
+    fn background(&self, y: f32, dark: bool) -> u32 {
         let stop = self.stop;
         let amount = if y < stop {
             y / stop * (1. - stop)
@@ -190,9 +190,14 @@ impl Tone {
         } else {
             0.
         };
-        let neutral = self.tint.into_iter().fold(1., f32::min);
-        let [r, g, b] = self.tint.map(|v| (v - neutral) * amount * 0.14);
-        rgb([0.031 + r, 0.043 + g, 0.051 + b])
+        if dark {
+            let neutral = self.tint.into_iter().fold(1., f32::min);
+            let [r, g, b] = self.tint.map(|v| (v - neutral) * amount * 0.14);
+            rgb([0.031 + r, 0.043 + g, 0.051 + b])
+        } else {
+            let brightest = self.tint.into_iter().fold(0., f32::max);
+            rgb(self.tint.map(|v| 1. - (brightest - v) * amount * 0.105))
+        }
     }
 
     pub(super) fn backdrop(&self, c: &mut Canvas<'_>, area: Rect) {
@@ -201,7 +206,7 @@ impl Tone {
             let y = row as f32 / area.h;
             c.rect(
                 Rect::new(area.x, area.y + row as f32, area.w, 1.),
-                self.background(y),
+                self.background(y, c.colors.dark),
             );
         }
     }
@@ -237,7 +242,7 @@ mod tests {
     }
 
     #[test]
-    fn black_point_and_brightness_ceiling_hold_for_every_score_extreme() {
+    fn both_papers_limit_the_tint_at_every_score_extreme() {
         for tint in [
             [1.; 3],
             [1., 0., 1.],
@@ -252,10 +257,14 @@ mod tests {
                     ..Tone::default()
                 };
                 for row in 0..=200 {
-                    let bytes = tone.background(row as f32 / 200.).to_be_bytes();
-                    assert!(bytes.iter().all(|&v| v <= 49));
+                    let y = row as f32 / 200.;
+                    let bytes = tone.background(y, true).to_be_bytes();
+                    let light = tone.background(y, false).to_be_bytes();
+                    assert!(bytes[1..].iter().all(|&v| v <= 49));
+                    assert!(light[1..].iter().all(|&v| v >= 228));
                     if tint == [1.; 3] {
                         assert_eq!(bytes, [0, 8, 11, 13]);
+                        assert_eq!(light, [0, 255, 255, 255]);
                     }
                 }
             }

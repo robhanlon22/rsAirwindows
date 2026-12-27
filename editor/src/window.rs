@@ -38,9 +38,12 @@ impl Contents {
         if self.scale <= 0. {
             return;
         }
-        let scene = self
-            .desk
-            .scene(self.scale, surface.sprite_atlas().as_ref(), &mut self.fonts);
+        let scene = self.desk.scene(
+            self.scale,
+            surface.sprite_atlas().as_ref(),
+            &mut self.fonts,
+            surface.appearance(),
+        );
         surface.draw(&scene);
     }
 }

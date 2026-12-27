@@ -4,6 +4,7 @@ Choose any of 568 effects in the module browser. Each has its own
 patch identity. Every effect parameter has a knob, a depth control,
 and a control voltage (CV) input. To switch effects inside one module,
 use [Consolidated for Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
+Panels follow Rack’s light or dark panel preference.
 
 ## Install the module
 
@@ -25,8 +26,8 @@ file into the matching folder and relaunch Rack. Rack unpacks it for you.
    you patch **R IN**.
 3. Leave **Slow Fade** fully clockwise. Turn **Gain** left to reduce the
    level, then bring it back to the center.
-4. Patch a slow bipolar LFO into the blue jack next to **Gain**. Turn the
-   blue depth knob slightly clockwise. The level should rise and fall.
+4. Patch a slow bipolar LFO into the CV jack next to **Gain**. Turn the
+   depth knob slightly clockwise. The level should rise and fall.
    Move left of center to reverse the modulation.
 
 Right-click the panel for **Routing** and **Block size**. A four-frame

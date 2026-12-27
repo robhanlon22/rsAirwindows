@@ -6,7 +6,10 @@ Thirteen rsAirwindows plug-ins have resizable desks. Try
 The host’s parameter list and the desk use the same controls, defaults,
 and automation lanes.
 
-![ConsoleX3 displaying an equal blend of peak and slew with Tape Drive at 6 dB](ConsoleX3.png)
+<picture>
+  <source media="(prefers-color-scheme: light)" srcset="ConsoleX3-light.png">
+  <img alt="ConsoleX3 displaying an equal blend of peak and slew with Tape Drive at 6 dB" src="ConsoleX3.png">
+</picture>
 
 ## Resize the desk
 
@@ -32,8 +35,8 @@ adjacent samples. That change is **slew**.
 
 | Desk | How to read it |
 | --- | --- |
-| ConsoleX3 and ConsoleX3Mono | **Peak** shows level. **Slew** shows the sharpest change. **Zero** shows long gaps between sign changes. Read dB on the left and Hz on the right. Repeated overs raise the clip marks. All three measurements keep shading the dark background as you blend the views. |
-| ConsoleH and ConsoleX2, each in Channel, Pre, and Buss | The cursor writes one column at a time. Read peaks on the right in dB. RMS level affects dot size. Slew colors the peaks and the fastest changes turn white. Blue marks track the longest gap between sign changes against the Hz scale on the left. Red rises from the bottom at high levels. |
+| ConsoleX3 and ConsoleX3Mono | **Peak** shows level. **Slew** shows the sharpest change. **Zero** shows long gaps between sign changes. Read dB on the left and Hz on the right. Repeated overs raise the clip marks. All three measurements keep shading the background as you blend the views. |
+| ConsoleH and ConsoleX2, each in Channel, Pre, and Buss | The cursor writes one column at a time. Read peaks on the right in dB. RMS level affects dot size. Slew colors the peaks and the fastest changes turn white on dark panels or charcoal on light ones. Blue marks track the longest gap between sign changes against the Hz scale on the left. Red rises from the bottom at high levels. |
 | ConsoleXChannel, ConsoleXPre, and ConsoleXBuss | Left and right peaks spread from the center of a 33-column strip. Each mark combines level, slew, and spacing between zero crossings. The outer and middle rows fade at different speeds. Blue lingers longest. |
 | ConsoleR and ConsoleRMono | These desks have controls only, like the original ConsoleR editor. |
 
@@ -45,7 +48,7 @@ The small squares show the activity of individual stages.
 - On **X3**, the input and fader lamps read the signal before those
   controls. The threshold lamp shows gain reduction. **Tape Drive** gives
   the drive in dB. Its lamp follows the signal driving the tape stage,
-  goes dark on silence or bypass, and turns red at full scale. Mute the
+  dims on silence or bypass, and turns red with a bar above it at full scale. Mute the
   fader to see what still reaches the tape stage.
 - On **H** and **X2** Channel and Pre, the four dynamics lamps follow
   compression, gate, attack and release. H Channel’s pan light changes
@@ -54,8 +57,10 @@ The small squares show the activity of individual stages.
 
 **Display** affects only the open window. Reopening ConsoleX3 clears its
 history and restores the initial Peak/Slew blend. Neither the blend nor
-the history changes audio, presets, or automation. Meter colors stay dark
-and the editors do not load upstream skins.
+the history changes audio, presets, or automation. Switch the host window between [light](ConsoleX3-light.png) and [dark](ConsoleX3.png)
+to change the plot and controls together. The sweep continues from the
+same column. [Appearance detection](../gpui/README.md#appearance-and-focus)
+depends on the platform.
 
 ## Editing
 
@@ -112,8 +117,9 @@ draw the parent and desk into one scene. In this excerpt, `fonts` is a
 mutable reference to `Type` and `atlas` is the surface’s atlas.
 
 ```rust
-let mut canvas = Canvas::new(bounds, scale, atlas, fonts);
-canvas.rect(bounds, 0x1b1f21);
+let colors = airwindows_editor::Palette::cobalt(surface.appearance());
+let mut canvas = Canvas::new(bounds, scale, atlas, fonts, colors);
+canvas.rect(bounds, colors.surface);
 console.paint(&mut canvas, area);
 surface.draw(&canvas.finish());
 ```
@@ -125,6 +131,8 @@ Pass the same `area` to `console.event(&event, scale, area)`. Both calls
 use the parent’s physical pixels per logical unit for `scale`. Forward
 Baseview cursor moves and releases even outside the desk. Button and wheel
 events use the last pointer position. Route keys to the focused desk only.
+When Tab or Shift+Tab reaches the end of an embedded desk, `event`
+returns `false` so the parent can continue through its own controls.
 
 Redraw after handled input, when the pointer leaves the desk to clear a
 highlight, and when `console.refresh()` reports new values or meter data.
