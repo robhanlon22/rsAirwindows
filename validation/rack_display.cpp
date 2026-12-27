@@ -5,6 +5,8 @@
 #endif
 #include "../rack/src/bridge.cpp"
 #include <cassert>
+#include <climits>
+#include <cstddef>
 #include <cstdio>
 #include <memory>
 #include <stb_image_write.h>
@@ -16,6 +18,9 @@
 static void render(Face &face, NVGcontext *vg, int font, const std::string &dir)
 {
     const int w = 2 * face.box.size.x, h = 2 * face.box.size.y;
+    assert(w > 0 && h > 0);
+    const auto stride = std::size_t{4} * w;
+    assert(stride <= INT_MAX); // The PNG writer takes a signed byte stride.
     auto fb = nvgluCreateFramebuffer(vg, w, h, 0);
     assert(fb);
     nvgluBindFramebuffer(fb);
@@ -26,20 +31,24 @@ static void render(Face &face, NVGcontext *vg, int font, const std::string &dir)
     // Draw the real knobs and jacks without Rack's scene selection overlay.
     face.widget::Widget::draw({vg, face.box, fb});
     nvgEndFrame(vg);
-    std::vector<unsigned char> pixels(4 * w * h);
+    std::vector<unsigned char> pixels(stride * h);
     glReadPixels(0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
     assert(glGetError() == GL_NO_ERROR);
     // Check the ring, centre and face contrast on every jack. A clear
     // framebuffer, missing child or clipped column must fail the render.
+    constexpr int ringOffset = 18;
     for (auto port : face.getPorts())
     {
         Vec center = port->box.getCenter().mult(2);
-        auto index = 4 * ((h - 1 - int(center.y)) * w + int(center.x));
+        const int x = int(center.x), y = int(center.y);
+        assert(x >= 0 && x < w - ringOffset && y >= 0 && y < h);
+        const auto index = (h - 1 - y) * stride + 4 * x;
         assert(pixels[index + 2] < 45);
-        assert(pixels[index + 4 * 18 + 2] > 55);
+        assert(pixels[index + 4 * ringOffset + 2] > 55);
     }
     auto path = dir + "/" + face.spec.slug + ".png";
-    assert(stbi_write_png(path.c_str(), w, h, 4, pixels.data() + (h - 1) * w * 4, -4 * w));
+    const auto *lastRow = pixels.data() + (h - 1) * stride;
+    assert(stbi_write_png(path.c_str(), w, h, 4, lastRow, -int(stride)));
     nvgluBindFramebuffer(nullptr);
     nvgluDeleteFramebuffer(fb);
 }
