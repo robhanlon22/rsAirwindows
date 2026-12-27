@@ -7,7 +7,11 @@ use std::{
 #[cfg(feature = "desktop")]
 mod desktop;
 #[cfg(feature = "desktop")]
+mod icon;
+#[cfg(feature = "desktop")]
 pub use desktop::{App, Desktop};
+#[cfg(feature = "desktop")]
+pub use icon::Icon;
 
 fn xml(value: &str) -> String {
     value
