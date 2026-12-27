@@ -103,8 +103,9 @@ Keep one `Type` per surface and one `Console` per open desk on the UI thread.
 Pass the original processor metadata, value reader and meter subscription
 in `airwindows_panel::Panel`. If `Console::new(panel)` returns `None`, use
 generic controls. `Canvas::dial(area, label, text, value, active)` draws the
-same knob with a normalized value and your formatted readout. The parent
-handles interaction for generic controls.
+same knob with a normalized value and your formatted readout. Use
+`Canvas::dial_value_center(area)` to place a text field or menu at the
+displayed value. The parent handles interaction for generic controls.
 
 In the [draw callback](src/window.rs), import `gpui::PlatformWindow` to
 draw the parent and desk into one scene. In this excerpt, `fonts` is a

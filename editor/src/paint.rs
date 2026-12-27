@@ -11,8 +11,9 @@ const SURFACE: u32 = 0x1b1f21;
 const SILK: u32 = 0xf1f0eb;
 const SOFT: u32 = 0xcbd1d2;
 const RULE: u32 = 0x727d80;
-const ORANGE: u32 = 0xff913e;
-const BLUE: u32 = 0x79d0f3;
+const FREQUENCY: u32 = 0x99becd;
+const FOCUS: u32 = 0x80d4f3;
+const SIGNAL: u32 = 0x90e3bb;
 const OFF: u32 = 0x080b0c;
 
 fn arc(c: &mut Canvas<'_>, origin: [f32; 2], radius: f32, end: f32, width: f32, color: u32) {
@@ -33,6 +34,12 @@ fn polar([x, y]: [f32; 2], radius: f32, value: f32) -> [f32; 2] {
 }
 
 impl Canvas<'_> {
+    /// Center of the formatted value in [`Self::dial`], in logical units.
+    /// Use this for text entry, menu indicators and pointer hit testing.
+    pub fn dial_value_center(area: Rect) -> [f32; 2] {
+        Dial::new(area).readout
+    }
+
     /// Paint a console knob with a normalized value and a formatted readout.
     /// Allow at least 70 by 90 logical units and enough width for both strings.
     pub fn dial(&mut self, area: Rect, label: &str, text: &str, value: f32, active: bool) {
@@ -79,10 +86,37 @@ fn lamp(c: &mut Canvas<'_>, [x, y]: [f32; 2], light: Option<(u32, f32)>) {
     }
 }
 
-fn tint(label: &str) -> u32 {
-    match label {
-        "Freq" | "Highpass" | "Lowpass" | "Crossover" | "Display" => BLUE,
-        _ => ORANGE,
+fn tint(label: &str, active: bool) -> u32 {
+    match label.rsplit(' ').next() {
+        _ if active => FOCUS,
+        Some("Freq" | "Frequency" | "Highpass" | "Lowpass" | "Crossover" | "Display") => FREQUENCY,
+        _ => SOFT,
+    }
+}
+
+struct Dial {
+    center: [f32; 2],
+    radius: f32,
+    label: [f32; 2],
+    readout: [f32; 2],
+}
+
+impl Dial {
+    fn new(area: Rect) -> Self {
+        let [x, y] = area.mid();
+        let compact = area.h < 78.;
+        let pad = if compact { 15. } else { 21. };
+        let radius = (area.w * 0.38)
+            .min((area.h / 2. - pad) * 1.08)
+            .clamp(5., 54.);
+        let center = [x, y + radius * 0.18];
+        let gap = if compact { 9. } else { 13. };
+        Self {
+            center,
+            radius,
+            label: [x, center[1] - radius - gap],
+            readout: [x, center[1] + radius * 0.55 + gap],
+        }
     }
 }
 
@@ -95,55 +129,35 @@ fn dial(
     highlight: bool,
     light: Option<(u32, f32)>,
 ) {
-    let [x, y] = area.mid();
-    let tint = tint(label);
+    let tint = tint(label, highlight);
     let compact = area.h < 78.;
-    let pad = if compact { 15. } else { 21. };
-    let radius = (area.w * 0.38)
-        .min((area.h / 2. - pad) * 1.08)
-        .clamp(5., 54.);
-    let center = [x, y + radius * 0.18];
-    let label_y = center[1] - radius - if compact { 9. } else { 13. };
+    let geometry = Dial::new(area);
+    let center = geometry.center;
+    let radius = geometry.radius;
     if !label.is_empty() {
         let size = if compact { 12. } else { 13. };
         let label = short_label(c, label, size, area.w - 5.);
         let label_size = fit_text(c, label, area.w - 4., size);
         c.label(
             label,
-            [x, label_y],
+            geometry.label,
             label_size,
             true,
             if highlight { tint } else { SILK },
         );
     }
-    let stroke = (radius * 0.11).clamp(1.5, 3.5);
-    arc(
-        c,
-        center,
-        radius,
-        1.,
-        1.5,
-        if highlight { SILK } else { RULE },
-    );
+    let stroke = (radius * 0.11).clamp(1.5, 3.);
+    arc(c, center, radius, 1., 1.5, RULE);
     arc(c, center, radius, value, stroke, tint);
     c.line(
-        polar(center, radius * 0.64, value),
-        polar(center, radius + 1.5, value),
+        polar(center, radius * 0.58, value),
+        polar(center, radius + 2., value),
         stroke,
         SILK,
     );
     lamp(c, center, light);
     let font_size = fit_text(c, text, area.w - 4., if compact { 12. } else { 14. });
-    c.label(
-        text,
-        [
-            x,
-            center[1] + radius * 0.55 + if compact { 9. } else { 13. },
-        ],
-        font_size,
-        true,
-        tint,
-    );
+    c.label(text, geometry.readout, font_size, true, tint);
 }
 
 fn strip(
@@ -155,7 +169,7 @@ fn strip(
     light: Option<(u32, f32)>,
 ) {
     let area = ctrl.area;
-    let color = tint(ctrl.label);
+    let color = tint(ctrl.label, highlight);
     let inset = if area.w < 144. { 4. } else { 8. };
     let left = area.x + inset;
     let right = area.x + area.w - inset;
@@ -201,14 +215,15 @@ fn fader(
     let labels = area.w >= 82.;
     let track = x + if labels { 13. } else { 5. };
     let height = fit_text(c, text, area.w - 3., 14.);
-    c.label(text, [x, area.y + area.h - 10.], height, true, ORANGE);
+    let color = tint(ctrl.label, highlight);
+    c.label(text, [x, area.y + area.h - 10.], height, true, color);
     if !ctrl.label.is_empty() {
         c.label(
             "Fader",
             [x, area.y + 10.],
             13.,
             true,
-            if highlight { ORANGE } else { SILK },
+            if highlight { FOCUS } else { SILK },
         );
     }
     lamp(c, [track, area.y + 10.], light);
@@ -224,10 +239,7 @@ fn fader(
         }
     }
     let y = fader_y(ctrl, value);
-    c.rect(
-        Rect::new(track - 16., y - 3., 32., 6.),
-        if highlight { SILK } else { ORANGE },
-    );
+    c.rect(Rect::new(track - 16., y - 3., 32., 6.), color);
 }
 
 impl Desk {
@@ -239,7 +251,7 @@ impl Desk {
         };
         (
             format!("{typing}▏{unit}"),
-            if self.invalid { 0xff936f } else { BLUE },
+            if self.invalid { 0xff909d } else { FOCUS },
         )
     }
 
@@ -254,10 +266,7 @@ impl Desk {
         let (value, color) = if let Some(typing) = &self.typing {
             self.entry(ctrl, typing)
         } else {
-            (
-                readout(desc, ctrl.id, self.value(ctrl.id)),
-                tint(ctrl.label),
-            )
+            (readout(desc, ctrl.id, self.value(ctrl.id)), FOCUS)
         };
         let value_w = c.width(&value, font, true);
         let names = desc
@@ -325,7 +334,7 @@ impl Desk {
             ctrl.lamp.map(|idx| {
                 let level = self.lights[idx];
                 let clip = ctrl.label == "Pan" || (ctrl.label == "Tape Drive" && level >= 1.);
-                (if clip { 0xff584b } else { ORANGE }, level)
+                (if clip { 0xff584b } else { SIGNAL }, level)
             })
         }
     }
@@ -371,7 +380,7 @@ impl Desk {
                 if Some(i) == self.focus {
                     let [x, _] = ctrl.area.mid();
                     let y = ctrl.area.y + ctrl.area.h - 1.;
-                    c.line([x - 12., y], [x + 12., y], 2., BLUE);
+                    c.line([x - 12., y], [x + 12., y], 2., FOCUS);
                 }
             });
         }
