@@ -22,6 +22,9 @@ The macOS and AppKit modules are omitted. The local platform fixes are listed be
   taking keyboard focus can receive this event just before FocusIn. Sending
   it to the editor would cancel the first drag. A genuine transfer away
   from the child, including a keyboard grab, still reaches the editor.
+- [WindowContext](src/upstream/context.rs) makes its inner handle visible
+  to this crate. The [X11 settings reader](src/lib.rs) borrows the same
+  connection to follow the desktop theme without a second event loop.
 - [X11](src/upstream/platform/x11/mod.rs) widens the Xlib window ID to
   `u64` before checked conversion to `u32`. On i686 a direct conversion
   returns `Infallible`, which the upstream error type cannot propagate.

@@ -142,7 +142,7 @@ impl Platform for Host {
         Ok(Box::new(self.surface.clone()))
     }
     fn window_appearance(&self) -> WindowAppearance {
-        WindowAppearance::Dark
+        self.surface.appearance()
     }
     fn set_cursor_style(&self, style: CursorStyle) {
         self.surface.cursor(style);

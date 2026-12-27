@@ -6,8 +6,8 @@ use super::{
 };
 use anyhow::{Result, anyhow};
 use baseview::{
-    Event, EventStatus, HandlerError, MouseButton, MouseEvent, TimerHandle, WindowHandler,
-    WindowSize, dpi::NativeSize,
+    Event, EventStatus, HandlerError, MouseButton, MouseEvent, TimerHandle, WindowEvent,
+    WindowHandler, WindowSize, dpi::NativeSize,
 };
 use futures::FutureExt;
 use gpui::{
@@ -15,6 +15,7 @@ use gpui::{
     MouseMoveEvent, MouseUpEvent, Pixels, PlatformInput, PlatformWindow, Point, Render,
     WindowBounds, WindowHandle, WindowOptions, point, px,
 };
+use keyboard_types::{Key, KeyState, KeyboardEvent, NamedKey};
 use std::{
     cell::Cell,
     rc::Rc,
@@ -50,7 +51,16 @@ impl<V: Render> View<V> {
             ..Default::default()
         };
 
-        let opening = app.update(|cx| cx.open_window(options, move |_, cx| cx.new(build)));
+        let opening = app.update(|cx| {
+            cx.open_window(options, move |window, cx| {
+                cx.new(|cx| {
+                    // Redraw even a static or held view after a theme change.
+                    cx.observe_window_appearance(window, |_, _, cx| cx.notify())
+                        .detach();
+                    build(cx)
+                })
+            })
+        });
         tasks.run();
         let handle = opening
             .now_or_never()
@@ -81,6 +91,78 @@ impl<V: Render> View<V> {
             1
         }
     }
+
+    fn blur(&self) {
+        let _ = self
+            .app
+            .update(|cx| self.handle.update(cx, |_, window, cx| window.blur(cx)));
+    }
+
+    // Reserve only button navigation and activation when the host forwards
+    // keys. Do not steal space from the DAW if no button has focus.
+    fn key(&self, event: &KeyboardEvent) -> EventStatus {
+        let modifiers = event.modifiers;
+        if modifiers.ctrl() || modifiers.alt() || modifiers.meta() || event.is_composing {
+            return EventStatus::Ignored;
+        }
+        let key = match &event.key {
+            Key::Named(NamedKey::Tab) => "tab",
+            Key::Named(NamedKey::Enter) if !modifiers.shift() => "enter",
+            Key::Character(ch) if ch == " " && !modifiers.shift() => "space",
+            Key::Named(NamedKey::Escape) if event.state == KeyState::Down => "escape",
+            _ => return EventStatus::Ignored,
+        };
+        let focused = || {
+            self.app
+                .update(|cx| {
+                    self.handle
+                        .update(cx, |_, window, cx| window.focused(cx).is_some())
+                })
+                .unwrap_or(false)
+        };
+        if key != "tab" && !focused() {
+            return EventStatus::Ignored;
+        }
+        if key == "escape" {
+            self.blur();
+            return EventStatus::Captured;
+        }
+        let keystroke = gpui::Keystroke {
+            key: key.into(),
+            modifiers: gpui::Modifiers {
+                shift: modifiers.shift(),
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        if event.state == KeyState::Down {
+            self.surface
+                .send_input(PlatformInput::KeyDown(gpui::KeyDownEvent {
+                    keystroke,
+                    is_held: event.repeat,
+                    prefer_character_input: false,
+                }));
+            if key == "tab" {
+                let _ = self.app.update(|cx| {
+                    self.handle.update(cx, |_, window, cx| {
+                        if modifiers.shift() {
+                            window.focus_prev(cx);
+                        } else {
+                            window.focus_next(cx);
+                        }
+                    })
+                });
+            }
+        } else {
+            self.surface
+                .send_input(PlatformInput::KeyUp(gpui::KeyUpEvent { keystroke }));
+        }
+        if key == "tab" && !focused() {
+            EventStatus::Ignored
+        } else {
+            EventStatus::Captured
+        }
+    }
 }
 
 impl<V: Render> WindowHandler for View<V> {
@@ -102,8 +184,15 @@ impl<V: Render> WindowHandler for View<V> {
     }
 
     fn on_event(&self, event: Event) -> EventStatus {
-        let Event::Mouse(mouse) = event else {
-            return EventStatus::Ignored;
+        let mouse = match event {
+            Event::Mouse(mouse) => mouse,
+            Event::Keyboard(event) => return self.key(&event),
+            Event::Window(WindowEvent::Unfocused | WindowEvent::WillClose) => {
+                self.blur();
+                self.down.set(0);
+                return EventStatus::Ignored;
+            }
+            _ => return EventStatus::Ignored,
         };
         let position = self.surface.mouse_position();
         let button = gpui::MouseButton::Left;
@@ -134,6 +223,7 @@ impl<V: Render> WindowHandler for View<V> {
                 button: MouseButton::Left,
                 ..
             } => {
+                let _ = self.surface.context().focus();
                 let click_count = self.click_count(position);
                 self.down.set(click_count);
                 PlatformInput::MouseDown(MouseDownEvent {

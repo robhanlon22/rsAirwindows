@@ -9,7 +9,7 @@ on neither a plug-in SDK nor the Airwindows audio processors.
 
 | Use | When to choose it |
 | --- | --- |
-| [`Editor::attach`](src/lib.rs) | Render a `gpui::Render` view, handle primary mouse input, and refresh on a timer. |
+| [`Editor::attach`](src/lib.rs) | Render a `gpui::Render` view, handle primary mouse input and button navigation, and refresh on a timer. |
 | [`Editor::attach_scene`](src/lib.rs) | Draw your own `gpui::Scene` and handle raw Baseview events, including keyboard input. The [console desks](../editor/README.md#embedding-a-desk-in-a-gpui-scene) use this path. |
 
 Add `airwindows-gpui` as a path dependency or pin a Git revision of
@@ -58,6 +58,24 @@ let editor = Editor::attach(
 4. Drop the editor on the host UI thread before releasing the parent or
    unloading the module. On X11, closing the child or failing to start it
    joins the child’s event thread.
+
+## Appearance and focus
+
+Read `window.appearance()` in a GPUI view or `surface.appearance()` in a
+scene’s draw callback. Import `gpui::PlatformWindow` for the latter.
+Pick a [palette](src/palette.rs) on each draw. For example,
+`Palette::cobalt(surface.appearance())` returns the console colors.
+Changing appearance requests a redraw even when the signal is on hold.
+
+Embedded windows use the child view’s effective appearance on macOS,
+the system foreground color on Windows, or `GTK_THEME` and the screen’s
+XSETTINGS on X11. If the host provides no preference, the editor starts
+dark and keeps the last appearance it could read.
+
+In an attached GPUI view, include buttons in the tab order and draw
+a visible focus indicator. If the host sends keys, Tab and Shift+Tab
+move focus. Enter and Space activate the focused button. Escape clears
+focus. A scene handler receives raw key events and manages its own focus.
 
 ## Ownership
 
