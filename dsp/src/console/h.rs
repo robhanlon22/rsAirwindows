@@ -51,10 +51,7 @@ pub struct SmoothEq {
 
 impl SmoothEq {
     pub fn tune(&mut self, gains: [f64; 3], rate: f64, frames: usize, quiet: [usize; 2]) {
-        self.gains = gains.map(|control| {
-            let x = (control - 0.5) * 2.0;
-            1.0 + x * x.abs() * x.abs()
-        });
+        self.gains = gains.map(super::strip::tone_gain);
         match self.idle.advance(self.gains != [1.0; 3], frames, quiet) {
             Resume::Reset => {
                 self.high = Crossover::default();

@@ -148,6 +148,24 @@ pub struct Settings {
 }
 
 impl Settings {
+    /// Nominal attack, release and gate release times of a ConsoleX band.
+    /// These are the reciprocal coefficients in milliseconds.
+    #[cfg(feature = "meters")]
+    pub fn console_periods_ms(attack: f64, release: f64, gate_release: f64) -> [f64; 3] {
+        let rate = 96_000.;
+        let settings = Self::new(
+            [0., 0., attack, release],
+            [0., 0., 0., gate_release],
+            crate::math::scale(rate),
+        );
+        [
+            settings.compressor.attack,
+            settings.compressor.release,
+            settings.gate_release,
+        ]
+        .map(|step| 1000. / (rate * step))
+    }
+
     pub(crate) fn new(compressor: [f64; 4], gate: [f64; 4], scale: f64) -> Self {
         let [threshold, ratio, sustain, release] = gate;
         Self {

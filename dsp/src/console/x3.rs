@@ -11,6 +11,16 @@ use crate::{
     stages::SilentFrames,
 };
 
+/// Multiplier of a single X3 EQ pass. Mono uses the steeper original curve.
+pub fn band_gain(control: f64, mono: bool) -> f64 {
+    let gain = (control + 0.5).powf(3.0);
+    if mono {
+        (gain + 2.0) * 0.3333333
+    } else {
+        (gain + 3.0) * 0.25
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 struct Compression {
     response: Response,
@@ -135,14 +145,7 @@ impl Settings {
         let scale = crate::math::scale(self.compression.response.rate);
         let [lowpass, highpass] = cutoffs(lowpass, highpass, scale);
         Levels {
-            gain: [high, upper, lower, low].map(|x| {
-                let gain = (x + 0.5).powf(3.0);
-                if self.mono {
-                    (gain + 2.0) * 0.3333333
-                } else {
-                    (gain + 3.0) * 0.25
-                }
-            }),
+            gain: [high, upper, lower, low].map(|x| band_gain(x, self.mono)),
             width: [b - a, c - b, d - c].map(|width| 0.84 + width * 0.1666666),
             threshold: compressor::threshold(threshold),
             dry: compressor::dry_mix(mix),
@@ -457,6 +460,10 @@ impl<const N: usize, const DETECTORS: usize> Strip<N, DETECTORS> {
         // gain smoother can be several hundred frames between ticks.
         let tape = self.tape_mix.advance(settings.tape, comp.response.rate);
         let feed = self.eq[1].process(processed, &ticks, &levels);
+        #[cfg(feature = "meters")]
+        if tape > 0. {
+            super::meter::tape(feed, levels.tape * tape);
+        }
         let driven = std::array::from_fn(|i| self.channels[i].drive(feed[i], &levels, tape));
         let driven = self.eq[2].process(driven, &ticks, &levels);
         (driven, levels.highpass, levels.lowpass, levels.output)
