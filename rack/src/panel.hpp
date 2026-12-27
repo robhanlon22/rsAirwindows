@@ -33,11 +33,23 @@ struct Layout
     float trimSize() const { return count == 0 ? 70.f : 24.f; }
 };
 
-static const NVGcolor paper = nvgRGB(228, 230, 227);
-static const NVGcolor secondary = nvgRGB(166, 174, 180);
-static const NVGcolor silver = nvgRGB(203, 209, 210);
-static const NVGcolor warning = nvgRGB(255, 144, 157);
-static const NVGcolor blue = nvgRGB(101, 186, 242);
+struct PanelColors
+{
+    NVGcolor face, rail, ink, secondary, level, cv, warning, line, track, dial;
+};
+
+const PanelColors &panelColors()
+{
+    static const PanelColors dark = {
+        nvgRGB(25, 29, 38), nvgRGB(18, 21, 28), nvgRGB(245, 245, 247), nvgRGB(194, 201, 213),
+        nvgRGB(115, 158, 252), nvgRGB(129, 212, 229), nvgRGB(255, 180, 182),
+        nvgRGB(56, 62, 73), nvgRGB(116, 125, 140), nvgRGB(44, 50, 62)};
+    static const PanelColors light = {
+        nvgRGB(244, 244, 242), nvgRGB(229, 230, 231), nvgRGB(25, 30, 38), nvgRGB(57, 67, 82),
+        nvgRGB(52, 89, 197), nvgRGB(8, 76, 104), nvgRGB(134, 20, 38),
+        nvgRGB(198, 202, 207), nvgRGB(129, 136, 149), nvgRGB(255, 255, 255)};
+    return settings::preferDarkPanels ? dark : light;
+}
 
 void rect(NVGcontext *vg, float x, float y, float w, float h, NVGcolor color)
 {
@@ -69,6 +81,7 @@ void caption(NVGcontext *vg, float x, float y, float maxWidth, float size, const
 
 void dial(NVGcontext *vg, Vec at, float size, float position, bool atten)
 {
+    const auto &colors = panelColors();
     constexpr float range = 2.45f;
     const float r = size / 2;
     float angle = (position * 2 - 1) * range;
@@ -82,74 +95,74 @@ void dial(NVGcontext *vg, Vec at, float size, float position, bool atten)
         nvgStrokeWidth(vg, 2.f);
         nvgStroke(vg);
     };
-    arc(-range, range, nvgRGB(80, 89, 95));
+    arc(-range, range, colors.track);
     float zero = atten ? 0.f : -range;
     if (std::abs(angle - zero) > .001f)
-        arc(std::min(zero, angle), std::max(zero, angle), atten ? blue : silver);
-    disc(vg, 0, 1, r - 2, nvgRGB(9, 12, 14));
-    disc(vg, 0, 0, r - 3, nvgRGB(52, 57, 62));
+        arc(std::min(zero, angle), std::max(zero, angle), atten ? colors.cv : colors.level);
+    disc(vg, 0, 0, r - 3, colors.dial);
     nvgRotate(vg, angle);
-    rect(vg, -1, 3 - r, 2, r * .56f, atten ? blue : paper);
+    rect(vg, -1, 3 - r, 2, r * .56f, atten ? colors.cv : colors.ink);
     nvgRestore(vg);
 }
 
 void socketRing(NVGcontext *vg, Vec at, NVGcolor rim)
 {
-    disc(vg, at.x, at.y + 1, 11.5f, nvgRGB(12, 14, 18));
+    disc(vg, at.x, at.y, 11.5f, panelColors().rail);
     disc(vg, at.x, at.y, 10.f, rim);
-    disc(vg, at.x, at.y, 8.f, nvgRGB(67, 74, 79));
+    disc(vg, at.x, at.y, 8.f, nvgRGB(127, 137, 149));
     disc(vg, at.x, at.y, 6.f, nvgRGB(9, 11, 14));
 }
 
 void paint(NVGcontext *vg, int font, const Spec &s, const Layout &grid, unsigned mode,
            unsigned block, bool ready)
 {
+    const auto &colors = panelColors();
     const float w = grid.width;
     nvgSave(vg);
     nvgFontFaceId(vg, font);
-    rect(vg, 0, 0, w, 380, nvgRGB(34, 38, 42));
-    rect(vg, 0, 0, w, 41, nvgRGB(23, 26, 29));
-    rect(vg, 0, 326, w, 54, nvgRGB(23, 26, 29));
-    rect(vg, 0, 0, 1, 380, nvgRGB(76, 81, 87));
-    rect(vg, w - 1, 0, 1, 380, nvgRGB(12, 14, 17));
-    caption(vg, 10, 21, w - (s.count ? 58 : 20), 16, s.slug.substr(2), paper, NVG_ALIGN_LEFT);
+    rect(vg, 0, 0, w, 380, colors.face);
+    rect(vg, 0, 0, w, 41, colors.rail);
+    rect(vg, 0, 326, w, 54, colors.rail);
+    rect(vg, 0, 0, 1, 380, colors.line);
+    rect(vg, w - 1, 0, 1, 380, colors.line);
+    caption(vg, 10, 21, w - (s.count ? 58 : 20), 16, s.slug.substr(2), colors.ink, NVG_ALIGN_LEFT);
     if (s.count)
-        caption(vg, w - 10, 21, 34, 10, "± CV", blue, NVG_ALIGN_RIGHT);
+        caption(vg, w - 10, 21, 34, 10, "± CV", colors.cv, NVG_ALIGN_RIGHT);
 
     for (unsigned c = 1; c < grid.columns; ++c)
-        rect(vg, c * grid.pitch, 46, 1, 232, nvgRGB(60, 65, 70));
+        rect(vg, c * grid.pitch, 46, 1, 232, colors.line);
     for (unsigned i = 0; i < s.count; ++i)
     {
         auto center = grid.knob(i);
         float x = i / grid.rows * grid.pitch;
         caption(vg, x + 11, center.y - grid.knobSize() / 2 - 8, grid.pitch - 22, 11, s.labels[i],
-                paper, NVG_ALIGN_LEFT);
-        rect(vg, grid.atten(i).x + 11, center.y, .235f * grid.pitch - 16, 1, nvgRGB(66, 118, 154));
+                colors.ink, NVG_ALIGN_LEFT);
+        rect(vg, grid.atten(i).x + 11, center.y, .235f * grid.pitch - 16, 1, colors.cv);
     }
     for (unsigned i = 0; i < 2; ++i)
     {
         auto trim = grid.trim(i);
         if (!s.count)
-            caption(vg, trim.x, trim.y - 48, 120, 13, i ? "Output" : "Input", paper);
+            caption(vg, trim.x, trim.y - 48, 120, 13, i ? "Output" : "Input", colors.ink);
         else
-            caption(vg, trim.x + (i ? -24 : 24), trim.y, 22, 10, i ? "OUT" : "IN", secondary);
+            caption(vg, trim.x + (i ? -24 : 24), trim.y, 22, 10, i ? "OUT" : "IN", colors.secondary);
     }
     static const char *routes[] = {"SUM", "POLY", "PAIRS", "MIX", "SPLIT", "PACK"};
     float y = s.count ? 305 : 300;
     if (ready)
     {
-        caption(vg, w / 2, y - 6, w - 114, 9, routes[mode], blue);
-        caption(vg, w / 2, y + 6, w - 114, 10, std::to_string(block) + " smp", secondary);
+        caption(vg, w / 2, y - 6, w - 114, 9, routes[mode], colors.cv);
+        caption(vg, w / 2, y + 6, w - 114, 10, std::to_string(block) + " smp", colors.secondary);
     }
     else
     {
-        caption(vg, w / 2, y, w - 114, 10, "RATE", warning);
+        caption(vg, w / 2, y, w - 114, 10, "RATE", colors.warning);
     }
     for (unsigned i = 0; i < 4; ++i)
     {
         Vec p = grid.audio(i);
         static const char *ports[] = {"L IN", "R IN", "L OUT", "R OUT"};
-        caption(vg, p.x, 337, 29, 10, ports[i], i >= 2 ? paper : secondary);
+        caption(vg, p.x, 337, 29, 10, ports[i], i >= 2 ? colors.ink : colors.secondary);
     }
     nvgRestore(vg);
 }
@@ -175,7 +188,8 @@ struct Jack : app::PortWidget
     Jack() { box.size = Vec(24, 24); }
     void draw(const DrawArgs &args) override
     {
-        auto color = type == engine::Port::OUTPUT ? paper : portId < 2 ? secondary : blue;
+        const auto &colors = panelColors();
+        auto color = type == engine::Port::OUTPUT ? colors.ink : portId < 2 ? colors.secondary : colors.cv;
         app::PortWidget::draw(args);
         socketRing(args.vg, box.size.div(2), color);
     }

@@ -92,6 +92,8 @@ impl Type {
 
 /// One GPUI frame. Coordinates are logical and colors are 0xRRGGBB.
 pub struct Canvas<'a> {
+    /// Control colors for this frame, including embedded desks.
+    pub colors: crate::Palette,
     scene: Scene,
     offset: [f32; 2],
     mask: ContentMask<Pixels>,
@@ -102,7 +104,13 @@ pub struct Canvas<'a> {
 
 impl<'a> Canvas<'a> {
     /// Start a scene with a logical clip and physical pixels per logical unit.
-    pub fn new(area: Rect, scale: f32, atlas: &'a dyn PlatformAtlas, text: &'a mut Type) -> Self {
+    pub fn new(
+        area: Rect,
+        scale: f32,
+        atlas: &'a dyn PlatformAtlas,
+        text: &'a mut Type,
+        colors: crate::Palette,
+    ) -> Self {
         if text.scale != scale {
             atlas.remove_where(&mut |key| matches!(key, AtlasKey::Glyph(_)));
             text.scale = scale;
@@ -112,6 +120,7 @@ impl<'a> Canvas<'a> {
             text.glyphs.clear();
         }
         Self {
+            colors,
             scene: Scene::default(),
             offset: [0.; 2],
             mask: ContentMask {

@@ -4,6 +4,7 @@ One package adds 568 separate modules to the browser. Pick a sound by name.
 Each control has its own knob, modulation depth and CV input. To switch
 effects inside one module, use [Consolidated for
 Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
+Panels follow Rack’s light or dark panel preference.
 
 <!-- patch -->
 
@@ -17,8 +18,8 @@ Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
    digital full scale.
 3. Leave **Slow Fade** fully clockwise. Turn **Gain** a little to the left.
    Listen for a quieter signal, then reset Gain to its center.
-4. Patch a slow bipolar LFO to the blue jack on the Gain row. Turn the small
-   blue knob slightly clockwise. The output should rise and fall. Move it left
+4. Patch a slow bipolar LFO to the CV jack on the Gain row. Turn the small
+   depth knob slightly clockwise. The output should rise and fall. Move it left
    of center to reverse the motion.
 
 **IN** and **OUT** adjust the level before and after processing. Fully
