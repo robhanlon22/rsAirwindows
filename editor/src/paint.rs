@@ -156,11 +156,16 @@ fn strip(
 ) {
     let area = ctrl.area;
     let color = tint(ctrl.label);
-    let left = area.x + 8.;
-    let right = area.x + area.w - 8.;
-    let y = area.mid()[1] - 3.;
+    let inset = if area.w < 144. { 4. } else { 8. };
+    let left = area.x + inset;
+    let right = area.x + area.w - inset;
     let offset = if light.is_some() { 11. } else { 0. };
-    let size = if area.h < 21. { 10. } else { 12. };
+    let size = if area.h < 21. || area.w < 144. {
+        10.
+    } else {
+        12.
+    };
+    let y = (area.mid()[1] - 3.).max(area.y + size / 2.);
     let w = c.width(ctrl.label, size, true);
     lamp(c, [left + 3., y], light);
     c.label(
@@ -173,7 +178,7 @@ fn strip(
     let height = fit_text(c, text, right - left - w - offset - 4., size);
     let width = c.width(text, height, true);
     c.label(text, [right - width / 2., y], height, true, color);
-    let y = y + size * 0.8;
+    let y = (y + size * 0.8).min(area.y + area.h - 2.);
     let x = left + (right - left) * value;
     c.line([left, y], [right, y], 1., RULE);
     c.line([left, y], [x, y], 2., color);

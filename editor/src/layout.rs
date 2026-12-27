@@ -75,7 +75,11 @@ impl Layout {
         }
         let columns = plan.columns as f32;
         let rows = (plan.blocks.len() / plan.columns) as f32;
-        let (w, h) = (plan.field.w / columns, plan.field.h / rows);
+        // X's strip extends two line widths below its nominal reservation.
+        // Subtract that overlap before sizing the artwork so even the
+        // shortest one-row layout has room for the fader and its readout.
+        let overlap = (plan.meter.y + plan.meter.h - plan.field.y).max(0.);
+        let (w, h) = (plan.field.w / columns, (plan.field.h - overlap) / rows);
         // Size the artwork to the *blocks* after reflow. Quantize the font
         // scale so dragging the corner doesn't rasterize every intermediate size.
         let nominal = (w * h).sqrt() / 206.;
@@ -91,8 +95,6 @@ impl Layout {
         };
         let mut field = scaled(plan.field);
         desk.meter = scaled(plan.meter);
-        // X's strip extends two line widths below its nominal reservation.
-        // Keep all control targets clear of that last row of LEDs.
         let gap = (desk.meter.y + desk.meter.h + 4. - field.y).max(0.);
         field.y += gap;
         field.h -= gap;
@@ -406,6 +408,14 @@ mod tests {
                     width: 1470,
                     height: 204,
                 },
+                Size {
+                    width: 1120,
+                    height: 98,
+                },
+                Size {
+                    width: 4628,
+                    height: 112,
+                },
             ] {
                 let layout = Layout::at(desc, size);
                 if matches!(desc.name, "ConsoleX3" | "ConsoleX3Mono")
@@ -432,7 +442,9 @@ mod tests {
                     );
                     assert!(c.area.y >= layout.meter.y + layout.meter.h);
                     if c.fader {
-                        assert!(crate::desk::fader_span(*c) > 0.);
+                        assert!(c.area.h >= 76., "{} {size:?} {c:?}", desc.name);
+                    } else if !c.strip {
+                        assert!(c.area.h >= 38., "{} {size:?} {c:?}", desc.name);
                     }
                     assert_eq!(layout.hit(c.area.mid()), Some(i));
                     for other in &layout.controls[..i] {
