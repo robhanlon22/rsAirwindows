@@ -171,7 +171,7 @@ fn slot(object: &AnyObject) -> Option<&Cell<*mut c_void>> {
 }
 
 fn make_view(unit: AudioUnit, preferred: NSSize) -> Option<Retained<NSView>> {
-    let _main = MainThreadMarker::new()?;
+    let main = MainThreadMarker::new()?;
     let Binding {
         desc,
         editor,
@@ -179,14 +179,16 @@ fn make_view(unit: AudioUnit, preferred: NSSize) -> Option<Retained<NSView>> {
         feed,
     } = UNITS.lock().ok()?.get(&unit.addr())?.clone();
     let natural = (editor.size)(desc);
-    let size = if preferred.width > 0. && preferred.height > 0. {
-        natural.fit(Size {
-            width: preferred.width as u32,
-            height: preferred.height as u32,
-        })
-    } else {
-        natural
-    };
+    let fitted = airwindows_au_core::opening_size(
+        main,
+        NSSize::new(natural.width.into(), natural.height.into()),
+        preferred,
+        None,
+    );
+    let size = natural.fit(Size {
+        width: fitted.width as u32,
+        height: fitted.height as u32,
+    });
     let frame = NSRect::new(
         NSPoint::new(0., 0.),
         NSSize::new(f64::from(size.width), f64::from(size.height)),

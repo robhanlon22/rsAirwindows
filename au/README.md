@@ -57,7 +57,14 @@ reads from an upstream unit on a rejected render.
 Wet renders are compared to a fresh instance of the Rust processor.
 Each block is requested twice, alternating AU and host output storage. A
 48 kHz graph connects two instances and checks that a rejected bus change
-leaves the original connection intact.
+leaves the original connection intact. The host exercises both input and
+global scope for bus zero's render callback and connection. A host can
+request AU storage with empty plane headers. Caller-provided samples
+still require a single channel per plane and room for the whole block.
+
+The Cocoa editor uses the host's preferred shape when supplied. On a small
+screen the initial view leaves room for the host. Live resizes still use
+the individual console's own layout limits.
 See the [reference tests](../validation/README.md) for comparisons with
 Airwindows. System discovery and `auval` require installation.
 

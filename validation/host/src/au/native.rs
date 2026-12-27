@@ -108,9 +108,17 @@ impl Component {
     }
 
     pub(super) fn check_connection(&self, channels: u32) -> Result<()> {
+        for scope in [au::kAudioUnitScope_Input, au::kAudioUnitScope_Global] {
+            self.check_connection_scope(channels, scope)
+                .map_err(|error| format!("input source scope {scope}: {error}"))?;
+        }
+        Ok(())
+    }
+
+    fn check_connection_scope(&self, channels: u32, scope: u32) -> Result<()> {
         const RATE: f64 = 48_000.0;
         let source = self.open::<MAX>()?;
-        source.initialize(RATE, channels)?;
+        source.initialize_with_scope(RATE, channels, scope)?;
         // Open the destination last so it also drops first on every error path.
         let destination = self.open::<MAX>()?;
         let connect = |bus| {
@@ -121,13 +129,7 @@ impl Component {
             };
             // SAFETY: MakeConnection copies the SDK struct. The source stays
             // initialized and live until the destination closes.
-            unsafe {
-                destination.write(
-                    au::kAudioUnitProperty_MakeConnection,
-                    au::kAudioUnitScope_Input,
-                    &connection,
-                )
-            }
+            unsafe { destination.write(au::kAudioUnitProperty_MakeConnection, scope, &connection) }
         };
 
         // Leave the input at 44.1 kHz. Only the connection can bring it to 48 kHz.
@@ -405,6 +407,10 @@ impl<const N: usize> Unit<N> {
     }
 
     pub(super) fn initialize(&self, rate: f64, channels: u32) -> Result<()> {
+        self.initialize_with_scope(rate, channels, au::kAudioUnitScope_Input)
+    }
+
+    fn initialize_with_scope(&self, rate: f64, channels: u32, scope: u32) -> Result<()> {
         let format = AudioStreamBasicDescription {
             mSampleRate: rate,
             mFormatID: kAudioFormatLinearPCM,
@@ -428,11 +434,7 @@ impl<const N: usize> Unit<N> {
                 self.write(au::kAudioUnitProperty_StreamFormat, scope, &format)?;
             }
             self.write(au::kAudioUnitProperty_MaximumFramesPerSlice, 0, &(N as u32))?;
-            self.write(
-                au::kAudioUnitProperty_SetRenderCallback,
-                au::kAudioUnitScope_Input,
-                &callback,
-            )?;
+            self.write(au::kAudioUnitProperty_SetRenderCallback, scope, &callback)?;
             check(au::AudioUnitInitialize(self.handle), "AudioUnitInitialize")
         }
     }
@@ -526,8 +528,12 @@ impl<const N: usize> Unit<N> {
         let mut list = List {
             channels,
             buffers: std::array::from_fn(|ch| AudioBuffer {
-                mNumberChannels: 1,
-                mDataByteSize: if oversized { 0 } else { bytes },
+                mNumberChannels: u32::from(destination != Output::Unit),
+                mDataByteSize: if oversized || destination == Output::Unit {
+                    0
+                } else {
+                    bytes
+                },
                 mData: if destination == Output::Unit || oversized {
                     null_mut()
                 } else {

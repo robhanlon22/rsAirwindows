@@ -119,7 +119,11 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         }
         (au::kAudioUnitProperty_PresentPreset, GLOBAL) => (size_of::<AUPreset>(), true),
         (au::kAudioUnitProperty_ClassInfo, GLOBAL) => (size_of::<*const CFType>(), true),
-        (au::kAudioUnitProperty_MakeConnection, INPUT) => (size_of::<AudioUnitConnection>(), true),
+        // As in Apple's AUBase, a host can install bus zero's input source
+        // on either input or global scope. Other properties keep their own scopes.
+        (au::kAudioUnitProperty_MakeConnection, INPUT | GLOBAL) => {
+            (size_of::<AudioUnitConnection>(), true)
+        }
         (au::kAudioUnitProperty_SampleRate, INPUT | OUTPUT) => (size_of::<f64>(), true),
         (au::kAudioUnitProperty_ParameterList, GLOBAL) => {
             (unit.desc.params.len() * size_of::<u32>(), false)
@@ -164,7 +168,7 @@ fn spec(unit: &Plugin, id: u32, scope: u32, elem: u32) -> Result<(u32, bool), i3
         )
         | (au::kAudioUnitProperty_ShouldAllocateBuffer, INPUT | OUTPUT) => (size_of::<u32>(), true),
         (au::kAudioUnitProperty_LastRenderError, GLOBAL) => (size_of::<i32>(), false),
-        (au::kAudioUnitProperty_SetRenderCallback, INPUT) => (size_of::<Callback>(), true),
+        (au::kAudioUnitProperty_SetRenderCallback, INPUT | GLOBAL) => (size_of::<Callback>(), true),
         _ => return Err(au::kAudioUnitErr_InvalidProperty),
     };
     Ok((u32::try_from(size).map_err(|_| INVALID)?, write))
@@ -807,6 +811,29 @@ mod lifecycle_tests {
     use super::*;
     use crate::fixtures::stereo;
     use std::cell::Cell;
+
+    #[test]
+    fn input_sources_accept_global_or_input_on_bus_zero_only() {
+        let unit = stereo();
+        for id in [
+            au::kAudioUnitProperty_SetRenderCallback,
+            au::kAudioUnitProperty_MakeConnection,
+        ] {
+            let input = spec(&unit, id, INPUT, 0);
+            assert!(matches!(input, Ok((_, true))));
+            assert_eq!(spec(&unit, id, GLOBAL, 0), input);
+            assert_eq!(
+                spec(&unit, id, OUTPUT, 0),
+                Err(au::kAudioUnitErr_InvalidProperty)
+            );
+            for scope in [INPUT, GLOBAL] {
+                assert_eq!(
+                    spec(&unit, id, scope, 1),
+                    Err(au::kAudioUnitErr_InvalidElement)
+                );
+            }
+        }
+    }
 
     #[test]
     fn setup_writability_tracks_initialization() -> Status {

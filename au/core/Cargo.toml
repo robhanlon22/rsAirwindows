@@ -6,8 +6,13 @@ rust-version.workspace = true
 license.workspace = true
 publish = false
 
+[features]
+cocoa = ["dep:objc2-app-kit", "dep:objc2-foundation"]
+
 [target.'cfg(target_os = "macos")'.dependencies]
 atomic_refcell.workspace = true
+objc2-app-kit = { workspace = true, optional = true, features = ["NSScreen"] }
+objc2-foundation = { version = "0.3", default-features = false, optional = true, features = ["std", "NSGeometry"] }
 objc2-audio-toolbox.workspace = true
 objc2-core-audio-types.workspace = true
 

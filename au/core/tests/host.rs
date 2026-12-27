@@ -27,9 +27,16 @@ fn planar_output_checks_headers_before_access_and_respects_allocation_policy() {
         assert!(output(&mut data, 2, 16, true).is_err());
         let planes = output(&mut data, 2, 8, false).expect("two valid buffers");
         planes[1].mData = null_mut();
+        planes[1].mNumberChannels = 0;
+        planes[1].mDataByteSize = 0;
         assert!(output(&mut data, 2, 8, false).is_err());
         let planes = output(&mut data, 2, 8, true).expect("unit can supply storage");
-        planes[0].mNumberChannels = 2;
+        assert_eq!(planes[1].mNumberChannels, 1);
+        planes[0].mNumberChannels = 0;
+        assert!(output(&mut data, 2, 8, true).is_err());
+        list.buffers[0].mNumberChannels = 1;
+        list.buffers[1].mNumberChannels = 2;
+        let mut data = NonNull::from(&mut list).cast();
         assert!(output(&mut data, 2, 8, true).is_err());
     }
 }

@@ -10,6 +10,10 @@ mod module;
 pub use module::Module;
 
 #[cfg(all(feature = "native", target_os = "macos"))]
+mod au;
+#[cfg(all(feature = "native", target_os = "macos"))]
+pub use au::check_au_passthrough;
+#[cfg(all(feature = "native", target_os = "macos"))]
 mod bundles;
 #[cfg(all(feature = "native", target_os = "macos"))]
 pub use bundles::DesktopBundles;
