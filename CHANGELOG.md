@@ -5,6 +5,15 @@ the [release page](https://github.com/robhanlon22/rsAirwindows/releases)
 and [build locally](README.md#build). Each project numbers its own
 builds. The earlier 0.x entries use the versions from those checkouts.
 
+## [v681] — 2026-12-27
+
+- The [13 console editors](editor/README.md) rearrange their controls as
+  the window changes shape. Shrink ConsoleX3 or ConsoleX3Mono to keep
+  only the meter.
+- Console readouts and keyboard entry use dB, Hz and milliseconds where
+  the controls have a physical scale. The X3 tape lamp follows the signal
+  entering the tape stage. Host parameters and audio are unchanged.
+
 ## [v676] — 2026-12-26
 
 - [LV2 on Linux](README.md#install-the-lv2-catalog) provides all 568
@@ -74,6 +83,7 @@ builds. The earlier 0.x entries use the versions from those checkouts.
   CLAP and VST3 show the build number. Cargo and the macOS bundle
   short version use `N.0.0`. A Git checkout reports build `0`.
 
+[v681]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v681
 [v676]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v676
 [v675]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v675
 [v674]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v674

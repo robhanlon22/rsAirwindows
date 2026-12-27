@@ -139,6 +139,20 @@ failed to produce an edit in each 32-bit format before the X11 focus fix.
 
 ## 0.10.0
 
+The [layout tests](editor/src/layout/plan.rs) check the first width of
+each arrangement against the original editors at zero tilt. The
+[interaction tests](editor/src/tests.rs) check the control under the
+pointer after reflow, including embedded desks at fractional display
+scale. On X3, reducing either dimension from 170 to 169 hides the
+controls and ends an open gesture exactly once. Check that the meter
+keeps writing columns as you restore the controls.
+
+The Apple hosts exercise a wide desk, an X3 meter strip and a portrait
+desk. On Windows and Linux the CLAP and VST3 checks move a portrait
+view to 125% twice and back to 100%. The second call must preserve the
+first size. See [AUv3](#auv3-on-macos) and [LV2](#lv2-on-linux) for the
+catalog hosts.
+
 The [console tests](editor/src/tests/audio.rs) compare the observed and unobserved kernels for all 13 consoles at 44,100 and 192,000 Hz in single precision and at 50,003 and 96,000 Hz in double precision. Samples matched bit for bit with no audio-thread allocations during processing, including one-frame blocks, control edits and reset. A second reader on another instance received no updates. See [display calibration](validation/PROVENANCE.md#console-displays-in-0100).
 
 ```sh
@@ -150,8 +164,9 @@ For the [AppKit host](validation/host/examples/console-views.rs), run the follow
 
 ```sh
 cargo run --locked -p airwindows-gpui --example embedded
-cargo test --locked -p airwindows-editor --lib render_consoles -- --ignored
+cargo test --locked -p airwindows-editor --lib render_ -- --ignored --test-threads=1
 consoles=(ConsoleHChannel ConsoleHPre ConsoleHBuss ConsoleXChannel ConsoleXPre ConsoleXBuss ConsoleX2Channel ConsoleX2Pre ConsoleX2Buss ConsoleX3 ConsoleX3Mono ConsoleR ConsoleRMono)
+cargo run --locked -p airwindows-auv3 --example auv3_host -- --gui "${consoles[@]}"
 cargo xtask package all "${consoles[@]}" --out target/console-native
 cargo xtask verify all "${consoles[@]}" --out target/console-native
 RSAIRWINDOWS_BUNDLES="$PWD/target/console-native" cargo run --locked -p airwindows-host --features editor-checks --example console-views
