@@ -10,6 +10,8 @@ use std::io::{self, Error, ErrorKind};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+mod icon;
+
 pub(super) fn preflight(
     _: airwindows_packaging::Target,
     directory: &Path,
@@ -92,7 +94,7 @@ pub(super) fn auv3(root: &Path, out: &Path) -> io::Result<()> {
     }
     macos::App {
         name: VENDOR,
-        icon: macos::Icon::Square,
+        icon: icon::ICON,
         identifier: APPLICATION,
         controller: CONTROLLER,
         build: env!("CARGO_PKG_VERSION_MAJOR"),
