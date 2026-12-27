@@ -1,0 +1,33 @@
+name: Set up Rack 2
+description: Install the host dependencies and verify the pinned Rack SDK for Linux or macOS.
+runs:
+  using: composite
+  steps:
+    - name: Install Linux host libraries and the virtual display
+      if: runner.os == 'Linux'
+      shell: bash
+      run: |
+        sudo apt-get update -qq
+        sudo apt-get install -y --no-install-recommends jq rsync zstd libgl-dev libasound2-dev \
+          libjack-jackd2-0 libpulse0 libx11-dev libxrandr-dev libxcursor-dev libxi-dev libxinerama-dev \
+          xvfb xauth fonts-dejavu-core libgl1-mesa-dri
+    - name: Fetch and verify Rack SDK 2.6.6
+      shell: bash
+      working-directory: ${{ runner.temp }}
+      run: |
+        case "$RUNNER_OS-$RUNNER_ARCH" in
+          Linux-X64)
+            sdk=lin-x64
+            checksum=420da2452def7b195f98e3a0650c35f1e0f058a98a71840b4347d3d203618532
+            ;;
+          macOS-ARM64)
+            sdk=mac-arm64
+            checksum=29414e52417992cbafa47e30f947c3c0c7a34e5c424bb83c5a0af8c24840481f
+            ;;
+          *) echo "Unsupported Rack SDK target $RUNNER_OS-$RUNNER_ARCH" >&2; exit 1 ;;
+        esac
+        curl --fail --location --proto '=https' --retry 2 \
+          "https://vcvrack.com/downloads/Rack-SDK-2.6.6-$sdk.zip" -o rack.zip
+        echo "$checksum  rack.zip" | shasum -a 256 --check
+        unzip -q rack.zip
+        echo "RACK_DIR=$RUNNER_TEMP/Rack-SDK" >> "$GITHUB_ENV"

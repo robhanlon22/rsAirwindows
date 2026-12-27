@@ -1,0 +1,143 @@
+name: macOS
+
+# Report real failures independently. The Rust workflow also calls this
+# workflow for manual distribution builds, where every platform must pass.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  CARGO_INCREMENTAL: "0"
+  CARGO_TERM_COLOR: always
+
+jobs:
+  scope:
+    uses: ./.github/workflows/changes.yml
+
+  desktop:
+    needs: scope
+    if: needs.scope.outputs.prose == 'false'
+    runs-on: macos-15
+    timeout-minutes: 240
+    # One normal runner shares setup across the three formats. A manual
+    # catalog build still gives each format its own disk and time budget.
+    strategy:
+      fail-fast: false
+      matrix:
+        format: ${{ fromJSON(github.event_name == 'workflow_dispatch' && '["au","clap","vst3"]' || '["all"]') }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - run: cargo xtask release --stamp
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: ${{ matrix.format }}
+          cache-workspace-crates: "true"
+      - name: Check Mac-only code
+        if: matrix.format == 'all' || matrix.format == 'au'
+        run: |
+          adapters=(-p airwindows-au -p airwindows-au-core -p airwindows-auv3 -p airwindows-auv3-core -p airwindows-host-kit -p airwindows-package -p airwindows-packaging)
+          cargo clippy --locked --all-targets --all-features "${adapters[@]}" -p airwindows-host -- -D warnings
+          cargo test --locked --all-features "${adapters[@]}"
+      - name: Package plug-ins and render through each native adapter
+        env:
+          FORMAT: ${{ matrix.format }}
+        run: |
+          if [[ "$FORMAT" == all ]]; then
+            cargo xtask package all --out ci-dist BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono
+            formats=(au clap vst3)
+          else
+            cargo xtask package "$FORMAT" --out ci-dist
+            formats=("$FORMAT")
+          fi
+          export RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist"
+          for adapter in "${formats[@]}"; do
+            cargo test --locked -p airwindows-host --features editor-checks --test packaged -- --ignored --exact "$adapter"
+          done
+      - uses: actions/upload-artifact@v7.0.2
+        if: matrix.format == 'all' || matrix.format == 'au'
+        with:
+          path: ci-dist/rsAirwindows-au-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7.0.2
+        if: matrix.format == 'all' || matrix.format == 'clap'
+        with:
+          path: ci-dist/rsAirwindows-clap-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7.0.2
+        if: matrix.format == 'all' || matrix.format == 'vst3'
+        with:
+          path: ci-dist/rsAirwindows-vst3-*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+      - name: Build, sign and verify the AUv3 app
+        if: matrix.format == 'all' || matrix.format == 'au'
+        run: |
+          cargo xtask package auv3 --out ci-auv3
+          cargo xtask verify auv3 --out ci-auv3
+      - name: Discover all AUv3 components and render through the extension
+        if: matrix.format == 'all' || matrix.format == 'au'
+        timeout-minutes: 5
+        run: |
+          app="$GITHUB_WORKSPACE/ci-auv3/auv3/rsAirwindows.app"
+          ext="$app/Contents/PlugIns/rsAirwindowsAUv3.appex"
+          registry=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
+          trap 'pluginkit -r "$ext" || true; "$registry" -u "$app" || true' EXIT
+          "$registry" -f "$app"
+          pluginkit -a "$ext"
+          host=$(rustc -vV | awk '/^host:/{print $2}')
+          "target/catalog/$host/release/examples/auv3_host" --registered
+      - name: Retain the tested AUv3 build
+        if: matrix.format == 'all' || matrix.format == 'au'
+        uses: actions/upload-artifact@v7.0.2
+        with:
+          path: ci-auv3/*.zip
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
+
+  rack:
+    needs: scope
+    if: needs.scope.outputs.prose == 'false'
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: ./.github/actions/setup-rack
+      - uses: Swatinem/rust-cache@v2.9.3
+        with:
+          key: rack
+          cache-workspace-crates: "true"
+      - name: Load every model in the Rack SDK and render the panels
+        env:
+          RACK_DISPLAY_FONT: /System/Library/Fonts/Supplemental/Arial.ttf
+        run: |
+          cargo xtask release --stamp
+          cargo xtask package rack
+          cargo xtask verify rack
+      - uses: actions/upload-artifact@v7.0.2
+        if: github.event_name == 'workflow_dispatch'
+        with:
+          path: dist/rsAirwindows-*.vcvplugin
+          archive: false
+          if-no-files-found: error
+          retention-days: 7
