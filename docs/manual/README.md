@@ -90,11 +90,16 @@ in that project.
 ## Preview
 
 Use the [local preview instructions](https://github.com/robhanlon22/rsAirwindowsDocs#preview)
-with `SUITE_SOURCE` set to the absolute path of this workspace. Check
-[PurestGain](https://robhanlon22.github.io/rsAirwindows/plugins/purestgain/)
-and [its Consolidated view](https://robhanlon22.github.io/rsAirwindows/plugins/purestgain/?product=consolidated).
-Both should show the same controls. Check that build commands, identities,
-and preset links match the selected product.
+with `SUITE_SOURCE` set to the absolute path of this workspace.
+
+1. On [PurestGain](https://robhanlon22.github.io/rsAirwindows/plugins/purestgain/),
+   open **Read full entry** and compare Chris Johnson’s text with
+   [Airwindopedia](../../Airwindopedia.txt). Check that **Gain** and
+   **Slow Fade** appear in one shared control table.
+2. Check the CLAP IDs and commands on that page. **Build this plug-in**
+   targets `rsPurestGain`. **Open in Consolidated** passes `--effect PurestGain`.
+3. On [Biquad](https://robhanlon22.github.io/rsAirwindows/plugins/biquad/),
+   check that each product links to its own AUv2 and AUv3 presets.
 
 The [manual workflow](https://github.com/robhanlon22/rsAirwindowsDocs#publish)
 picks up new source releases automatically. Check the
