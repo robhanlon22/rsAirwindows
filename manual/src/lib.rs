@@ -30,7 +30,7 @@ pub struct Entry {
     pub console: bool,
     /// Short explanation from the suite directory.
     pub summary: &'static str,
-    /// Listening exercise.
+    /// How to hear what the effect changes.
     pub guide: &'static str,
     /// How controls affect signal flow.
     pub signal_path: &'static str,

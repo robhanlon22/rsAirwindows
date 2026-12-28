@@ -1,22 +1,21 @@
 # Edit the plug-in manual
 
 The [effect directory](https://robhanlon22.github.io/rsAirwindows/)
-serves both individual plug-ins and Consolidated. A musician looking
-up an effect needs to know what it does, how to try it, and what to
-listen for. Write that explanation once here. The
-[offline browser](../../manual/README.md) uses the same text.
+and Consolidated’s [offline browser](../../manual/README.md) share
+one description, listening guide, and signal path per effect.
 
 | To change | Edit |
 | --- | --- |
-| Installation and the first listening test | [Get started](start.md) |
+| Installation and first use | [Get started](start.md) |
 | How to trace or test a processor | [Developers](developers.md) |
 | The first VCV Rack patch | [Rack](rack.md) |
+| Effect descriptions, listening notes, and signal paths | [Editorial files](../../manual/data/) |
 | Names, controls, displayed values, and timing | [Processor metadata](../../plugins/) through the [catalog exporter](../../manual/src/bin/export_catalog.rs) |
 | Navigation, layout, search, and common setup steps | [rsAirwindowsDocs](https://github.com/robhanlon22/rsAirwindowsDocs) |
 
-Keep the heading IDs, shell code fences, and standalone HTML comments.
-The site turns commands into copyable examples and fills in shared
-sections such as host folders and listening tests.
+Keep heading IDs, `sh` code fences, and standalone HTML comments.
+The site turns commands into copyable examples and uses the comments
+to insert shared sections such as the plug-in folders.
 
 ## Update a plug-in page
 
@@ -27,25 +26,24 @@ Check the effect’s `src/lib.rs` under [plugins](../../plugins/) and the
 Resolve conflicting descriptions against the port. Separate measured
 behavior from listening suggestions.
 
-1. Use the exact catalog name without the `rs` prefix. Write a sentence
-   about the sound or purpose in
-   [descriptions.json](../../manual/data/descriptions.json). Readers see
-   this line in the directory and above the controls in Consolidated.
-   Explain what the effect does before asking them to try anything.
+1. Use the exact catalog name without the `rs` prefix. In
+   [descriptions.json](../../manual/data/descriptions.json), describe the
+   sound or purpose in one sentence. It needs to stand alone in the
+   directory and above the controls in Consolidated.
 2. Give the reader a source, a control move, and a specific sound to
    listen for in [guides.json](../../manual/data/guides.json). Use the control
-   names, menu choices, and units the host displays. The midpoint of a
-   linear percentage control reads `50%`. The midpoint of PurestGain’s
-   **Gain** reads `0 dB`. Explain routing and unusual defaults. For
-   offline measurements, put any warning before the first step and say
+   names, menu choices, and units the host displays. At the midpoint,
+   Dattorro’s **Frequency** reads `50%` and Biquad’s **Invert/Dry/Wet**
+   reads `0%`. Explain routing and unusual defaults. For offline
+   measurements, put any warning before the first step and say
    where to put the meter. Share a stereo guide with a mono version
    only when both controls and advice apply.
 3. Explain the signal path, control mapping, dry path, and channel
    routing in [technical.json](../../manual/data/technical.json). Give every
    processor its own entry, including mono versions.
-4. Add a verified title and canonical article URL to
-   [posts.json](posts.json) when a match exists. Related
-   processors can share a post. Omit unconfirmed links.
+4. Open the original Airwindows article and verify that it covers the
+   effect. Add its title and canonical URL to [posts.json](posts.json).
+   Related processors can share a post. Omit unconfirmed links.
 5. Check the category and collections in the [registry](../../manual/registry.tsv).
    For unclassified effects use the [supplemental assignments](../../manual/build.rs).
    Mono versions and fork variants can inherit a base category.
@@ -97,12 +95,13 @@ Use the [local preview instructions](https://github.com/robhanlon22/rsAirwindows
 with `SUITE_SOURCE` set to the absolute path of this workspace. Check
 these pages at the local address Astro prints.
 
-1. Open `/rsAirwindows/plugins/purestgain/`. Choose **Read full entry**
+1. Open `/rsAirwindows/plugins/galactic/`. Choose **Read full entry**
    and compare Chris Johnson’s text with
-   [Airwindopedia](../../Airwindopedia.txt). Check that **Gain** and
-   **Slow Fade** appear in one shared control table.
-2. Check the CLAP IDs and commands on that page. **Build this plug-in**
-   targets `rsPurestGain`. **Open in Consolidated** passes `--effect PurestGain`.
+   [Airwindopedia](../../Airwindopedia.txt). The shared control table
+   should list **Bigness** fourth, with a default of `100%`.
+2. Check the CLAP IDs, `rsAirwindows.Galactic` and `rsAirwindows.Consolidated`.
+   **Build this plug-in** targets `rsGalactic`. **Open in Consolidated**
+   starts the app with `--effect Galactic`.
 3. Open `/rsAirwindows/plugins/biquad/`. Check that each product links
    to its own AUv2 and AUv3 presets.
 

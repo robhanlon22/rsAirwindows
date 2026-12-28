@@ -2,12 +2,12 @@
 
 You can change a processor and check its sound without installing a
 plug-in. Install the [build tools](README.md#build), then try the Rust
-tests for PurestGain, a volume control with a separate fade.
+tests for TapeDelay2, a tape echo with variable speed.
 
 ```sh
 git clone https://github.com/robhanlon22/rsAirwindows.git
 cd rsAirwindows
-cargo test --locked -p rs-purest-gain --lib
+cargo test --locked -p rs-tape-delay2 --lib
 ```
 
 The tests check the processor and its state. The native comparisons are
@@ -31,7 +31,7 @@ include native test libraries for all 568 processors.
 
 | Change | Focused check |
 | --- | --- |
-| One kernel | `cargo test --locked -p rs-purest-gain --lib` |
+| One kernel | `cargo test --locked -p rs-tape-delay2 --lib` |
 | Shared signal processing | `cargo test --locked -p airwindows-dsp` |
 | Names, identities, or display values | `cargo test --locked -p airwindows-catalog` |
 | Direct Rust API, timing, or noise | `cargo test --locked -p airwindows-processors` |
@@ -91,7 +91,7 @@ commands build just the named effects.
 | CLAP | `cargo xtask package clap rsSlew4` |
 | VST3 | `cargo xtask package vst3 rsPocketVerbs` |
 | AUv2 on macOS | `cargo xtask package au rsSlew4` |
-| AUv2 and VST3 on macOS | `cargo xtask package both Slew4 PurestGain` |
+| AUv2 and VST3 on macOS | `cargo xtask package both Slew4 TapeDelay2` |
 | All per-effect formats on this platform | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
 
 `all` means CLAP and VST3, plus AUv2 on macOS. **Omitting the effect
@@ -118,8 +118,8 @@ The verifier loads trusted local builds without installing them. Give
 directory. For example, isolate two VST3 plug-ins in `target/listen/`.
 
 ```sh
-cargo xtask package vst3 --out target/listen rsPurestGain rsSlew4
-cargo xtask verify vst3 --out target/listen rsPurestGain rsSlew4
+cargo xtask package vst3 --out target/listen rsTapeDelay2 rsSlew4
+cargo xtask verify vst3 --out target/listen rsTapeDelay2 rsSlew4
 ```
 
 For each selected [CLAP](clap/README.md), [VST3](vst3/README.md), and
@@ -160,12 +160,12 @@ sudo apt-get install gcc-multilib libx11-xcb1:i386 libxkbcommon-x11-0:i386 \
 Then build and load the plug-ins on the same operating system.
 
 ```sh
-cargo xtask package all --i686 rsPurestGain
-cargo xtask verify all --i686 rsPurestGain
+cargo xtask package all --i686 rsTapeDelay2
+cargo xtask verify all --i686 rsTapeDelay2
 ```
 
 The output goes to `dist/i686/`. For Linux LV2, replace
-`all --i686 rsPurestGain` with `lv2 --i686` in both commands.
+`all --i686 rsTapeDelay2` with `lv2 --i686` in both commands.
 Keep the two architectures in separate scan paths. They use the same
 plug-in IDs. See the [32-bit host checks](VALIDATION.md#32-bit-hosts).
 

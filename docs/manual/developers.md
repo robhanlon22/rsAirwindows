@@ -6,31 +6,29 @@ It uses the same [signal processing code](https://robhanlon22.github.io/rsAirwin
 as the six plug-in formats. You can render a file or build an effects
 chain without installing a plug-in or opening an editor.
 
-<h2 id="signal-path">Follow the gain control</h2>
+<h2 id="signal-path">Why a lower Time setting makes a longer echo</h2>
 
-A 6 dB cut roughly halves the signal amplitude. Each format describes
-that setting in its own units. Follow **Gain** through PurestGain to see
-where the conversion happens.
+[TapeDelay2](https://robhanlon22.github.io/rsAirwindows/plugins/tapedelay2/)
+models the distance between two tape heads. The **Time** control changes
+the tape speed. Slower tape takes longer to cover the same distance.
 
-1. Find `PurestGain` in the
-   [catalog](https://robhanlon22.github.io/rsAirwindows/api/airwindows_catalog/static.CATALOG.html).
-   Its
-   [metadata](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/struct.Metadata.html)
-   lists the plug-in ID, ordered controls, and the latency reported to the
-   host for delay compensation.
-2. The [control
-   declaration](https://github.com/robhanlon22/rsAirwindows/blob/main/plugins/purest_gain/src/metadata.rs)
-   sets the **Gain** range from −40 to +40 dB. For a 6 dB cut, CLAP and LV2
-   take `-6` in decibels. VST3 and both Audio Units take `0.425` of the
-   control’s travel. The
-   [processor](https://github.com/robhanlon22/rsAirwindows/blob/main/plugins/purest_gain/src/lib.rs)
-   gets −6 dB from `GAIN.plain`.
-3. The [gain
-   processor](https://github.com/robhanlon22/rsAirwindows/blob/main/dsp/src/purest.rs)
-   converts decibels to a multiplier of about 0.501 and smooths it separately
-   from **Slow Fade**. Keep one
-   [Effect](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/trait.Effect.html)
-   instance per plug-in so those ramps continue across audio buffers.
+1. Open [TapeDelay2’s control declarations](https://github.com/robhanlon22/rsAirwindows/blob/main/plugins/tape_delay2/src/metadata.rs).
+   The first control reads 0–100% and reaches the processor as a
+   fraction from 0 to 1. The [catalog](https://robhanlon22.github.io/rsAirwindows/api/airwindows_catalog/static.CATALOG.html)
+   exposes the same [metadata](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/struct.Metadata.html)
+   to Rust callers.
+2. With **Flutter** off, the
+   [processor](https://github.com/robhanlon22/rsAirwindows/blob/main/plugins/tape_delay2/src/lib.rs)
+   sets the speed to `1 + 25 × time⁴`. At 100% it advances 26 positions
+   per sample on its internal 44.1 kHz clock. At 68% it advances about 6.35.
+3. The [tape loop](https://github.com/robhanlon22/rsAirwindows/blob/main/dsp/src/delay/transport.rs)
+   holds 88,200 positions. A trip around it takes `2 / speed` seconds.
+   That’s about 77 ms at 100% and 315 ms at 68%.
+
+Keep one [Effect](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/trait.Effect.html)
+instance per plug-in so the recorded sound survives from one buffer to
+the next. Compensate only for the latency the processor reports. The
+echo belongs in the music.
 
 <h2 id="rust">Use the processor in Rust</h2>
 
@@ -54,12 +52,13 @@ Follow [Get started](https://robhanlon22.github.io/rsAirwindows/start/) to set
 up your computer. Each effect is a separate Cargo package. Its
 [`plugin!`](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/macro.plugin.html)
 declaration connects the kernel and metadata to the host adapters and the
-shared tests. From the repository root, check just the PurestGain processor
-and its shared DSP helpers.
+shared tests. From the repository root, check TapeDelay2 and the tape
+transport it shares with PitchDelay.
 
 ```sh
-cargo check --locked -p rs-purest-gain --lib
-cargo test --locked -p rs-purest-gain --lib
+cargo check --locked -p rs-tape-delay2 --lib
+cargo test --locked -p rs-tape-delay2 --lib
+cargo test --locked -p airwindows-dsp --lib delay::transport
 ```
 
 From a full Git clone, run rustfmt, Clippy, and the workspace tests. The
@@ -74,13 +73,13 @@ cargo xtask test
 
 <h2 id="host">Test the packaged plug-ins</h2>
 
-Build rsPurestGain in the per-effect formats and load it in the native test
+Build rsTapeDelay2 in the per-effect formats and load it in the native test
 hosts. They read directly from `dist/`, so your installed plug-ins stay
 untouched.
 
 ```sh
-cargo xtask package all rsPurestGain
-cargo xtask verify all rsPurestGain
+cargo xtask package all rsTapeDelay2
+cargo xtask verify all rsTapeDelay2
 ```
 
 On macOS 14 or later, build the complete AUv3 extension separately. The [AUv3

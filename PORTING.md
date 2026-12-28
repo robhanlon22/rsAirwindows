@@ -3,8 +3,8 @@
 Each Airwindows effect has one implementation of its audio processing.
 The [native plug-ins](README.md#build) and the
 [direct Rust library](processors/README.md) both run that code. This
-guide traces a gain change from the control you move to the samples
-you hear. To add or change an effect, see
+guide follows a control from its displayed value to the samples you
+hear. To add or change an effect, see
 [Contributing](CONTRIBUTING.md#declaring-an-effect).
 
 ## Where the behavior lives
@@ -15,29 +15,29 @@ the samples. A format adapter translates between the host and that code.
 
 | Question | Start here |
 | --- | --- |
-| Which controls, defaults, and latency does the host see? | [Effect metadata](plugins/purest_gain/src/metadata.rs) and the [catalog](catalog/src/lib.rs) |
-| How does the effect change a sample? | [Effect kernel](plugins/purest_gain/src/lib.rs) and [shared DSP](dsp/src/lib.rs) |
+| Which controls, defaults, and latency does the host see? | [Effect metadata](plugins/tape_delay2/src/metadata.rs) and the [catalog](catalog/src/lib.rs) |
+| How does the effect change a sample? | [Effect kernel](plugins/tape_delay2/src/lib.rs) and [shared DSP](dsp/src/lib.rs) |
 | How does a Rust graph choose kernels and timing? | [Feature selection](processors/build.rs) and the [direct API](dsp/src/direct.rs) |
 | Where do the controls and descriptions appear? | [Console editors](editor/README.md) and the [offline manual](manual/README.md) |
 | How do I compare renders? | [Native and C++ checks](validation/README.md) and [measured results](VALIDATION.md) |
 
-### Follow a gain change
+### What the host sends
 
-Set **Gain** on **rsPurestGain** to −6 dB with **Slow Fade** at 100%.
+The [TapeDelay2 controls](plugins/tape_delay2/src/metadata.rs) are
+percentages. Each format has its own convention for representing them.
+For example, if **Time** reads 68%, CLAP and LV2 receive `68`. VST3 and
+both Audio Units receive `0.68`. The adapters give the
+[kernel](plugins/tape_delay2/src/lib.rs) the same normalized value.
 
-1. The [metadata](plugins/purest_gain/src/metadata.rs) declares a linear
-   range from −40 to +40 dB. In normalized units, −6 dB is
-   `(-6 + 40) / 80 = 0.425`. The second control stays at `1.0`.
-2. CLAP and LV2 receive −6 for this control. VST3 and both Audio Units
-   receive 0.425. Each adapter passes the same ordered pair of normalized
-   settings to the kernel.
-3. The [kernel](plugins/purest_gain/src/lib.rs) calls `GAIN.plain` to
-   recover decibels. The [gain stage](dsp/src/purest.rs) smooths a change
-   in gain and the linear fade separately. After settling, the amplitude
-   is about 0.501 times the input.
-4. A direct Rust caller passes `Controls::Shared(&[0.425, 1.0])` to the
-   same processor. Choose `Mode::Plugin` and match block boundaries for
-   the native double-precision path.
+A direct Rust caller passes
+`Controls::Shared(&[0.68, 0.0, 0.5, 0.0, 0.0, 1.0])` for that setting
+with the other controls at their defaults. Use `Mode::Plugin` and match
+the host’s buffer boundaries for the native double-precision path.
+
+Control travel and the audible result can differ considerably. At
+68% the tape runs at about a quarter of its maximum speed. The
+[developer guide](https://robhanlon22.github.io/rsAirwindows/developers/#signal-path)
+works through the relationship between tape speed and echo time.
 
 A percentage usually describes control travel. A bipolar control reads
 0% at its center. A gain readout of 0 dB means unity, and −∞ dB means
@@ -159,11 +159,30 @@ parameter layout, audio, editor policy, and independent host checks.
   [airwindows-build](build/src/lib.rs) stamps each project’s
   own source release. These tools stay out of the direct processor library.
 
+## Fork variants
+
+These three processors have their own plug-in IDs and saved state. You can
+load each one alongside the original. See the
+[measurements](VALIDATION.md#fork-variants) and
+[regression tests](validation/README.md#fork-variants) for comparisons.
+
+| Plug-in | Based on | Difference |
+| --- | --- | --- |
+| [rsClipOnly3Mod](plugins/clip_only3_mod/src/lib.rs) | ClipOnly3 | Rounds consecutive clipped peaks separately. **Moving Ceiling** lowers the limit on steep attacks. |
+| [rsMadoggy](plugins/madoggy/src/lib.rs) | Mackity | Offers two bass responses and oversamples the distortion stage. |
+| [rsSlew4Mod](plugins/slew4_mod/src/lib.rs) | Slew4 | Filters the difference between the dry and smoothed signals. At 0% **Slew Reduction**, the dry signal keeps the same delay. |
+
+Madoggy’s **1202** input circuit approximates the MS1202 bass response
+from the schematic. It hasn’t been measured against hardware. Turn down
+your monitors before adding drive. Stop playback before changing
+**Oversampling** from the 4× default so the host can update delay
+compensation.
+
 ## Code and credits
 
 Chris Johnson wrote [Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89),
 the [Airwindopedia](Airwindopedia.txt), and [effect summaries](what.txt).
-See the [MIT license](LICENSE), [three additional variants](README.md#fork-variants),
+See the [MIT license](LICENSE), [three additional variants](#fork-variants),
 and [record of intentional differences](validation/PROVENANCE.md).
 
 Paul Walker’s [Airwindows Consolidated](https://github.com/baconpaul/airwin2rack)
