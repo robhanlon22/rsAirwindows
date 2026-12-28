@@ -22,6 +22,14 @@ struct Drag {
     relative: bool,
 }
 
+/// Visible effects of pointer motion on a console. Compare snapshots around
+/// a move or exit to decide whether the parent needs to repaint the desk.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PointerState {
+    control: Option<(usize, f32)>,
+    detail: bool,
+}
+
 pub(crate) struct Desk {
     pub(crate) panel: Panel,
     pub(crate) layout: Layout,
@@ -29,7 +37,7 @@ pub(crate) struct Desk {
     pub(crate) lights: [f32; 4],
     pub(crate) focus: Option<usize>,
     keyboard_focus: bool,
-    pub(crate) hover: Option<usize>,
+    hover: Option<usize>,
     pub(crate) typing: Option<String>,
     pub(crate) invalid: bool,
     pub(crate) blend: f32,
@@ -92,17 +100,16 @@ impl Desk {
                 dirty = true;
             }
         }
-        self.panel.reader.drain(|reading| {
-            self.lights = reading.lights;
+        if let Some((mut lights, changed)) = self.meter.drain(&mut self.panel.reader) {
             if matches!(
                 self.panel.desc.name,
                 "ConsoleHChannel" | "ConsoleHPre" | "ConsoleX2Channel" | "ConsoleX2Pre"
             ) {
-                self.lights[1] = 1. - self.lights[1];
+                lights[1] = 1. - lights[1];
             }
-            self.meter.push(reading);
-            dirty = true;
-        });
+            dirty |= changed || lights != self.lights;
+            self.lights = lights;
+        }
         dirty
     }
 
@@ -115,8 +122,22 @@ impl Desk {
             .or(self.focus)
     }
 
-    pub(crate) fn inspecting(&self) -> bool {
-        self.hover.is_some() || self.drag.is_some() || self.typing.is_some() || self.keyboard_focus
+    pub(crate) fn detail_visible(&self) -> bool {
+        self.layout.zoom < 0.875
+            && (self.hover.is_some()
+                || self.drag.is_some()
+                || self.typing.is_some()
+                || self.keyboard_focus)
+    }
+
+    pub(crate) fn pointer_state(&self) -> PointerState {
+        PointerState {
+            // Display is a local X3 control. Its drags produce no host edits.
+            control: self
+                .active()
+                .map(|i| (i, self.value(self.layout.controls[i].id))),
+            detail: self.detail_visible(),
+        }
     }
 
     pub(crate) fn value(&self, id: usize) -> f32 {
@@ -534,6 +555,12 @@ impl Console {
             desk.cursor = local;
         }
         desk.event(event, scale)
+    }
+
+    /// Compare before and after forwarding a pointer move or exit, including
+    /// moves outside the desk. The event's return value only reports handling.
+    pub fn pointer_state(&self) -> PointerState {
+        self.desk.borrow().pointer_state()
     }
 
     /// Poll the panel and meter feed. Returns whether a redraw is needed.

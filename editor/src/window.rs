@@ -113,16 +113,13 @@ impl WindowHandler for Handler {
         if scale <= 0. {
             return EventStatus::Ignored;
         }
-        let old = (surface.desk.active(), surface.desk.hover);
+        let old = surface.desk.pointer_state();
         let handled = surface.desk.event(&event, scale);
         let edits = surface.desk.edits();
-        let changed = !edits.is_empty()
-            || old != (surface.desk.active(), surface.desk.hover)
-            || !matches!(event, Event::Mouse(MouseEvent::CursorMoved { .. }))
-            || surface
-                .desk
-                .active()
-                .is_some_and(|i| surface.desk.layout.controls[i].id == crate::layout::DISPLAY);
+        let changed = !matches!(
+            event,
+            Event::Mouse(MouseEvent::CursorMoved { .. } | MouseEvent::CursorLeft)
+        ) || old != surface.desk.pointer_state();
         drop(surface);
         self.send(edits);
         if !handled {

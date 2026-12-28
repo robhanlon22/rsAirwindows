@@ -1,17 +1,19 @@
 //! ConsoleX's 33 by 4, centre-out colour strip.
 use super::{Canvas, Reading, Rect, emission, zero};
-use std::f32::consts::PI;
+use std::{cell::Cell, f32::consts::PI};
 
 #[derive(Debug)]
 pub(crate) struct Strip {
     // Each column has a centre and an edge RGB triple, mirrored vertically.
     data: [[[f32; 3]; 2]; 33],
+    dark: Cell<bool>,
 }
 
 impl Default for Strip {
     fn default() -> Self {
         Self {
             data: [[[0.; 3]; 2]; 33],
+            dark: Cell::new(true),
         }
     }
 }
@@ -57,7 +59,15 @@ impl Strip {
         }
     }
 
+    pub(super) fn colors(&self) -> [[u32; 2]; 33] {
+        self.data
+            .map(|pair| pair.map(|row| emission(row, self.dark.get())))
+    }
+
     pub(super) fn draw(&self, c: &mut Canvas<'_>, area: Rect) {
+        // Appearance changes already trigger a repaint. Compare subsequent
+        // readings in the palette that is actually on screen.
+        self.dark.set(c.colors.dark);
         c.rect(
             area,
             if c.colors.dark {
@@ -68,11 +78,11 @@ impl Strip {
         );
         let w = area.w / 33.;
         let h = area.h / 4.;
-        for (i, [middle, edge]) in self.data.iter().enumerate() {
+        for (i, [middle, edge]) in self.colors().into_iter().enumerate() {
             for (j, row) in [edge, middle, middle, edge].into_iter().enumerate() {
                 c.rect(
                     Rect::new(area.x + w * i as f32, area.y + h * j as f32, w - 0.8, h),
-                    emission(*row, c.colors.dark),
+                    row,
                 );
             }
         }
@@ -82,6 +92,27 @@ impl Strip {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dim_cells_keep_decaying_between_visible_steps_in_both_themes() {
+        use airwindows_panel::Feed;
+        let feed = std::sync::Arc::new(Feed::default());
+        let mut reader = Feed::subscribe(Some(&feed));
+        for dark in [false, true] {
+            let mut strip = Strip::default();
+            strip.dark.set(dark);
+            strip.push(Reading::default());
+            // Blue decays by 2% per reading. Starting at 3 / 255 the
+            // first step rounds to the same color, but the tenth crosses 2.5.
+            strip.data[0][0][2] = 3. / 255.;
+            let mut meter = crate::meter::Meter::Strip(Box::new(strip));
+            for i in 1..=10 {
+                feed.publish(Reading::default());
+                let (_, changed) = meter.drain(&mut reader).unwrap();
+                assert_eq!(changed, i == 10, "dark={dark} step={i}");
+            }
+        }
+    }
 
     #[test]
     fn independently_places_left_and_right_and_retains_the_two_decay_rates() {

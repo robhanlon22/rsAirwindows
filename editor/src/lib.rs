@@ -18,4 +18,4 @@ pub const EDITOR: airwindows_panel::Factory = airwindows_panel::Factory {
 
 pub use airwindows_gpui::Palette;
 pub use canvas::{Canvas, Rect, Type};
-pub use desk::Console;
+pub use desk::{Console, PointerState};

@@ -79,6 +79,56 @@ fn down(desk: &mut Desk) {
 }
 
 #[test]
+fn leaving_keyboard_inspection_hides_the_detail_even_when_focus_stays_put() {
+    let mut desk = desk(consoles().find(|d| d.name == "ConsoleX3").unwrap());
+    desk.resize(Size {
+        width: 320,
+        height: 720,
+    });
+    key(&mut desk, Key::Named(NamedKey::Tab));
+    let focused = desk.pointer_state();
+    assert!(desk.detail_visible());
+    let meter = desk.layout.meter.mid();
+    move_to(&mut desk, meter);
+    assert_eq!(desk.active(), Some(0));
+    assert!(!desk.detail_visible());
+    assert_ne!(desk.pointer_state(), focused);
+}
+
+#[test]
+fn steady_strips_settle_but_lamps_and_moving_write_heads_still_repaint() {
+    use airwindows_panel::Reading;
+    for desc in consoles() {
+        let Some(feed) = airwindows_panel::Factory::stream(Some(crate::EDITOR), desc) else {
+            continue;
+        };
+        let mut desk = desk(desc);
+        desk.panel.reader = Feed::subscribe(Some(&feed));
+        let strip = matches!(
+            desc.name,
+            "ConsoleXChannel" | "ConsoleXPre" | "ConsoleXBuss"
+        );
+        let quiet = Reading::default();
+        feed.publish(quiet);
+        assert!(desk.refresh(), "{}", desc.name);
+        feed.publish(quiet);
+        assert_eq!(desk.refresh(), !strip, "{}", desc.name);
+        // The lamps can change independently of the strip. Only the last
+        // reading in a burst supplies the lamp levels for the next paint.
+        let lit = Reading {
+            lights: [0.5; 4],
+            ..quiet
+        };
+        feed.publish(lit);
+        assert!(desk.refresh());
+        feed.publish(quiet);
+        feed.publish(lit);
+        assert_eq!(desk.refresh(), !strip, "{}", desc.name);
+        assert!(!desk.refresh());
+    }
+}
+
+#[test]
 fn gestures_have_one_begin_and_end_and_are_closed_on_focus_loss() {
     for desc in consoles() {
         let mut desk = desk(desc);
@@ -119,8 +169,12 @@ fn typed_values_follow_the_host_parser_and_display_is_editor_local() {
         .area
         .mid();
     move_to(&mut d, p);
+    let hover = d.pointer_state();
+    move_to(&mut d, [p[0], p[1] - 1.]);
+    assert_eq!(d.pointer_state(), hover);
     down(&mut d);
     move_to(&mut d, [p[0], p[1] - 100.]);
+    assert_ne!(d.pointer_state(), hover);
     d.cancel();
     assert!(d.blend > 0.5);
     assert!(d.edits().is_empty());
@@ -265,6 +319,14 @@ fn embedded_gestures_match_standalone_in_portrait_and_landscape() {
             assert!(!console.event(&cursor(-10., y), 1.5, area));
             assert!(!console.event(&down, 1.5, area));
             assert!(!console.event(&wheel, 1.5, area));
+            let outside = console.pointer_state();
+            assert!(console.event(&cursor(x, y), 1.5, area));
+            let inside = console.pointer_state();
+            assert_ne!(inside, outside);
+            assert!(console.event(&cursor(x + 1., y), 1.5, area));
+            assert_eq!(console.pointer_state(), inside);
+            assert!(!console.event(&cursor(-10., y), 1.5, area));
+            assert_eq!(console.pointer_state(), outside);
             move_to(&mut reference, [x, y]);
             assert!(console.event(&cursor(x, y), 1.5, area));
             for event in [&wheel, &down] {

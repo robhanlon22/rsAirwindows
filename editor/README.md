@@ -134,8 +134,11 @@ events use the last pointer position. Route keys to the focused desk only.
 When Tab or Shift+Tab reaches the end of an embedded desk, `event`
 returns `false` so the parent can continue through its own controls.
 
-Redraw after handled input, when the pointer leaves the desk to clear a
-highlight, and when `console.refresh()` reports new values or meter data.
+For pointer moves and exits, compare `console.pointer_state()` before and
+after forwarding the event. A change needs a redraw even if the pointer
+left the desk. Redraw for other handled input and when `console.refresh()`
+returns true. Keep calling `refresh()` while another panel covers the desk
+so the next paint shows current measurements.
 Call `console.cancel()` before switching effects or dropping a focused desk.
 Drain `console.edits()` after events, cancellation and any paint that
 changes the desk’s size. A resize can end a gesture. Release any mutable
