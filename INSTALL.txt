@@ -9,14 +9,14 @@ the project sample rate between 44.1 and 192 kHz.
 Choose a build
 --------------
 
-From the source folder, run cargo xtask package all rsPurestGain.
+From the source folder, run cargo xtask package all rsTapeDelay2.
 This builds one effect in CLAP and VST3, plus AUv2 on macOS. Use the
-files in dist/. Replace rsPurestGain with the names of other effects
+files in dist/. Replace rsTapeDelay2 with the names of other effects
 to build a selection. For tools and requirements, see
 https://github.com/robhanlon22/rsAirwindows#build
 
 For a 32-bit x86 host on Windows or Linux, set up the x86 or multilib
-tools and run cargo xtask package all --i686 rsPurestGain. Use the
+tools and run cargo xtask package all --i686 rsTapeDelay2. Use the
 plug-ins in dist/i686/. If you used --out, use that folder instead.
 
 Match the plug-in to the host process. A 64-bit host using 32-bit float
@@ -30,15 +30,13 @@ Install for your account
 1. Quit your audio host.
 2. Copy the whole file or bundle to its folder below. Create the folder
    if needed. Keep any files inside a bundle together.
-3. Reopen the host and rescan. Look for rsPurestGain under rsAirwindows.
-   Play a steady signal. With Slow Fade at 100% and Gain at -6 dB,
-   the level should settle 6 dB below the bypassed signal.
+3. Reopen the host and rescan. Look for rsTapeDelay2 under rsAirwindows.
 
 macOS
 
-  au/rsPurestGain.component  ~/Library/Audio/Plug-Ins/Components/
-  clap/rsPurestGain.clap     ~/Library/Audio/Plug-Ins/CLAP/
-  vst3/rsPurestGain.vst3     ~/Library/Audio/Plug-Ins/VST3/
+  au/rsTapeDelay2.component  ~/Library/Audio/Plug-Ins/Components/
+  clap/rsTapeDelay2.clap     ~/Library/Audio/Plug-Ins/CLAP/
+  vst3/rsTapeDelay2.vst3     ~/Library/Audio/Plug-Ins/VST3/
   auv3/rsAirwindows.app      /Applications/ or ~/Applications/
 
 The component is AUv2. On macOS 14 or later, cargo xtask package auv3
@@ -50,15 +48,15 @@ not notarized.
 
 Windows
 
-  clap/rsPurestGain.clap     %LOCALAPPDATA%\Programs\Common\CLAP\
-  vst3/rsPurestGain.vst3     %LOCALAPPDATA%\Programs\Common\VST3\
+  clap/rsTapeDelay2.clap     %LOCALAPPDATA%\Programs\Common\CLAP\
+  vst3/rsTapeDelay2.vst3     %LOCALAPPDATA%\Programs\Common\VST3\
 
 Console editors try Vulkan first, then Direct3D 12.
 
 Linux
 
-  clap/rsPurestGain.clap     ~/.clap/
-  vst3/rsPurestGain.vst3     ~/.vst3/
+  clap/rsTapeDelay2.clap     ~/.clap/
+  vst3/rsTapeDelay2.vst3     ~/.vst3/
   lv2/rsAirwindows.lv2       ~/.lv2/
 
 For LV2, run cargo xtask package lv2. Add --i686 for a 32-bit x86 host.

@@ -2,15 +2,16 @@
 
 The `airwindows-manual` crate gives a Rust app a searchable copy of
 the [effect directory](https://robhanlon22.github.io/rsAirwindows/).
-It includes control names, listening exercises, and Chris Johnson’s
+It includes controls, listening notes, signal paths, and Chris Johnson’s
 Airwindopedia entries. You can browse the same material as the
 Consolidated editor without loading a processor or contacting a server.
 
 ## Find an effect by its controls
 
 Add `airwindows-manual` as a path dependency on this folder or pin the
-same Git revision as your other rsAirwindows crates. This program finds
-**PurestGain** by the name of its second control.
+same Git revision as your other rsAirwindows crates. Searching all
+effects for **Bigness** finds two reverbs, **Galactic** and **Galactic3**.
+The default **Recommended** collection includes only the first.
 
 ```rust
 use airwindows_manual::{Browser, Collection};
@@ -18,7 +19,7 @@ use airwindows_manual::{Browser, Collection};
 fn main() {
     let browser = Browser {
         collection: Collection::All,
-        query: "Slow Fade".into(),
+        query: "Bigness".into(),
         ..Browser::default()
     };
     for entry in browser.results() {
@@ -27,9 +28,10 @@ fn main() {
 }
 ```
 
-Search runs on the UI thread and allocates a result list. Each word must
-match the name, category, or a control. The browser groups by category
-and can sort alphabetically or in Chris’s order within each category.
+Call `results()` on the UI thread because it allocates a list. Each word
+must match part of the effect name, category, or a control name. The
+browser groups results by category and sorts each group alphabetically
+or in Chris’s order.
 `Browser::neighbor` wraps inside the current results.
 
 Use `entries()` for the complete catalog or `find("Galactic")` for a
@@ -42,7 +44,7 @@ for the fields available without an audio engine.
 | Data | Source |
 | --- | --- |
 | Controls, defaults, timing, and console support | [Catalog](../catalog/) |
-| Summaries, listening exercises, and signal paths | [Editorial files](data/) |
+| Summaries, listening notes, and signal paths | [Editorial files](data/) |
 | Chris Johnson’s original articles | [Airwindopedia](../Airwindopedia.txt) |
 | Menu order, collections, and suitability for mono input | [Registry](registry.tsv) and [supplemental assignments](build.rs) |
 
@@ -55,8 +57,6 @@ The [Airwindows Consolidated registry](https://github.com/baconpaul/airwin2rack/
 and browser came through [rsAirwindowsConsolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated/tree/902ce584f16d5ec4f480f1a084f5b8585637bafb/catalog).
 Keep the [MIT notice](LICENSE). When updating the revision, compare each
 row and the collection counts. Check unclassified effects in `build.rs`.
-Search for `Slow Fade` in the web directory and in Consolidated’s
-**All effects** collection. Both should find **PurestGain**.
 
 ## Check a change
 
@@ -67,6 +67,10 @@ command writes the same catalog that the shared manual uses.
 cargo test --locked -p airwindows-manual
 cargo run --locked -q -p airwindows-manual --bin export_catalog > target/catalog.json
 ```
+
+Compare the [directory results for Bigness](https://robhanlon22.github.io/rsAirwindows/?q=Bigness)
+with the same search in Consolidated’s **All effects** collection.
+Turn off **Mono-compatible only** in Consolidated to see both reverbs.
 
 The [editorial guide](../docs/manual/README.md) covers listening notes,
 upstream comparisons, and individual Audio Unit presets. Consolidated

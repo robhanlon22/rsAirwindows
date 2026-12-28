@@ -46,7 +46,7 @@ builds. The earlier 0.x entries use the versions from those checkouts.
 
 ## [v676] — 2026-12-26
 
-- [LV2 on Linux](README.md#install-the-lv2-catalog) provides all 568
+- [LV2 on Linux](https://robhanlon22.github.io/rsAirwindows/start/#lv2) provides all 568
   effects in one bundle. Both x86-64 and 32-bit x86 builds include the
   13 X11 console editors.
 
@@ -58,7 +58,7 @@ builds. The earlier 0.x entries use the versions from those checkouts.
 
 ## [v674] — 2026-12-26
 
-- On macOS 14 or later, [one AUv3 extension](README.md#install-the-auv3-catalog)
+- On macOS 14 or later, [one AUv3 extension](https://robhanlon22.github.io/rsAirwindows/start/#auv3)
   registers all 568 effects separately. Each has its own subtype and
   uses the same processor as its AUv2 counterpart. The manual offers
   separate presets for each format.
@@ -76,7 +76,7 @@ builds. The earlier 0.x entries use the versions from those checkouts.
 
 ## [v671] — 2026-12-26
 
-- Windows and Linux can build [CLAP and VST3 for 32-bit x86 hosts](README.md#build-for-a-32-bit-x86-host)
+- Windows and Linux can build [CLAP and VST3 for 32-bit x86 hosts](CONTRIBUTING.md#32-bit-hosts)
   with `--i686`. These builds use the same kernels, editors, and IDs
   as their 64-bit counterparts.
 - Fixed a lost first drag in X11 editors. Clicking a control keeps
@@ -576,7 +576,7 @@ See the [installation guide](INSTALL.txt), [plug-in directory](https://robhanlon
 
 ### Three new fork variants
 
-The [three variants](README.md#fork-variants) have their own IDs and session state. You can load each one alongside its parent effect.
+The [three variants](PORTING.md#fork-variants) have their own IDs and session state. You can load each one alongside its parent effect.
 
 - **rsClipOnly3Mod** keeps a separate clipping decision for each delayed sample and bounds the release after abrupt polarity changes. Its optional Moving Ceiling starts off. It reports one to four samples of delay depending on sample rate.
 - **rsMadoggy** defaults to **1202**. Choose **Mackity** in **Input Circuit** for the original bass response. Both use Mackity’s drive curve, smoothed trim and pad, and switchable 1× to 8× oversampling with 4× selected by default. The adapters report the selected latency and align bypass when the setup changes.

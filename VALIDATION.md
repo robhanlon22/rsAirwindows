@@ -29,7 +29,7 @@ cargo xtask verify lv2
 
 On a headless machine with Xvfb and xauth, run the second command as
 `xvfb-run -a -s "-noreset -screen 0 1600x1000x24" cargo xtask verify lv2`.
-For a [32-bit x86 host](README.md#build-for-a-32-bit-x86-host), add
+For a [32-bit x86 host](CONTRIBUTING.md#32-bit-hosts), add
 `--i686` to both commands.
 
 The verifier limits Lilv's search to the local bundle. It checks all 568
@@ -110,7 +110,7 @@ verification leaves the system registry untouched.
 
 ## 32-bit hosts
 
-Set up the [i686 target and native tools](README.md#build-for-a-32-bit-x86-host).
+Set up the [i686 target and native tools](CONTRIBUTING.md#32-bit-hosts).
 The build tool checks the binary architecture. The verification command runs
 a 32-bit test executable and compares both audio precisions with the Rust
 kernel. The separate [packaged host](validation/host/tests/packaged.rs)
