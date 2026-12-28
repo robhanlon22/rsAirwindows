@@ -1,7 +1,8 @@
 # Contributing to rsAirwindows
 
-Start with the [build tools](README.md#build) and one processor. Run these
-commands to check PurestGain without building an editor or loading a host.
+You can change a processor and check its sound without installing a
+plug-in. Install the [build tools](README.md#build), then try the Rust
+tests for PurestGain, a volume control with a separate fade.
 
 ```sh
 git clone https://github.com/robhanlon22/rsAirwindows.git
@@ -186,11 +187,20 @@ and processor bank without the SDK, run
 
 ## Sync with Airwindows
 
-For a new upstream revision or a single-effect backport, follow the
-[Airwindows sync guide](.agents/skills/airwindows-sync/SKILL.md).
-Its inventory compares the two source commits without modifying them.
-Work in this workspace. Chris Johnson maintains the upstream repository
-separately.
+To see which effects need review, compare two commits from Chris
+Johnson’s [Airwindows repository](https://github.com/airwindows/airwindows).
+Replace `BASE` with the last fully ported revision and `CANDIDATE` with
+the revision you want to inspect. Both must be in your local Git history.
+
+```sh
+python3 -B .agents/skills/airwindows-sync/scripts/upstream_delta.py BASE CANDIDATE
+```
+
+The inventory reads the two Git trees without changing your checkout.
+It lists changed VST and Audio Unit sources, affected fork variants,
+and changes to the original documentation. Use the
+[sync checklist](.agents/skills/airwindows-sync/SKILL.md) to plan a
+full update or a single-effect backport. Make changes in rsAirwindows.
 
 ## Declaring an effect
 

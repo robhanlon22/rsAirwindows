@@ -1,6 +1,10 @@
 # Comparing the Rust processors to Airwindows
 
-Choose the comparison that answers your question.
+Each check compares two versions of the same signal. Choose the
+reference that isolates the change you want to test. Comparing a
+packaged plug-in with its Rust processor, for instance, can catch a
+channel swap in the host adapter. Both run the same audio code, so
+you need a second implementation to check the port itself.
 
 | Question | Test | What counts as a match |
 | --- | --- | --- |

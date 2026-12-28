@@ -1,22 +1,43 @@
-# Get started
+# Individual plug-ins
 
-Build
-[rsPurestGain](https://robhanlon22.github.io/rsAirwindows/plugins/purestgain/),
-put it on a track, and check a 6 dB level change. Already set up? Try the
-[listening tests](https://robhanlon22.github.io/rsAirwindows/start/#listen) or [mix through Console8](https://robhanlon22.github.io/rsAirwindows/start/#console).
+rsAirwindows is a collection of audio effects for recording and mixing.
+Each effect appears separately in your recording software. Put several
+on a track to build a chain, change their order, and automate each one
+independently.
+
+<h2 id="choose">Choose an effect</h2>
+
+Browse [all 568 effects](https://robhanlon22.github.io/rsAirwindows/)
+by sound or control name. Each page explains what to listen for and
+lists the controls. Open **Read full entry** for Chris Johnson’s
+Airwindopedia article when one is available.
+
+To switch sounds inside one plug-in, use
+[Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/).
+If you already have the plug-ins, try the [listening tests](#listen)
+or [mix through Console8](#console).
 
 <!-- downloads -->
 
-Keep the effect name in the command. Without it, you’ll build all 568 effects
-in each selected format. `all` builds CLAP and VST3, plus AUv2 on macOS. For
-one format, use `clap`, `vst3`, or `au`.
+The command builds [PurestGain](https://robhanlon22.github.io/rsAirwindows/plugins/purestgain/),
+a volume control with a separate fade. The word `all` selects CLAP and
+VST3, plus AUv2 on macOS. To build one format, replace `all`
+with `clap`, `vst3`, or `au`. Keep the effect name to avoid building the
+entire catalog.
 
 <h2 id="install">Install a plug-in</h2>
 
-Quit your audio host. Copy `dist/clap/rsPurestGain.clap`,
-`dist/vst3/rsPurestGain.vst3`, or `dist/au/rsPurestGain.component` to the
-matching folder. Create the folder if needed. Copy the whole bundle. For a
-[32-bit x86 host](https://robhanlon22.github.io/rsAirwindows/start/#i686), build the i686 version first.
+1. Choose a format your recording software supports. For a
+   [32-bit x86 host](#i686), build the i686 version first.
+2. Quit your recording software.
+3. Look in `dist/` for a native build or `dist/i686/` for a 32-bit x86
+   build. Open the folder for the format you chose.
+4. Copy the whole file or bundle for the effect you built into the
+   matching folder below. Create the folder if needed.
+
+For PurestGain, copy `clap/rsPurestGain.clap` or `vst3/rsPurestGain.vst3`.
+On macOS you can also choose `au/rsPurestGain.component`.
+For a different effect, look for its name with the `rs` prefix.
 
 <!-- folders -->
 
@@ -28,15 +49,20 @@ For LV2, follow the [Linux bundle instructions](#lv2).
 
 <h2 id="check">Check the level</h2>
 
-1. Reopen your host and rescan. Search for **rsPurestGain** under
-   **rsAirwindows**. Its plug-in ID lets you use it alongside the original.
-2. Play a steady signal at 44.1–192 kHz. In your host’s controls, leave **Slow
-   Fade** at 100% and set **Gain** to −6 dB.
+Reopen your recording software and rescan for plug-ins. Look under
+**rsAirwindows** for the effect you built. You can install it alongside
+the original Airwindows version.
+
+If you built PurestGain, check it with a level change.
+
+1. Insert **rsPurestGain** on a track. Play a steady signal at 44.1–192 kHz.
+2. Leave **Slow Fade** at 100% and set **Gain** to −6 dB.
 3. Toggle bypass and watch the meter after the plug-in. With the effect on,
    the level should settle 6 dB below the bypassed signal.
 
-Most effects report an infinite tail in VST3. If your host waits for the tail
-to finish, set an explicit end time when exporting.
+If a VST3 export keeps running after the music stops, set an end time
+for the export. Most effects tell the host that sound can continue
+indefinitely after the input stops.
 
 <h2 id="more">Build more effects</h2>
 
@@ -60,15 +86,15 @@ cargo xtask package lv2
 
 Quit your host and copy the entire `dist/lv2/rsAirwindows.lv2` folder to
 `~/.lv2/`. Keep the two `.ttl` files with the library. Reopen your host and
-rescan. For a [32-bit x86 host](https://robhanlon22.github.io/rsAirwindows/start/#i686), add `--i686` to the command and use
-the bundle in `dist/i686/lv2/`.
+rescan. For a [32-bit x86 host](#i686), add `--i686` to the command and
+use the bundle in `dist/i686/lv2/`.
 
 <h3 id="auv3">All effects as AUv3 on macOS</h3>
 
 On macOS 14 or later, one app provides 568 separately selectable Audio Units.
 Choose AUv3 if your host supports app extensions. To install just a few Audio
-Units, build individual AUv2 components with `cargo xtask package au
-rsPurestGain`.
+Units, build individual AUv2 components with
+`cargo xtask package au rsPurestGain`.
 
 ```sh
 cargo xtask package auv3

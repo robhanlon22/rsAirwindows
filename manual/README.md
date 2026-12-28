@@ -1,9 +1,10 @@
 # airwindows-manual
 
-Search the rsAirwindows catalog inside a Rust app without loading any
-processors or contacting a server. The offline browser and the
-[web directory](https://robhanlon22.github.io/rsAirwindows/) share the
-same names, controls, listening guides, and original articles.
+The `airwindows-manual` crate gives a Rust app a searchable copy of
+the [effect directory](https://robhanlon22.github.io/rsAirwindows/).
+It includes control names, listening exercises, and Chris Johnson’s
+Airwindopedia entries. You can browse the same material as the
+Consolidated editor without loading a processor or contacting a server.
 
 ## Find an effect by its controls
 

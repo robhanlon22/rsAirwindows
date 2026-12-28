@@ -1,9 +1,11 @@
 # Porting Airwindows
 
-Start with [one plug-in](README.md#build) or a
-[direct Rust render](processors/README.md). This guide follows the
-controls and samples through both paths. For the steps to add or change
-a processor, see [Contributing](CONTRIBUTING.md#declaring-an-effect).
+Each Airwindows effect has one implementation of its audio processing.
+The [native plug-ins](README.md#build) and the
+[direct Rust library](processors/README.md) both run that code. This
+guide traces a gain change from the control you move to the samples
+you hear. To add or change an effect, see
+[Contributing](CONTRIBUTING.md#declaring-an-effect).
 
 ## Where the behavior lives
 

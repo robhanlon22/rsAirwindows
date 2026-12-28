@@ -1,6 +1,14 @@
 # Fix provenance
 
-[Browse the 844 records](provenance.csv) or download the CSV to filter by effect, origin or area.
+Use this record to trace a difference between a Rust effect and its
+Airwindows source. For a listening comparison, find the effect in the
+[manual](https://robhanlon22.github.io/rsAirwindows/) and expand the
+differences below **How it works** when available.
+
+For the technical details, [browse the 844 records](provenance.csv) or
+download the CSV to filter by effect, origin, or area. Each ID can cover
+several effects. The [field guide](#how-to-read-a-record) explains
+where to find the original code, corrections, and tests.
 
 Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirwindows/tree/6d87013e5091dbc907af7d62ab9451c0afb44b6e) and includes work on [PR #122](https://github.com/robhanlon22/rsAirwindows/pull/122), [PR #123](https://github.com/robhanlon22/rsAirwindows/pull/123), [PR #124](https://github.com/robhanlon22/rsAirwindows/pull/124), [PR #127](https://github.com/robhanlon22/rsAirwindows/pull/127) and [PR #128](https://github.com/robhanlon22/rsAirwindows/pull/128). The audit includes mistakes caught during development, so the totals cannot tell us how many defects reached users.
 

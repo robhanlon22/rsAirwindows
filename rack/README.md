@@ -1,7 +1,7 @@
 # rsAirwindows for VCV Rack 2
 
-Choose any of 568 effects in the module browser. Each has its own
-patch identity. Every effect parameter has a knob, a depth control,
+The rsAirwindows package adds 568 separate audio effects to the Rack 2
+module browser. Every effect parameter has a knob, a depth control,
 and a control voltage (CV) input. To switch effects inside one module,
 use [Consolidated for Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
 Panels follow Rack’s light or dark panel preference.

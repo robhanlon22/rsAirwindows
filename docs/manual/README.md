@@ -1,9 +1,10 @@
 # Edit the plug-in manual
 
-The [individual plug-ins](https://robhanlon22.github.io/rsAirwindows/)
-get their guide and effect pages from this repository. Edit the source
-alongside the implementation. The [offline browser](../../manual/README.md)
-uses the same effect text without a network connection.
+The [effect directory](https://robhanlon22.github.io/rsAirwindows/)
+serves both individual plug-ins and Consolidated. A musician looking
+up an effect needs to know what it does, how to try it, and what to
+listen for. Write that explanation once here. The
+[offline browser](../../manual/README.md) uses the same text.
 
 | To change | Edit |
 | --- | --- |
@@ -27,15 +28,18 @@ Resolve conflicting descriptions against the port. Separate measured
 behavior from listening suggestions.
 
 1. Use the exact catalog name without the `rs` prefix. Write a sentence
-   or two about the sound or purpose in
-   [descriptions.json](../../manual/data/descriptions.json).
+   about the sound or purpose in
+   [descriptions.json](../../manual/data/descriptions.json). Readers see
+   this line in the directory and above the controls in Consolidated.
+   Explain what the effect does before asking them to try anything.
 2. Give the reader a source, a control move, and a specific sound to
    listen for in [guides.json](../../manual/data/guides.json). Use the control
    names, menu choices, and units the host displays. The midpoint of a
    linear percentage control reads `50%`. The midpoint of PurestGain’s
    **Gain** reads `0 dB`. Explain routing and unusual defaults. For
-   offline measurements, say where to put the meter. Share a stereo
-   guide with a mono version only when both controls and advice apply.
+   offline measurements, put any warning before the first step and say
+   where to put the meter. Share a stereo guide with a mono version
+   only when both controls and advice apply.
 3. Explain the signal path, control mapping, dry path, and channel
    routing in [technical.json](../../manual/data/technical.json). Give every
    processor its own entry, including mono versions.
@@ -90,16 +94,17 @@ in that project.
 ## Preview
 
 Use the [local preview instructions](https://github.com/robhanlon22/rsAirwindowsDocs#preview)
-with `SUITE_SOURCE` set to the absolute path of this workspace.
+with `SUITE_SOURCE` set to the absolute path of this workspace. Check
+these pages at the local address Astro prints.
 
-1. On [PurestGain](https://robhanlon22.github.io/rsAirwindows/plugins/purestgain/),
-   open **Read full entry** and compare Chris Johnson’s text with
+1. Open `/rsAirwindows/plugins/purestgain/`. Choose **Read full entry**
+   and compare Chris Johnson’s text with
    [Airwindopedia](../../Airwindopedia.txt). Check that **Gain** and
    **Slow Fade** appear in one shared control table.
 2. Check the CLAP IDs and commands on that page. **Build this plug-in**
    targets `rsPurestGain`. **Open in Consolidated** passes `--effect PurestGain`.
-3. On [Biquad](https://robhanlon22.github.io/rsAirwindows/plugins/biquad/),
-   check that each product links to its own AUv2 and AUv3 presets.
+3. Open `/rsAirwindows/plugins/biquad/`. Check that each product links
+   to its own AUv2 and AUv3 presets.
 
 The [manual workflow](https://github.com/robhanlon22/rsAirwindowsDocs#publish)
 picks up new source releases automatically. Check the

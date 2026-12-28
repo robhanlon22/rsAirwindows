@@ -1,14 +1,15 @@
 # rsAirwindows
 
-rsAirwindows gives you **568 Airwindows effects as individual plug-ins**.
-Put **rsPurestGain** on a track to change its level, follow it with
-**rsToTape6** for tape saturation, and automate them separately. Each
-effect has its own name, controls, and saved state in your host.
+rsAirwindows is a collection of 568 audio effects for recording and
+mixing music. It includes equalizers, compressors, reverbs, tape effects,
+and mixing consoles. Each effect appears under its own name in your
+recording software’s plug-in list.
 
-You can also [use the processors in Rust](processors/README.md) without a
-plug-in host. To browse the same effects inside one plug-in or process a
-WAV, use [rsAirwindows Consolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated).
-[rsMeter](https://github.com/robhanlon22/rsMeter) shows peaks, slew, and zero crossings.
+Choose the individual plug-ins if you want to build a chain of effects
+on a track. You can change their order, automate each one separately,
+and save all the settings with your song. If you prefer to try different
+effects in one window, [Consolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated)
+lets you switch between them in a single plug-in.
 
 This is an experimental, independent Rust port of Chris Johnson’s
 [Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89).
@@ -28,10 +29,15 @@ It includes all 565 effects in that macOS catalog and
 
 ## Build
 
+rsAirwindows ships as source code. You can build a single effect to
+try it in your recording software. The instructions below use
+[PurestGain](https://robhanlon22.github.io/rsAirwindows/plugins/purestgain/),
+a volume control with a separate fade.
+
 Download `rsAirwindows-N.tar.gz` from the
 [latest source release](https://github.com/robhanlon22/rsAirwindows/releases/latest)
-and extract it, or clone the repository. `N` is the build number.
-A Git checkout or GitHub’s automatic source archive reports build `0`.
+and extract it. `N` is the build number. You can also clone the repository.
+A clone or GitHub’s automatic source archive reports build `0`.
 
 Install [rustup](https://rustup.rs/) and the tools for your platform.
 [The toolchain file](rust-toolchain.toml) selects Rust 1.101.0.
@@ -42,26 +48,27 @@ Install [rustup](https://rustup.rs/) and the tools for your platform.
   and the Windows SDK.
 - **Linux** — a C compiler and the [Linux build dependencies](CONTRIBUTING.md#linux-build-dependencies).
 
-From the folder containing `Cargo.toml`, build one effect.
+In the folder containing `Cargo.toml`, run the command below. Keep the
+effect name at the end. Without it, the command builds all 568 effects
+in each selected format.
 
 ```sh
 cargo xtask package all rsPurestGain
 ```
 
-The first build fetches the locked dependencies. It writes CLAP and
-VST3 plug-ins to `dist/`, plus AUv2 on macOS. Your plug-in folders stay
-untouched. Keep the effect name in the command. Omitting it builds
-all 568 effects in each selected format.
+Here `all` means CLAP and VST3, plus AUv2 on macOS. These are different
+formats for the same plug-in. Cargo downloads the dependencies on the
+first build and writes the plug-ins to `dist/`. You choose which to install.
 
 ## Install a plug-in
 
-1. Quit your audio host. Choose a format it supports.
+1. Choose a format your recording software supports. Quit the program.
 2. Copy `dist/clap/rsPurestGain.clap`, `dist/vst3/rsPurestGain.vst3`,
    or `dist/au/rsPurestGain.component` to the matching folder in
    [INSTALL.txt](INSTALL.txt). Copy the whole bundle.
-3. Reopen the host and rescan. Look for **rsPurestGain** under
-   **rsAirwindows**. The `rs` prefix and separate plug-in IDs let you
-   load the Rust and original versions side by side.
+3. Reopen your recording software and rescan for plug-ins. Look for
+   **rsPurestGain** under **rsAirwindows**. The `rs` prefix and separate
+   plug-in IDs let you load the Rust and original versions side by side.
 
 ### Try one effect
 
@@ -69,12 +76,12 @@ Play a steady signal through **rsPurestGain** at 44.1–192 kHz.
 Leave **Slow Fade** at 100%, set **Gain** to −6 dB, and toggle bypass.
 With the effect on, the level should settle 6 dB below the bypassed signal.
 
-Most effects use your host’s controls. [Thirteen consoles](editor/README.md)
-also have resizable editors built with [GPUI](https://gpui.rs).
+Most effects use the controls your recording software provides.
+[Thirteen consoles](editor/README.md) have their own resizable editors.
 Try a narrow channel strip or widen the window to put related controls
-side by side. On ConsoleX3, drag **Display** to blend level, change between
-samples and time between zero crossings. Shrink the window further to
-leave just the meter.
+side by side. On ConsoleX3, drag **Display** to move between peak level,
+the sharpest change between samples, and the time between zero crossings.
+Shrink the window further to leave just the meter.
 
 ## Build more effects
 
@@ -131,6 +138,11 @@ changing **Oversampling** from its 4× default so your host can update
 delay compensation.
 
 ## Verify and contribute
+
+You can [use the same effects in a Rust program](processors/README.md)
+without a plug-in host. To see what an effect does to peaks and attacks
+while you listen, put [rsMeter](https://github.com/robhanlon22/rsMeter)
+after it on the track.
 
 Run `cargo xtask verify all rsPurestGain` after the first build to compare
 the local plug-ins with the Rust processor. The [porting notes](PORTING.md)
