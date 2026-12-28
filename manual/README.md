@@ -1,9 +1,10 @@
 # airwindows-manual
 
-Search the rsAirwindows catalog inside a Rust app without loading any
-processors or contacting a server. The offline browser and the
-[web directory](https://robhanlon22.github.io/rsAirwindows/) share the
-same names, controls, listening guides, and original articles.
+The `airwindows-manual` crate gives a Rust app a searchable copy of
+the [effect directory](https://robhanlon22.github.io/rsAirwindows/).
+It includes control names, listening exercises, and Chris Johnson’s
+Airwindopedia entries. You can browse the same material as the
+Consolidated editor without loading a processor or contacting a server.
 
 ## Find an effect by its controls
 
@@ -53,8 +54,9 @@ source material. Use `entry.metadata.mono` to check the processor layout.
 The [Airwindows Consolidated registry](https://github.com/baconpaul/airwin2rack/tree/3117e4ac6f89dea46070b18054a5388c2239dc4f)
 and browser came through [rsAirwindowsConsolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated/tree/902ce584f16d5ec4f480f1a084f5b8585637bafb/catalog).
 Keep the [MIT notice](LICENSE). When updating the revision, compare each
-row and the collection counts. Check unclassified effects in `build.rs`
-and test searches in both directories.
+row and the collection counts. Check unclassified effects in `build.rs`.
+Search for `Slow Fade` in the web directory and in Consolidated’s
+**All effects** collection. Both should find **PurestGain**.
 
 ## Check a change
 

@@ -1,7 +1,8 @@
 # CLAP plug-ins
 
-Each `.clap` contains one effect. On macOS, copy the complete bundle.
-On Windows and Linux, copy the single file. See the
+The CLAP plug-ins let a host load and automate individual rsAirwindows
+effects. Each `.clap` contains one effect. On macOS, copy the complete
+bundle. On Windows and Linux, copy the single file. See the
 [installation paths](../INSTALL.txt).
 
 ## Build and verify

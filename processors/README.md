@@ -1,9 +1,13 @@
 # Airwindows processors for Rust
 
-Use `airwindows-processors` to render audio in a Rust graph or offline
-tool. It compiles the same kernels as the [native plug-ins](../README.md).
-You can select just the effects you use. The library needs Rust 1.101.0 or
-later and brings in no editor, plug-in SDK, or installed bundles.
+The `airwindows-processors` library lets a Rust program apply Airwindows
+effects directly to audio buffers. You can build an effects chain in a
+live audio graph or render a file offline. Both use the same processing
+code as the [native plug-ins](../README.md).
+
+Choose just the effects you need at compile time. The library needs
+Rust 1.101.0 or later. It has no editor or plug-in SDK dependencies and
+requires no installed plug-ins.
 
 [API reference](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/) ·
 [Timing and controls](#planning-a-graph) · [Consumer tests](tests/)

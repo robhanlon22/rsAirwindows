@@ -5,6 +5,36 @@ the [release page](https://github.com/robhanlon22/rsAirwindows/releases)
 and [build locally](README.md#build). Each project numbers its own
 builds. The earlier 0.x entries use the versions from those checkouts.
 
+## [v688] — 2026-12-28
+
+- Console editors skip redraws when the highlight and meter stay
+  the same. History cursors still advance during silence, and the X3
+  display responds when you drag **Display**.
+
+## [v687] — 2026-12-27
+
+- AUv2 editors fit the visible screen when they open. Hosts can send
+  audio to bus zero with input callbacks or connections on either
+  global or input scope.
+
+## [v686] — 2026-12-27
+
+- The [console editors](editor/README.md), meters, and Rack panels
+  follow the window appearance. Keyboard focus, text entry, and
+  clipping have separate indicators. Each app supplies its own
+  artwork to the macOS packager.
+
+## [v685] — 2026-12-27
+
+- The macOS apps have distinct Dock icons. Builds with Xcode include
+  light and dark versions. Builds with the Command Line Tools use
+  the standard icon.
+
+## [v684] — 2026-12-27
+
+- The console controls use less color at rest so you can see which
+  control has focus and which meters show activity or clipping.
+
 ## [v681] — 2026-12-27
 
 - The [13 console editors](editor/README.md) rearrange their controls as
@@ -63,9 +93,12 @@ builds. The earlier 0.x entries use the versions from those checkouts.
 
 - The manual now covers individual plug-ins,
   [Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/),
-  and [Meter](https://robhanlon22.github.io/rsAirwindows/meter/). Search
-  original articles and guides, switch directories on an effect page,
-  and choose a preset for your product and AU format.
+  and [Meter](https://robhanlon22.github.io/rsAirwindows/meter/).
+  Search expanded to include Chris Johnson’s Airwindopedia. You
+  could switch between two directories and choose an AUv2 preset for
+  an individual plug-in or an AUv2 or AUv3 preset for Consolidated.
+  The current manual has one shared
+  [effect directory](https://robhanlon22.github.io/rsAirwindows/).
 - [airwindows-manual](manual/README.md) supplies the offline browser and
   web directory from one catalog. The projects share host adapters,
   native validation helpers, packaging, and release tools. The processor
@@ -83,6 +116,11 @@ builds. The earlier 0.x entries use the versions from those checkouts.
   CLAP and VST3 show the build number. Cargo and the macOS bundle
   short version use `N.0.0`. A Git checkout reports build `0`.
 
+[v688]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v688
+[v687]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v687
+[v686]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v686
+[v685]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v685
+[v684]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v684
 [v681]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v681
 [v676]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v676
 [v675]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v675
@@ -333,7 +371,7 @@ See the [installation guide](INSTALL.txt), [plug-in directory](https://robhanlon
 
 - **Ultralight, Ultralight2 and Ultralight3** let you turn the predelay back up after a long silence without hearing audio from before the gap.
 
-- **Chamber, Verbity and Verbity2** discard old echoes left outside a smaller room. Enlarging the room after silence no longer brings those echoes back. Chamber2 keeps its intentional glitch effect.
+- **Chamber, Verbity and Verbity2** keep recording as you shrink the room. Enlarging it after a long silence no longer brings back old echoes. Chamber2 keeps its intentional glitch effect.
 
 - **CreamCoat, kBeyond, kCathedral3, kCathedral4, kCosmos and kGuitarHall** let you lengthen the predelay after a long silence without bringing back old audio. Short changes keep the recent audio.
 

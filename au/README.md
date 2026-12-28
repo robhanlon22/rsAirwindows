@@ -1,9 +1,11 @@
 # Audio Units on macOS
 
-Use AUv2 to install selected effects as separate components. AUv3 on
-macOS 14 or later puts all 568 entries in a single app extension. The
-host lists each effect separately in either case. Choose a preset that
-matches the product and Audio Unit version.
+Audio Units let a Mac recording app load rsAirwindows effects. Choose
+AUv2 to install a few effects as separate components. On macOS 14 or
+later, choose AUv3 to get all 568 in one app extension. Your host lists
+each effect separately in either case. The two formats have different
+plug-in IDs. Load the preset for the product and Audio Unit version
+you opened.
 
 ## Build and verify
 

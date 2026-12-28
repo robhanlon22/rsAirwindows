@@ -1,9 +1,10 @@
 rsAirwindows 0
 ==============
 
-Each effect has its own entry in your audio host. You can use the
-rsAirwindows and original Airwindows plug-ins side by side. Set the
-project sample rate between 44.1 and 192 kHz.
+rsAirwindows is a collection of audio effects for recording and mixing.
+Each has its own entry in your recording software. You can install
+rsAirwindows and the original Airwindows plug-ins side by side. Set
+the project sample rate between 44.1 and 192 kHz.
 
 Choose a build
 --------------

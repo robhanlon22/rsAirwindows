@@ -1,12 +1,16 @@
 # rsAirwindows for developers
 
-Use the [Rust processor
-API](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/) to
-render audio without a plug-in host. All six plug-in formats run the same [DSP
-kernels](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/).
-Follow one gain adjustment from the host to the samples.
+The [Rust processor API](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/)
+lets you run Airwindows effects on audio buffers in your own program.
+It uses the same [signal processing code](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/)
+as the six plug-in formats. You can render a file or build an effects
+chain without installing a plug-in or opening an editor.
 
 <h2 id="signal-path">Follow the gain control</h2>
+
+A 6 dB cut roughly halves the signal amplitude. Each format describes
+that setting in its own units. Follow **Gain** through PurestGain to see
+where the conversion happens.
 
 1. Find `PurestGain` in the
    [catalog](https://robhanlon22.github.io/rsAirwindows/api/airwindows_catalog/static.CATALOG.html).
@@ -128,9 +132,8 @@ comparison.
 - Follow the [contributing
   guide](https://github.com/robhanlon22/rsAirwindows/blob/main/CONTRIBUTING.md)
   to add a processor or change controls while preserving existing sessions.
-- Use the [upstream sync
-  guide](https://github.com/robhanlon22/rsAirwindows/blob/main/.agents/skills/airwindows-sync/SKILL.md)
-  to check what changed in Airwindows and which fork variants need review.
+- [Compare two Airwindows revisions](https://github.com/robhanlon22/rsAirwindows/blob/main/CONTRIBUTING.md#sync-with-airwindows)
+  to see which effects and fork variants need review.
 - See the [manual build
   instructions](https://github.com/robhanlon22/rsAirwindowsDocs) to update a
   page or preview the site locally.

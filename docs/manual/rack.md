@@ -1,9 +1,10 @@
 # rsAirwindows for VCV Rack 2
 
-One package adds 568 separate modules to the browser. Pick a sound by name.
-Each control has its own knob, modulation depth and CV input. To switch
-effects inside one module, use [Consolidated for
-Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
+rsAirwindows gives you 568 audio effects as separate modules for the
+VCV Rack 2 modular synthesizer. You can modulate each control with a
+control voltage (CV) and set how far it moves. To try several effects
+without repatching the cables, use [Consolidated for Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
+
 Panels follow Rack’s light or dark panel preference.
 
 <!-- patch -->

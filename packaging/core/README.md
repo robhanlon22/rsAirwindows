@@ -1,8 +1,9 @@
 # airwindows-packaging
 
-The rsAirwindows projects share target selection, VST3 bundle paths,
-macOS property lists and signing, and archive checks. Each project
-supplies its own binaries, identifiers, version, notices, and staging
+The `airwindows-packaging` crate turns compiled binaries into plug-ins
+and archives. It selects the target, lays out VST3 bundles, writes
+and signs macOS bundles, and checks the archive contents. Each project
+supplies its binaries, identifiers, version, notices, and staging
 directory. You can [build any format](../../CONTRIBUTING.md#build-a-format)
 without checking out another product.
 

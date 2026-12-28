@@ -1,6 +1,8 @@
 # Local verification
 
-Start with [one packaged effect](validation/README.md#verify-a-package)
+This record describes what the tests measured, which changes affected
+the sound, and where the results apply. To repeat a comparison, start
+with [one packaged effect](validation/README.md#verify-a-package)
 to check a host adapter. Use the [Rust comparison](validation/README.md#comparing-rust-revisions)
 to check a refactor or the [C++ comparison](validation/README.md#compare-with-c)
 to measure a port. The [provenance ledger](validation/PROVENANCE.md)

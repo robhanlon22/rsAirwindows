@@ -1,10 +1,10 @@
 {
-  "Biquad": "Choose Lowpass, set Frequency to 11,002.95 Hz and Q to 0.7071. This matches the original AU at 44.1 kHz and keeps the cutoff there at other rates.",
-  "DubCenter": "Set Grind Output to +0.33 and Bass Output to +0.49. Leave Sub Output at zero. The fully wet signal now includes grit and mono bass.",
-  "DubSub": "Set Grind Output to +0.33 and Bass Output to +0.49. Leave Sub Output at zero. The fully wet signal now includes grit and bass.",
-  "HighImpact": "Set Output Level to 0 dB and Dry/Wet to 100%. Leave Impact at zero to start.",
-  "ResEQ": "Set Dry/Wet to 100%. The eight resonances start at zero, so raise one to hear it.",
-  "SingleEndedTriode": "Set Dry/Wet to 100%. Leave all three distortion controls at zero to start.",
-  "TapeDelay": "Set Depth to 8 taps. Wet still starts at zero, so raise it to hear the echoes.",
-  "TapeFat": "Set Depth to 8 taps and leave Lean/Fat at +1."
+  "Biquad": "Choose Lowpass for Filter Type. Set Frequency to 11002.949 Hz and Q to 0.7071. This matches the original Audio Unit at 44.1 kHz and keeps that cutoff when the sample rate changes.",
+  "DubCenter": "Turn your monitors down first. Set Grind Output to +0.33 and Bass Output to +0.49. Leave Sub Output at 0 and Dry/Wet at 100%. You’ll hear stereo grit over the same bass signal on both sides.",
+  "DubSub": "Turn your monitors down first. Set Grind Output to +0.33 and Bass Output to +0.49. Leave Sub Output at 0 and Dry/Wet at 100%. You’ll hear grit and bass, with separate bass processing on the left and right.",
+  "HighImpact": "Set Output Level to 0 dB before raising Dry/Wet to 100%. Leave Impact at 0% for the first pass.",
+  "ResEQ": "Set Dry/Wet to 100%. With all eight resonances at 0%, you won’t hear the dry signal or any bands. Raise Resonance 1 to hear the first band.",
+  "SingleEndedTriode": "Set Dry/Wet to 100% and leave Triode, Class AB, and Class B at 0%. Raise one at a time to hear each kind of distortion.",
+  "TapeDelay": "Set Depth to 8 taps. You’ll still hear only the original because Wet starts at 0%. Raise Wet to bring in the echo.",
+  "TapeFat": "Set Depth to 8 taps and leave Lean/Fat at +1. The filter now combines the current sample with eight delayed samples."
 }
