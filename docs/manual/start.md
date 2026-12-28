@@ -14,8 +14,9 @@ Airwindopedia article when one is available.
 
 To switch sounds inside one plug-in, use
 [Consolidated](https://robhanlon22.github.io/rsAirwindows/consolidated/).
-If you already have the plug-ins, try the [listening tests](#listen)
-or [mix through Console8](#console).
+If you already have the plug-ins, try the
+[listening tests](https://robhanlon22.github.io/rsAirwindows/start/#listen)
+or [mix through Console8](https://robhanlon22.github.io/rsAirwindows/start/#console).
 
 <!-- downloads -->
 
@@ -28,7 +29,8 @@ entire catalog.
 <h2 id="install">Install a plug-in</h2>
 
 1. Choose a format your recording software supports. For a
-   [32-bit x86 host](#i686), build the i686 version first.
+   [32-bit x86 host](https://robhanlon22.github.io/rsAirwindows/start/#i686),
+   build the i686 version first.
 2. Quit your recording software.
 3. Look in `dist/` for a native build or `dist/i686/` for a 32-bit x86
    build. Open the folder for the format you chose.
@@ -86,8 +88,9 @@ cargo xtask package lv2
 
 Quit your host and copy the entire `dist/lv2/rsAirwindows.lv2` folder to
 `~/.lv2/`. Keep the two `.ttl` files with the library. Reopen your host and
-rescan. For a [32-bit x86 host](#i686), add `--i686` to the command and
-use the bundle in `dist/i686/lv2/`.
+rescan. For a
+[32-bit x86 host](https://robhanlon22.github.io/rsAirwindows/start/#i686),
+add `--i686` to the command and use the bundle in `dist/i686/lv2/`.
 
 <h3 id="auv3">All effects as AUv3 on macOS</h3>
 
