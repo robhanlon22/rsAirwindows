@@ -4,7 +4,7 @@ mod spectrum;
 mod strip;
 
 use crate::canvas::{Canvas, Rect};
-use airwindows_panel::Reading;
+use airwindows_panel::{Reader, Reading};
 use spectrum::{Column, Tone};
 use strip::Strip;
 
@@ -134,6 +134,29 @@ impl Meter {
             Self::Tone(history, _) => history.resize(width),
             Self::None | Self::Strip(_) => (),
         }
+    }
+
+    /// Advance every envelope, but only compare the strip and lamps once per
+    /// batch. The history plots move their write head even during silence.
+    pub(crate) fn drain(&mut self, reader: &mut Reader) -> Option<([f32; 4], bool)> {
+        let mut before = None;
+        let mut lights = None;
+        reader.drain(|reading| {
+            if lights.is_none()
+                && let Self::Strip(strip) = self
+            {
+                before = Some(strip.colors());
+            }
+            self.push(reading);
+            lights = Some(reading.lights);
+        });
+        let lights = lights?;
+        let changed = match self {
+            Self::None => return None,
+            Self::Strip(strip) => Some(strip.colors()) != before,
+            Self::Dots(_) | Self::Tone(..) => true,
+        };
+        Some((lights, changed))
     }
 
     pub(crate) fn push(&mut self, reading: Reading) {

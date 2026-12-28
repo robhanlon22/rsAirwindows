@@ -385,7 +385,7 @@ impl Desk {
         c.rect(self.bounds(), c.colors.surface);
         self.meter.draw(c, self.layout.meter, self.blend);
         let active = self.active();
-        let compact = self.layout.zoom < 0.875 && self.inspecting();
+        let compact = self.detail_visible();
         let desc = self.panel.desc;
         for section in &self.layout.sections {
             let r = section.area;
