@@ -29,20 +29,39 @@ pub(super) const fn key(name: &str) -> [u8; 8] {
     extend(extend(namespace, b"."), bytes).to_be_bytes()
 }
 
-impl Metadata {
-    /// The Audio Component version is packed as 0xMMMMmmDD.
-    /// Host registration and packaged bundles use the same value.
-    pub const AU_VERSION: u32 = match (
-        u16::from_str_radix(env!("CARGO_PKG_VERSION_MAJOR"), 10),
-        u8::from_str_radix(env!("CARGO_PKG_VERSION_MINOR"), 10),
-        u8::from_str_radix(env!("CARGO_PKG_VERSION_PATCH"), 10),
+const fn au_version(major: &str, minor: &str, patch: &str) -> u32 {
+    match (
+        u16::from_str_radix(major, 10),
+        u8::from_str_radix(minor, 10),
+        u8::from_str_radix(patch, 10),
     ) {
         (Ok(major), Ok(minor), Ok(patch)) => {
             let [hi, lo] = major.to_be_bytes();
             u32::from_be_bytes([hi, lo, minor, patch])
         }
         _ => panic!("workspace release does not fit an AU component version"),
-    };
+    }
+}
+
+impl Metadata {
+    /// The suite's Audio Component version, packed as 0xMMMMmmDD.
+    pub const AU_VERSION: u32 = au_version(
+        env!("CARGO_PKG_VERSION_MAJOR"),
+        env!("CARGO_PKG_VERSION_MINOR"),
+        env!("CARGO_PKG_VERSION_PATCH"),
+    );
+
+    /// Set the native release from a plug-in crate's Cargo version. The
+    /// release never changes class IDs, bundle identifiers or preset keys.
+    ///
+    /// # Panics
+    /// Panics if the decimal components do not fit the AU version fields
+    /// (16, 8 and 8 bits respectively).
+    pub const fn with_version(mut self, major: &'static str, minor: &str, patch: &str) -> Self {
+        self.version = major;
+        self.au_version = au_version(major, minor, patch);
+        self
+    }
 
     /// Qualified effect ID, also used as the CLAP descriptor ID.
     pub fn id(&self) -> String {
@@ -76,6 +95,20 @@ const fn subtype(mut value: u64) -> [u8; 4] {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn plugin_release_does_not_change_identity() {
+        const EFFECT: Metadata = Metadata::mono("Example", &[]);
+        const STAMPED: Metadata = EFFECT.with_version("513", "3", "4");
+        assert_eq!(EFFECT.version, env!("CARGO_PKG_VERSION_MAJOR"));
+        assert_eq!(EFFECT.au_version, Metadata::AU_VERSION);
+        assert_eq!(STAMPED.version, "513");
+        assert_eq!(STAMPED.au_version, 0x0201_0304);
+        assert_eq!(STAMPED.id(), EFFECT.id());
+        assert_eq!(STAMPED.key, EFFECT.key);
+        assert_eq!(STAMPED.au_subtype(), EFFECT.au_subtype());
+        assert_eq!(STAMPED.auv3_subtype(), EFFECT.auv3_subtype());
+    }
 
     #[test]
     fn native_identity_is_stable() {

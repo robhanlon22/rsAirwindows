@@ -82,7 +82,7 @@ impl Component {
             au::AudioComponentRegister(
                 NonNull::from(&mut description),
                 &name,
-                Metadata::AU_VERSION,
+                desc.au_version,
                 Some(factory),
             )
         };

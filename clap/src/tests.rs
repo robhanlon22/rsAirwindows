@@ -11,11 +11,22 @@ use clack_plugin::entry::SinglePluginEntry;
 struct Fixture;
 
 impl EffectBinding for Fixture {
-    const DESCRIPTOR: &'static Descriptor = &RAMP;
+    const DESCRIPTOR: &'static Descriptor = &Descriptor {
+        metadata: RAMP.metadata.with_version("513", "3", "4"),
+        ..RAMP
+    };
     fn holder() -> &'static Holder<Self> {
         static HOLDER: Holder<Fixture> = Holder::new();
         &HOLDER
     }
+}
+
+#[test]
+fn descriptor_uses_the_effect_release() {
+    use clack_plugin::prelude::DefaultPluginFactory;
+
+    let descriptor = Adapter::<Fixture>::get_descriptor();
+    assert_eq!(descriptor.version(), Some(c"513"));
 }
 
 fn instance() -> PluginInstance<()> {
