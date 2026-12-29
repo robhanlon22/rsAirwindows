@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{clip, math, tape};
 
-type Processor<T> = airwindows_dsp::ramp::Continuous<tape::Master<T, 9, 9>, 9, 0b101111111>;
+type Processor<T> = airwindows_dsp::ramp::Continuous<T, 9, 0b101111111>;
 airwindows_dsp::plugin!(
     paired,
     Processor<State>,
@@ -39,7 +39,7 @@ impl tape::MonoTrack<9> for Channel {
             sample_rate,
             audio.each_ref().map(|a| &a[..]),
         );
-        let eq = tape::Tilt::new(drive, tilt, shape, output, scale);
+        let eq = tape::Tilt::native(drive, tilt, shape, output, scale);
         let limits = clip::SlewLimits::clip_only3((scale as u32).clamp(1, 16));
 
         for channel in channels.iter_mut() {

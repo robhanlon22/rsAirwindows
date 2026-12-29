@@ -7,7 +7,7 @@ use airwindows_dsp::{
     Precision,
     delay::{DelayGrid, PreparedHistory as Recording, TapBank},
     noise,
-    ramp::{self, Continuous, Crossfade},
+    ramp::{self, Continuous},
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
@@ -20,8 +20,7 @@ type Echoes = Recording<[f64; 2], 142_240>;
 struct State {
     grid: DelayGrid,
     history: Echoes,
-    span: Crossfade<f64>,
-    taps: [TapBank<4, 3>; 2],
+    taps: TapBank<4, 3>,
     noise: noise::Stereo,
 }
 
@@ -65,14 +64,12 @@ impl ramp::Segments<5> for State {
         Self {
             grid: Default::default(),
             history: Echoes::prepared(c),
-            span: Default::default(),
             taps: Default::default(),
             noise: Default::default(),
         }
     }
     fn reset(&mut self) {
         self.history.reset();
-        self.span = Crossfade::default();
         self.noise = noise::Stereo::default();
     }
 
@@ -90,11 +87,9 @@ impl ramp::Segments<5> for State {
             for (l, r) in left.iter_mut().zip(right) {
                 let dry = self.noise.input(*l, *r);
                 self.history.push(dry.map(|sample| sample * (gain * 0.5)));
-                let wet = self
-                    .span
-                    .render_with(span, rate, &mut self.taps, |s, bank| {
-                        echoes(&self.history, s, grid, bank, [a, b, c, d])
-                    });
+                // Tap 4 Delay plays pitched steps. Move all four heads
+                // together on the edit while the level ramps keep running.
+                let wet = echoes(&self.history, span, grid, &mut self.taps, [a, b, c, d]);
                 let frame = std::array::from_fn(|i| dry[i] * gain + wet[i]);
                 [*l, *r] = self.noise.output(frame, precision);
             }

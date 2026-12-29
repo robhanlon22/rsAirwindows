@@ -7,7 +7,6 @@ mod eq;
 pub mod fatness;
 pub mod tone;
 mod transport;
-pub(crate) use crate::delay::{FractionalTap as AverageWindow, Interval as Averages};
 pub use deck::{MonoDeck, MonoTrack, Recording, StereoDeck, Tracks};
 pub use eq::{Emphasis, LogCurve, Tilt, log_highs};
 pub use transport::{Flutter, LinkedFlutter, LinkedMotion, LinkedSettings, Motion, Transport};
@@ -261,7 +260,7 @@ impl SplitBand {
     }
 }
 
-/// At the 96 kHz setting TapeHack2 and both console families cascade a
+/// At the 96 kHz setting both console families cascade a
 /// four-frame average and a two-frame average. Advance both on each tick.
 #[derive(Debug, Default)]
 pub(crate) struct Dark {
@@ -301,14 +300,39 @@ impl TapeHack {
     }
 }
 
-/// ToTape9 darkens fast transients before and after the nonlinear curve.
+/// TapeHack2 and ToTape9 stack the averages in descending order.
+/// At the highest supported rate, 192 kHz, the largest is eight frames.
+#[derive(Debug, Default)]
+struct DarkStack {
+    eight: [f64; 8],
+    four: [f64; 4],
+    last: f64,
+}
+
+impl DarkStack {
+    #[inline]
+    fn process(&mut self, mut x: f64, scale: f64, index: usize) -> f64 {
+        if scale >= 4. {
+            self.eight[index] = x;
+            x = self.eight.iter().sum::<f64>() * 0.125;
+        }
+        if scale >= 2. {
+            self.four[index & 3] = x;
+            x = self.four.iter().sum::<f64>() * 0.25;
+        }
+        (x + std::mem::replace(&mut self.last, x)) * 0.5
+    }
+}
+
+/// Native tape compression. ToTape9 also calls the hysteresis stage.
 #[derive(Debug, Default)]
 pub struct Saturation {
     hysteresis: f64,
-    previous: Averages,
-    window: AverageWindow,
-    before: Averages,
-    after: Averages,
+    previous: f64,
+    scale: f64,
+    index: usize,
+    before: DarkStack,
+    after: DarkStack,
 }
 
 impl Saturation {
@@ -324,18 +348,26 @@ impl Saturation {
     /// Choose the averaging windows before processing this block.
     #[inline]
     pub fn prepare(&mut self, scale: f64) {
-        self.window = AverageWindow::new(scale);
+        if self.scale != scale {
+            // A wider bank must not replay audio from its last visit.
+            self.scale = scale;
+            self.previous = 0.;
+            self.index = 0;
+            self.before = DarkStack::default();
+            self.after = DarkStack::default();
+        }
     }
 
     #[inline]
     pub fn saturate(&mut self, input: f64) -> f64 {
-        let window = self.window;
-        let dark = self.before.process(input, window);
-        let slew = ((self.previous.delay(dark, window) - input).abs() * 0.12).min(1.0);
+        let dark = self.before.process(input, self.scale, self.index);
+        let slew = ((self.previous - input).abs() * 0.12 * self.scale).min(1.0);
+        self.previous = dark;
         // Preserve the original subtraction order and the extrapolation above unity.
         let mix = 1.0 - (1.0 - slew - slew);
         let saturated = crate::clip::soft_saturate(input * (1.0 - mix) + dark * mix);
-        let post = self.after.process(saturated, window);
+        let post = self.after.process(saturated, self.scale, self.index);
+        self.index = (self.index + 1) & 7;
         saturated * (1.0 - mix) + post * mix
     }
 }
@@ -470,13 +502,18 @@ mod tests {
     }
 
     #[test]
-    fn the_average_uses_the_design_lag_at_double_rate() {
-        let mut averages = Averages::default();
-        let window = AverageWindow::new(2.);
-        assert_eq!(averages.process(1., window), 0.5);
-        assert_eq!(averages.process(0., window), 0.);
-        assert_eq!(averages.process(0., window), 0.5);
-        assert_eq!(averages.process(0., AverageWindow::new(1.)), 0.);
+    fn a_host_impulse_traverses_the_selected_tape_averages() {
+        for (scale, numerators, denominator) in [
+            (1., &[1., 1.][..], 2.),
+            (2., &[1., 2., 2., 2., 1.], 8.),
+            (4., &[1., 3., 5., 7., 8., 8., 8., 8., 7., 5., 3., 1.], 64.),
+        ] {
+            let mut stack = DarkStack::default();
+            for i in 0..16 {
+                let value = stack.process(if i == 0 { 1. } else { 0. }, scale, i & 7);
+                assert_eq!(value * denominator, *numerators.get(i).unwrap_or(&0.));
+            }
+        }
     }
 
     #[test]

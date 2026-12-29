@@ -92,6 +92,7 @@ pub struct SlopeWindow {
     whole: usize,
     partial: f32,
     length: f32,
+    idle_limit: f64,
     pub(crate) hold: crate::stages::Hold,
     pub(crate) rate: f64,
 }
@@ -103,13 +104,20 @@ impl SlopeWindow {
             whole: length as usize,
             partial: length.fract() as f32,
             length: length as f32,
+            idle_limit: f64::INFINITY,
             hold: crate::stages::Hold::new(rate, 44100.),
             rate,
         }
     }
     /// Beam scores the *total* change including the current candidate.
     pub fn beam(rate: f64) -> Self {
-        Self::at(rate, 18. * rate / 44100. - 1.)
+        // Focus deliberately sustains codes under half a step. Only
+        // expire its history at the residual noise floor, even when a
+        // coarse DeRez setting puts half a step as high as -24 dBFS.
+        Self {
+            idle_limit: 1e-6,
+            ..Self::at(rate, 18. * rate / 44100. - 1.)
+        }
     }
 }
 
@@ -246,12 +254,9 @@ impl Dark32 {
         if sample == 0. && self.quiet.past_hold_at(depth.hold) {
             return 0.;
         }
-        // With empty history both scores choose zero below half an
-        // output step. After a full quiet interval any repeating step
-        // comes from the old slope alone. Keep the float tie at 0.5.
-        let idle = self
-            .quiet
-            .advance_at(below_half_step(sample, scale.output), depth.hold);
+        // The float tie at half a step is active on either grid.
+        let quiet = sample.abs() <= depth.idle_limit && below_half_step(sample, scale.output);
+        let idle = self.quiet.advance_at(quiet, depth.hold);
         if idle != 0 {
             if idle == 1 {
                 self.history.clear();

@@ -608,6 +608,13 @@ impl Resonator {
     ) {
         let index = PATTERNS.index(settings.preset);
         let rate = settings.host_rate;
+        // Echojam already includes the host rate in its speed exponent.
+        // Preserve the fractional carry when a speed edit interrupts a sum.
+        let capture_rate = if feedback == Feedback::SustainingCross {
+            44_100.
+        } else {
+            rate
+        };
         let period = (1. / settings.speed.clamp(0.0001, 1.)).floor();
         let step = 1. / period;
         for (l, r) in left.iter_mut().zip(right) {
@@ -628,7 +635,7 @@ impl Resonator {
             } else {
                 dry
             };
-            if let Some(input) = self.sampler.integrate(source, speed, rate) {
+            if let Some(input) = self.sampler.integrate(source, speed, capture_rate) {
                 let response = match feedback {
                     Feedback::DualMono => self.dual_mono(input, regen),
                     Feedback::Cross | Feedback::SustainingCross => {

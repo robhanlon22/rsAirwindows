@@ -41,6 +41,36 @@ impl Kernel<3> for State {
 }
 
 #[test]
+fn a_sub_step_tone_keeps_its_history_while_the_idle_channel_settles() {
+    let mut state = State::default();
+    let mut l = [0.; 257];
+    let mut r = [0.; 257];
+    let a = f64::from(0.0625_f32.next_down());
+    for block in 0..32 {
+        for (i, x) in l.iter_mut().enumerate() {
+            let frame = block * 257 + i;
+            *x = if frame == 0 {
+                0.125
+            } else {
+                a * (std::f64::consts::TAU * frame as f64 / 18.).cos()
+            };
+        }
+        r.fill(1e-6);
+        if block == 0 {
+            r[0] = 0.125;
+        }
+        state.render(Precision::Double, 44_100., &[0., 0.5, 0.75], &mut l, &mut r);
+        for (i, &x) in l.iter().enumerate() {
+            let frame = block * 257 + i;
+            assert_eq!(x, if frame % 18 == 0 { 0.125 } else { 0. }, "{frame}");
+            if frame > 2048 {
+                assert_eq!(r[i], 0.);
+            }
+        }
+    }
+}
+
+#[test]
 fn an_isolated_step_does_not_repeat_forever() {
     use airwindows_dsp::{Kernel, Precision};
     let mut state = State::default();

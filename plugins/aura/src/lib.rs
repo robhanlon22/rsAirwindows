@@ -9,9 +9,8 @@ use airwindows_dsp::{
     vinyl::{MovingAverage, window},
 };
 
-// Keep the recursive velocity and its fractional window on one grid.
-type Clocked = airwindows_dsp::resample::Wet<State, 2, 1>;
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked, 2, 3, airwindows_dsp::ramp::AfterQuiet<3>>, metadata::METADATA);
+// A symmetric converter would move part of the response before the attack.
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2, 3, airwindows_dsp::ramp::AfterQuiet<3>>, metadata::METADATA);
 
 // Voicing spans ten samples. Dry/Wet adds at most one fractional tap.
 const TAPS: usize = 11;

@@ -85,13 +85,24 @@ pub struct Tilt {
 impl Tilt {
     #[inline]
     pub fn new(drive: f32, tilt: f32, shape: f32, output: f32, scale: f64) -> Self {
-        let rate = scale * 44100.;
+        Self::settings(drive, tilt, shape, output, 1., scale * 44100.)
+    }
+
+    /// ToTape9 divides the pole coefficients by the host rate ratio.
+    /// Keep the grid at unity so the poles see no additional warping
+    /// and both weighted pairs read the previous host sample.
+    #[inline]
+    pub fn native(drive: f32, tilt: f32, shape: f32, output: f32, scale: f64) -> Self {
+        Self::settings(drive, tilt, shape, output, scale, 44100.)
+    }
+
+    fn settings(drive: f32, tilt: f32, shape: f32, output: f32, scale: f64, rate: f64) -> Self {
         let tilt = f64::from(tilt);
         let shape = f64::from(shape);
         Self {
             drive: input_gain(drive),
-            encode: EmphasisBand::new(1. - shape, tilt * 2., rate),
-            decode: EmphasisBand::new(shape, ((1. - tilt) * -2.).max(-1.), rate),
+            encode: EmphasisBand::new((1. - shape) / scale, tilt * 2., rate),
+            decode: EmphasisBand::new(shape / scale, ((1. - tilt) * -2.).max(-1.), rate),
             previous: crate::delay::AudioGrid::new(rate).tap(1),
             output_gain: f64::from(output) * 2.0,
         }

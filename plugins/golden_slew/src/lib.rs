@@ -5,7 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, math, noise, resample, slew};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Limiter,1>, metadata::METADATA);
+// Delay each limit with its input so a CV hold starts on the edited frame.
+airwindows_dsp::plugin!(stereo, Limiter, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

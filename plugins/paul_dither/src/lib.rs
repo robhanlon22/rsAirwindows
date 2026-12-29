@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    dither::{Dither, Dithered, DrawHistory},
+    dither::{Dither, Dithered, DrawDifference},
     noise::Stereo,
 };
 
@@ -15,15 +15,12 @@ airwindows_dsp::plugin!(
 );
 
 #[derive(Default)]
-struct Paul(DrawHistory<[f64; 2], 8>);
+struct Paul(DrawDifference<1>);
 
 impl Dither for Paul {
-    fn prepare(&mut self, rate: f64) {
-        self.0.prepare(rate);
-    }
     #[inline]
     fn add(&mut self, samples: [f64; 2], rng: &mut Stereo) -> [f64; 2] {
         rng.advance();
-        self.0.difference(samples, rng, 1)
+        self.0.add(samples, rng)
     }
 }

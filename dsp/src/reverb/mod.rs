@@ -31,6 +31,62 @@ fn room_send(input: [f64; 2]) -> [f64; 2] {
     input.map(|x| crate::clip::soft_limit(x, 8.))
 }
 
+/// Rooms that count host samples still need the original mix law and
+/// smooth return levels. Keep one dry copy on the stack, without passing
+/// either signal through a rate converter or its lookahead.
+#[derive(Debug, Default)]
+pub struct NativeReturn<T, Law> {
+    tank: T,
+    levels: crate::ramp::Controls<2>,
+    law: std::marker::PhantomData<Law>,
+}
+
+impl<T, Law, const N: usize> crate::Kernel<N> for NativeReturn<T, Law>
+where
+    T: crate::Kernel<N>,
+    Law: crate::resample::Balance<N> + Default,
+{
+    fn prepared(clock: crate::Preparation) -> Self {
+        Self {
+            tank: T::prepared(clock),
+            levels: Default::default(),
+            law: std::marker::PhantomData,
+        }
+    }
+
+    fn reset(&mut self) {
+        self.tank.reset();
+        self.levels = Default::default();
+    }
+
+    fn render(
+        &mut self,
+        _: crate::Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        const BLOCK: usize = 64;
+        let gains = Law::gains(params);
+        for (l, r) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+            let mut dry = [[0.; 2]; BLOCK];
+            for ((&a, &b), frame) in l.iter().zip(&*r).zip(&mut dry) {
+                *frame = [a, b];
+            }
+            // Keep feedback at full precision before mixing, including on
+            // the float bus. The host rounds only the completed output.
+            self.tank
+                .render(crate::Precision::Double, rate, params, l, r);
+            for ((l, r), [a, b]) in l.iter_mut().zip(r).zip(dry) {
+                let [wet, direct] = self.levels.follow(gains, rate);
+                *l = a * direct + *l * wet;
+                *r = b * direct + *r * wet;
+            }
+        }
+    }
+}
+
 /// In the six-control rooms, D scales the audible early reflections.
 /// Move it on the design timeline, before the room's own subdivisions.
 /// The host wet/dry ramps apply to the complete return separately.
@@ -51,7 +107,7 @@ impl<const N: usize, const MAX: u8> crate::resample::Direct<N> for Ceiling<MAX> 
 }
 
 /// Reduce the direct gain by a power of the remaining mix.
-#[derive(Debug)]
+#[derive(Debug, Default)]
 pub struct Depth<const MIX: usize, const EXP: u8 = 2>;
 impl<const N: usize, const MIX: usize, const EXP: u8> crate::resample::Balance<N>
     for Depth<MIX, EXP>

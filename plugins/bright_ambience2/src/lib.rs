@@ -5,16 +5,11 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, math, noise, ramp,
-    resample::WetClock,
     reverb::ambience::{self, Cluster, Delay},
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::ramp::Continuous<
-    airwindows_dsp::resample::Return<State, 4, 3, false>,
-    4,
-    0b1000,
->;
+type Effect = ramp::Continuous<State, 4, 0b1000>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -47,9 +42,15 @@ impl Reflections {
 }
 
 impl State {
-    fn reflect(&mut self, source: [f64; 2], settings: Reflections, target: f64) -> [f64; 2] {
-        let (a, b, fraction) = self.fade.advance(settings, WetClock::BASE);
-        let amount = self.feedback_level.at_rate(target, WetClock::BASE);
+    fn reflect(
+        &mut self,
+        source: [f64; 2],
+        settings: Reflections,
+        target: f64,
+        rate: f64,
+    ) -> [f64; 2] {
+        let (a, b, fraction) = self.fade.advance(settings, rate);
+        let amount = self.feedback_level.at_rate(target, rate);
         // Match the return divisor to the two normalized sums. Keep
         // the old divisor while the feedback smoother is discharging.
         let scale = a.return_scale * (1. - fraction) + b.return_scale * fraction;
@@ -98,18 +99,21 @@ impl Kernel<4> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _sample_rate: f64,
+        sample_rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[start, length, feedback, _] = params;
+        let &[start, length, feedback, mix] = params;
         let settings = Reflections::new(start, length);
         let target = 1.0 - (1.0 - f64::from(feedback)).powf(2.0);
         for (l, r) in left.iter_mut().zip(right) {
             // Keep the input noise guard out of the recirculating signal.
-            let wet = self.reflect([*l, *r], settings, target);
-            [*l, *r] = self.noise.output(wet, precision);
+            let dry = [*l, *r];
+            let wet = self.reflect(dry, settings, target, sample_rate);
+            [*l, *r] = self
+                .noise
+                .output(math::mix(dry, wet, f64::from(mix)), precision);
         }
     }
 }

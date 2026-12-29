@@ -3,14 +3,14 @@
 
 mod metadata;
 
-use airwindows_dsp::reverb::mv::Reverb;
+use airwindows_dsp::reverb::mv::Original;
 
-airwindows_dsp::plugin!(stereo, Reverb, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Original, metadata::METADATA);
 
 #[test]
 fn the_dry_noise_floor_cannot_reach_the_feedback_loop() {
     use airwindows_dsp::Kernel;
-    let mut state = Reverb::default();
+    let mut state = Original::default();
     let mut left = [0.; 128];
     let mut right = left;
     state.render(

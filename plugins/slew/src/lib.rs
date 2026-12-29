@@ -3,15 +3,10 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise, oversampling::Midpoints, slew};
 
-airwindows_dsp::plugin!(
-    stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::oversampling::Midpoints<State, 1>, 1>,
-    metadata::METADATA
-);
-
-use airwindows_dsp::slew;
+// A step to maximum captures the previous output as a held voltage.
+airwindows_dsp::plugin!(stereo, Midpoints<State, 1>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

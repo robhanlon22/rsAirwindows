@@ -111,12 +111,23 @@ impl<T: Copy, const N: usize> DrawHistory<T, N> {
     }
 }
 
-impl<const N: usize> DrawHistory<[f64; 2], N> {
+/// A fixed comb in host frames. Paul subtracts the previous draw and
+/// Tape subtracts the one four frames back, even at high sample rates.
+#[derive(Debug, Default)]
+pub struct DrawDifference<const N: usize>([[f64; 2]; N])
+where
+    [[f64; 2]; N]: Default;
+
+impl<const N: usize> DrawDifference<N>
+where
+    [[f64; 2]; N]: Default,
+{
     #[inline]
-    pub fn difference(&mut self, [l, r]: [f64; 2], rng: &Stereo, lag: usize) -> [f64; 2] {
+    pub fn add(&mut self, [l, r]: [f64; 2], rng: &Stereo) -> [f64; 2] {
+        const { assert!(N > 0) }
         let draw = [uniform(rng.left), uniform(rng.right)];
-        self.push(draw);
-        let [old_l, old_r] = self.at(lag);
+        self.0.rotate_right(1);
+        let [old_l, old_r] = std::mem::replace(&mut self.0[0], draw);
         [l + draw[0] - old_l, r + draw[1] - old_r]
     }
 }

@@ -6,8 +6,7 @@ mod metadata;
 use airwindows_dsp::{Kernel, Precision, clip, delay::History, noise};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Wet<State, 3, 0, 96000>, 3, 0b101>;
+type Effect = airwindows_dsp::ramp::Continuous<State, 3, 0b101>;
 
 const SPAN: usize = 16_384;
 const SCALE: f64 = 8388352.0;

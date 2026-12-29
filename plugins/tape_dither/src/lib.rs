@@ -4,7 +4,7 @@
 mod metadata;
 
 use airwindows_dsp::{
-    dither::{Dither, Dithered, DrawHistory},
+    dither::{Dither, Dithered, DrawDifference},
     noise::Stereo,
 };
 
@@ -15,16 +15,13 @@ airwindows_dsp::plugin!(
 );
 
 #[derive(Default)]
-struct Tape(DrawHistory<[f64; 2], 32>);
+struct Tape(DrawDifference<4>);
 
 impl Dither for Tape {
-    fn prepare(&mut self, rate: f64) {
-        self.0.prepare(rate);
-    }
     #[inline]
     fn add(&mut self, samples: [f64; 2], rng: &mut Stereo) -> [f64; 2] {
         rng.advance();
-        let output = self.0.difference(samples, rng, 4);
+        let output = self.0.add(samples, rng);
         // TapeDither skips the next draw on both channels after every sample.
         rng.advance();
         output

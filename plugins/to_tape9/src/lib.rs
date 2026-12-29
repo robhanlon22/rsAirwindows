@@ -5,8 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, math, tape};
 
-type Clocked = airwindows_dsp::tape::Master<State, 9, 9>;
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<Clocked,9,0b101111111>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,9,0b101111111>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -47,7 +46,7 @@ impl Kernel<9> for State {
         let recording = self
             .deck
             .prepare(transport, drive, sample_rate, [left, right]);
-        let eq = tape::Tilt::new(drive, tilt, shape, output, scale);
+        let eq = tape::Tilt::native(drive, tilt, shape, output, scale);
         let limits = clip::SlewLimits::clip_only3((scale as u32).clamp(1, 16));
 
         self.left.saturation.prepare(scale);

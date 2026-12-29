@@ -9,7 +9,7 @@ use airwindows_dsp::{
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::resample::Ramped<State, 4, airwindows_dsp::reverb::Depth<3>>;
+type Effect = airwindows_dsp::reverb::NativeReturn<State, airwindows_dsp::reverb::Depth<3>>;
 
 const PRESETS: [[usize; 16]; 17] = [
     [
@@ -90,7 +90,9 @@ impl Kernel<4> for State {
             preset,
             regen: (1.0 - (1.0 - f64::from(reso)).powf(2.0)) * 0.0625,
             host_rate: sample_rate,
-            speed: f64::from(speed),
+            // Speed subdivides the host clock. The exponent creates extra
+            // positions at high rates before the integer reciprocal is taken.
+            speed: f64::from(speed).powf((1. / 44_100.) * sample_rate),
             gain: 0.125,
         };
         self.0
