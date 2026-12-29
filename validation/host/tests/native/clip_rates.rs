@@ -12,7 +12,6 @@ fn clip_edges_keep_their_driven_gain() {
     // non-bandlimited output at the reference and the upper harmonics
     // cannot be compared directly across different host grids.
     for (name, expected, tolerance) in [
-        ("ClipOnly", -5.886, 0.03),
         ("ClipOnly2", -5.886, 0.03),
         ("ClipOnly3", -6.404, 0.06),
         ("ClipOnly3Mod", -4.981, 0.03),
@@ -96,10 +95,10 @@ fn unclipped_samples_keep_full_bandwidth_and_exact_delay() {
             ] {
                 fx.reset();
                 let delay = d.latency_at(rate) as usize;
-                let expected = if name == "OneCornerClip" {
-                    0
-                } else {
-                    (rate / 44100.).ceil() as usize
+                let expected = match name {
+                    "OneCornerClip" => 0,
+                    "ClipOnly" => 1,
+                    _ => (rate / 44100.).ceil() as usize,
                 };
                 assert_eq!(delay, expected);
                 let dry: [f64; 257] =

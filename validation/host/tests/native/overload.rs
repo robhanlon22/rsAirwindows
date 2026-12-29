@@ -458,45 +458,10 @@ fn overload_protection_keeps_moderate_nonlinear_response() {
             "Density3 {single} {peak}"
         );
         for rate in [44_100., 48_000., 88_200., 96_000., 176_400., 192_000.] {
-            // Sweeten averages twice, once on each side of the squarer.
-            // On a polarity reversal a fractional tap can briefly exceed
-            // the DC level. Derive that peak from independent Lagrange
-            // products, including the release and both polarities.
-            let scale = rate / 44_100_f64;
-            let ages = (scale as usize - 1)..=(scale as usize + 2);
-            let average = |samples: &[f64]| -> Vec<f64> {
-                (0..samples.len())
-                    .map(|i| {
-                        let mut delayed = 0.;
-                        for k in ages.clone() {
-                            if i >= k {
-                                let w = ages
-                                    .clone()
-                                    .filter(|&j| j != k)
-                                    .map(|j| (scale - j as f64) / (k as f64 - j as f64))
-                                    .product::<f64>();
-                                delayed += w * samples[i - k];
-                            }
-                        }
-                        (delayed + samples[i]) * 0.5
-                    })
-                    .collect()
-            };
-            let signal: Vec<_> = (0..8 * 257)
-                .map(|i| match i / 257 {
-                    0 => level,
-                    1..=3 => -level,
-                    _ => 0.,
-                })
-                .collect();
-            let squared: Vec<_> = average(&signal).iter().map(|x| x * x).collect();
-            let harmonic = average(&squared);
-            assert_eq!(harmonic[400], level * level);
-            let expected = signal
-                .iter()
-                .zip(harmonic)
-                .map(|(x, h)| x.abs() + h.abs())
-                .fold(0.0_f64, f64::max);
+            // Every adjacent average is a convex combination. A long
+            // negative plateau reaches the full quadratic contribution
+            // and a polarity reversal cannot produce a larger peak.
+            let expected = level + level * level;
             let peak = stressed_peak("Sweeten", &[1.], single, rate, level, false);
             assert!(
                 (peak - expected).abs() < 1e-6,

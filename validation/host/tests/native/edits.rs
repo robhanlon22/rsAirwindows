@@ -233,11 +233,15 @@ fn short_excursions_keep_the_live_preamp_and_capture_histories() {
 #[test]
 fn pockey2_rejects_an_isolated_period_change_at_every_capture_phase() {
     let mut fx = load(find("Pockey2"));
-    // The two neighbors select four and three design ticks. A one-frame
-    // excursion on a capture must not rephase every later hold.
-    let base = 0.5_f32;
-    let other = base.next_down();
-    for rate in [44_100., 48_000., 96_000., 192_000.] {
+    // Straddle a real integer hold boundary near half travel at each
+    // rate. A one-frame excursion must not rephase every later hold.
+    for (rate, frames) in [(44_100., 4.), (48_000., 4.), (96_000., 8.), (192_000., 17.)] {
+        let boundary = (frames * 44_100_f64 / (32. * rate)).cbrt();
+        let mut base = boundary as f32;
+        if f64::from(base) < boundary {
+            base = base.next_up();
+        }
+        let other = base.next_down();
         for process in [Vst3::process, Vst3::process_f32] {
             for warm in 640..658 {
                 let mut take = |edit, after| {

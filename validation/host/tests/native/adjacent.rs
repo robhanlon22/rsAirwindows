@@ -100,13 +100,13 @@ fn harmonic_gain_and_peak_integrals_are_continuous_at_exact_intervals() {
 #[test]
 fn fractional_taps_and_harmonics_meet_at_every_order() {
     for (name, count, power) in [
-        ("Creature", 32, 2.),
-        ("Hypersoft", 12, 1.),
-        ("Overheads", 16, 7.),
-        ("SubTight", 16, 2.),
+        ("Creature", 32. * (48_000_f64 / 44_100.).sqrt(), 2.),
+        ("Hypersoft", 12., 1.),
+        ("Overheads", 16., 7.),
+        ("SubTight", 16., 2.),
     ] {
-        for n in 1..=count {
-            let edge = (f64::from(n) / f64::from(count)).powf(1. / power) as f32;
+        for n in 1..=count as i32 {
+            let edge = (f64::from(n) / count).powf(1. / power) as f32;
             for near in [edge.next_down(), edge.next_up()] {
                 if near <= 1. {
                     neighbor_response(name, 1, edge, near, true);
@@ -117,10 +117,14 @@ fn fractional_taps_and_harmonics_meet_at_every_order() {
 }
 
 #[test]
-fn the_restoration_monitor_and_window_have_no_hidden_switch() {
+fn the_restoration_mix_is_continuous_above_the_monitor_switch() {
     for split in [false, true] {
         for (name, slot) in [("DeCrackle", 4), ("DeNoise", 7)] {
-            neighbor_response(name, slot, 0., f32::MIN_POSITIVE, split);
+            // Exactly zero is the removed signal. Every positive value
+            // uses the program mix, including the first MIDI interval.
+            for edge in [f32::MIN_POSITIVE, 1. / 127.] {
+                neighbor_response(name, slot, edge, edge.next_up(), split);
+            }
         }
         for edge in [0.25_f32, 0.50, 0.75, 1.0] {
             neighbor_response("DeCrackle", 1, edge, edge.next_down(), split);

@@ -96,7 +96,7 @@ fn aura_retunes_without_exciting_its_feedback() {
             ([1., 0.], [0.8, 0.], 50, 5),
         ] {
             host.reset();
-            let delay = host.desc.latency_at(host.rate) as usize;
+            assert_eq!(host.desc.latency_at(host.rate), 0);
             let pulse = (host.rate / 44100.).round() as usize;
             let mut render = |params: [f32; 2], frames: usize, impulse: f64| {
                 let mut l = [0.; 1024];
@@ -114,7 +114,11 @@ fn aura_retunes_without_exciting_its_feedback() {
                 assert!(render(a, n, 0.) < 1e-5, "{a:?} for {n} frames");
                 assert!(render(b, m, 0.) < 1e-5, "{b:?} for {m} frames");
             }
-            assert!((0.01..0.1).contains(&render([1., 1.], delay + pulse, 0.25)));
+            // Fresh full-Voicing step response from the upstream ten-tap
+            // filter. Four consecutive host samples reach 0.1451 at 192 kHz.
+            let expected = [0.025, 0.0543617711, 0.0984738431, 0.1451001373][pulse - 1];
+            let peak = render([1., 1.], pulse, 0.25);
+            assert!((peak - expected).abs() < 1e-7, "{a:?}/{b:?}: {peak}");
             for _ in 0..64 {
                 render([1., 0.], 1024, 0.);
             }
@@ -328,7 +332,14 @@ fn a_one_frame_edit_leaves_the_other_phase_alone() {
 
 #[test]
 fn region_tuning_while_bypassed_cannot_erase_the_tail() {
-    for (name, level) in [("XRegion", 0.5), ("ZRegion", 0.1), ("ZRegion2", 0.1)] {
+    // First sample after reopening at 44.1 kHz. XRegion and ZRegion2
+    // fade depth. ZRegion suspends four bands for one frame, then
+    // restores their stored tuning with the downstream gain correction.
+    for (name, level, reopened) in [
+        ("XRegion", 0.5, 0.763889981),
+        ("ZRegion", 0.1, 0.312032446),
+        ("ZRegion2", 0.1, 0.761443403),
+    ] {
         super::check_rates(name, &[44_100., 48_000., 96_000., 192_000.], |host| {
             let enabled = [level, 0.5, 0.25, 1., 1.];
             let [reference, edited] = [0.25, 0.75].map(|last| {
@@ -341,7 +352,7 @@ fn region_tuning_while_bypassed_cannot_erase_the_tail() {
                 let mut l = [1e-20; 129];
                 let mut r = [-1e-20; 129];
                 host.render(&[level, 0.5, last, 0., 1.], &mut l[..1], &mut r[..1]);
-                // Reverse the depth ramp after exactly one dormant frame.
+                // Restore depth after exactly one frame at the zero setting.
                 host.render(&enabled, &mut l[1..2], &mut r[1..2]);
                 host.render(&enabled, &mut l[2..], &mut r[2..]);
                 [l, r]
@@ -349,13 +360,9 @@ fn region_tuning_while_bypassed_cannot_erase_the_tail() {
             assert!(reference[0][1..].iter().any(|x| x.abs() > 0.05));
             assert_eq!(reference, edited, "{name} at {} Hz", host.rate);
             if host.rate == 44100. {
-                // Reference levels from the corrected C++ depth fade.
-                let target = if name == "XRegion" {
-                    0.763889981
-                } else {
-                    0.761443403
-                };
-                assert!((reference[0][1] - target).abs() < 2e-6);
+                for (channel, target) in reference.iter().zip([reopened, -reopened]) {
+                    assert!((channel[1] - target).abs() < 2e-6, "{name}: {}", channel[1]);
+                }
             }
             let [a, b] = [0.1875, 0.3125].map(|last| {
                 host.reset();

@@ -656,7 +656,7 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
     let mut effect = load_small(find("BezEQ2"));
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44_100., 88_200., 192_000.] {
-            for mid in [0., 0.000051, 0.001, 0.01] {
+            for mid in [0., f32::MIN_POSITIVE, 0.000051, 0.001, 0.01] {
                 effect.reset();
                 let mut left: [f64; 1024] =
                     std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
@@ -675,8 +675,13 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
                     );
                 }
                 assert_eq!(effect.latency(), delay);
-                // A zero Mid gain must still leave the high band audible.
-                assert!(left[900..].iter().any(|x| x.abs() > 0.1));
+                // The documented Mid endpoint mutes treble. No positive
+                // setting needs to divide by Mid or mute the high band.
+                if mid == 0. {
+                    assert!(left[900..].iter().all(|x| x.abs() < 1e-7));
+                } else {
+                    assert!(left[900..].iter().any(|x| x.abs() > 0.1));
+                }
                 left.fill(0.);
                 right.fill(0.);
                 process(
@@ -692,6 +697,45 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
                     .map(f64::abs)
                     .fold(0., f64::max);
                 assert!(peak < 0.5, "Mid {mid} at {rate} Hz reached {peak}");
+            }
+        }
+    }
+}
+
+#[test]
+fn bez_eq2_crossing_zero_mid_fades_treble_in_both_directions() {
+    let mut effect = load_small(find("BezEQ2"));
+    for process in [Vst3::process, Vst3::process_f32] {
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
+            effect.reset();
+            let signal: [f64; 1024] =
+                std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+            let delay = airwindows_dsp::resample::latency_with_lookahead::<44100, 4094>(rate);
+            let mut previous = 0.;
+            for mid in std::iter::repeat_n(0., 1 + (delay as usize).div_ceil(1024))
+                .chain([f32::MIN_POSITIVE, 0.])
+            {
+                let mut left = signal;
+                let mut right = signal.map(|x| -x);
+                process(
+                    &mut effect,
+                    rate,
+                    &[1., 0.75, mid, 0.25, 0.],
+                    &mut left,
+                    &mut right,
+                );
+                for level in left.map(f64::abs) {
+                    assert!(
+                        (level - previous).abs() < 0.01,
+                        "{rate} Hz, {mid}, {previous} -> {level}"
+                    );
+                    previous = level;
+                }
+                if mid == 0. {
+                    assert!(previous < 1e-7);
+                } else {
+                    assert!(previous > 0.1);
+                }
             }
         }
     }

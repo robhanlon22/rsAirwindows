@@ -151,8 +151,11 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
     let rate = host.rate as usize;
     // A control at the frame immediately preceding a design tick
     // governs that tick. Rounding up can add a whole tick to a gap.
-    let frames = |ticks: usize| ticks * rate / 44_100;
-    let scale = host.rate / 44_100.;
+    let clock = if host.desc.name == "MV" { rate } else { 44_100 };
+    let frames = |ticks: usize| ticks * rate / clock;
+    let scale = host.rate / clock as f64;
+    // A partially audible line still writes during its 2 ms fade.
+    let fade = clock / 500;
     // Evaluate the continuous Blackman-windowed sinc independently of
     // the converter's lookup tables. A single impulse centered at tick
     // zero is orthogonal to every other integer design tick. Normalize
@@ -178,10 +181,9 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
     for gap in [2047, 2048] {
         host.reset();
         excite(host, &enabled);
-        // The fading stage is still writing for 88 ticks.
-        mv_peak(host, &bypass, frames(1 + 88 + gap) - frames(1));
+        mv_peak(host, &bypass, frames(1 + fade + gap) - frames(1));
         let (peak, index) = mv_peak_at(host, &enabled, frames(4096));
-        let frame = frames(1 + 88 + gap) + index;
+        let frame = frames(1 + fade + gap) + index;
         if gap == 2047 {
             // The first stage returns (1-g²) sin(input), g=1/2, at
             // 2088 active ticks. Only the return filter has a fractional
@@ -307,19 +309,29 @@ fn console5_releases_the_offset_after_an_overload() {
 
 #[test]
 fn echojam_needs_a_source_for_a_sustained_return() {
+    // At full Speed the tank advances on frames 0, 2, 4, ... at either rate.
+    // Pattern 1's shortest left path is A–E–I–M and its longest is D–H–L–O.
+    // The quadratic return of each tank impulse spans offsets 1 through 5.
+    const FIRST: usize = 2 * (17 + 19 + 47 + 67) + 1;
+    const LAST: usize = 2 * (29 + 6361 + 61 + 6257) + 5;
+    const LAST_BLOCK: usize = LAST / 1024;
+
     check_formats("Echojam", |host| {
         let full = (64. * host.rate / 44100.).ceil() as usize;
-        // At 192 kHz the original 64-block pause ends before the last
-        // taps (block 108). Reopening can still sustain that impulse.
+        // Reopening at the start of the final block leaves time for the
+        // feedback ramp to catch the last taps. One block later it cannot.
         for (amplitude, pause, live) in [
             (0., 0, false),
             (0.25, 0, true),
+            (0.25, LAST_BLOCK, true),
+            (0.25, LAST_BLOCK + 1, false),
             (0., 64, false),
-            (0.25, 64, host.rate == 192000.),
+            (0.25, 64, false),
             (0.25, full, false),
         ] {
             host.reset();
             let mut peak = 0_f64;
+            let mut first = None;
             let mut last = None;
             let end = 128.max(pause + 64);
             for block in 0..end {
@@ -330,21 +342,24 @@ fn echojam_needs_a_source_for_a_sustained_return() {
                 }
                 let regen = if block < pause { 0. } else { 1. };
                 host.render(&[0., regen, 1., 1.], &mut l, &mut r);
-                let level = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
-                if level > 1e-6 {
-                    last = Some(block);
-                }
-                if block >= end - 8 {
-                    peak = peak.max(level);
+                for (i, (x, y)) in l.into_iter().zip(r).enumerate() {
+                    let level = x.abs().max(y.abs());
+                    if level > 1e-6 {
+                        let frame = block * 1024 + i;
+                        first.get_or_insert(frame);
+                        last = Some(frame);
+                    }
+                    if amplitude == 0. || block >= end - 8 {
+                        peak = peak.max(level);
+                    }
                 }
             }
+            assert_eq!(first, (amplitude != 0.).then_some(FIRST));
             if live {
-                assert!(peak > 1e-5);
+                assert!(peak > 1e-5, "{} Hz, pause {pause}, peak {peak}", host.rate);
             } else {
-                assert!(peak < 1e-7);
-                if amplitude != 0. {
-                    assert_eq!(last, Some(if host.rate == 44100. { 24 } else { 108 }));
-                }
+                assert!(peak < 1e-7, "{} Hz, pause {pause}, peak {peak}", host.rate);
+                assert_eq!(last, (amplitude != 0.).then_some(LAST));
             }
         }
     });

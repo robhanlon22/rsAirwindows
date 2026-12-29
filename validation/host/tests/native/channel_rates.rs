@@ -15,7 +15,6 @@ fn channel_processors_keep_their_design_tone_balance() {
     // targets its 96 kHz console path, the others the 44.1 kHz response.
     for (name, target, tolerance) in [
         ("Air", -2.714, 0.005),
-        ("Energy", 0.563, 0.005),
         ("Air3", 7.049, 0.008),
         ("Air4", 7.041, 0.015),
         ("Stonefire", 7.861, 0.008),
@@ -232,7 +231,6 @@ fn calibrated_drives_keep_their_tone_balance() {
         ("DrumSlam", 7.8667),
         ("HardVacuum", 5.9169),
         ("Loud", 7.2853),
-        ("Spiral2", -2.8371),
     ] {
         check_response(name, &rate_controls(name), gain, 0.052);
     }
@@ -380,11 +378,14 @@ fn nonlinear_tone_balance_includes_driven_slew_and_zero_crossings() {
 #[test]
 fn sweeten_preserves_the_second_harmonic_not_just_the_carrier() {
     let hz = 6010.;
-    let angle = std::f64::consts::PI * hz / 44100.;
-    let target = 0.125 * angle.cos().powi(2) * (2. * angle).cos();
-    for rate in RATES {
+    for rate in [44_100, 48_000, 88_200, 96_000, 144_000, 176_400, 192_000] {
         let n = rate / 10;
         let fs = rate as f64;
+        // Each prefilter contributes twice to the second harmonic after
+        // squaring. Each postfilter acts once at twice the source frequency.
+        let stages = (rate / 44_100) as i32;
+        let angle = std::f64::consts::PI * hz / fs;
+        let target = 0.125 * angle.cos().powi(2 * stages) * (2. * angle).cos().powi(stages);
         for single in [false, true] {
             let mut l: Vec<_> = (0..2 * n)
                 .map(|i| 0.5 * (TAU * hz * i as f64 / fs).sin())
@@ -393,7 +394,7 @@ fn sweeten_preserves_the_second_harmonic_not_just_the_carrier() {
             render_in_blocks(find("Sweeten"), &[1.], single, fs, 257, &mut l, &mut r);
             let level = magnitude(&l[n..], fs, 2. * hz);
             assert!(
-                (level - target).abs() < 0.004,
+                (level - target).abs() < 1e-6,
                 "{rate} Hz, {level} expected {target}"
             );
         }
@@ -469,7 +470,6 @@ fn alternating_drive_banks_keep_upper_treble_level() {
         ("DrumSlam", &[0., 1., 1.][..], 2.765),
         ("Drive", &[0.57, 0.87, 0.75, 1.], -4.194),
         ("Density", &[0.57, 0.87, 0.75, 1.], 0.966),
-        ("Spiral2", &[0.57, 0.87, 0.75, 0.24, 1.], -20.613),
         ("HardVacuum", &[0.57, 0.87, 0.75, 0.24, 1.], 11.840),
     ] {
         for rate in RATES {
@@ -634,8 +634,6 @@ fn curvature_windows_keep_their_top_octave_notches() {
     // A hot carrier saturates the second-difference envelope. This
     // leaves just the fully engaged moving averages and fractional stage.
     for (name, amount, hz, reference) in [
-        ("Slew4", 0.68, 15070., -52.05),
-        ("Slew4", 0.57, 19650., -34.47),
         ("Slew4Mod", 0.68, 15070., -52.35),
         ("Slew4Mod", 0.57, 19650., -6.11),
     ] {

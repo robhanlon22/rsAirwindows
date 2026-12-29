@@ -149,8 +149,8 @@ fn console_x3_compression_stays_quiet_on_startup() {
 
 #[test]
 fn sample_delay_range_and_subsample_interpolation_at_high_rates() {
-    // At the reference rate the original two weights are 0.75 and
-    // 0.25. At every other rate the two *times* stay unchanged.
+    // SampleDelay's fine control counts host samples. SampleUndelay
+    // instead aligns its two weights to a time-calibrated grid.
     for rate in [
         44100., 47952.048, 48000., 48001., 70000.5, 88200., 96000., 176400., 191999., 191999.999,
         192000.,
@@ -161,8 +161,11 @@ fn sample_delay_range_and_subsample_interpolation_at_high_rates() {
             let base = 4410. + fine;
             let mut want = vec![0.; 20_000];
             for (offset, weight) in [(base, 0.75), (base + 1., 0.25)] {
-                let age = f64::from(d.latency_at(rate))
-                    + (offset - if name == "SampleUndelay" { 2205. } else { 0. }) * rate / 44100.;
+                let age = if name == "SampleDelay" {
+                    (rate / 10_f64).floor() + (offset - 4410.)
+                } else {
+                    f64::from(d.latency_at(rate)) + (offset - 2205.) * rate / 44100.
+                };
                 if age.fract() == 0. {
                     want[age as usize] += weight;
                     continue;

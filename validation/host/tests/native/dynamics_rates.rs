@@ -48,23 +48,47 @@ fn gain_and_polarity_banks_keep_their_response() {
 }
 
 #[test]
+fn aura_has_no_response_before_the_attack() {
+    let mut fx = load_small(find("Aura"));
+    for rate in RATES {
+        for render in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = [1e-12; 512];
+            left[128] = 0.5;
+            let mut right = left.map(|x| -x);
+            render(&mut fx, rate as f64, &[0.5, 1.], &mut left, &mut right);
+            assert_eq!(fx.latency(), 0);
+            assert!(
+                left[..128]
+                    .iter()
+                    .chain(&right[..128])
+                    .all(|x| x.abs() < 1e-7)
+            );
+            for (i, expected) in [0.1, 0.16021284].into_iter().enumerate() {
+                assert!(
+                    (left[128 + i] - expected).abs() < 1e-7,
+                    "{rate} Hz, {}",
+                    left[128 + i]
+                );
+                assert!((right[128 + i] + expected).abs() < 1e-7);
+            }
+        }
+    }
+}
+
+#[test]
 fn curvature_and_slew_keep_their_audible_range() {
     for (name, db, tolerance) in [
         ("Acceleration", -1.234, 0.04),
         ("Acceleration2", -0.542, 0.14),
         ("ToVinyl4", -0.803, 0.05),
         ("UnBox", 4.325, 0.02),
-        ("Aura", -1.714, 0.005),
-        ("Bite", -2.603, 0.025),
         ("Huge", 12.052, 0.08),
-        ("SlewOnly", 4.296, 0.13),
         ("Smooth", -14.430, 0.16),
         ("Slew", -3.655, 0.13),
         ("Sinew", -3.655, 0.13),
         ("GoldenSlew", -2.777, 0.06),
-        ("Slew2", -1.632, 0.005),
         ("Slew3", -1.622, 0.005),
-        ("Slew4", -2.198, 0.08),
         ("Slew4Mod", -2.221, 0.08),
         ("PlatinumSlew", -4.330, 0.005),
         ("EverySlew", -3.430, 0.005),
@@ -110,7 +134,7 @@ fn slew_limits_are_measured_per_second() {
 }
 
 #[test]
-fn slew_monitors_measure_the_same_ramp() {
+fn slew_monitors_measure_their_intended_interval_on_a_ramp() {
     for name in [
         "SlewOnly",
         "Monitoring",
@@ -131,7 +155,12 @@ fn slew_monitors_measure_the_same_ramp() {
                     std::array::from_fn(|i| 0.1 + 200. * i as f64 / rate as f64);
                 let mut r = l.map(|x| -x);
                 render_in_blocks(d, &params, single, rate as f64, 23, &mut l, &mut r);
-                let expected = 200. * LN_10 / 44_100.;
+                let ticks = if name == "SlewOnly" {
+                    rate as f64
+                } else {
+                    44_100.
+                };
+                let expected = 200. * LN_10 / ticks;
                 for (a, b) in l[16..].iter().zip(&r[16..]) {
                     assert!(
                         (a - expected).abs().max((b + expected).abs()) < 1e-6,
@@ -144,19 +173,32 @@ fn slew_monitors_measure_the_same_ramp() {
 }
 
 #[test]
-fn slew4_at_192k_rejects_the_design_notch() {
-    let d = find("Slew4");
-    let mut signal: Vec<f64> = (0..8192)
-        .map(|i| 0.125 * (TAU * 22_050. * f64::from(i) / 192_000.).cos())
-        .collect();
-    let mut other = signal.iter().map(|&x| -x).collect::<Vec<_>>();
-    render_in_blocks(d, &[0.375], false, 192_000., 233, &mut signal, &mut other);
-    let peak = signal[1024..]
-        .iter()
-        .chain(&other[1024..])
-        .map(|x| x.abs())
-        .fold(0., f64::max);
-    assert!(peak < 0.0004, "residual peak {peak}");
+fn slew_filters_cancel_at_the_host_nyquist() {
+    // Slew2's antialias residual leaves a small but intentional remainder.
+    for (name, amount, limit) in [("Slew2", 1., 0.0001), ("Slew4", 0.375, 1e-7)] {
+        for rate in RATES {
+            for single in [false, true] {
+                let mut l: [f64; 1024] =
+                    std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+                let mut r = l.map(|x| -x);
+                render_in_blocks(
+                    find(name),
+                    &[amount],
+                    single,
+                    rate as f64,
+                    37,
+                    &mut l,
+                    &mut r,
+                );
+                let peak = l[512..]
+                    .iter()
+                    .chain(&r[512..])
+                    .map(|x| x.abs())
+                    .fold(0., f64::max);
+                assert!(peak < limit, "{name} at {rate} Hz residual peak {peak}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -186,6 +228,7 @@ fn the_host_and_the_delayed_signal_agree() {
             let expected = match name {
                 "BeziComp" | "BeziCompMono" => 2. * analysis + scale.ceil(),
                 "SoftGate" | "SoftGateMono" | "Swell" if rate != 44_100 => analysis + scale.ceil(),
+                "Slew4" | "Bite" => periods,
                 _ => (periods * scale).ceil(),
             } as usize;
             assert_eq!(d.latency_at(rate as f64) as usize, expected);

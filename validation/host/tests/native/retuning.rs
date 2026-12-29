@@ -4,9 +4,7 @@ use airwindows_catalog::CATALOG;
 
 #[test]
 fn rapid_retuning_cannot_poison_filter_feedback() {
-    // Half-scale input. The slowest runaway in the original filters
-    // first returned a nonfinite sample after 2,911 blocks.
-    let cases = [
+    rapid_retuning(&[
         "Baxandall",
         "BigAmp",
         "Biquad",
@@ -17,7 +15,6 @@ fn rapid_retuning_cannot_poison_filter_feedback() {
         "BiquadTriple",
         "FireAmp",
         "HipCrush",
-        "Isolator",
         "Isolator3",
         "LeadAmp",
         "LilAmp",
@@ -30,14 +27,30 @@ fn rapid_retuning_cannot_poison_filter_feedback() {
         "YBandpass",
         "YHighpass",
         "YLowpass",
+        "YNotch",
+    ]);
+}
+
+#[test]
+fn immediate_edits_keep_filter_feedback_bounded() {
+    rapid_retuning(&[
+        "Isolator",
         "YNotBandpass",
         "YNotHighpass",
         "YNotLowpass",
         "YNotNotch",
-        "YNotch",
+        "ZBandpass",
+        "ZHighpass",
+        "ZLowpass",
+        "ZNotch",
         "ZRegion",
-    ];
-    for name in cases {
+    ]);
+}
+
+fn rapid_retuning(cases: &[&str]) {
+    // Half-scale input. The slowest runaway in the original filters
+    // first returned a nonfinite sample after 2,911 blocks.
+    for &name in cases {
         let desc = CATALOG
             .iter()
             .find(|d| d.name == name)
@@ -280,24 +293,29 @@ fn switching_filter_response_retains_a_quiet_tail_in_both_lanes() {
         };
         let before = [0., control(0.5), control(0.19 / 29.99), 1.];
         let after = [1., 0., control(0.697 / 29.99), 1.];
-        for process in [super::Vst3::process, super::Vst3::process_f32] {
-            p.reset();
-            for (i, (x, y)) in l.iter_mut().zip(&mut r).enumerate() {
-                let angle = i as f64 * std::f64::consts::TAU * 0.03;
-                *x = angle.cos() * 0.125;
-                *y = angle.sin() * 0.125;
-            }
-            process(&mut p, 44100., &before, &mut l, &mut r);
-            for _ in 0..3 {
-                l.fill(0.);
-                r.fill(0.);
-                process(&mut p, 44100., &after, &mut l, &mut r);
-                for samples in [&l, &r] {
-                    assert!(samples.iter().all(|s| s.abs() < 0.3), "{name} burst");
-                    assert!(
-                        samples.iter().any(|s| s.abs() > 1e-5),
-                        "{name} cleared the filter"
-                    );
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
+            for process in [super::Vst3::process, super::Vst3::process_f32] {
+                p.reset();
+                for (i, (x, y)) in l.iter_mut().zip(&mut r).enumerate() {
+                    let angle = i as f64 * std::f64::consts::TAU * 0.03;
+                    *x = angle.cos() * 0.125;
+                    *y = angle.sin() * 0.125;
+                }
+                process(&mut p, rate, &before, &mut l, &mut r);
+                for _ in 0..3 {
+                    l.fill(0.);
+                    r.fill(0.);
+                    process(&mut p, rate, &after, &mut l, &mut r);
+                    for samples in [&l, &r] {
+                        assert!(
+                            samples.iter().all(|s| s.abs() < 0.3),
+                            "{name} burst at {rate}"
+                        );
+                        assert!(
+                            samples.iter().any(|s| s.abs() > 1e-5),
+                            "{name} cleared the filter at {rate}"
+                        );
+                    }
                 }
             }
         }

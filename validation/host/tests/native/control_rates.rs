@@ -130,6 +130,44 @@ fn gain_pan_and_frequency_edits_are_independent_of_callback_size() {
 }
 
 #[test]
+fn capacitor_mix_chases_in_seconds_while_the_filters_rotate_in_samples() {
+    for name in ["Capacitor", "Capacitor2"] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                // Lowpass at zero isolates the dry gain during the edit.
+                let mut settings = vec![0.; d.params.len()];
+                process(&mut fx, rate, &settings, &mut [0.25], &mut [-0.25]);
+                settings[d.params.len() - 1] = 1.;
+                let mut l = vec![0.25; rate as usize / 100];
+                let mut r = vec![-0.25; l.len()];
+                for (a, b) in l.chunks_mut(31).zip(r.chunks_mut(31)) {
+                    process(&mut fx, rate, &settings, a, b);
+                }
+                // After 10 ms Capacitor2 has 441 steps of 150/151 decay.
+                // Capacitor first passes the edit through two 1 ms ramps.
+                // Their last float step sets the retained chase speed,
+                // leaving 0.06715 to 0.06838 across the six host rates.
+                let (target, tolerance) = if name == "Capacitor2" {
+                    (0.25 * (150. / 151_f64).powi(441), 1e-7)
+                } else {
+                    (0.06777, 0.00065)
+                };
+                let end = l.len() - 1;
+                for sample in [l[end], -r[end]] {
+                    assert!(
+                        (sample - target).abs() < tolerance,
+                        "{name} {rate}: {sample}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn nonlinear_loss_is_measured_one_design_period_apart() {
     for (name, frequency, setting, tolerance) in [
         ("PurestWarm3", 15070., 0.68, 0.01),
