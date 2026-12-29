@@ -11,6 +11,7 @@ you need a second implementation to check the port itself.
 | Did the host adapter change the sound? | [Verify a package](#verify-a-package) | The loaded plug-in reproduces its Rust kernel. |
 | Did a refactor change the sound? | [Compare Rust revisions](#comparing-rust-revisions) | The same VST3 host sees identical latency and output bits. |
 | Did a port reproduce the design? | [Compare with C++](#compare-with-c) | The peak error stays within `1e-7` of the corrected reference. |
+| Did a correction change an intentional behavior? | [Compare with unmodified upstream](#compare-intentional-behavior-with-unmodified-upstream) | Targeted signals match the original through every callback, including startup. |
 | What does an intentional correction change? | [Audit the differences](#auditing-behavior-changes) | Differences from the original agree with the [provenance ledger](PROVENANCE.md) and regression tests. |
 
 Run from the workspace root. The native tests load trusted local builds
@@ -169,6 +170,44 @@ The comparator checks the path (`vst32`, `vst64`, or `au`), profile
 The rest of the file records the input samples, normalized controls,
 and output. Each mono channel gets its own AU instance. The reported
 error is the largest across all paths for the case.
+
+### Compare intentional behavior with unmodified upstream
+
+The `--character` suite compiles the original processor files directly from
+the checkout above. It bypasses the correction recipes, conversion clocks
+and control ramps in the reference host. It needs the same native bundles
+as the other comparisons. For example, on Linux run
+
+```sh
+cargo xtask package vst3 rsMV rsMV2
+cargo run --locked --release -p airwindows-validation -- --character ../upstream MV MV2
+cargo run --locked --release -p airwindows-validation -- --character ../upstream --f32 MV MV2
+```
+
+Omit the names to check all 89 selected effects. The float VST profile
+covers 86. BiquadStereo, Gatelinked and ToTape9Mono have only AU sources
+and use the comparison without `--f32`. Each run regenerates its own inputs
+and C++ audio under `target/character` or `target/character32`. Use
+`--upstream` separately for the uncorrected full-catalog fixtures.
+
+Each [stimulus](src/character.rs) specifies the rate, stereo signal,
+callback lengths and exact controls. Constructor defaults come from the
+original plug-in. Both sides start with fresh instances and reproducible
+noise seeds. The comparator checks the returned callback boundaries,
+controls and input samples before comparing every output sample on both
+channels, including startup, to an absolute tolerance of `1e-7`. For
+each effect the stimuli must let each channel distinguish the reference
+from both silence and permanent bypass.
+
+These cases isolate a specific behavior on inputs where the original
+can be used safely. For example, Meltdown receives peaks on the first
+and last samples of different buffers. A loud peak in the tail sets
+both ends of the ramp, so we can check its effect on the first sample
+independently of the original integer division bug.
+The [recovery tests](host/tests/recovery) and corrected comparisons still
+cover the intentional protections. A difference can identify a deliberate
+change. Use the [provenance ledger](PROVENANCE.md) and the author’s notes
+when interpreting it.
 
 ### Check the whole catalog
 

@@ -156,16 +156,6 @@ pub(super) fn parse(effect: &Metadata, data: &[u8], rates: &[u32]) -> io::Result
             let block = src.block(count).map_err(|err| {
                 io::Error::new(err.kind(), format!("case {case}, block {index}: {err}"))
             })?;
-            if case == 0 && index == 0 {
-                for (p, value) in effect.params.iter().zip(&block.params) {
-                    if p.default != *value {
-                        return Err(io::Error::other(format!(
-                            "default for {} is {}, expected {value}",
-                            p.name, p.default
-                        )));
-                    }
-                }
-            }
             parsed_blocks.push(block);
         }
         parsed.push(Case {
