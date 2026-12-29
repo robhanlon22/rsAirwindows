@@ -12,7 +12,7 @@ fn lookup(name: &str) -> &'static Metadata {
 }
 
 #[test]
-fn biquad_frequencies_are_physical_including_the_alternate_bank() {
+fn biquad_frequencies_follow_nyquist_including_the_alternate_bank() {
     for name in [
         "Biquad",
         "BiquadDouble",
@@ -22,21 +22,19 @@ fn biquad_frequencies_are_physical_including_the_alternate_bank() {
         "BiquadNonLin",
     ] {
         let d = lookup(name);
-        let scale = if name == "BiquadOneHalf" {
-            22050.
-        } else {
-            44100.
-        };
-        assert_eq!(d.unit(1), "Hz");
+        let scale = if name == "BiquadOneHalf" { 100. } else { 200. };
+        assert_eq!(d.unit(1), "% Nyquist");
         for x in [0., 0.5, 1.] {
             let cubic = if name == "BiquadStereo" { x } else { x * x * x };
             let expected = ((cubic * 0.9999 + 0.0001_f64) * 0.499).max(0.0001) * scale;
-            let hz = d.display(1, x).parse::<f64>().unwrap();
-            assert!((hz - expected).abs() < 0.001, "{name} {x} {hz}");
+            let percent = d.display(1, x).parse::<f64>().unwrap();
+            assert!((percent - expected).abs() < 1e-6, "{name} {x} {percent}");
         }
-        let x = d.parse_display(1, "3750 Hz").unwrap();
-        assert!((d.display(1, x).parse::<f64>().unwrap() - 3750.).abs() < 0.01);
-        assert_eq!(d.parse_display(1, "24000 Hz"), None);
+        let x = d.parse_display(1, "25 % Nyquist").unwrap();
+        assert_eq!(d.display(1, x), "25");
+        let limit = if name == "BiquadOneHalf" { "50" } else { "100" };
+        assert_eq!(d.parse_display(1, limit), None);
+        assert_eq!(d.parse_display(1, "3750 Hz"), None);
     }
 }
 
