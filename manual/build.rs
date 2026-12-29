@@ -127,7 +127,7 @@ fn main() -> io::Result<()> {
             .or_else(|| name.strip_suffix("Mono"))
             .or_else(|| name.strip_suffix("mono"))
             .unwrap_or(name);
-        // Added variants inherit their parent's shelf but not its collection tags.
+        // Mono versions missing from the registry inherit their family’s shelf only.
         let menu = rows.get(name).copied().unwrap_or_else(|| {
             let parent = rows.get(base);
             Menu {

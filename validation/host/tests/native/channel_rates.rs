@@ -32,7 +32,6 @@ fn channel_processors_keep_their_design_tone_balance() {
         ("Channel9", -0.837, 0.005),
         ("ChannelX", -0.831, 0.005),
         ("X2Buss", 4.292, 0.005),
-        ("Madoggy", 13.562, 0.12),
         ("SideDull", -0.775, 0.03),
         ("Sidepass", -1.649, 0.03),
         ("StereoFX", 1.588, 0.02),
@@ -630,26 +629,6 @@ fn the_golden_slew_cascade_keeps_the_carrier_above_its_foldback_floor() {
 }
 
 #[test]
-fn curvature_windows_keep_their_top_octave_notches() {
-    // A hot carrier saturates the second-difference envelope. This
-    // leaves just the fully engaged moving averages and fractional stage.
-    for (name, amount, hz, reference) in [
-        ("Slew4Mod", 0.68, 15070., -52.35),
-        ("Slew4Mod", 0.57, 19650., -6.11),
-    ] {
-        for rate in RATES {
-            for single in [false, true] {
-                let db = driven_level(name, &[amount], hz, rate, single);
-                assert!(
-                    (db - reference).abs() < 0.12,
-                    "{name} {rate} {hz} Hz: {db} dB"
-                );
-            }
-        }
-    }
-}
-
-#[test]
 fn slew_sonic_keeps_the_clipped_third_without_reclipping_the_fundamental() {
     let desc = find("SlewSonic");
     for rate in [
@@ -743,7 +722,6 @@ fn a_single_edit_on_the_first_silent_frame_cannot_replay_the_attack() {
         ("Channel7", 0, 1.),
         ("Channel8", 0, 1.),
         ("ChannelX", 0, 1.),
-        ("Slew4Mod", 0, 1.),
         ("Donut", 2, 0.),
         ("Donut", 4, 1.),
     ] {

@@ -2,7 +2,7 @@
 
 Audio Units let a Mac recording app load rsAirwindows effects. Choose
 AUv2 to install a few effects as separate components. On macOS 14 or
-later, choose AUv3 to get all 568 in one app extension. Your host lists
+later, choose AUv3 to get all 565 in one app extension. Your host lists
 each effect separately in either case. The two formats have different
 plug-in IDs. Load the preset for the product and Audio Unit version
 you opened.
@@ -23,7 +23,7 @@ The packager signs each bundle ad hoc. For example, the executable in
 as `rsAirwindows: rsSlew4` and uses `rsSlew4` as the initial preset name.
 
 Give `package` and `verify` the same case-sensitive names. The `rs` prefix
-is optional. Omit the names from both commands for all 568 components.
+is optional. Omit the names from both commands for all 565 components.
 Use `--out DIR` on both to change the output directory.
 
 For AUv3, run the following on a logged-in desktop **before** moving the
@@ -106,10 +106,10 @@ RightoMono advertise zero tail. SampleDelay and SampleUndelay report a
 rate-dependent bound in seconds. Effects without a bound omit the Tail Time
 property.
 
-Madoggy marks **Oversampling** as non-real-time and rejects changes at nonzero
-sample offsets. Setting it directly or recalling a preset updates the
+The adapter marks setup menus as non-real-time and rejects changes at
+nonzero sample offsets. Setting the menu directly or recalling a preset updates the
 latency property and notifies listeners if the delay changes. The dry
-history uses the same oversampling setting as the wet block.
+history uses the same delay setting as the wet block.
 
 ### Input and saved state
 
@@ -157,8 +157,8 @@ and uses the system parameter view for other effects with controls.
 [Parameter addresses](../auv3/src/parameters.rs) are zero-based descriptor
 indices. Values stay normalized, including menus. The processor converts
 text and menu labels. Hosts can send steps and continuous ramps across
-blocks. A menu ignores a ramp with nonzero duration. **Oversampling** on
-Madoggy is a setup edit and cannot be scheduled on the render thread.
+blocks. A menu ignores a ramp with nonzero duration. Hosts cannot schedule
+setup edits on the render thread.
 
 The [event reader](../auv3/core/src/events.rs) accepts up to 8,192 linked
 events per render. It reads the SDK’s four-byte-aligned event records

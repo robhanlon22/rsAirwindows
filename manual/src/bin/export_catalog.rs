@@ -129,12 +129,14 @@ mod tests {
 
     #[test]
     fn reports_each_setup_delay_in_menu_order() {
-        let desc = CATALOG
-            .iter()
-            .find(|d| d.name == "Madoggy")
-            .expect("Madoggy");
+        use airwindows_dsp::{Menu, Parameter};
+
+        const QUALITY: Menu = Menu::indexed(&["1×", "2×", "4×", "8×"]);
+        const DESC: Metadata =
+            Metadata::stereo("Setup", &[Parameter::new("Quality", 0.).menu(QUALITY)])
+                .with_setup_latency(0, |value| [0, 64, 80, 84][QUALITY.index(value)], 0);
         assert_eq!(
-            setup_latency(desc),
+            setup_latency(&DESC),
             concat!(
                 r#"[{"option":"1×","samples":0},{"option":"2×","samples":64},"#,
                 r#"{"option":"4×","samples":80},{"option":"8×","samples":84}]"#

@@ -15,6 +15,10 @@ pub struct Metadata {
     pub name: &'static str,
     /// Binary key for native class IDs and preset headers, computed at declaration.
     pub key: [u8; 8],
+    /// Release number advertised by the plug-in in CLAP and VST3.
+    pub version: &'static str,
+    /// This plug-in's Audio Component version, packed as 0xMMMMmmDD.
+    pub au_version: u32,
     /// Canonical name of the upstream parent for a fork-only variant.
     pub parent: Option<&'static str>,
     latency_source: Latency,
@@ -54,6 +58,8 @@ pub struct Descriptor {
 /// selects its own adapter. A mono AU processes one channel. VST3, CLAP and
 /// the direct processor used by tests keep two independent channel histories.
 /// The generated `DIRECT` entry binds the same kernel for direct processing.
+/// The release number comes from the crate invoking this macro, so downstream
+/// workspaces can stamp their own builds even when the adapters are dependencies.
 /// Append `; clean = MyKernel` to specialize [direct::CleanKernel](crate::direct::CleanKernel).
 /// Append `; editor = factory` to include a child view only in native builds.
 #[macro_export]
@@ -61,14 +67,18 @@ macro_rules! plugin {
     ($layout:ident, $kernel:ty, $metadata:expr $(, $pair:ty)? $(; clean = $clean:ty)? $(; editor = $editor:path)? $(,)?) => {
         /// Host metadata and constructor for this processor.
         pub const DESCRIPTOR: $crate::Descriptor =
-            $crate::Descriptor::$layout::<$kernel, $($pair,)? _>($metadata);
+            $crate::Descriptor::$layout::<$kernel, $($pair,)? _>(($metadata).with_version(
+                env!("CARGO_PKG_VERSION_MAJOR"),
+                env!("CARGO_PKG_VERSION_MINOR"),
+                env!("CARGO_PKG_VERSION_PATCH"),
+            ));
 
         /// Direct Rust entry with the same metadata and processing kernel.
         pub const DIRECT: $crate::direct::Entry =
             $crate::plugin!(@entry $layout, $kernel $(, $clean)?);
 
         #[cfg(all(not(test), feature = "au", target_os = "macos"))]
-        $crate::plugin!(@au $layout, $kernel, $metadata $(, $editor)?);
+        $crate::plugin!(@au $layout, $kernel, DESCRIPTOR.metadata $(, $editor)?);
 
         #[cfg(all(not(test), feature = "vst3"))]
         ::airwindows_vst3::export!(DESCRIPTOR $(, $editor)?);
@@ -530,6 +540,8 @@ impl Metadata {
         Self {
             name,
             key: crate::identity::key(name),
+            version: env!("CARGO_PKG_VERSION_MAJOR"),
+            au_version: Self::AU_VERSION,
             parent: None,
             latency_source: Latency::Fixed,
             tail: None,

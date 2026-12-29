@@ -96,7 +96,7 @@ cargo xtask verify auv3
 On Linux, install the Lilv tools and run these commands with an X11 display.
 The [LV2 test
 host](https://github.com/robhanlon22/rsAirwindows/blob/main/lv2/examples/host/check.rs)
-loads all 568 effects, compares the audio with the Rust kernels and opens all
+loads all 565 effects, compares the audio with the Rust kernels and opens all
 13 console editors. Add `--i686` to both commands to verify the 32-bit build.
 
 ```sh
@@ -111,7 +111,7 @@ for the Rack SDK and a [Rust
 processor](https://github.com/robhanlon22/rsAirwindows/blob/main/rack/core/src/lib.rs)
 shared with Consolidated for polyphony and CV. The [SDK test
 host](https://github.com/robhanlon22/rsAirwindows/blob/main/validation/rack.cpp)
-loads all 568 models and exercises real audio, bypass, patch settings and
+loads all 565 models and exercises real audio, bypass, patch settings and
 per-voice modulation.
 
 When refactoring, record a VST3 baseline before editing the processor. Rebuild
@@ -132,7 +132,7 @@ comparison.
   guide](https://github.com/robhanlon22/rsAirwindows/blob/main/CONTRIBUTING.md)
   to add a processor or change controls while preserving existing sessions.
 - [Compare two Airwindows revisions](https://github.com/robhanlon22/rsAirwindows/blob/main/CONTRIBUTING.md#sync-with-airwindows)
-  to see which effects and fork variants need review.
+  to see which effects and [Plus variants](https://github.com/robhanlon22/rsAirwindowsPlus) need review.
 - See the [manual build
   instructions](https://github.com/robhanlon22/rsAirwindowsDocs) to update a
   page or preview the site locally.

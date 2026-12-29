@@ -18,7 +18,7 @@ pub struct Entry {
     index: usize,
     /// Stable identity, controls and timing shared with the single-effect version.
     pub metadata: &'static Metadata,
-    /// Rust module name in the pinned rsAirwindows source.
+    /// Rust module name in the processor's source repository.
     pub module: &'static str,
     /// Name of the browser section.
     pub category: &'static str,
@@ -41,6 +41,38 @@ pub struct Entry {
 include!(concat!(env!("OUT_DIR"), "/entries.rs"));
 
 impl Entry {
+    /// Describe a processor appended to the built-in manual by another crate.
+    ///
+    /// Number extensions from zero in the same order as the additional processors.
+    /// Each needs its own metadata key and name. Extensions appear in All and
+    /// Favorites, after original entries in their category under Chris's ordering.
+    /// They have no original collection tags, desk editor or Airwindopedia text.
+    #[must_use]
+    pub const fn extension(
+        offset: usize,
+        metadata: &'static Metadata,
+        module: &'static str,
+        category: &'static str,
+        summary: &'static str,
+        guide: &'static str,
+        signal_path: &'static str,
+    ) -> Self {
+        Self {
+            index: ENTRIES.len() + offset,
+            metadata,
+            module,
+            category,
+            order: u16::MAX,
+            tags: 0,
+            mono: metadata.mono,
+            console: false,
+            summary,
+            guide,
+            signal_path,
+            article: "",
+        }
+    }
+
     /// Internal position for this build only. Store the metadata key in sessions.
     #[must_use]
     pub const fn index(&self) -> usize {

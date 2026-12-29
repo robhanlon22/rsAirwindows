@@ -351,7 +351,7 @@ mod tests {
 
     #[test]
     fn disconnected_setup_edit_is_rejected_without_a_stale_restart() {
-        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let desc = &airwindows_validation::fixtures::SETUP_DELAY;
         let controller = Controller::new(desc);
         let id = desc.setup_parameter().unwrap() as u32;
         assert_eq!(controller.parameter_info(id as i32).unwrap().flags, kIsList);
@@ -360,7 +360,7 @@ mod tests {
         // SAFETY: The local COM wrapper remains live through terminate.
         unsafe {
             controller.setComponentHandler(ptr.as_ptr());
-            controller.setParamNormalized(3, 0.0);
+            assert_eq!(controller.setParamNormalized(0, 0.0), kResultOk);
             assert_eq!(controller.setParamNormalized(id, 0.66), kResultOk);
             assert_eq!(controller.setParamNormalized(id, 0.0), kResultFalse);
             assert_eq!(controller.setParamNormalized(id, 1.0), kResultFalse);

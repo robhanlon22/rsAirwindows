@@ -14,7 +14,6 @@ fn clip_edges_keep_their_driven_gain() {
     for (name, expected, tolerance) in [
         ("ClipOnly2", -5.886, 0.03),
         ("ClipOnly3", -6.404, 0.06),
-        ("ClipOnly3Mod", -4.981, 0.03),
         ("ClipSoftly", -6.156, 0.05),
         ("ADClip7", -7.158, 0.05),
         ("ADClip8", -10.878, 0.04),
@@ -85,7 +84,7 @@ fn stacked_clipping_keeps_its_level_in_the_top_octave() {
 
 #[test]
 fn unclipped_samples_keep_full_bandwidth_and_exact_delay() {
-    for name in ["ClipOnly", "ClipOnly2", "ClipOnly3Mod", "OneCornerClip"] {
+    for name in ["ClipOnly", "ClipOnly2", "OneCornerClip"] {
         let d = find(name);
         let controls: Vec<_> = d.params.iter().map(|p| p.default).collect();
         let mut fx = load_small(d);

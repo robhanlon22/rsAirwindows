@@ -1,6 +1,6 @@
 # rsAirwindows for VCV Rack 2
 
-rsAirwindows adds 568 separate effects to VCV Rack 2. Each effect parameter
+rsAirwindows adds 565 separate effects to VCV Rack 2. Each effect parameter
 has its own control voltage (CV) input and depth knob. To switch effects
 without repatching, use [Consolidated for Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
 

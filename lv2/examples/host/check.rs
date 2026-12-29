@@ -59,7 +59,7 @@ pub(super) fn run() -> Result<()> {
         test(48_000., 257)?;
         if matches!(
             d.name,
-            "PurestGain" | "Madoggy" | "ToTape6" | "ConsoleX2Pre" | "ClipOnly3" | "Meltdown"
+            "PurestGain" | "Mackity" | "ToTape6" | "ConsoleX2Pre" | "ClipOnly3" | "Meltdown"
         ) {
             for rate in [44_100., 47_999.5, 88_200., 96_000., 192_000.] {
                 test(rate, 16_387)?;
@@ -81,7 +81,7 @@ pub(super) fn run() -> Result<()> {
         }
         count += 1;
     }
-    ensure!(count == 568 && editors == 13);
+    ensure!(count == 565 && editors == 13);
     // SAFETY: LV2 returns a null pointer past the end of each table.
     ensure!(unsafe { discover(count).is_null() && ui(editors).is_null() });
     println!(

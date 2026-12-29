@@ -1,5 +1,7 @@
 //! Directory and native editor menu behavior.
-use airwindows_manual::{Browser, Collection, Direction, GALACTIC, Order, at, entries, find};
+use airwindows_manual::{
+    Browser, Collection, Direction, Entry, GALACTIC, Order, at, entries, find,
+};
 
 #[test]
 fn every_entry_is_reachable_and_documented() {
@@ -41,7 +43,7 @@ fn membership_search_and_empty_favorites() {
         (Collection::Recommended, 134),
         (Collection::Basic, 39),
         (Collection::Latest, 311),
-        (Collection::All, 568),
+        (Collection::All, 565),
         (Collection::Desks, 13),
         (Collection::Favorites, 0),
     ] {
@@ -101,4 +103,49 @@ fn jog_wraps_inside_current_collection_in_either_order() {
         .neighbor(find("Galactic").expect("matching effect"), Direction::Next)
         .expect("matching effect");
     assert_eq!(next.metadata.name, "Galactic2");
+}
+
+#[test]
+fn an_extended_directory_jogs_and_filters_without_changing_the_suite() {
+    static EXTRA: Entry = Entry::extension(
+        0,
+        &airwindows_dsp::Metadata::stereo("Extra", &[]),
+        "extra",
+        "Reverb",
+        "Test processor",
+        "Listen for the decay.",
+        "Stereo reverb",
+    );
+    let directory = || entries().chain([&EXTRA]);
+    assert_eq!(EXTRA.index(), entries().len());
+    assert!(find("Extra").is_none());
+    assert!(at(EXTRA.index()).is_none());
+    let mut browser = Browser {
+        collection: Collection::All,
+        category: Some("Reverb"),
+        order: Order::Chris,
+        ..Browser::default()
+    };
+    let list = browser.results_in(directory());
+    assert_eq!(list.len(), browser.results().len() + 1);
+    assert_eq!(
+        browser
+            .neighbor_in(&EXTRA, Direction::Next, directory())
+            .map(Entry::index),
+        Some(list[0].index())
+    );
+    assert_eq!(
+        browser
+            .neighbor_in(list[0], Direction::Previous, directory())
+            .map(Entry::index),
+        Some(EXTRA.index())
+    );
+    browser.query = "rsExtra".into();
+    assert_eq!(browser.results_in(directory()).len(), 1);
+    browser.collection = Collection::Recommended;
+    assert!(browser.results_in(directory()).is_empty());
+    browser.collection = Collection::Favorites;
+    browser.favorites.insert("Extra".into());
+    assert_eq!(browser.results_in(directory())[0].index(), EXTRA.index());
+    assert!(browser.results().is_empty());
 }

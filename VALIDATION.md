@@ -16,6 +16,15 @@ and [original AU settings](#original-au-settings) have separate checks.
 Historical counts and measurements describe the revisions tested.
 For current build commands, see [Contributing](CONTRIBUTING.md#build-a-format).
 
+## Variant migration
+
+Compared the [manual exporter](manual/src/bin/export_catalog.rs) output with
+[v693](https://github.com/robhanlon22/rsAirwindows/tree/d4ae1b4c5171d479419a2055ab4f54b5983ccbc4).
+The 565 upstream entries matched in order, including identities, article text,
+all 2,198 controls, and the reported delays at six rates. The three trailing
+entries moved to [rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus).
+See [upgrading existing sessions](PORTING.md#fork-variants).
+
 ## Comparing documented behavior
 
 The [character regressions](validation/README.md#compare-intentional-behavior-with-unmodified-upstream)
@@ -101,12 +110,12 @@ On a headless machine with Xvfb and xauth, run the second command as
 For a [32-bit x86 host](CONTRIBUTING.md#32-bit-hosts), add
 `--i686` to both commands.
 
-The verifier limits Lilv's search to the local bundle. It checks all 568
+The verifier limits Lilv's search to the local bundle. It checks all 565
 URIs with `lv2ls` and inspects rsConsoleX2Pre with `lv2info`. A separate
 [test host](lv2/examples/host/check.rs) built for the plug-in architecture
 loads the library. It compares in-place stereo output with each Rust
 kernel at defaults and after control changes, checks latency on a zero-frame
-call and tests delayed bypass. Five processors also run 16,387-frame blocks
+call and tests delayed bypass. Six processors also run 16,387-frame blocks
 at 44,100, 47,999.5, 88,200, 96,000 and 192,000 Hz to cross the adapter's
 8,192-frame scratch boundary.
 
@@ -123,7 +132,7 @@ Apple silicon or x86-64 Linux. Run `cargo xtask verify rack` from the same
 checkout and output directory as `cargo xtask package rack`. The verifier
 compares the archive with the staging tree, then the [SDK host](validation/rack.cpp)
 loads the staged library through its exported `init` function. It checks all
-568 model slugs, control defaults, CV labels, stereo renders and bypass.
+565 model slugs, control defaults, CV labels, stereo renders and bypass.
 BitShiftGain exercises patch settings, per-voice inverted modulation, trims,
 16 voices, five rates including 47952.05 Hz and block sizes from 4 to 64.
 
@@ -150,7 +159,7 @@ cargo xtask verify auv3
 ```
 
 The [test host](auv3/examples/host/check.rs) checks the staged app and
-extension signatures, identifiers, build numbers and all 568 component
+extension signatures, identifiers, build numbers and all 565 component
 records. It creates each Audio Unit in process from the same factory,
 round-trips its state and compares the public render block with the Rust
 kernel at 48 kHz stereo. Mono processors also run at 44.1 kHz mono.
@@ -187,8 +196,8 @@ opens ConsoleX2Pre twice in a native parent, renders audio, tests the VST3
 meter connection, checks resizing and releases the child and any timers.
 
 ```sh
-cargo xtask package all --i686 Madoggy PurestGain ToTape9Mono ConsoleX2Pre
-cargo xtask verify all --i686 Madoggy PurestGain ToTape9Mono ConsoleX2Pre
+cargo xtask package all --i686 Mackity PurestGain ToTape9Mono ConsoleX2Pre
+cargo xtask verify all --i686 Mackity PurestGain ToTape9Mono ConsoleX2Pre
 export RSAIRWINDOWS_BUNDLES="$PWD/dist/i686"
 RSAIRWINDOWS_XVFB_DRAG=1 xvfb-run -a -s "-noreset -screen 0 1600x1000x24" \
   cargo test --locked -p airwindows-host \
@@ -267,7 +276,7 @@ On Apple silicon the 568 original descriptor paths matched their pre-adapter ren
 
 ### Remaining catalog
 
-After the 63 effects in [0.6.0](#060), 505 of the 568 current effects remained. ClipOnly3Mod, Slew4Mod and Madoggy have no corresponding standalone original. Use the [same five tones and three held settings](#held-controls) with 256-frame calls. Run each at its [registered rate](validation/design-rates.csv), using 44.1 kHz for independent designs. This gave 427 effects at 44.1, nine at 48 and 66 at 96 kHz. Compare the last 100 ms of 200 ms without time alignment. The original host uses VST double where available and AU for the remaining 26. Compare VST float separately. Check all three settings per processor against a peak error of 1e−7.
+After the 63 effects in [0.6.0](#060), 505 of the 568 effects in that build remained. ClipOnly3Mod, Slew4Mod and Madoggy have no corresponding standalone original. Use the [same five tones and three held settings](#held-controls) with 256-frame calls. Run each at its [registered rate](validation/design-rates.csv), using 44.1 kHz for independent designs. This gave 427 effects at 44.1, nine at 48 and 66 at 96 kHz. Compare the last 100 ms of 200 ms without time alignment. The original host uses VST double where available and AU for the remaining 26. Compare VST float separately. Check all three settings per processor against a peak error of 1e−7.
 
 | Original path | Cases | 0.6.0 within tolerance | 0.7.0 within tolerance |
 | --- | ---: | ---: | ---: |

@@ -36,16 +36,10 @@
 //! # if cfg!(any(feature = "all", feature = "ad_clip7")) {
 //! let clip = find("ADClip7").ok_or("missing ADClip7")?;
 //! assert_eq!(clip.latency_frames(8000., Mode::Clean)?, 47);
-//! # }
-//! # if cfg!(any(feature = "all", feature = "madoggy")) {
-//! let entry = find("Madoggy").ok_or("missing Madoggy")?;
-//! let d = entry.descriptor();
-//! let setup = d.setup_parameter().ok_or("missing setup menu")?;
-//! let mut values: Vec<_> = d.params.iter().map(|p| p.default).collect();
-//! values[setup] = d.menu_value(setup, 3).ok_or("missing 8×")? as f32;
+//! let values: Vec<_> = clip.descriptor().params.iter().map(|p| p.default).collect();
 //! let controls = Controls::Shared(&values);
-//! let frames = entry.configured_latency_frames(48_000., Mode::Clean, controls)?;
-//! let mut processor = entry.prepare(48_000., Mode::Clean)?;
+//! let frames = clip.configured_latency_frames(48_000., Mode::Clean, controls)?;
+//! let mut processor = clip.prepare(48_000., Mode::Clean)?;
 //! processor.process_frame([0.; 2], controls)?;
 //! assert_eq!(processor.latency_frames(), frames);
 //! # }
@@ -53,9 +47,9 @@
 //! # }
 //! ```
 //!
-//! Keep the index returned by `entry.descriptor().setup_parameter()` stable
-//! until you can update compensation. All other settings may change every
-//! frame. [Mode::Clean] and [Mode::Seeded] preserve the same result across
+//! For processors with a setup menu, keep its value fixed until you can
+//! update compensation. All other settings may change every frame.
+//! [Mode::Clean] and [Mode::Seeded] preserve the same result across
 //! block splits for the same control timeline. A kernel can still smooth,
 //! quantize or sample controls on its own clock. [Mode::Plugin] retains
 //! callback timing, so splitting a block can change the sound.

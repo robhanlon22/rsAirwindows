@@ -65,16 +65,18 @@ program prints `Dry signal arrived after 53 frames`. Change `rate` to
 `find` accepts exact catalog names with or without `rs`. A missing entry
 usually means the feature was omitted. Feature names match the
 [plug-in directories](../plugins/). Remove `default-features` and
-`features` from the table to link all 568. `entries()` iterates the linked
-subset in catalog order.
+`features` from the table to link all 565. `entries()` iterates the linked
+subset in catalog order. For rsClipOnly3Mod, rsMadoggy, and rsSlew4Mod,
+use [rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus)
+instead of the former Cargo features.
 
 ## Choosing a path
 
 | Goal | Mode | Limits |
 | --- | --- | --- |
-| Compare with the native double path, including ramps, noise, and callback timing | `Mode::Plugin` | All 568 at 44.1–192 kHz. Shared controls only. |
-| Render reproducibly without incidental input noise or output dither | `Mode::Clean` | All 568 at 44.1–192 kHz. 541 also run down to 8 kHz. |
-| Select the starting sequence for a random process that affects the sound | `Mode::Seeded(u32)` | 80 processors, at the same rates as their clean paths. |
+| Compare with the native double path, including ramps, noise, and callback timing | `Mode::Plugin` | All 565 at 44.1–192 kHz. Shared controls only. |
+| Render reproducibly without incidental input noise or output dither | `Mode::Clean` | All 565 at 44.1–192 kHz. 539 also run down to 8 kHz. |
+| Select the starting sequence for a random process that affects the sound | `Mode::Seeded(u32)` | 79 processors, at the same rates as their clean paths. |
 
 Ask `entry.rates(mode)` before preparing. It returns an inclusive range
 in Hz or a capability error. `entry.activation_rate(rate, mode)` gives the
@@ -82,11 +84,10 @@ clock passed to the kernel. Below 44.1 kHz, some kernels run directly
 and others use a band-limited round trip to 44.1 kHz. The kernel can
 still have its own internal [design clock](../PORTING.md#measurements-and-timing).
 
-The other 27 require at least 44.1 kHz. A return filter would change
+The other 26 require at least 44.1 kHz. A return filter would change
 the exact output codes of the [quantizers](profiles.rs). Apply those
-last at a supported delivery rate. For Madoggy’s setup-dependent delay,
-resample the branch to a supported rate and compensate both converters.
-An unsupported request returns `Error::UnsupportedRate`.
+last at a supported delivery rate. An unsupported request returns
+`Error::UnsupportedRate`.
 
 ## Planning a graph
 
@@ -102,11 +103,9 @@ An unsupported request returns `Error::UnsupportedRate`.
 4. Prepare and drop each processor off the audio thread. Prepare a new
    instance for a rate change. Reuse the existing instance across blocks.
 
-Use `entry.descriptor().setup_parameter()` to find a control that must
-stay fixed until you can update compensation. Only Madoggy’s
-**Oversampling** menu needs this. Its **Input Circuit** menu can change
-every frame. The [crate example](src/lib.rs) uses `menu_value` to select
-8× and predict the delay. A prepared `processor.latency_frames()` reports
+When a linked processor exposes a setup menu through
+`entry.descriptor().setup_parameter()`, keep it fixed until you can
+update compensation. A prepared `processor.latency_frames()` reports
 the default until the first nonempty render and again after `reset()`.
 An empty block cannot install a setup value.
 

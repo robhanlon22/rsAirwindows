@@ -74,7 +74,7 @@ fn open(path: &Path, desc: &Metadata) -> Result<Instance, Box<dyn Error>> {
     );
     assert_eq!(
         plugin.version().ok_or("missing CLAP version")?.to_str()?,
-        env!("CARGO_PKG_VERSION_MAJOR")
+        desc.version
     );
     let info = HostInfo::new(
         "Offline validation",

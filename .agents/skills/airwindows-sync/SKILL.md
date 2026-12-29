@@ -40,13 +40,13 @@ git diff --no-renames --name-status "$base" "$candidate" -- plugins Airwindopedi
 
 ## Sync the catalog
 
-For a confirmed upstream deletion, retire the port in the follow-up commit. First rule out renames, replacement sources and platform-only deletions. Remove its crate, registration, active correction and design-rate entries, validation lists, obsolete tests, manual data and supplemental categories. Preserve historical evidence and deliberate fork variants. Record the retired bundle identities from the previous catalog for installation.
+For a confirmed upstream deletion, retire the port in the follow-up commit. First rule out renames, replacement sources and platform-only deletions. Remove its crate, registration, active correction and design-rate entries, validation lists, obsolete tests, manual data and supplemental categories. Preserve historical evidence and flag affected rsAirwindowsPlus variants. Record the retired bundle identities from the previous catalog for installation.
 
 ## Review fork variants
 
-The inventory flags changes to ClipOnly3 for rsClipOnly3Mod, Mackity for rsMadoggy and Slew4 for rsSlew4Mod. Review the named variant whenever its parent changes, including changes to shared DSP. Check whether each fix applies to the variant and preserve its deliberate differences. Record that decision in the PR. Keep [variant regressions](../../../validation/README.md#fork-variants) current for CI. Include both processors in packaging.
+The inventory flags [rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus) follow-up on changes to ClipOnly3 for rsClipOnly3Mod, Mackity for rsMadoggy and Slew4 for rsSlew4Mod. Review the named variant whenever its parent changes, including changes to shared DSP. Check whether each fix applies to the variant and preserve its deliberate differences. Record that decision in the PR. Run [parent checks](../../../validation/README.md#fork-variants) here. Package and verify a variant in Plus when updating that project.
 
-Keep the parent link in each variant’s metadata, the catalog tests and the script’s `VARIANTS` mapping in sync. If an upstream name collides with a variant, resolve the identity conflict before adding the port. Preserve existing sessions and IDs. Update inventory tests when editing the mapping.
+Keep the Plus parent link in each variant’s metadata and the script’s `VARIANTS` mapping in sync. If an upstream name collides with a variant, resolve the identity conflict before adding the port. Preserve existing sessions and IDs. Update inventory tests when editing the mapping.
 
 ## Port a processor
 
@@ -65,7 +65,7 @@ Keep the parent link in each variant’s metadata, the catalog tests and the scr
 
 ## Update the plug-in manual
 
-Include documentation in the same change as each port or backport. Start with the inventory’s Manual column. Add every consumer of changed shared code, affected mono versions, fork variants and guides that mention the effect. A removed upstream target can still need a page if the Rust port remains.
+Include documentation in the same change as each port or backport. Start with the inventory’s Manual column. Add every consumer of changed shared code, affected mono versions and guides that mention the effect. Report Plus documentation follow-up separately. A removed upstream target can still need a page if the Rust port remains.
 
 - Review the candidate’s [Airwindopedia](../../../Airwindopedia.txt) and [what.txt](../../../what.txt) diffs even when no effect trees changed. Carry over applicable category, recommendation and article updates. For partial backports, take only the relevant entries so the index stays aligned with the ported catalog.
 - Follow [Update a plug-in page](../../../docs/manual/README.md#update-a-plug-in-page). For each new processor, key the [summary](../../../manual/data/descriptions.json), [listening guide](../../../manual/data/guides.json) and [signal path](../../../manual/data/technical.json) by its exact unprefixed catalog name. Check the category, add a [verified article](../../../docs/manual/posts.json) when available and use the [supplemental categories](../../../manual/build.rs) for gaps. Reuse a mono guide only when the actual controls and behavior agree.

@@ -78,7 +78,7 @@ independent comparisons with upstream.
   processing during bypass to preserve their history. A bypass point switches
   between delayed dry and processed audio without splitting the wet render.
   A repeated control value also leaves an existing filter ramp intact.
-- Madoggy exposes Oversampling as a setup menu without the automation flag.
+- Setup menus omit the automation flag.
   A connected controller sends the selection to its own processor before
   requesting a latency update. While that edit is pending, older queued
   settings cannot undo it. Hosts without a controller connection can

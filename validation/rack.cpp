@@ -132,7 +132,7 @@ int main(int argc, char **argv)
         start(&plugin);
         auto modules = json_object_get(manifest, "modules");
         plugin.modulesFromJson(modules);
-        assert(plugin.slug == "rsAirwindows" && plugin.models.size() == 568);
+        assert(plugin.slug == "rsAirwindows" && plugin.models.size() == 565);
         assert(json_array_size(modules) == plugin.models.size());
         size_t index = 0;
         std::set<std::string> seen;
@@ -145,11 +145,11 @@ int main(int argc, char **argv)
             check(model);
         }
         assert(seen.count("rsPurestGain") && seen.count("rsBitShiftGain"));
-        assert(seen.count("rsConsoleXPre") && seen.count("rsMadoggy"));
+        assert(seen.count("rsConsoleXPre") && seen.count("rsMackity"));
         polyphony(plugin.getModel("rsBitShiftGain"));
         json_decref(manifest);
     }
     assert(!dlclose(library));
-    std::puts("568 native Rack models, stereo renders, bypass, controls, patches and 16 voices at "
+    std::puts("565 native Rack models, stereo renders, bypass, controls, patches and 16 voices at "
               "five rates passed.");
 }

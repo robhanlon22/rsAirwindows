@@ -397,7 +397,7 @@ fn check_classes(factory: &ComPtr<IPluginFactory>, desc: &Descriptor) {
             assert_eq!(details.cid, id, "{name} class {i}");
             check_text(details.name, &name);
             check_text(details.vendor, VENDOR);
-            check_text(details.version, env!("CARGO_PKG_VERSION_MAJOR"));
+            check_text(details.version, desc.version);
         }
         assert_ne!(factory.getClassInfo(2, info.as_mut_ptr()), kResultOk);
         assert_ne!(factory2.getClassInfo2(2, details.as_mut_ptr()), kResultOk);
@@ -516,11 +516,6 @@ fn check(factory: &ComPtr<IPluginFactory>, desc: &Descriptor, rates: &[u32]) {
                     desc.display(j, value)
                 };
                 assert_eq!(label, expected);
-                if desc.name == "Madoggy" && j == 3 && value == info.defaultNormalizedValue {
-                    assert_eq!(param.name, "Input Circuit");
-                    assert_eq!(value, 1.0);
-                    assert_eq!(label, "1202");
-                }
                 let mut normalized = 0.0;
                 assert_eq!(
                     controller.getParamValueByString(id, text.as_mut_ptr(), &raw mut normalized),

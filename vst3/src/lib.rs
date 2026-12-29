@@ -35,7 +35,7 @@ fn product<'a>(desc: &Metadata, name: &'a str) -> Product<'a> {
         name,
         vendor: VENDOR,
         url: "https://www.airwindows.com/",
-        version: env!("CARGO_PKG_VERSION_MAJOR"),
+        version: desc.version,
         subcategories: "Fx",
     }
 }
@@ -78,6 +78,12 @@ mod tests {
         }
     }
     use airwindows_catalog::CATALOG;
+
+    #[test]
+    fn product_uses_the_effect_release() {
+        let desc = Metadata::stereo("Example", &[]).with_version("513", "3", "4");
+        assert_eq!(product(&desc, &desc.plugin_name()).version, "513");
+    }
 
     #[test]
     fn factory_indices_match_class_ids_and_exclude_out_of_range_values() {

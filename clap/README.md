@@ -17,7 +17,7 @@ cargo test --locked -p airwindows-clap
 cargo xtask verify clap rsPurestGain
 ```
 
-Omit the effect name from `package` and `verify` to select all 568 effects.
+Omit the effect name from `package` and `verify` to select all 565 effects.
 Use `--out DIR` on both to change the output directory. For a
 [32-bit x86 host](../CONTRIBUTING.md#32-bit-hosts) on Windows or Linux,
 add `--i686` to both. The default output then moves to `dist/i686/clap/`.
@@ -44,9 +44,9 @@ add `--i686` to both. The default output then moves to `dist/i686/clap/`.
 - Bypass keeps processing and delays the dry input by the reported latency.
   Reset clears the wet and dry histories while retaining control values.
   The processor stays available during silence for tails and generators.
-- rsMadoggy’s **Oversampling** menu affects delay compensation. Editing it while
-  active requests a host restart. The old setting and delay stay in use
-  until reactivation. **Input Circuit** defaults to **1202**.
+- Editing a setup menu that affects delay compensation while active
+  requests a host restart. The old setting and delay stay in use
+  until reactivation.
 
 ## State and real-time behavior
 

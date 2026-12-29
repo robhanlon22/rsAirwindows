@@ -130,11 +130,6 @@ product or Audio Unit subtype cannot select the equivalent entry in
 another. The manual provides starting presets for eight effects, with a
 separate file for each product and AU format. Processor histories are transient.
 
-Madoggy’s **Oversampling** menu changes the required delay. Stop playback
-before editing it. The CLAP adapter requests reactivation, VST3 treats it
-as a setup control, and the Audio Units mark it non-real-time.
-**Input Circuit** is a separate control and can change while playing.
-
 ## Real-time behavior and unsafe boundaries
 
 Create the processor, allocate histories, and prepare bypass storage before
@@ -151,7 +146,8 @@ back during an edit or resize, so release mutable UI borrows first.
 
 ## Shared product support
 
-[Consolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated)
+[Consolidated](https://github.com/robhanlon22/rsAirwindowsConsolidated),
+[Plus](https://github.com/robhanlon22/rsAirwindowsPlus),
 and [Meter](https://github.com/robhanlon22/rsMeter) pin shared crates to
 one suite revision per project. Each product owns its IDs, state,
 parameter layout, audio, editor policy, and independent host checks.
@@ -177,29 +173,35 @@ parameter layout, audio, editor policy, and independent host checks.
 
 ## Fork variants
 
-These three processors have their own plug-in IDs and saved state. You can
-load each one alongside the original. See the
-[measurements](VALIDATION.md#fork-variants) and
-[regression tests](validation/README.md#fork-variants) for comparisons.
+Starting with v694, [rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus)
+maintains rsClipOnly3Mod, rsMadoggy, and rsSlew4Mod. Their parents
+[ClipOnly3](plugins/clip_only3/), [Mackity](plugins/mackity/), and
+[Slew4](plugins/slew4/) remain here. Each variant has its own identity.
+Substituting the parent changes the sound and cannot restore the variant’s state.
 
-| Plug-in | Based on | Difference |
-| --- | --- | --- |
-| [rsClipOnly3Mod](plugins/clip_only3_mod/src/lib.rs) | ClipOnly3 | Rounds consecutive clipped peaks separately. **Moving Ceiling** lowers the limit on steep attacks. |
-| [rsMadoggy](plugins/madoggy/src/lib.rs) | Mackity | Offers two bass responses and oversamples the distortion stage. |
-| [rsSlew4Mod](plugins/slew4_mod/src/lib.rs) | Slew4 | Filters the difference between the dry and smoothed signals. At 0% **Slew Reduction**, the dry signal keeps the same delay. |
+- **CLAP, VST3, and AUv2.** Build the same variant in Plus and replace the
+  earlier plug-in of that format. Its name, ID, and parameter order stay
+  the same. Keep only one copy of each ID in the host’s scan paths.
+- **AUv3, LV2, and Rack.** Before replacing the catalog package, check that
+  your replacement supplies the same effect, format, and identity. Keep
+  [v693](https://github.com/robhanlon22/rsAirwindows/releases/tag/v693)
+  for sessions that still need the earlier package.
+- **Consolidated.** Use a build with the optional `plus` feature to recall
+  variants. Standalone plug-ins and Consolidated use different preset formats.
+- **Rust.** Use the Plus registry for the three variants. The
+  `clip_only3_mod`, `madoggy`, and `slew4_mod` features have left
+  `airwindows-processors`. Save processor keys or names instead of array positions.
 
-Madoggy’s **1202** input circuit approximates the MS1202 bass response
-from the schematic. It hasn’t been measured against hardware. Turn down
-your monitors before adding drive. Stop playback before changing
-**Oversampling** from the 4× default so the host can update delay
-compensation.
+The original [measurements](VALIDATION.md#fork-variants) remain here.
+See [parent comparisons](validation/README.md#fork-variants) when changing
+a shared signal path.
 
 ## Code and credits
 
 Chris Johnson wrote [Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89),
 the [Airwindopedia](Airwindopedia.txt), and [effect summaries](what.txt).
-See the [MIT license](LICENSE), [three additional variants](#fork-variants),
-and [record of intentional differences](validation/PROVENANCE.md).
+See the [MIT license](LICENSE) and
+[record of intentional differences](validation/PROVENANCE.md).
 
 Paul Walker’s [Airwindows Consolidated](https://github.com/baconpaul/airwin2rack)
 supplies the [browser registry](manual/registry.tsv) and informs Rack

@@ -5,6 +5,11 @@ Each effect appears separately in your recording software. Put several
 on a track to build a chain, change their order, and automate each one
 independently.
 
+If an older session uses rsClipOnly3Mod, rsMadoggy, or rsSlew4Mod,
+[check your format](https://github.com/robhanlon22/rsAirwindows/blob/main/PORTING.md#fork-variants)
+before upgrading. These three effects have moved to
+[rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus).
+
 <h2 id="choose">Choose an effect</h2>
 
 Start with [TapeDelay2](https://robhanlon22.github.io/rsAirwindows/plugins/tapedelay2/).
@@ -27,7 +32,7 @@ cargo xtask package all rsTapeDelay2
 This builds TapeDelay2 and puts the plug-ins in `dist/`. The word `all`
 selects CLAP and VST3, plus AUv2 on macOS. For a single format, replace
 `all` with `clap`, `vst3`, or `au`. Keep the name at the end of the command.
-Without it, you’ll build all 568 effects in each selected format.
+Without it, you’ll build all 565 effects in each selected format.
 
 <h2 id="install">Install a plug-in</h2>
 
@@ -91,7 +96,7 @@ cargo xtask package all --i686 rsTapeDelay2
 
 <h3 id="lv2">All effects as LV2 on Linux</h3>
 
-One bundle gives you 568 separate effects. The console editors use X11 and
+One bundle gives you 565 separate effects. The console editors use X11 and
 need access to the plug-in instance. You can also use your host’s own
 controls.
 
@@ -107,7 +112,7 @@ add `--i686` to the command and use the bundle in `dist/i686/lv2/`.
 
 <h3 id="auv3">All effects as AUv3 on macOS</h3>
 
-On macOS 14 or later, one app provides 568 separately selectable Audio Units.
+On macOS 14 or later, one app provides 565 separately selectable Audio Units.
 Choose AUv3 if your host supports app extensions. To install just a few Audio
 Units, build individual AUv2 components with
 `cargo xtask package au rsTapeDelay2`.

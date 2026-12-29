@@ -46,7 +46,7 @@ behavior from listening suggestions.
    Related processors can share a post. Omit unconfirmed links.
 5. Check the category and collections in the [registry](../../manual/registry.tsv).
    For unclassified effects use the [supplemental assignments](../../manual/build.rs).
-   Mono versions and fork variants can inherit a base category.
+   Mono versions can inherit a base category.
    Check the result in the offline browser and the directory.
 6. Compare the [provenance records](../../validation/provenance.csv),
    [correction table](../../validation/README.md#auditing-behavior-changes),

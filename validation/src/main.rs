@@ -446,6 +446,7 @@ mod tests {
         assert_eq!(effects.len(), original.len());
         assert!(effects.iter().all(|(d, _)| d.parent.is_none()));
 
+        // Plus effects have no upstream references in this catalog.
         original.push("Madoggy");
         assert!(upstream_effects(profile, &original.join("\n"), AU_ONLY, &[]).is_err());
         original.pop();

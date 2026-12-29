@@ -6,7 +6,7 @@ use airwindows_dsp::Metadata;
 use airwindows_host::{Vst3, check_clap_controls};
 
 fn examples() -> [&'static Metadata; 4] {
-    ["PurestGain", "Madoggy", "ToTape9Mono", "ConsoleX2Pre"].map(|name| {
+    ["PurestGain", "Mackity", "ToTape9Mono", "ConsoleX2Pre"].map(|name| {
         CATALOG
             .iter()
             .find(|effect| effect.name == name)
