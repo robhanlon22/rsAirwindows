@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, clip, console, noise};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::Serial<State, 0, 96000>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, console::purest::Second<State>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
@@ -23,7 +23,7 @@ impl Kernel<0> for State {
         right: &mut [f64],
     ) {
         let cutoff = 30000.0 / rate;
-        let filter = cutoff < 0.49999;
+        let filter = console::purest::filtered(rate);
         if filter {
             self.ultrasonic.tune(cutoff, 0.6180339887498949);
         } else if !left.is_empty() {

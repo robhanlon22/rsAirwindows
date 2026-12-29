@@ -3,18 +3,14 @@
 
 mod metadata;
 
-airwindows_dsp::plugin!(
-    stereo,
-    airwindows_dsp::filters::drive::Smoothed<State>,
-    metadata::METADATA
-);
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 use airwindows_dsp::filters::{
     classic::Mode,
     drive::{ZFilter, ZTuning},
 };
 
-type State = airwindows_dsp::filters::z::Clocked<ZFilter<Profile>>;
+type State = airwindows_dsp::filters::z::Immediate<ZFilter<Profile>>;
 
 #[derive(Default)]
 struct Profile;

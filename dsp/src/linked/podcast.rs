@@ -10,11 +10,15 @@ pub fn speeds(fastest: f64) -> [f64; 5] {
 #[derive(Debug)]
 pub struct Stage {
     gain: [f64; 2],
+    recovery: [f64; 2],
 }
 
 impl Default for Stage {
     fn default() -> Self {
-        Self { gain: [2.0; 2] }
+        Self {
+            gain: [2.0; 2],
+            recovery: [0.; 2],
+        }
     }
 }
 
@@ -34,13 +38,25 @@ impl Stage {
         }
     }
 
-    /// Podcast feeds every detector from the preceding stage. Give all five
-    /// a path back to unity during input silence, independent of their output.
+    /// Podcast deliberately holds gain through pauses. Rescue only a
+    /// detector driven near zero, where multiplicative recovery can take
+    /// minutes. Earlier stages can add enough gain that a low fifth
+    /// detector is perfectly healthy. Arm only below 1/4 stage gain
+    /// and 1/8 cumulative gain. Hold that strength for the whole pause.
     /// The Deluxe all-pass network has its own release behavior.
-    pub fn release_quiet(&mut self, quiet: [bool; 2], release: f64) {
-        for (gain, idle) in self.gain.iter_mut().zip(quiet) {
-            if idle && *gain < 1. {
-                *gain += (1. - *gain) * release;
+    pub fn release_quiet(&mut self, quiet: [bool; 2], release: f64, chain: &mut [f64; 2]) {
+        for (((gain, recovery), idle), through) in self
+            .gain
+            .iter_mut()
+            .zip(&mut self.recovery)
+            .zip(quiet)
+            .zip(chain)
+        {
+            if !idle {
+                *through *= *gain;
+                *recovery = crate::math::smoothstep((0.25 - gain.max(2. * *through)) * 8.);
+            } else if *recovery > 0. && *gain < 1. {
+                *gain += (1. - *gain) * release * *recovery;
             }
         }
     }

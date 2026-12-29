@@ -5,14 +5,8 @@ mod metadata;
 
 use airwindows_dsp::{Kernel, Precision, adaptive_cut::Cascade};
 
-airwindows_dsp::plugin!(
-    stereo,
-    airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Calibrated<State, 4, airwindows_dsp::resample::Unity, 44100>,
-        4,
-    >,
-    metadata::METADATA
-);
+// The alternating banks follow host Nyquist, including the last octave.
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 4>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State(Cascade);

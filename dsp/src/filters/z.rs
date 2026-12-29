@@ -7,6 +7,7 @@ use crate::{Kernel, Precision, biquad::TransposedState, math, noise, stages};
 /// the direct signal and the entire clipped cascade. The remaining three
 /// quarters engage additional stages inside the wet signal.
 pub type Clocked<T> = crate::resample::Calibrated<T, 4, DepthMix>;
+pub type Immediate<T> = crate::resample::SteppedWet<T, 4, 3, DepthMix, true>;
 
 #[derive(Debug, Default)]
 pub struct DepthMix;

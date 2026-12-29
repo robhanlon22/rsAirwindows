@@ -11,7 +11,7 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Retraced<airwindows_dsp::capacitor::Calibrated<State, 3>, 3>,
+    airwindows_dsp::ramp::Retraced<State, 3>,
     metadata::METADATA
 );
 
@@ -38,7 +38,9 @@ impl Kernel<3> for State {
             let input = self.noise.input(*l, *r);
             let [low, high, wet] = self.controls.advance();
 
-            let filtered = self.bank.process_at(input, [low; 2], [high; 2], rate);
+            // Only the chase runs in seconds. The three-way rotation
+            // gives the high-pass its notch at one third of the host rate.
+            let filtered = self.bank.process(input, [low; 2], [high; 2]);
             // Only the dry copy rounds to float before the blend.
             let frame = std::array::from_fn(|i| {
                 clip::working_sample(input[i], precision) * (1.0 - wet) + filtered[i] * wet

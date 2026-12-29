@@ -5,6 +5,42 @@ use std::marker::PhantomData;
 
 type Frame = [f64; 2];
 
+// The distributed filter is deliberately absent at 44.1 and 48 kHz.
+// Keep the high-rate chain on its existing 96 kHz grid.
+const FILTER_THRESHOLD: f64 = 49_000.;
+
+pub type Stage<T, const N: usize> =
+    crate::resample::Calibrated<T, N, Distributed, 96000, (), 128, 0>;
+
+#[derive(Debug, Default)]
+pub struct Distributed;
+
+impl<const N: usize> crate::resample::Direct<N> for Distributed {
+    const ZERO_DRY: bool = true;
+    fn use_host_clock(rate: f64) -> bool {
+        rate <= FILTER_THRESHOLD
+    }
+    fn direct(_: Frame, _: &[f32; N]) -> Frame {
+        [0.; 2]
+    }
+}
+
+pub fn latency(rate: f64) -> u32 {
+    if rate <= FILTER_THRESHOLD {
+        0
+    } else {
+        crate::resample::latency::<96000>(rate)
+    }
+}
+
+pub fn buss_latency(rate: f64) -> u32 {
+    if rate <= FILTER_THRESHOLD {
+        1
+    } else {
+        crate::resample::aligned_latency::<96000>(rate)
+    }
+}
+
 /// The full-size inputs differ in resonance, transient response, and
 /// whether they decode a signal previously encoded by a console output.
 pub trait Tuning {
@@ -75,7 +111,12 @@ impl Input {
         self.right.flush_denormals();
         self.high_pass = 12.66 / sample_rate;
         self.filter.prepare(sample_rate, resonance);
-        self.stride = stride(sample_rate);
+        self.stride = if sample_rate <= FILTER_THRESHOLD {
+            // The unfiltered input uses consecutive samples.
+            [FractionalTap::new(1.), FractionalTap::new(2.)]
+        } else {
+            stride(sample_rate)
+        };
     }
 
     #[inline]
@@ -129,6 +170,10 @@ impl Channel {
 pub struct OutputCeiling;
 
 impl crate::resample::Direct<1> for OutputCeiling {
+    fn use_host_clock(rate: f64) -> bool {
+        rate <= FILTER_THRESHOLD
+    }
+
     fn direct(_: [f64; 2], _: &[f32; 1]) -> [f64; 2] {
         [0.; 2]
     }
@@ -181,7 +226,7 @@ pub struct Ultrasonic {
 
 impl Ultrasonic {
     pub fn prepare(&mut self, sample_rate: f64, resonance: f64) {
-        if sample_rate > 49_000.0 {
+        if sample_rate > FILTER_THRESHOLD {
             self.lowpass
                 .retune::<crate::filters::Lowpass>(24_000.0 / sample_rate, resonance);
             self.enabled = true;

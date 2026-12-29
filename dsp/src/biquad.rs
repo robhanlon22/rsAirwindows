@@ -14,14 +14,23 @@ pub const FILTER_TYPES: crate::Menu =
         filter_type(x) as usize - 1
     });
 
-/// The original controls covered a fraction of Nyquist, even for the
-/// interleaved banks. Freeze that scale and its floor before retuning.
+/// Reference readout at 44.1 kHz for clients using the original Hz scale.
 pub fn classic_hz(frequency: f64) -> f64 {
     (frequency * 0.499).max(0.0001) * 44100.
 }
 
 pub fn cubic_hz(x: f64) -> f64 {
     classic_hz(x * x * x * 0.9999 + 0.0001)
+}
+
+/// Percentage of host Nyquist, including the floor that protects the
+/// poles near DC. The two interleaved banks each run at half rate.
+pub fn classic_percent(frequency: f64) -> f64 {
+    200. * (frequency * 0.499).max(0.0001)
+}
+
+pub fn cubic_percent(x: f64) -> f64 {
+    classic_percent(x * x * x * 0.9999 + 0.0001)
 }
 
 pub fn resonance(x: f64) -> f64 {

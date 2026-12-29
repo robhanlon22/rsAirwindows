@@ -1,6 +1,35 @@
-//! PurestConsole4 signal curves and smoothed faders.
+//! PurestConsole filtering, signal curves and smoothed faders.
 use super::Timing;
 use std::f64::consts::FRAC_PI_2;
+
+/// The second generation enables its 30 kHz section only when it
+/// falls below Nyquist. The unfiltered path has no converter delay.
+pub type Second<T> = crate::resample::Calibrated<T, 0, Ultrasonic, 96000, (), 128, 0>;
+
+pub fn filtered(rate: f64) -> bool {
+    30_000. / rate < 0.49999
+}
+
+pub fn latency(rate: f64) -> u32 {
+    if filtered(rate) {
+        crate::resample::latency::<96000>(rate)
+    } else {
+        0
+    }
+}
+
+#[derive(Debug, Default)]
+pub struct Ultrasonic;
+
+impl crate::resample::Direct<0> for Ultrasonic {
+    const ZERO_DRY: bool = true;
+    fn use_host_clock(rate: f64) -> bool {
+        !filtered(rate)
+    }
+    fn direct(_: [f64; 2], _: &[f32; 0]) -> [f64; 2] {
+        [0.; 2]
+    }
+}
 
 /// Evaluate the odd terms in ascending order to preserve rounding.
 pub fn series<const N: usize>(input: f64, coefficients: [f64; N]) -> f64 {

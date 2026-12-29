@@ -30,11 +30,10 @@ impl Kernel<2> for State {
             let quiet = [*l, *r].map(|x| x.abs() < 1e-6);
             let dry = self.noise.high_gain_input(*l, *r);
             let mut frame = dry;
+            let mut chain = [1.; 2];
             for (stage, speed) in self.stages.iter_mut().zip(speeds) {
                 frame = stage.process(frame, speed, maximum);
-                if quiet[0] || quiet[1] {
-                    stage.release_quiet(quiet, release);
-                }
+                stage.release_quiet(quiet, release, &mut chain);
             }
             let mixed = math::mix(dry, frame.map(|x| x / maximum), wet);
             [*l, *r] = self
@@ -46,12 +45,76 @@ impl Kernel<2> for State {
 
 #[test]
 fn a_loud_burst_does_not_suppress_the_next_phrase() {
-    airwindows_validation::checks::recovery::assert_return(&DESCRIPTOR, f64::from(f32::MAX), None);
+    for level in [64., 1e6, f64::from(f32::MAX)] {
+        airwindows_validation::checks::recovery::assert_return(&DESCRIPTOR, level, None);
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_short_full_boost_hit_holds_even_when_the_last_gain_is_small() {
+        for precision in [Precision::Single, Precision::Double] {
+            let probe = |pause| {
+                let mut state = State::default();
+                let mut left = [0.; 17];
+                left[..7].fill(0.9);
+                let mut right = [-0.048; 17];
+                right[9..13].fill(-0.6);
+                let mut run = |l: &mut [f64], r: &mut [f64]| {
+                    state.render(precision, 44_100., &[1., 1.], l, r);
+                };
+                run(&mut left, &mut right);
+                if pause {
+                    for _ in 0..90 {
+                        run(&mut [0.; 512], &mut [0.; 512]);
+                    }
+                }
+                let mut l = [0.125];
+                let mut r = [-0.125];
+                run(&mut l, &mut r);
+                [l[0], r[0]]
+            };
+            let before = probe(false);
+            let after = probe(true);
+            for (a, b) in before.into_iter().zip(after) {
+                assert!((0.01..0.03).contains(&a.abs()));
+                assert!((a - b).abs() < 1e-7, "{before:?} {after:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_pause_holds_normal_compression_even_when_the_other_channel_overloads() {
+        for precision in [Precision::Single, Precision::Double] {
+            let probe = |gap| {
+                let mut state = State::default();
+                let mut l = [0.; 512];
+                let mut r = [0.; 512];
+                let params = [0.5, 1.];
+                for (i, (left, right)) in l.iter_mut().zip(&mut r).enumerate() {
+                    *left = 0.95 * (std::f64::consts::TAU * i as f64 / 44. + 0.2).cos();
+                    *right = 1e6;
+                }
+                state.render(precision, 44_100., &params, &mut l, &mut r);
+                for _ in 0..gap {
+                    l.fill(0.);
+                    r.fill(0.);
+                    state.render(precision, 44_100., &params, &mut l, &mut r);
+                }
+                l.fill(0.125);
+                r.fill(-0.125);
+                state.render(precision, 44_100., &params, &mut l, &mut r);
+                [l[0], r[0]]
+            };
+            let before = probe(0);
+            let after = probe(90);
+            assert!((after[0] - before[0]).abs() < 1e-7, "{before:?} {after:?}");
+            assert!(after[1] < -0.05);
+        }
+    }
 
     #[test]
     fn overload_releases_to_quiet_audio_without_latching_or_inverting() {

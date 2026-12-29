@@ -3,23 +3,17 @@ use super::retune::{History, Tuning};
 use super::{Bandpass, Coefficients, Highpass, Lowpass, Notch, Section};
 use crate::{Kernel, Precision, biquad, noise};
 
-/// The original width, peak and high-frequency image are all specified
-/// relative to Nyquist. Keep them together. In high-pass and notch modes
-/// only the correction is bandwidth limited. The through signal remains
-/// at the host rate. Interleaving reflects the response at 11.025 kHz.
+/// Width, cutoff and the interleaved image all follow host Nyquist.
+/// MIRROR remains in the public type for compatibility. With no split
+/// path to reconstruct, the alternating banks create their own image.
 pub type Classic<T, const MIRROR: bool = false, R = ResponseChange> =
-    crate::ramp::Continuous<super::menu::Split<T, 4, Through<MIRROR>>, 4, 0b1110, R>;
+    crate::ramp::Continuous<super::menu::Crossfade<T>, 4, 0b1110, R>;
 
 /// More time per step in a resonant cascade limits the combined change
 /// of gain across all sections near their shared center frequency.
 pub type Cascaded<const N: usize> = Classic<Cascade<N>, false, ResponseChange<4, Cascade<N>, true>>;
 
-pub type HalfRate = crate::ramp::Continuous<
-    super::menu::Split<Interleaved, 4, Through<true>>,
-    4,
-    0b1110,
-    ResponseChange<4>,
->;
+pub type HalfRate = Classic<Interleaved, true, ResponseChange<4>>;
 
 impl<const N: usize> super::menu::Select for Cascade<N> {
     const MODES: crate::Menu = biquad::FILTER_TYPES;
@@ -183,7 +177,8 @@ impl Settings {
 #[derive(Debug, Clone)]
 pub struct Cascade<const STAGES: usize> {
     stages: [Section; STAGES],
-    opening: u8,
+    opening: usize,
+    opening_span: usize,
     excitation: [f64; 2],
     history: History,
     noise: noise::Stereo,
@@ -193,7 +188,8 @@ impl<const N: usize> Default for Cascade<N> {
     fn default() -> Self {
         Self {
             stages: std::array::from_fn(|_| Section::default()),
-            opening: 44,
+            opening: 0,
+            opening_span: 0,
             excitation: [0.; 2],
             history: History::default(),
             noise: noise::Stereo::default(),
@@ -209,8 +205,20 @@ impl<const N: usize> Cascade<N> {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        self.process_at(precision, 44_100., settings, left, right);
+    }
+
+    fn process_at(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        settings: &Settings,
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
         if N > 1 && self.history.changes_mode(settings.tuning) {
             self.opening = 0;
+            self.opening_span = ((rate * 0.001) as usize).max(1);
             self.excitation = [0.; 2];
         }
         self.history.retune(settings.tuning, &mut self.stages);
@@ -221,13 +229,14 @@ impl<const N: usize> Cascade<N> {
                 self.noise.input(*l, *r)
             };
             let mut signal = dry.map(f64::sin);
-            if N > 1 && self.opening < 44 {
+            if N > 1 && self.opening < self.opening_span {
                 // The outgoing copy is still audible. An abrupt input
                 // to the new cascade can excite all resonances at once,
                 // even from a low note. Open its send over the first ms
                 // while retaining quiet tails independently on each side.
                 self.opening += 1;
-                let remaining = 1. - crate::math::smoothstep(f64::from(self.opening) / 44.);
+                let remaining =
+                    1. - crate::math::smoothstep(self.opening as f64 / self.opening_span as f64);
                 for (ch, sample) in [*l, *r].into_iter().enumerate() {
                     // Check a second frame to cover a zero crossing.
                     if self.opening <= 2 {
@@ -253,12 +262,12 @@ impl<const N: usize> Kernel<4> for Cascade<N> {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 4],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.process(precision, &Settings::cubic(*params), left, right);
+        self.process_at(precision, rate, &Settings::cubic(*params), left, right);
     }
 }
 

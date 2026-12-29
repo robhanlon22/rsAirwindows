@@ -43,7 +43,6 @@ impl Controls {
 
 #[derive(Debug, Default)]
 struct State {
-    stages: ramp::Crossfade<i32>,
     drive: ramp::Crossfade<f64>,
     noise: noise::Stereo,
 }
@@ -70,23 +69,21 @@ impl Kernel<5> for State {
             // At high orders even adjacent f32 drive values can differ by
             // millions of folds. Blend the two complete waves, not their phases.
             let (a, b, weight) = self.drive.advance(controls.density, rate);
-            let shaped = self.stages.render(stages, rate, |count| {
-                let wave = |density| {
-                    dry.map(|x| {
-                        Controls {
-                            density,
-                            ..controls
-                        }
-                        .apply(x, count)
-                    })
+            // Fracture is the one intentionally unsmoothed control.
+            // Both Drive endpoints use the new order immediately.
+            let wave = |density| {
+                let current = Controls {
+                    density,
+                    ..controls
                 };
-                let start = wave(a);
-                if a == b {
-                    start
-                } else {
-                    math::mix(start, wave(b), weight * weight * (3. - 2. * weight))
-                }
-            });
+                dry.map(|x| current.apply(x, stages))
+            };
+            let start = wave(a);
+            let shaped = if a == b {
+                start
+            } else {
+                math::mix(start, wave(b), weight * weight * (3. - 2. * weight))
+            };
             [*l, *r] = self
                 .noise
                 .output(math::mix(dry, shaped, controls.wet), precision);
@@ -95,9 +92,9 @@ impl Kernel<5> for State {
 }
 
 #[test]
-fn every_fracture_step_fades_between_the_two_complete_waves() {
-    // The high orders can rotate phase by many cycles on adjacent
-    // samples. Measure the selector against both held waveforms.
+fn every_fracture_step_selects_the_complete_wave_immediately() {
+    // Only Fracture skips interpolation. Compare against a held order
+    // to include all folds and the extreme phases at high settings.
     for rate in [44100., 48000., 192000.] {
         for order in 1..=8 {
             let edge = order as f32 / 8.;
@@ -128,13 +125,9 @@ fn every_fracture_step_fades_between_the_two_complete_waves() {
                     );
                     [left, right]
                 };
-                let (a, b, switched) = (run(from, from), run(to, to), run(from, to));
+                let (target, switched) = (run(to, to), run(from, to));
                 for ch in 0..2 {
-                    for i in 8..400 {
-                        let mix = ((i - 7) as f64 * 500. / rate).min(1.);
-                        let expected = a[ch][i] * (1. - mix) + b[ch][i] * mix;
-                        assert!((switched[ch][i] - expected).abs() < 2e-14);
-                    }
+                    assert_eq!(&switched[ch][8..], &target[ch][8..], "{rate} {from}→{to}");
                 }
             }
         }

@@ -9,7 +9,7 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Serial<State, 1, 96000>, 1>,
+    airwindows_dsp::ramp::Continuous<airwindows_dsp::console8::Stage<State, 1>, 1>,
     metadata::METADATA
 );
 

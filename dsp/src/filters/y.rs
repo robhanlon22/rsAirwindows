@@ -1,15 +1,14 @@
 //! Y filters compress the signal before the resonant section and expand
-//! it afterward. Both families glide the frequency and resonance controls
-//! together before computing a stable pair of poles. The Y series still
-//! interpolates gain and exponent after their curves. The YNot series
-//! smooths all six normalized controls before their curves.
+//! it afterward. Y glides frequency and resonance together and interpolates
+//! gain and exponent after their curves. YNot deliberately steps all six
+//! controls. Both use the same feedback projection when the poles change.
 use super::{Coefficients, MovingSection, Response, UltrasonicPair};
 use crate::{Kernel, Precision, math, noise, ramp};
 
 /// The fixed pair of 20 kHz filters, compander and resonant feedback are
 /// one network. A host-rate dry path avoids filtering the parallel signal.
 pub type Smoothed<R> = ramp::Retraced<crate::resample::Wet<Filter<R, 3>, 6, 5>, 6, 0b100110>;
-pub type Immediate<R> = ramp::Continuous<crate::resample::Wet<Filter<R, 0>, 6, 5>, 6>;
+pub type Immediate<R> = crate::resample::SteppedWet<Filter<R, 0>, 6, 5>;
 
 trait YResponse: Response {
     const RESONANCE_FLOOR: f64 = 0.5571;
