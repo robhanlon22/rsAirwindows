@@ -1,6 +1,6 @@
 # rsAirwindows
 
-rsAirwindows is a collection of 568 audio effects for recording and
+rsAirwindows is a collection of 565 audio effects for recording and
 mixing music. It includes equalizers, compressors, reverbs, tape effects,
 and mixing consoles. Each effect appears under its own name in your
 recording software’s plug-in list.
@@ -13,9 +13,12 @@ To switch effects in one window, see
 
 This is an experimental, independent Rust port of Chris Johnson’s
 [Airwindows](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89).
-It includes all 565 effects in that macOS catalog and
-[three variants](PORTING.md#fork-variants).
+It includes all 565 effects in that macOS catalog.
 [Support Chris on Patreon](https://www.patreon.com/airwindows).
+
+**Upgrading an existing session?** rsClipOnly3Mod, rsMadoggy, and rsSlew4Mod
+have moved to [rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus).
+[Check your plug-in format](PORTING.md#fork-variants) before replacing a bundle.
 
 [Manual](https://robhanlon22.github.io/rsAirwindows/) ·
 [Get started](https://robhanlon22.github.io/rsAirwindows/start/) ·
@@ -51,7 +54,7 @@ as CLAP and VST3, plus AUv2 on macOS.
 cargo xtask package all rsTapeDelay2
 ```
 
-Keep the effect name in the command. Omitting it builds all 568 effects
+Keep the effect name in the command. Omitting it builds all 565 effects
 in each format. To build a selection, bookmark effects in the
 [directory](https://robhanlon22.github.io/rsAirwindows/)
 and copy the command from [Saved](https://robhanlon22.github.io/rsAirwindows/?category=saved).
@@ -63,7 +66,7 @@ folder for its format in [INSTALL.txt](INSTALL.txt). Reopen the program,
 rescan, and look for **rsTapeDelay2** under **rsAirwindows**. You can
 install it alongside the original Airwindows plug-in.
 
-For all 568 effects in one package, see [AUv3 on macOS](https://robhanlon22.github.io/rsAirwindows/start/#auv3)
+For all 565 effects in one package, see [AUv3 on macOS](https://robhanlon22.github.io/rsAirwindows/start/#auv3)
 or [LV2 on Linux](https://robhanlon22.github.io/rsAirwindows/start/#lv2). Each effect still has its own entry.
 See [build commands](CONTRIBUTING.md#build-a-format) for individual formats.
 

@@ -90,29 +90,6 @@ fn meltdown_scans_plugin_buffers_and_clean_frames() -> Result<(), Error> {
     Ok(())
 }
 
-#[cfg(any(feature = "all", feature = "madoggy"))]
-#[test]
-fn setup_control_changes_latency_in_both_modes() -> Result<(), Error> {
-    let entry = find("Madoggy").expect("Madoggy linked");
-    assert_eq!(
-        entry.prepare(32_000., Mode::Clean).unwrap_err(),
-        Error::UnsupportedRate
-    );
-    for mode in [Mode::Plugin, Mode::Clean] {
-        let mut processor = entry.prepare(48_000., mode)?;
-        let initial = processor.latency_frames();
-        for setting in [0., 1.] {
-            processor.process_frame([0.; 2], Controls::Shared(&[0.5, 1., setting, 1.]))?;
-            let delay = entry.descriptor().configured_latency(48_000., |_| setting);
-            assert_ne!(delay, initial);
-            assert_eq!(processor.latency_frames(), delay);
-        }
-        processor.reset();
-        assert_eq!(processor.latency_frames(), initial);
-    }
-    Ok(())
-}
-
 #[test]
 fn clean_defaults_retain_the_transfer_of_the_original_kernel() -> Result<(), Error> {
     let rate = 44_100.;

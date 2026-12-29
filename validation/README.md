@@ -223,12 +223,12 @@ the 538 with VST sources. Keep the [independent AU list](au-only.txt)
 in sync with the upstream source tree. BiquadStereo, Gatelinked, and
 SampleUndelay are stereo effects with MacAU references.
 
-Both profiles reject duplicate names and fork variants, even with
-`--upstream`. Use `ClipOnly3 Mackity Slew4` to compare the parents.
-When a parent changes, run `cargo xtask test` and the
-[native checks](#verify-a-package) on the parent and variant. Compare
-each variant with its own Rust baseline at matching controls and rates.
-Report its results separately from the C++ counts.
+Both profiles reject duplicates and names outside the suite, even with
+`--upstream`. Use `ClipOnly3 Mackity Slew4` to compare the parents. Run
+the [native checks](#verify-a-package) on the affected port here. Test
+the related variants in [rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus)
+against their own baselines at matching controls and rates. Report those
+results separately from the C++ counts.
 
 | Upstream parent | Fork variant | Check when the parent changes |
 | --- | --- | --- |
@@ -894,7 +894,6 @@ cargo run --locked --release -p airwindows-validation -- --upstream --f32
 | XRegion, ZRegion2 | Keep the last equivalent first-band direction at zero. Let the other four stages fade all the way down instead of jumping past the last frame. |
 | BiquadPlus | Preserve the complete 44.1 kHz filter response. Keep dry and open upper bands native with separate aligned gain ramps. Report both conversion legs outside the reference rate. |
 | GoldenSlew | Keep the 44.1 kHz slope calibration and choose 192 kHz for the ten interacting limits. Preserve sub-threshold native audio and enforce the slope again after reconstruction. |
-| Slew4Mod | Match the window response with trigonometric interpolation, exact DC and first moments. Keep inactive stages warm and align the curvature detector with its lookahead. |
 | SlewSonic | Leave the clean path and first clipped attack intact. Reserve headroom from the preceding peak on repeated overload, releasing in 0.25 ms at the 96 kHz processing rate. |
 | HardVacuum | Evaluate the previous complete cascade at the same skew. Blend it into the original partial transfer over the first quarter of each new stage. Preserve every integer endpoint. |
 | DitherFloat | Crossfade the two rounded results over two milliseconds with one shared random draw per channel. Ramp Dither independently. Preserve the held exponent and full demonstration range. |

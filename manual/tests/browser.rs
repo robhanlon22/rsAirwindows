@@ -43,7 +43,7 @@ fn membership_search_and_empty_favorites() {
         (Collection::Recommended, 134),
         (Collection::Basic, 39),
         (Collection::Latest, 311),
-        (Collection::All, 568),
+        (Collection::All, 565),
         (Collection::Desks, 13),
         (Collection::Favorites, 0),
     ] {

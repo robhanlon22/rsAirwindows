@@ -287,11 +287,8 @@ mod tests {
     }
 
     #[test]
-    fn madoggy_restores_circuit_and_compensation_together() {
-        let desc = airwindows_catalog::CATALOG
-            .iter()
-            .find(|d| d.name == "Madoggy")
-            .unwrap();
+    fn preset_restores_gain_and_compensation_together() {
+        let desc = &airwindows_validation::fixtures::SETUP_DELAY;
         let state = State::new(desc);
         let defaults = state.encode();
         assert_eq!(state.receive_setup(2.0 / 3.0), kResultOk);
@@ -299,15 +296,15 @@ mod tests {
         assert_eq!(state.restore(&defaults), kResultOk);
         state.queue_setup(2, 1.0);
         assert_eq!(state.latency(48_000.0), 84);
-        assert_eq!(state.get(3), 1.0);
+        assert_eq!(state.get(0), 0.5);
         state.set(2, 1.0 / 3.0);
-        state.set(3, 0.0);
+        state.set(0, 0.0);
         let original = state.encode();
         assert_eq!(state.restore(&defaults), kResultOk);
-        assert_eq!(state.get(3), 1.0);
+        assert_eq!(state.get(0), 0.5);
         assert_eq!(state.latency(96_000.0), 80);
         assert_eq!(state.restore(&original), kResultOk);
-        assert_eq!(state.get(3), 0.0);
+        assert_eq!(state.get(0), 0.0);
         assert_eq!(state.latency(96_000.0), 64);
     }
 

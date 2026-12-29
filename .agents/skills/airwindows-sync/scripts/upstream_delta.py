@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 TREES = ("LinuxVST/src", "MacAU", "MacSignedAU")
-# Match the parent links on the Rust descriptors. Only parents have upstream trees.
+# Keep cross-repository review hints in sync with rsAirwindowsPlus parent links.
 VARIANTS = {
     "ClipOnly3": "rsClipOnly3Mod",
     "Mackity": "rsMadoggy",
@@ -74,7 +74,7 @@ def report_changes(old, new, manual_sources=()):
     if manual_sources:
         print("Manual sources changed: " + ", ".join(manual_sources))
 
-    print("Effect\tReference source\tChanged trees\tFork review\tManual")
+    print("Effect\tReference source\tChanged trees\tPlus review\tManual")
     for name in sorted(old.keys() | new.keys()):
         prior, current = old.get(name, {}), new.get(name, {})
         changed = [tree for tree in TREES if prior.get(tree) != current.get(tree)]

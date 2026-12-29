@@ -54,28 +54,8 @@ fn catalog_is_complete() {
     // their AUv2 and AUv3 subtypes alongside this suite's identifiers.
     let mut subtypes = HashSet::from([*b"EOMK", *b"EOM3", *b"Z3OG", *b"Z3O3"]);
     let mut names = HashSet::new();
-    let upstream: HashSet<_> = CATALOG
-        .iter()
-        .filter(|d| d.parent.is_none())
-        .map(|d| d.name)
-        .collect();
-    assert_eq!(upstream.len(), 565);
-    let variants: HashSet<_> = CATALOG
-        .iter()
-        .filter_map(|d| {
-            let parent = d.parent?;
-            assert!(upstream.contains(parent), "missing parent of {}", d.name);
-            Some((d.name, parent))
-        })
-        .collect();
-    assert_eq!(
-        variants,
-        HashSet::from([
-            ("ClipOnly3Mod", "ClipOnly3"),
-            ("Madoggy", "Mackity"),
-            ("Slew4Mod", "Slew4"),
-        ])
-    );
+    assert_eq!(CATALOG.len(), 565);
+    assert!(CATALOG.iter().all(|d| d.parent.is_none()));
     assert_eq!(CATALOG.iter().filter(|d| d.mono).count(), 24);
     for d in CATALOG {
         assert_eq!(d.id(), format!("rsAirwindows.{}", d.name));

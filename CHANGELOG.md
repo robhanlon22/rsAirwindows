@@ -5,6 +5,16 @@ the [release page](https://github.com/robhanlon22/rsAirwindows/releases)
 and [build locally](README.md#build). Each project numbers its own
 builds. The earlier 0.x entries use the versions from those checkouts.
 
+## [v694] — 2026-12-29
+
+- Moved rsClipOnly3Mod, rsMadoggy, and rsSlew4Mod to
+  [rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus).
+  For sessions that use these effects, [check your format](PORTING.md#fork-variants)
+  before replacing older bundles.
+- The 565 Airwindows ports keep their original order, plug-in IDs, controls,
+  and processing. Rust callers can append separate pages to the
+  [offline browser](manual/README.md#extend-a-directory).
+
 ## [v692] — 2026-12-29
 
 - Restored timing and control behavior in [89 processors](validation/PROVENANCE.md#restoring-documented-behavior).

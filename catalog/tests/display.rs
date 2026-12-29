@@ -269,9 +269,7 @@ fn readouts_match_the_signal_path() {
         ("RingModulator", 0, 0.5, "219.335", "Hz"),
         ("SoftClock3", 2, 0.0, "0.125", "pulses/beat"),
         ("Mackity", 0, 0.1, "0", "dB"),
-        ("Madoggy", 0, 0.0, "-inf", "dB"),
-        ("Madoggy", 2, 2.0 / 3.0, "4×", ""),
-        ("Madoggy", 3, 1.0, "1202", ""),
+        ("Mackity", 0, 0.0, "-inf", "dB"),
         // Both products round up to the integer in f32, but not in f64.
         (
             "PitchNasty",

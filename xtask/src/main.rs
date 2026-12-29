@@ -213,7 +213,7 @@ mod tests {
             "Slew4",
             "--out",
             "my builds",
-            "rsMadoggy",
+            "rsMackity",
         ])
         .unwrap();
         let Task::Package(args) = command else {
@@ -221,7 +221,7 @@ mod tests {
         };
         assert_eq!(args.formats(), ["vst3"]);
         assert_eq!(args.out, Path::new("my builds"));
-        assert_eq!(args.effects, ["Slew4", "rsMadoggy"]);
+        assert_eq!(args.effects, ["Slew4", "rsMackity"]);
     }
 
     #[test]

@@ -81,11 +81,11 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
         return Err("accepted a NaN parameter value".into());
     }
     unit.check_invalid_state()?;
-    if desc.name == "Madoggy"
-        && (unit.display(2, unit.parameter(2)?)?.0 != "4×"
-            || unit.display(3, unit.parameter(3)?)?.0 != "1202")
-    {
-        return Err("expected 4× oversampling and the 1202 input by default".into());
+    for (index, param) in desc.params.iter().enumerate() {
+        let default = au_value(desc, index, param.default);
+        if unit.parameter(index as u32)? != default {
+            return Err(format!("unexpected initial value for {}", param.name));
+        }
     }
     let state = unit.preset()?;
     let expected = format!("rs{}", desc.name);
@@ -132,10 +132,15 @@ fn verify(component: &Component, desc: &Descriptor, rate: f64) -> Result<()> {
             return Err("accepted a setup change within a block".into());
         }
         check_setup_choices(&unit, desc, rate, channels, index, &mut params)?;
-        if desc.name == "Madoggy" {
-            params[3] = 0.0;
-            check_setup_choices(&unit, desc, rate, channels, index, &mut params)
-                .map_err(|e| format!("Mackity input: {e}"))?;
+        // Repeat each delay at the other position of any two-way menu.
+        for (other, param) in desc.params.iter().enumerate() {
+            if other != index && desc.menu_steps(other) == 1 {
+                let first = desc.menu_index(other, f64::from(param.default)) == Some(0);
+                params[other] = menu_choice(desc, other, usize::from(first))?;
+                check_setup_choices(&unit, desc, rate, channels, index, &mut params)
+                    .map_err(|e| format!("{}: {e}", param.name))?;
+                params[other] = param.default;
+            }
         }
     }
     unit.close()

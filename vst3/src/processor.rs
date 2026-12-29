@@ -722,7 +722,7 @@ mod tests {
 
     #[test]
     fn delayed_echoes_do_not_undo_a_later_latency_notification() {
-        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let desc = &airwindows_validation::fixtures::SETUP_DELAY;
         let state = State::new(desc);
         let id = desc.setup_parameter().unwrap() as u32;
         let flush = |value| {
@@ -743,7 +743,7 @@ mod tests {
 
     #[test]
     fn setup_changes_cannot_split_audio() {
-        let desc = CATALOG.iter().find(|d| d.name == "Madoggy").unwrap();
+        let desc = &airwindows_validation::fixtures::SETUP_DELAY;
         let state = State::new(desc);
         let id = desc.setup_parameter().unwrap() as u32;
         assert_eq!(state.latency(48_000.0), 80);

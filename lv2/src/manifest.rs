@@ -212,7 +212,7 @@ mod tests {
                 count += 1;
             }
         }
-        assert_eq!(count, 2204);
+        assert_eq!(count, 2198);
     }
 
     #[test]
@@ -271,19 +271,38 @@ mod tests {
     }
 
     #[test]
+    fn setup_menus_are_marked_non_automatable() -> io::Result<()> {
+        use airwindows_dsp::{Menu, Parameter};
+
+        const MENU: Menu = Menu::indexed(&["Short", "Long"]);
+        const DESC: Metadata = Metadata::stereo("Setup", &[Parameter::new("Delay", 0.).menu(MENU)])
+            .with_setup_latency(0, |value| u32::from(value >= 0.5), 0);
+        let mut data = Vec::new();
+        ports(&mut data, &DESC)?;
+        let table = String::from_utf8(data).expect("LV2 text");
+        assert_eq!(
+            table
+                .matches("lv2:portProperty pprops:notAutomatic")
+                .count(),
+            1
+        );
+        Ok(())
+    }
+
+    #[test]
     fn bundle_index_and_port_inventory_match_the_catalog() -> io::Result<()> {
         let (mut index, mut data) = (Vec::new(), Vec::new());
         export(&mut index, &mut data)?;
         let index = String::from_utf8(index).expect("manifest");
         let data = String::from_utf8(data).expect("plug-ins");
-        assert_eq!(index.matches(" a lv2:Plugin ").count(), 568);
+        assert_eq!(index.matches(" a lv2:Plugin ").count(), 565);
         assert_eq!(index.matches(" a ui:X11UI ").count(), 13);
-        assert_eq!(data.matches("lv2:index ").count(), 568 * (FIRST + 2) + 2204);
-        assert_eq!(data.matches("lv2:designation lv2:latency").count(), 568);
-        assert_eq!(data.matches("lv2:designation lv2:enabled").count(), 568);
+        assert_eq!(data.matches("lv2:index ").count(), 565 * (FIRST + 2) + 2198);
+        assert_eq!(data.matches("lv2:designation lv2:latency").count(), 565);
+        assert_eq!(data.matches("lv2:designation lv2:enabled").count(), 565);
         assert_eq!(
             data.matches("lv2:portProperty pprops:notAutomatic").count(),
-            1
+            0
         );
         assert_eq!(data.matches("ui:ui <").count(), 13);
         Ok(())

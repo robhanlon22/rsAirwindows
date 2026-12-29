@@ -58,7 +58,7 @@ Persist names or metadata keys even when saving choices from an extension.
 | Menu order, collections, and suitability for mono input | [Registry](registry.tsv) and [supplemental assignments](build.rs) |
 
 Consecutive Airwindopedia headings share the article that follows.
-Added variants use their parent’s article when available. A missing
+Mono versions can share an article with their stereo counterparts. A missing
 article leaves `entry.article` empty. `entry.mono` describes suitable
 source material. Use `entry.metadata.mono` to check the processor layout.
 

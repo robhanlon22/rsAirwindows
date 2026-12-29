@@ -89,7 +89,6 @@ fn curvature_and_slew_keep_their_audible_range() {
         ("Sinew", -3.655, 0.13),
         ("GoldenSlew", -2.777, 0.06),
         ("Slew3", -1.622, 0.005),
-        ("Slew4Mod", -2.221, 0.08),
         ("PlatinumSlew", -4.330, 0.005),
         ("EverySlew", -3.430, 0.005),
         ("DeBess", -0.490, 0.005),

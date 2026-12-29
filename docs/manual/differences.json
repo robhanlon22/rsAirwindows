@@ -1590,33 +1590,6 @@
   },
   {
     "records": [
-      "I004"
-    ],
-    "effects": [
-      "ClipOnly3Mod"
-    ],
-    "note": "The clipper keeps rsClipOnly3’s curve, tracks clipping per delayed sample, and limits the release when polarity flips. Moving Ceiling defaults to Off. Delay ranges from one sample at 44.1 kHz to five at 192 kHz."
-  },
-  {
-    "records": [
-      "I005"
-    ],
-    "effects": [
-      "Madoggy"
-    ],
-    "note": "rsMadoggy adds a 1202 input model to rsMackity and lets you choose 1×, 2×, 4×, or 8× oversampling. It opens with Input Circuit set to 1202 and Oversampling set to 4×."
-  },
-  {
-    "records": [
-      "I006"
-    ],
-    "effects": [
-      "Slew4Mod"
-    ],
-    "note": "This variant of rsSlew4 uses 4× oversampling below 88.2 kHz and 2× from 88.2 kHz up. It adds only the change from smoothing to the delayed dry signal. At 0% Slew Reduction, the dry signal keeps that delay."
-  },
-  {
-    "records": [
       "I007"
     ],
     "effects": [
@@ -5202,44 +5175,9 @@
   {
     "records": [],
     "effects": [
-      "Madoggy"
-    ],
-    "note": "With Input Circuit set to 1202, turning Input Trim all the way down during silence lets the simulated capacitors discharge. A loud spike is also less likely to suppress the next phrase."
-  },
-  {
-    "records": [],
-    "effects": [
-      "Madoggy"
-    ],
-    "note": "Changing Oversampling keeps the high-frequency drive and the recovery from a mute consistent with the original circuit timing. Only the saturation stage runs at the higher rate."
-  },
-  {
-    "records": [],
-    "effects": [
-      "ClipOnly3Mod"
-    ],
-    "note": "Moving Ceiling keeps its attack and release times across project rates. The reported delay is one 44.1 kHz sample period, rounded up to a whole sample. That’s two samples at 48 kHz and five at 192 kHz."
-  },
-  {
-    "records": [],
-    "effects": [
-      "Slew4Mod"
-    ],
-    "note": "The anti-alias filter keeps its cutoff frequencies fixed as you change the project rate. The plug-in reports the combined filter and lookahead delay so the host can align the dry and processed tracks."
-  },
-  {
-    "records": [],
-    "effects": [
       "SlewSonic"
     ],
     "note": "The first clipped attack keeps its level. On repeated overloads, gain falls to leave headroom for rate conversion, then recovers with a 0.25 ms time constant. Try a hard cymbal hit followed immediately by a quiet note."
-  },
-  {
-    "records": [],
-    "effects": [
-      "Slew4Mod"
-    ],
-    "note": "Each channel has its own detector. The detector and smoothing stages keep their 44.1 kHz timing as the project rate changes."
   },
   {
     "records": [],

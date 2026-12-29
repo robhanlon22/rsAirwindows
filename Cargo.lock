@@ -4814,18 +4814,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rs-clip-only3-mod"
-version = "0.0.0"
-dependencies = [
- "airwindows-au",
- "airwindows-clap",
- "airwindows-dsp",
- "airwindows-validation",
- "airwindows-vst3",
- "allocation-counter",
-]
-
-[[package]]
 name = "rs-clip-softly"
 version = "0.0.0"
 dependencies = [
@@ -7575,18 +7563,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "rs-madoggy"
-version = "0.0.0"
-dependencies = [
- "airwindows-au",
- "airwindows-clap",
- "airwindows-dsp",
- "airwindows-validation",
- "airwindows-vst3",
- "allocation-counter",
-]
-
-[[package]]
 name = "rs-mastering"
 version = "0.0.0"
 dependencies = [
@@ -9040,18 +9016,6 @@ dependencies = [
 
 [[package]]
 name = "rs-slew4"
-version = "0.0.0"
-dependencies = [
- "airwindows-au",
- "airwindows-clap",
- "airwindows-dsp",
- "airwindows-validation",
- "airwindows-vst3",
- "allocation-counter",
-]
-
-[[package]]
-name = "rs-slew4-mod"
 version = "0.0.0"
 dependencies = [
  "airwindows-au",

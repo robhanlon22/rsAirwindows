@@ -42,6 +42,7 @@ class InventoryTests(unittest.TestCase):
             "Mackity": {"LinuxVST/src": "3", "MacSignedAU": "8"},
         }
         report = inventory(old, new)
+        self.assertIn("Changed trees\tPlus review\tManual", report)
         self.assertIn("ClipOnly3\tVST -> VST\tLinuxVST/src, MacAU\tReview rsClipOnly3Mod", report)
         self.assertIn("Mackity\tVST -> VST\tMacSignedAU\tReview rsMadoggy", report)
         self.assertIn("Slew4\tAU -> absent\tMacAU\tReview rsSlew4Mod", report)

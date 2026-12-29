@@ -89,7 +89,7 @@ mod tests {
 
     #[test]
     fn the_last_complete_preset_wins_and_latency_updates_while_stopped() {
-        let desc = descriptor("Madoggy");
+        let desc = &airwindows_validation::fixtures::SETUP_DELAY;
         let presets = Presets::new(desc);
         let mut current = ActivePreset::default();
         let first = presets.begin_block(&mut current);

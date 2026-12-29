@@ -40,7 +40,7 @@ macOS
   auv3/rsAirwindows.app      /Applications/ or ~/Applications/
 
 The component is AUv2. On macOS 14 or later, cargo xtask package auv3
-builds an app containing all 568 AUv3 effects. Keep the extension inside
+builds an app containing all 565 AUv3 effects. Keep the extension inside
 the app and open the app once so macOS can discover it. Leave the app
 in place. AUv2 and AUv3 have separate IDs. Use a preset for the format
 and product you loaded. Local builds use ad hoc signatures and are
@@ -61,7 +61,7 @@ Linux
 
 For LV2, run cargo xtask package lv2. Add --i686 for a 32-bit x86 host.
 Copy the whole rsAirwindows.lv2 folder, including rsAirwindows.so,
-manifest.ttl, and plugin.ttl. The host lists all 568 effects separately.
+manifest.ttl, and plugin.ttl. The host lists all 565 effects separately.
 
 Console editors need an X11 parent window. CLAP needs host timers, VST3
 needs a host run loop, and LV2 needs access to the plug-in instance.
@@ -84,10 +84,13 @@ custom editors. Drag or scroll a control, hold Shift for smaller changes,
 or double-click to reset. If the editor cannot open, use the host's
 generic controls.
 
-Enable delay compensation. Stop playback before changing rsMadoggy's
-Oversampling. A CLAP host must reactivate the plug-in to apply the new
-setting and delay. Most VST3s report an infinite tail. Choose an explicit
-export end time if the host waits for automatic tail detection.
+Enable delay compensation. Most VST3s report an infinite tail. Choose
+an explicit export end time if the host waits for automatic tail detection.
+
+rsClipOnly3Mod, rsMadoggy and rsSlew4Mod moved to rsAirwindowsPlus.
+Before replacing an older AUv3, LV2 or Rack package used by a project,
+confirm the effect is available in the same format. See
+https://github.com/robhanlon22/rsAirwindows/blob/main/PORTING.md#fork-variants
 
 If an effect is missing, check the host's scan path and architecture,
 then rescan. To uninstall a plug-in, quit the host and remove its file

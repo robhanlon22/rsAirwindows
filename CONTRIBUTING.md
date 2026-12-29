@@ -27,7 +27,7 @@ use the package name from its `Cargo.toml`.
 ## Check a change
 
 Choose the closest test first. The [workspace checks](#local-checks)
-include native test libraries for all 568 processors.
+include native test libraries for all 565 processors.
 
 | Change | Focused check |
 | --- | --- |
@@ -92,12 +92,12 @@ commands build just the named effects.
 | VST3 | `cargo xtask package vst3 rsPocketVerbs` |
 | AUv2 on macOS | `cargo xtask package au rsSlew4` |
 | AUv2 and VST3 on macOS | `cargo xtask package both Slew4 TapeDelay2` |
-| All per-effect formats on this platform | `cargo xtask package all rsClipOnly3Mod rsMadoggy rsSlew4Mod` |
+| All per-effect formats on this platform | `cargo xtask package all rsClipOnly3 rsMackity rsSlew4` |
 
 `all` means CLAP and VST3, plus AUv2 on macOS. **Omitting the effect
 names selects every effect.** A bare `cargo xtask package` can produce
 over a thousand binaries. The three catalog formats below always include
-all 568 entries. Give each its own command with no effect names.
+all 565 entries. Give each its own command with no effect names.
 
 | Platform | Command | Local output |
 | --- | --- | --- |
@@ -197,7 +197,8 @@ python3 -B .agents/skills/airwindows-sync/scripts/upstream_delta.py BASE CANDIDA
 ```
 
 The inventory reads the two Git trees without changing your checkout.
-It lists changed VST and Audio Unit sources, affected fork variants,
+It lists changed VST and Audio Unit sources, related processors in
+[rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus),
 and changes to the original documentation. Use the
 [sync checklist](.agents/skills/airwindows-sync/SKILL.md) to plan a
 full update or a single-effect backport. Make changes in rsAirwindows.
@@ -255,10 +256,11 @@ host with a one-channel kernel. Keep effect-specific tests with the kernel.
 Use the [shared checks](validation/src/checks.rs) for reset, allocation,
 and comparisons across formats.
 
-Append fork variants after upstream entries. Declare
-`.variant_of("Parent")` using the upstream name. Preserve the parent’s ID
-and behavior. Update the [sync inventory](.agents/skills/airwindows-sync/scripts/upstream_delta.py)
-and its tests. Compare the variant to its own renders and the parent to C++.
+Keep this catalog for Airwindows ports. Develop variants in
+[rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus).
+Use `.variant_of("Parent")` there to identify the upstream name. Preserve
+the parent’s ID and behavior. Update the [sync inventory](.agents/skills/airwindows-sync/scripts/upstream_delta.py)
+when a new parent needs follow-up, and compare each variant against its own renders.
 
 ### Direct Rust processing
 
@@ -346,8 +348,8 @@ for each format.
 
 Use `.with_latency(samples)` for fixed delay or
 `.with_rate_dependent_latency` for delay that changes with sample rate.
-For a non-automatable setup menu, use `.with_setup_latency` as in
-[Madoggy](plugins/madoggy/src/metadata.rs). Compute the delay with the
+For a non-automatable setup menu, use `.with_setup_latency` as in the
+[setup fixture](validation/src/fixtures.rs). Compute the delay with the
 kernel’s menu selector. Adapters reserve dry history at setup. CLAP
 requests reactivation when the latency changes. Test the delay through
 every adapter, including a bypass change partway through a block.
@@ -511,7 +513,7 @@ Importing the whole effect’s `lib.rs` would register its tests twice.
 Each verified push to `main` publishes a source release.
 The tag `vN` points to the tested commit. `N` counts the commits along
 its first-parent history, including itself. A merge counts once. The
-three projects number their builds independently.
+projects number their builds independently.
 
 Keep `0.0.0` in the development workspace. The
 [release task](build/src/lib.rs) stamps the named source archive and
@@ -615,4 +617,4 @@ The [macOS workflow](.github/workflows/macos.yml) reports its own results.
 A missing runner leaves Mac coverage unconfirmed without delaying a
 source release. One Mac checks the desktop plug-ins and AUv3, another
 checks Rack. A manual Rust run requires every platform and packages all
-568 effects per format, with separate workers for the Mac formats.
+565 effects per format, with separate workers for the Mac formats.

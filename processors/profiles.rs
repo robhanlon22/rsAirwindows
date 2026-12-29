@@ -17,7 +17,6 @@ const SEEDED: &[&str] = &[
     "ChromeOxide",
     "Cider",
     "ClipOnly3",
-    "ClipOnly3Mod",
     "Compresaturator",
     "ContentHideD",
     "Crystal",

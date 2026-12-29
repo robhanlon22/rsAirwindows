@@ -296,8 +296,6 @@ mod clip_only;
 mod clip_only2;
 #[path = "../../plugins/clip_only3/src/metadata.rs"]
 mod clip_only3;
-#[path = "../../plugins/clip_only3_mod/src/metadata.rs"]
-mod clip_only3_mod;
 #[path = "../../plugins/clip_softly/src/metadata.rs"]
 mod clip_softly;
 #[path = "../../plugins/cloud_coat/src/metadata.rs"]
@@ -754,8 +752,6 @@ mod luxor;
 mod mack_eq;
 #[path = "../../plugins/mackity/src/metadata.rs"]
 mod mackity;
-#[path = "../../plugins/madoggy/src/metadata.rs"]
-mod madoggy;
 #[path = "../../plugins/mastering/src/metadata.rs"]
 mod mastering;
 #[path = "../../plugins/mastering2/src/metadata.rs"]
@@ -996,8 +992,6 @@ mod slew2;
 mod slew3;
 #[path = "../../plugins/slew4/src/metadata.rs"]
 mod slew4;
-#[path = "../../plugins/slew4_mod/src/metadata.rs"]
-mod slew4_mod;
 #[path = "../../plugins/slew_only/src/metadata.rs"]
 mod slew_only;
 #[path = "../../plugins/slew_sonic/src/metadata.rs"]
@@ -1830,9 +1824,6 @@ catalog!(
     k_wood_room,
     u_law_decode,
     u_law_encode,
-    clip_only3_mod,
-    madoggy,
-    slew4_mod,
 );
 
 #[cfg(test)]
