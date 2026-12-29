@@ -16,13 +16,14 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let at = unique_offset(name, source, input)?;
     source.insert_str(
         at,
-        r"static double remaining[2] = {};
-        auto amount = [&](int ch, double x) {
-            remaining[ch] = std::max(768.*crushExcitation(x), remaining[ch]-1.);
-            return std::min(1.0, remaining[ch] / 512.0);
+        r"auto amount = [](double &remaining, double dry, double x) {
+            double sustain = remaining>0. ? std::clamp(fabs(x)*1.e6-1.,0.,1.) : 0.;
+            double trigger = std::max(dry,sustain*sustain*(3.-2.*sustain));
+            remaining = std::max(768.*trigger, remaining-1.);
+            return std::min(1.0, remaining / 512.0)*crushExcitation(x);
         };
-        const double crushL = amount(0, inputSampleL);
-        const double crushR = amount(1, inputSampleR);
+        const double crushL = crushExcitation(inputSampleL);
+        const double crushR = crushExcitation(inputSampleR);
         ",
     );
     let bands = if name == "HipCrush" {
@@ -34,16 +35,24 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         retune(name, source, band)?;
         for side in ["L", "R"] {
             let sample = format!("{band}[biqs_out{side}]");
-            let start = format!("{sample} *= bitFactor;");
-            check_occurrences(name, source, &start, 1)?;
+            let start = format!("{sample} = {band}[biqs_temp];");
+            let key = format!("remaining_{band}{side}");
+            // Update the hold after the first resonator, even if the
+            // current setting skips quantization. Leave the second alone.
+            check_occurrences(name, source, &start, 2)?;
             let drive = format!("drive_{band}{side}");
-            *source = source.replace(
+            *source = source.replacen(
                 &start,
-                &format!("const double {drive}=crushExcitation({sample}); {start}"),
+                &format!(
+                    "{start}
+                    static double {key}=0.;
+                    const double {drive}=amount({key},crush{side},{sample});"
+                ),
+                1,
             );
             let step = format!("{sample} /= bitFactor;");
             check_occurrences(name, source, &step, 1)?;
-            *source = source.replace(&step, &format!("{step} {sample} *= crush{side}*{drive};"));
+            *source = source.replace(&step, &format!("{step} {sample} *= {drive};"));
         }
     }
     Ok(())

@@ -12,7 +12,16 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "kPlateA" | "kPlateB" | "kPlateC" | "kPlateD" | "kChamberAR" | "kCathedral"
         | "kCathedral2" => classic(name, source),
         "Cans" | "CansAW" | "Echojam" | "WoodenBox" | "WoodenChest" => resonator(name, source),
-        "Infinity" | "Infinity2" | "MatrixVerb" | "Reverb" => matrix(name, source),
+        "Infinity" => replace(
+            name,
+            source,
+            "double drySampleR = inputSampleR;",
+            1,
+            "double drySampleR = inputSampleR;
+        static ControlRamp roomMix;
+        double w=roomMix.follow(wet,int(getSampleRate()*0.002)),wet=w;",
+        ),
+        "MatrixVerb" | "Reverb" => matrix(name, source),
         "VerbThic" | "VerbTiny" => wide(name, source),
         "kCathedral5" | "kStation" | "kAlienSpaceship" | "kGuitarHall2" | "kWoodRoom"
         | "kBeyond" | "kCathedral4" | "VerbSixes" | "TakeCare" | "kPlate140" | "kPlate240"
@@ -442,8 +451,8 @@ fn mv(name: &str, source: &mut String) -> io::Result<()> {
             &format!("case {n}:"),
             1,
             &format!(
-                "double dark{n} = taper(dark[{n}].follow(damp > {n},44100.));
-             if (double use = taper(active[{n}].follow(stage >= {n},44100.))) {{
+                "double dark{n} = taper(dark[{n}].follow(damp > {n},getSampleRate()));
+             if (double use = taper(active[{n}].follow(stage >= {n},getSampleRate()))) {{
                 double inL=inputSampleL, inR=inputSampleR;"
             ),
         )?;
@@ -486,21 +495,16 @@ fn mv(name: &str, source: &mut String) -> io::Result<()> {
     source.replace_range(
         start..end,
         &format!(
-            "static WetClock clock;
-         static BypassFade active[27],dark[27];
+            "static BypassFade active[27],dark[27];
          auto taper=[](double v) {{ return v*v*(3.-2.*v); }};
-         static ControlRamp feedbackRamp,gainRamp,mixRamp;
+         static ControlRamp gainRamp;
          static bool excited=false;
-         if (clock.tick(inputSampleL,inputSampleR,getSampleRate()) && (excited || inputSampleL || inputSampleR)) {{
+         if (excited || inputSampleL || inputSampleR) {{
              excited=true;
-             double level=feedbackRamp.follow(feedbacklevel,88);
-             double output=gainRamp.follow(gain,88);
-             double feedbacklevel=level,gain=output;
+             double output=gainRamp.follow(gain,int(0.002*getSampleRate()));
+             double gain=output;
              {tank}
-             clock.push(inputSampleL,inputSampleR);
          }}
-         clock.output(inputSampleL,inputSampleR);
-         double wet=mixRamp.follow(E,int(0.002*getSampleRate()));
         "
         ),
     );
@@ -580,14 +584,42 @@ fn ambience(name: &str, source: &mut String) -> io::Result<()> {
             inputSampleR=inputSampleR*m + b*(1.-m);
           }}
         }};
+        "
+    );
+    if !third {
+        // The second version writes and reads at the host rate.
+        // Keep its dry/wet mix and the per-frame feedback guard.
+        body.replace_range(i..j, &format!("{blend} reflect(count);"));
+        source.replace_range(
+            step..mix,
+            &format!(
+                "static SettingFade fade;
+             static ControlRamp returnRamp;
+             {input}
+             fade.follow(start*512+length,getSampleRate());
+             int na=fade.a%512,nb=fade.b%512;
+             double m=fade.mix;
+             double level=returnRamp.follow(feedbackAmount,int(getSampleRate()*.002));
+             double feedbackAmount=level;
+             {setup}
+             {body}
+             "
+            ),
+        );
+        return Ok(());
+    }
+    body.replace_range(
+        i..j,
+        &format!(
+            "{blend}
         if (getSampleRate()!=44100.) {{
             reflect((count-4+32768)%32768);
             clock.push(inputSampleL,inputSampleR);
         }}
         reflect(count);
         if (getSampleRate()==44100.) clock.push(inputSampleL,inputSampleR);"
+        ),
     );
-    body.replace_range(i..j, &blend);
     source.replace_range(
         step..mix,
         &format!(
@@ -880,13 +912,16 @@ fn matrix(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn resonator(name: &str, source: &mut String) -> io::Result<()> {
-    replace(
-        name,
-        source,
-        "overallscale *= getSampleRate();",
-        1,
-        "overallscale = 1.;",
-    )?;
+    // Echojam's original speed exponent already accounts for the host.
+    if name != "Echojam" {
+        replace(
+            name,
+            source,
+            "overallscale *= getSampleRate();",
+            1,
+            "overallscale = 1.;",
+        )?;
+    }
     if name == "CansAW" {
         super::automation::smooth(
             name,
@@ -940,6 +975,11 @@ fn resonator(name: &str, source: &mut String) -> io::Result<()> {
         )?;
     }
     let [l, r] = swap;
+    let capture_rate = if name == "Echojam" {
+        "44100."
+    } else {
+        "getSampleRate()"
+    };
     source.replace_range(
         start..end,
         &format!(
@@ -954,7 +994,7 @@ fn resonator(name: &str, source: &mut String) -> io::Result<()> {
              for(double &v:bez) v=0.;
              bez[bez_cycle]=1.;
          }}
-         CaptureInterval interval(bez[bez_cycle],derez,getSampleRate());
+         CaptureInterval interval(bez[bez_cycle],derez,{capture_rate});
          double carryL=inputSample{l}*interval.next,carryR=inputSample{r}*interval.next;
          bez[bez_SampL]+=inputSample{l}*interval.current;
          bez[bez_SampR]+=inputSample{r}*interval.current;

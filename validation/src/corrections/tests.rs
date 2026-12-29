@@ -651,6 +651,8 @@ fn mono_tape_keeps_the_drive_before_emphasis_and_after_hysteresis() {
     assert_eq!(corrected.matches("moveHead(hdb").count(), 2);
     assert!(!corrected.contains("hdb_sR"));
     assert_eq!(corrected.matches("PoleDelay signal(").count(), 2);
+    assert!(corrected.contains(&windows));
+    assert!(corrected.contains("fabs(lastDarkL-inputSampleL)*0.12*overallscale"));
     assert!(correct_au("ToTape9Mono", &mut corrected).is_err());
     let mut duplicate_drive = format!("{original}\n//begin Left\n\t\t{drive}");
     assert!(correct_au("ToTape9Mono", &mut duplicate_drive).is_err());
@@ -1362,6 +1364,12 @@ fn curvature_checks_every_clock_branch_before_replacing_a_method() {
     let mut both = paths("Hype", &method, &method);
     apply_corrections("Hype", &mut both).expect("both methods have all three clocks");
     assert_eq!(both.matches("curveR.read(").count(), 2);
+    // Only the Console8 input has a low-rate mode tied to its ultrasonic
+    // filter. Standalone Hype still interpolates at 44.1 kHz.
+    assert_eq!(both.matches("interval=getSampleRate()/48000.").count(), 2);
+    let mut console = method.clone();
+    grid::apply("Console8BussHype", &mut console).unwrap();
+    assert!(console.contains("interval=getSampleRate()<=49000. ? 1. : getSampleRate()/48000."));
     for step in [1, 2, 4] {
         let incomplete = method.replace(&row(step), "");
         let original = paths("Hype", &method, &incomplete);

@@ -12,7 +12,7 @@ pub use parallel::{
 pub(crate) use wet::Routing;
 pub use wet::{
     Balance, Blend, Calibrated, Direct, Divided, Driven, Linear, Lookahead, MinimumRate, Ramped,
-    RampedSplit, Return, Serial, Switched, Tapered, Wet, minimum_latency,
+    RampedSplit, Return, Serial, SteppedWet, Switched, Tapered, Wet, minimum_latency,
 };
 
 /// A parallel correction that adds to or subtracts from the original

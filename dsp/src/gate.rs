@@ -187,6 +187,29 @@ impl Settings {
     }
 }
 impl Envelope {
+    fn tail_weight(&self, threshold_edit: bool) -> f64 {
+        // The guard itself can fill both lanes at roughly 5e-8. Ease in
+        // the overlap from 1e-6 to 2e-6 so an inaudible difference in
+        // the previous tail cannot switch a full-scale attack.
+        let peak = self
+            .filters
+            .iter()
+            .flatten()
+            .map(|band| {
+                if threshold_edit {
+                    // Lowering Threshold can expose a held signal even
+                    // when the two filters have settled to the same DC.
+                    band.low.abs().max(band.high.abs())
+                } else {
+                    // A new attack only has to overlap the audible
+                    // difference between the outgoing filters.
+                    (band.low - band.high).abs()
+                }
+            })
+            .fold(0., f64::max);
+        math::smoothstep(peak * 1e6 - 1.)
+    }
+
     fn advance(&mut self, dry: [f64; 2], s: &Settings, trigger: Option<f64>) -> [f64; 2] {
         if let Some(peak) = trigger {
             let attack = (s.attack - peak * s.attack * 0.5).max(0.0);
@@ -236,8 +259,10 @@ impl<const ALWAYS_DITHER: bool> Kernel<5> for Gate<ALWAYS_DITHER> {
             // half a millisecond of release under the new attack. Brief
             // dips below threshold must not restart an unfinished fade.
             if trigger && !self.triggered && self.opening >= 1. {
-                self.release = self.current;
-                self.opening = 0.;
+                self.opening = 1. - self.current.tail_weight(peak <= self.threshold);
+                if self.opening < 1. {
+                    self.release = self.current;
+                }
             }
             // The first attack must reach the output immediately. If an
             // edit closes the gate again during the attack, retrace the
@@ -274,6 +299,74 @@ impl<const ALWAYS_DITHER: bool> Kernel<5> for Gate<ALWAYS_DITHER> {
 #[cfg(test)]
 mod tests {
     use super::ZeroCrossing;
+
+    #[test]
+    fn neighboring_noise_floors_do_not_switch_the_attack() {
+        use crate::{Kernel, Precision};
+        let onset = |floor| {
+            let mut gate = super::Gatelope::default();
+            let settings = [0.75, 0., 0., 1., 1.];
+            for _ in 0..44 {
+                gate.render(
+                    Precision::Double,
+                    44_100.,
+                    &settings,
+                    &mut [floor; 1024],
+                    &mut [-floor; 1024],
+                );
+            }
+            let mut l = [0.25];
+            gate.render(
+                Precision::Double,
+                44_100.,
+                &[0.25, 0., 0., 1., 1.],
+                &mut l,
+                &mut [-0.125],
+            );
+            l[0]
+        };
+        for floor in [1e-6_f32, 1.5e-6, 2e-6] {
+            let x = onset(f64::from(floor));
+            let y = onset(f64::from(floor.next_up()));
+            assert!((x - y).abs() < 1e-6, "{x} {y}");
+        }
+    }
+
+    #[test]
+    fn fresh_attacks_open_fully_after_a_pause() {
+        use crate::{Kernel, Precision};
+        fn check<const DITHER: bool>() {
+            for precision in [Precision::Single, Precision::Double] {
+                let mut gate = super::Gate::<DITHER>::default();
+                let settings = [0.25, 0., 0., 1., 1.];
+                // Include a quiet offset that both filters have already
+                // absorbed. It makes no sound at their difference output.
+                for floor in [0., 0.001] {
+                    for _ in 0..44 {
+                        gate.render(
+                            precision,
+                            44_100.,
+                            &settings,
+                            &mut [floor; 1024],
+                            &mut [-floor; 1024],
+                        );
+                    }
+                    let mut l = [0.25; 8];
+                    let mut r = [-0.03125; 8];
+                    gate.render(precision, 44_100., &settings, &mut l, &mut r);
+                    for (x, y) in l.into_iter().zip(r) {
+                        assert!(
+                            (x - 0.25).abs() < 1e-7 && (y + 0.03125).abs() < 1e-7,
+                            "{x} {y}"
+                        );
+                    }
+                }
+            }
+        }
+        check::<false>();
+        check::<true>();
+    }
+
     #[test]
     fn a_quiet_tone_does_not_retrigger_the_gate_on_every_peak() {
         let mut gate = ZeroCrossing::default();

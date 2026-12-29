@@ -6,6 +6,16 @@ use crate::{Kernel, MonoKernel, Precision};
 pub type Wet<T, const N: usize, const MIX: usize, const HZ: usize = 44100> =
     Calibrated<T, N, Linear<MIX>, HZ>;
 
+/// Keep immediate mix edits on the host clock. The native kernel still
+/// applies its own mix and output dither at 44.1 kHz.
+pub type SteppedWet<
+    T,
+    const N: usize,
+    const MIX: usize,
+    R = Linear<MIX>,
+    const DEPTH: bool = false,
+> = Calibrated<T, N, R, 44100, SteppedBlend<MIX, DEPTH>>;
+
 /// The kernel produces a pure wet return. Both mix gains are applied
 /// on the host grid, after the reconstruction filter.
 pub type Return<
@@ -76,6 +86,11 @@ pub trait Direct<const N: usize>: Default + Send {
     /// The direct term is always zero. Admission, send and the
     /// output ceiling are independent and still run as usual.
     const ZERO_DRY: bool = false;
+    /// Run a complete stereo kernel directly when the stage that
+    /// requires a design clock is disabled at the host rate.
+    fn use_host_clock(_rate: f64) -> bool {
+        false
+    }
     /// Apply an input-domain limit before a rejected sample can enter
     /// either the interpolation window or the full-band dry history.
     fn admit(input: [f64; 2]) -> [f64; 2] {
@@ -268,6 +283,48 @@ impl<const N: usize, const MIX: usize, const UNITY_CENTER: bool> Routing<N>
             (2. * value).min(1.)
         } else {
             value
+        }
+    }
+}
+
+/// A design tick may skip a one-frame gate. Feed the filter at full wet
+/// and delay the requested balance alongside the unfiltered input.
+/// On the original Z filters only the first stage controls that balance.
+/// Keep higher stage counts intact, even when the host changes Depth.
+#[derive(Debug, Default)]
+pub struct SteppedBlend<const MIX: usize, const DEPTH: bool> {
+    mix: Blend<MIX>,
+    started: bool,
+}
+
+impl<const N: usize, const MIX: usize, const DEPTH: bool> Routing<N> for SteppedBlend<MIX, DEPTH> {
+    fn prepared(len: usize) -> Self {
+        Self {
+            mix: <Blend<MIX> as Routing<N>>::prepared(len),
+            started: false,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.started = false;
+    }
+
+    fn controls(&mut self, mut p: [f32; N], _: [f64; 2]) -> [f32; N] {
+        p[MIX] = if DEPTH { p[MIX].max(0.5) } else { 1. };
+        p
+    }
+
+    fn level(&mut self, p: &[f32; N], indices: (usize, usize)) -> f64 {
+        if !self.started {
+            // Keep the leading half of the first reconstruction window.
+            self.mix.0.fill(p[MIX]);
+            self.started = true;
+        }
+        let control = self.mix.level(p, indices);
+        if DEPTH {
+            (control.powf(2.) * 4.).min(1.)
+        } else {
+            control
         }
     }
 }
@@ -500,11 +557,17 @@ impl<
 > Kernel<N> for Calibrated<T, N, R, HZ, P, WET, DRY>
 {
     fn prepared(clock: crate::Preparation) -> Self {
+        let clock = if clock.0 > 0. && R::use_host_clock(clock.0) {
+            crate::Preparation::new(HZ as f64)
+        } else {
+            clock
+        };
         Self::new(clock, !P::zero_dry::<R>())
     }
     #[inline]
     fn accepts_curve(rate: f64) -> bool {
         HZ <= 96000
+            && !R::use_host_clock(rate)
             && (rate != HZ as f64 || (P::HOST_MIX && DRY > 0 && T::GROUP_RUNS && T::GROUP_TICKS))
             && !(P::NATIVE_ABOVE && rate > HZ as f64)
     }
@@ -596,7 +659,9 @@ impl<
         self.converter.start_at_zero(rate);
         if !P::SEPARATE
             && !P::PER_TICK
-            && (rate == HZ as f64 || (P::NATIVE_ABOVE && rate > HZ as f64))
+            && (rate == HZ as f64
+                || (P::NATIVE_ABOVE && rate > HZ as f64)
+                || R::use_host_clock(rate))
         {
             self.post.native(params, left.len());
             self.last = Some(*params);

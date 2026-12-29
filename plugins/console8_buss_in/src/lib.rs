@@ -7,7 +7,7 @@ use airwindows_dsp::console8::{InputPlugin, Response, Tuning};
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::resample::Serial<InputPlugin<Model>, 0, 96000>,
+    airwindows_dsp::console8::Stage<InputPlugin<Model>, 0>,
     metadata::METADATA
 );
 

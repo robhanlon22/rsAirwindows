@@ -37,6 +37,43 @@ fn all_processors_activate_and_render_without_allocating() {
 }
 
 #[test]
+fn meltdown_uses_one_peak_scan_across_scratch_boundaries() {
+    let plugin = Plugin::new("Meltdown", 48_000.).unwrap();
+    let handle = (&raw const plugin).cast_mut().cast();
+    let mut wet = crate::plain(plugin.desc, 0, 1.);
+    let mut kernel = (plugin.desc.activate)(48_000.);
+    for n in [Stereo::CAPACITY + 1, 2 * Stereo::CAPACITY + 3, 53] {
+        let mut left = vec![0.25_f32; n];
+        let mut right = vec![-0.125_f32; n];
+        left[n - 1] = 2.;
+        right[n / 2] = -0.75;
+        let mut l: Vec<_> = left.iter().copied().map(f64::from).collect();
+        let mut r: Vec<_> = right.iter().copied().map(f64::from).collect();
+        kernel.process_f32(48_000., &[1.], &mut l, &mut r);
+        let a = left.as_mut_ptr().cast();
+        let b = right.as_mut_ptr().cast();
+        // SAFETY: The planes outlive this callback. Swap the outputs in
+        // place to catch scans that re-read audio after it was overwritten.
+        let stats = allocation_counter::measure(|| unsafe {
+            connect(handle, 0, a);
+            connect(handle, 1, b);
+            connect(handle, 2, b);
+            connect(handle, 3, a);
+            connect(handle, FIRST as u32, (&raw mut wet).cast());
+            run(handle, n as u32);
+        });
+        assert_eq!(stats, allocation_counter::AllocationInfo::default());
+        for i in 0..n {
+            assert_eq!(
+                [right[i], left[i]],
+                [l[i] as f32, r[i] as f32],
+                "frame {i} of {n}"
+            );
+        }
+    }
+}
+
+#[test]
 fn bypass_crossfades_in_both_directions_even_with_one_frame_calls() {
     for rate in [44_100., 48_000., 96_000., 192_000.] {
         let plugin = Plugin::new("BitShiftGain", rate).expect("shift");

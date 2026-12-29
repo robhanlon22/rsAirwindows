@@ -31,13 +31,11 @@ pub(super) fn applies(name: &str) -> bool {
             | "PyewacketMono"
             | "Thunder"
             | "PodcastDeluxe"
-            | "Slew4"
             | "SlewSonic"
             | "Slew"
             | "Sinew"
             | "GuitarConditioner"
             | "UnBox"
-            | "Bite"
             | "Dynamics"
             | "DynamicsMono"
             | "DigitalBlack"
@@ -180,8 +178,11 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                  if(previous!=0. && previous!=amount) {{
                      const double keep=fmax(0.,amount/previous);
                      if(keep<1.) for(auto& p:detector) {{
-                         p[1]=p[0]+(p[1]-p[0])*keep;
-                         p[3]=p[2]+(p[3]-p[2])*keep;
+                         for(int i : {{0,2}}) {{
+                             double fast=p[i], slow=p[i+1];
+                             p[i+1]=keep>0. && fast>slow ?
+                                 slow/(keep+(1.-keep)*(slow/fast)) : fast+(slow-fast)*keep;
+                         }}
                      }}
                  }}
                  previous=amount;
@@ -217,7 +218,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         "Pressure6" | "Pressure6Mono" => pressure6(name, source)?,
         "Pyewacket" | "PyewacketMono" => rectifier(name, source)?,
         "PodcastDeluxe" => podcast_deluxe(name, source)?,
-        "Slew4" => slew4(source)?,
         "SlewSonic" => {
             for ch in ['L', 'R'] {
                 let sample = format!("inputSample{ch}");
@@ -245,7 +245,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         }
         "Slew" | "Sinew" | "GuitarConditioner" => crossings(name, source)?,
         "UnBox" => unbox(source)?,
-        "Bite" => bite(source)?,
         "Dynamics" | "DynamicsMono" | "DigitalBlack" => zero_crossing(name, source)?,
         "ContentHideD" => content_hide(name, source)?,
         "Swell" => swell(name, source)?,
@@ -546,34 +545,6 @@ fn soft_gate(name: &str, source: &mut String) -> io::Result<()> {
     )
 }
 
-fn bite(source: &mut String) -> io::Result<()> {
-    let name = "Bite";
-    replace(
-        name,
-        source,
-        "overallscale *= getSampleRate();",
-        1,
-        "overallscale*=44100.;
-        const double scale=getSampleRate()/44100.;",
-    )?;
-    for ch in ['L', 'R'] {
-        let start = format!("midA = sampleA{ch} - sampleE{ch};");
-        let mut taps = format!(
-            "static TimedHistory history{ch};
-            history{ch}.data.push_back(sampleA{ch});\n"
-        );
-        for (i, id) in ('A'..='I').enumerate() {
-            writeln!(
-                taps,
-                "sample{id}{ch}=history{ch}.read(ceil(4.*scale)+({i}.-4.)*scale);"
-            )
-            .expect("write to string");
-        }
-        replace(name, source, &start, 1, &format!("{taps}{start}"))?;
-    }
-    Ok(())
-}
-
 fn unbox(source: &mut String) -> io::Result<()> {
     let name = "UnBox";
     replace(
@@ -644,77 +615,6 @@ fn crossings(name: &str, source: &mut String) -> io::Result<()> {
                     "static double start{lane}{ch}=0.; {value}{ch}=crossing(start{lane}{ch},inputSample{ch},lastSample{lane}{ch},{bound},{value}{ch}); {marker}"
                 ),
             )?;
-        }
-    }
-    Ok(())
-}
-
-fn slew4(source: &mut String) -> io::Result<()> {
-    let name = "Slew4";
-    replace(
-        name,
-        source,
-        "*8.0*overallscale;",
-        1,
-        "*8.;
-        const double decay=pow(0.9,1./overallscale);
-        const double lookahead=ceil(2.*overallscale);",
-    )?;
-    for ch in ['L', 'R'] {
-        let level = format!("sustainSlew{ch}");
-        let mark = format!(
-            "{level} += fabs((inputSample{ch}-secondSample{ch})-(secondSample{ch}-thirdSample{ch}));"
-        );
-        replace(
-            name,
-            source,
-            &mark,
-            1,
-            &format!(
-                "
-            static TimedHistory input{ch}, windows{ch}[10];
-            const double delayed{ch}=input{ch}.push(inputSample{ch},lookahead);
-            static double previous{ch}=0.;
-            const double recent{ch}=input{ch}.averageTap(1,getSampleRate(),true);
-            const double older{ch}=input{ch}.averageTap(2,getSampleRate(),true);
-            const double curvature{ch}=fabs((inputSample{ch}-recent{ch})-(recent{ch}-older{ch}));
-            const double fraction{ch}=lookahead-2.*overallscale;
-            const double diff{ch}=curvature{ch}*(1.-fraction{ch})+previous{ch}*fraction{ch};
-            previous{ch}=curvature{ch};
-            {level}=overallscale==1.?({level}+diff{ch})*.9:
-                {level}*decay+9.*(1.-decay)*diff{ch};
-            auto store{ch}=[&](int stage,int width) {{
-                auto &history=windows{ch}[stage];
-                history.data.push_back(inputSample{ch});
-                for(int i=0;i<width;++i)
-                    slew{ch}[(slewCount+width-i)%width][stage]=history.averageTap(i,getSampleRate(),true);
-            }};"
-            ),
-        )?;
-        replace(
-            name,
-            source,
-            &format!(
-                "{level} = {level} < std::numeric_limits<double>::min() / 0.9 ? 0.0 : {level} * 0.9; inputSample{ch} = thirdSample{ch};"
-            ),
-            1,
-            &format!(
-                "if({level}<std::numeric_limits<double>::min()){level}=0.;
-                inputSample{ch}=delayed{ch};"
-            ),
-        )?;
-        // Preserve the original full, partial and warm-only branches,
-        // their distinct gains and summation order.
-        for width in (2..=20).step_by(2) {
-            for (index, n) in [('y', 2), ('z', 1)] {
-                replace(
-                    name,
-                    source,
-                    &format!("slew{ch}[slewCount%{width}][{index}] = inputSample{ch};"),
-                    n,
-                    &format!("store{ch}({index},{width});"),
-                )?;
-            }
         }
     }
     Ok(())

@@ -12,24 +12,13 @@ use airwindows_dsp::{
 airwindows_dsp::plugin!(
     stereo,
     ramp::Continuous<
-        airwindows_dsp::resample::Calibrated<
-            airwindows_dsp::filters::menu::Crossfade<State>,
-            5,
-            State,
-        >,
+        airwindows_dsp::filters::menu::Crossfade<State>,
         5,
         0b11110,
         airwindows_dsp::filters::classic::ResponseChange<4>,
     >,
     metadata::METADATA
 );
-
-impl airwindows_dsp::resample::Direct<5> for State {
-    fn direct(input: [f64; 2], p: &[f32; 5]) -> [f64; 2] {
-        let dry = 1. - (f64::from(p[4]) * 2. - 1.).max(0.);
-        input.map(|x| x * dry)
-    }
-}
 
 #[derive(Debug, Default, Clone)]
 struct State {
@@ -90,7 +79,6 @@ impl Kernel<5> for State {
 
 #[test]
 fn the_last_tick_of_an_edit_does_not_ramp_over_the_next_callback() {
-    // The 96 kHz host emits some control steps between filter ticks.
     // Commit the last step at the same time even if it precedes a long
     // run of identical, fully settled controls.
     let render = |chunk| {

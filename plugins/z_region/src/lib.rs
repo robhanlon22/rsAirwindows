@@ -9,14 +9,11 @@ use airwindows_dsp::{
         drive,
         regions::{Bands, Region},
     },
-    math, noise,
+    math, noise, resample,
 };
 
-airwindows_dsp::plugin!(
-    stereo,
-    airwindows_dsp::filters::regions::Clocked<State>,
-    metadata::METADATA
-);
+// The original steps directly between tunings. ZRegion2 interpolates.
+airwindows_dsp::plugin!(stereo, resample::SteppedWet<State, 5, 4>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {

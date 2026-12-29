@@ -68,6 +68,28 @@ fn every_linked_processor_matches_its_native_kernel_and_replays() -> Result<(), 
     Ok(())
 }
 
+#[cfg(any(feature = "all", feature = "meltdown"))]
+#[test]
+fn meltdown_scans_plugin_buffers_and_clean_frames() -> Result<(), Error> {
+    let entry = find("Meltdown").expect("Meltdown linked");
+    for (mode, expected) in [
+        (Mode::Plugin, [0.21875, 0.1875, 0.15625, 1.]),
+        (Mode::Clean, [1.; 4]),
+    ] {
+        let mut processor = entry.prepare(48_000., mode)?;
+        assert_eq!(processor.latency_frames(), 0);
+        for _ in 0..2 {
+            let mut l = [0.25, 0.25, 0.25, 2.];
+            let mut r = l.map(|x| -x);
+            processor.process(Controls::Shared(&[1.]), &mut l, &mut r)?;
+            assert_eq!(l, expected);
+            assert_eq!(r, expected.map(|x| -x));
+            processor.reset();
+        }
+    }
+    Ok(())
+}
+
 #[cfg(any(feature = "all", feature = "madoggy"))]
 #[test]
 fn setup_control_changes_latency_in_both_modes() -> Result<(), Error> {

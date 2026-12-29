@@ -49,6 +49,12 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     // Each case contains a full-rate section, one of a pair,
     // and one of three rotating sections.
     if !matches!(name, "EQ" | "CStrip") {
+        // The standalone Capacitors rotate once per host frame. A zero
+        // warp keeps PoleDelay's closed-filter release without retuning.
+        let rate = match name {
+            "Capacitor" | "Capacitor2" => "44100.",
+            _ => "getSampleRate()",
+        };
         let lanes: &[&str] = if name == "VoiceTrick" {
             &[""]
         } else {
@@ -56,6 +62,12 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         };
         for &side in lanes {
             let local = if name == "Capacitor2" { side } else { "" };
+            if name == "Capacitor2" {
+                for pass in ["lowpass", "highpass"] {
+                    let amount = format!("{pass}BaseAmount * dielectricScale{side}");
+                    replace(name, source, &amount, 1, &format!("fmin(1.5, {amount})"))?;
+                }
+            }
             for (code, occurrences) in [('A', 6), ('B', 3), ('C', 3), ('D', 2), ('E', 2), ('F', 2)]
             {
                 for (filter, amount, op) in
@@ -80,9 +92,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                         source,
                         &line,
                         occurrences,
-                        &format!(
-                            "{{ PoleDelay pole({state},{tap},{coef},getSampleRate()); {line} }}"
-                        ),
+                        &format!("{{ PoleDelay pole({state},{tap},{coef},{rate}); {line} }}"),
                     )?;
                 }
             }
@@ -316,14 +326,24 @@ fn gate(name: &str, source: &mut String) -> io::Result<()> {
         struct History {{double state[4][9]={{}};}};
         static History currentBand,releaseBand;
         static double opening=1., saved[10]={{}};
+        static double previousThreshold=0.;
         bool triggered = highestSample>threshold;
         if (triggered && !previous && opening>=1.) {{
-            {copy}
-            releaseBand=currentBand;
-            opening=0.;
+            double tail=0.;
+            for (int ch:{{0,2}}) for (int j=0;j<9;j++) {{
+                double low=currentBand.state[ch][j], high=currentBand.state[ch+1][j];
+                double level=highestSample>previousThreshold ?
+                    fabs(low-high) : fmax(fabs(low),fabs(high));
+                tail=fmax(tail,level);
+            }}
+            const double u=std::clamp(tail*1.e6-1.,0.,1.);
+            opening=1.-u*u*(3.-2.*u);
+            if (opening<1.) {{
+                {copy}
+                releaseBand=currentBand;
+            }}
         }}
         static bool returning=false;
-        static double previousThreshold=0.;
         if (triggered) returning=false;
         else if (opening<1. && highestSample>previousThreshold) returning=true;
         previousThreshold=threshold;

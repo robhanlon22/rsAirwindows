@@ -56,8 +56,8 @@ impl Return {
         let preview = self.take(length - 1, damping * ratio);
         array::from_fn(|ch| primary[ch] + preview[ch])
     }
-    fn push(&mut self, write: Frame, length: usize, damping: f64) -> Frame {
-        let (a, b, mix) = self.head.advance(length, WetClock::BASE);
+    fn push(&mut self, write: Frame, length: usize, damping: f64, rate: f64) -> Frame {
+        let (a, b, mix) = self.head.advance(length, rate);
         let mut output = self.read(a, damping, 1. - mix);
         if a != b {
             let other = self.read(b, damping, mix);
@@ -75,6 +75,7 @@ impl Return {
 }
 #[derive(Debug)]
 struct Tank {
+    rate: f64,
     delays: [Return; 8],
     diffusers: [StereoDelay; 4],
     heads: [Crossfade<usize>; 4],
@@ -86,6 +87,7 @@ struct Tank {
 impl Default for Tank {
     fn default() -> Self {
         Self {
+            rate: WetClock::BASE,
             delays: array::from_fn(|i| Return::new(LINES[i / 4][i % 4] * 100)),
             diffusers: LINES[2].map(|n| StereoDelay::new(n * 100)),
             heads: Default::default(),
@@ -103,8 +105,7 @@ impl Tank {
     fn allpasses(&mut self, input: Frame) -> [Frame; 4] {
         array::from_fn(|i| {
             let line = &mut self.diffusers[i];
-            let delayed =
-                self.heads[i].render(self.lengths[2][i], WetClock::BASE, |d| line.at_age(d));
+            let delayed = self.heads[i].render(self.lengths[2][i], self.rate, |d| line.at_age(d));
             let send = array::from_fn(|ch| input[ch] - delayed[ch] * 0.5);
             line.record(send);
             array::from_fn(|ch| send[ch] * 0.5 + delayed[ch])
@@ -114,7 +115,12 @@ impl Tank {
     fn process(&mut self, sends: [Frame; 8], dry: Frame, feedback: f64) -> Frame {
         let taps: [Frame; 8] = array::from_fn(|i| {
             let write = array::from_fn(|ch| sends[i][ch] + self.feedback[i][ch] * feedback);
-            self.delays[i].push(write, self.lengths[i / 4][i % 4], self.damping[i])
+            self.delays[i].push(
+                write,
+                self.lengths[i / 4][i % 4],
+                self.damping[i],
+                self.rate,
+            )
         });
         array::from_fn(|ch| {
             let dry_gain = infinity_feedback_gain(dry[ch]);
@@ -160,6 +166,7 @@ impl Network {
             0.6180339887498949,
             filter * 0.5 + 0.11803398874989485,
         );
+        self.tank.rate = rate;
         self.tank.prepare(size, damping);
     }
 
@@ -224,13 +231,13 @@ mod tests {
     fn reopening_uses_only_the_fraction_left_after_a_shorter_read() {
         let mut line = super::Return::new(4700);
         let impulse = [1., -1.];
-        assert_eq!(line.push(impulse, 4700, 0.), [0.; 2]);
+        assert_eq!(line.push(impulse, 4700, 0., 44_100.), [0.; 2]);
         let mut sum = 0.;
         let early = 47. * 500. / 44100.;
         for tick in 1..=4700 {
             let delay = if tick <= 47 { 47 } else { 4700 };
             let damping = if tick == 4699 { 0.5 } else { 0. };
-            let [l, r] = line.push([0.; 2], delay, damping);
+            let [l, r] = line.push([0.; 2], delay, damping, 44_100.);
             let expected = match tick {
                 47 => early,
                 4699 => 1. - early,
@@ -256,7 +263,7 @@ mod tests {
             let v = f64::from(seed) / f64::from(u32::MAX);
             let x = if i < 199_700 { v - 0.5 } else { 0. };
             input += x * x;
-            let [l, r] = line.push([x, -x], 47 + i % 211, v * 0.5);
+            let [l, r] = line.push([x, -x], 47 + i % 211, v * 0.5, 44_100.);
             output += l * l;
             assert_eq!(l, -r);
             assert!(output <= input);

@@ -46,3 +46,34 @@ impl Kernel<10> for State {
         }
     }
 }
+
+#[test]
+fn a_low_band_can_cross_zero_after_the_input_stops() {
+    for precision in [Precision::Single, Precision::Double] {
+        let render = |floor| {
+            let mut state = State::default();
+            let mut l = vec![floor; 96_000];
+            let mut r = l.clone();
+            l[0] = 0.25;
+            for (left, right) in l.chunks_mut(257).zip(r.chunks_mut(257)) {
+                state.render(
+                    precision,
+                    96_000.,
+                    &[0.5, 0., 0.5, 0.5, 0., 0.5, 0.125, 1., 1., 1.],
+                    left,
+                    right,
+                );
+            }
+            assert!(r.iter().all(|x| x.abs() < 1e-6));
+            assert!(l[90_000..].iter().all(|x| x.abs() < 1e-5));
+            l
+        };
+        let silence = render(0.);
+        let residue = render(1e-21);
+        for (x, y) in silence.iter().zip(residue) {
+            assert!((x - y).abs() < 1e-6);
+        }
+        let peak = silence[..4096].iter().map(|x| x.abs()).fold(0., f64::max);
+        assert!((peak - 0.3827984).abs() < 1e-6, "{peak}");
+    }
+}

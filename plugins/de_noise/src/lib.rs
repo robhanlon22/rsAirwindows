@@ -3,7 +3,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, math, noise, pear, ramp};
+use airwindows_dsp::{Kernel, Precision, math, noise, pear};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::resample::RampedSplit<State,8>, metadata::METADATA);
 
@@ -70,10 +70,11 @@ impl airwindows_dsp::resample::Balance<8> for State {
         // At the monitor endpoint the direct path changes sign. The
         // highest band passes untouched when its threshold is zero.
         let mix = f64::from(p[7]);
-        let send = ramp::engagement(mix);
-        let monitor = 1. - send;
-        let wet = send * mix + monitor;
-        let dry = send * (1. - mix) - monitor;
+        let (wet, dry) = if mix == 0. {
+            (1., -1.)
+        } else {
+            (mix, 1. - mix)
+        };
         [if p[0] == 0. { wet } else { 0. }, dry]
     }
 }
@@ -103,9 +104,9 @@ impl Kernel<8> for State {
         let target = f64::from(params[7]);
         for (l, r) in left.iter_mut().zip(right) {
             let wet = self.mix.at_rate(target, sample_rate);
-            let monitor = self
-                .monitor
-                .toward(1. - ramp::engagement(target), sample_rate);
+            // Only the exact endpoint selects the removed signal. Fade
+            // between feeds in time, leaving every positive mix intact.
+            let monitor = self.monitor.advance(target == 0., sample_rate);
             let dry = self.noise.input(*l, *r);
             let frame = std::array::from_fn(|i| {
                 let clean = self.channels[i].reduce(dry[i], &settings);
@@ -120,6 +121,28 @@ impl Kernel<8> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_zero_monitors_the_removed_signal() {
+        for precision in [Precision::Single, Precision::Double] {
+            let mut state = State::default();
+            for wet in [0., f32::MIN_POSITIVE, 0.001, 0., 0.001] {
+                let mut l = [0.125; 256];
+                let mut r = [-0.125; 256];
+                state.render(
+                    precision,
+                    44_100.,
+                    &[0., 0., 0., 0., 0., 0., 0.25, wet],
+                    &mut l,
+                    &mut r,
+                );
+                let expected = if wet == 0. { 0. } else { 0.125 };
+                assert!((l[255] - expected).abs() < 1e-7, "wet {wet}: {}", l[255]);
+                assert!((r[255] + expected).abs() < 1e-7);
+                assert!(l.windows(2).all(|w| (w[1] - w[0]).abs() < 0.002));
+            }
+        }
+    }
 
     #[test]
     fn disabling_bands_at_zero_speed_restores_only_their_gains() {

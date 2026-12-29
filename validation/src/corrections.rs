@@ -726,10 +726,6 @@ pub(super) fn header_edit(name: &str, profile: Profile) -> Option<(&'static str,
             "double lastSampleL;",
             "double lastSampleL; double pendingL[5]={},pendingR[5]={};unsigned dryIndex=0;",
         )),
-        "RawGlitters" | "RawTimbers" | "DitherMeDiskers" | "DitherMeTimbers" => Some((
-            "double lastSampleL;",
-            "double lastSampleL; CodeNeighbors tapL, tapR;",
-        )),
         "StudioTan" => Some((
             "double lastSampleL;",
             "double lastSampleL; CodeNeighbors tapL, tapR; int lastMode = -1;",

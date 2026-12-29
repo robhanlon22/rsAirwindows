@@ -49,6 +49,7 @@ impl Resonator {
 struct Band {
     first: Resonator,
     second: Resonator,
+    remaining: [f64; 2],
     previous_k: f64,
     level: f64,
     factor: f64,
@@ -74,12 +75,21 @@ impl Band {
     }
 
     #[inline]
-    fn process(&mut self, sample: f64, channel: usize, amount: f64) -> f64 {
+    fn process(&mut self, sample: f64, channel: usize, input_drive: f64) -> f64 {
         let mut x = self.first.process(sample * self.level.abs(), channel);
+        // A low band can take longer than the entire old hold and fade
+        // to cross zero for the first time. Let a ringing first section
+        // sustain its own quantizer, but never open an idle one. Taper
+        // the extension between 1 and 2 ppm, above the input guard.
+        let frames = &mut self.remaining[channel];
+        let ringing = if *frames > 0. && input_drive < 1. {
+            crate::math::smoothstep(x.abs() * 1e6 - 1.)
+        } else {
+            0.
+        };
+        *frames = (*frames - 1.).max(768. * input_drive.max(ringing));
         if self.factor != 0.0 {
-            // A legitimate attack can leave a sign-changing filter
-            // residue during release, even on an exactly silent input.
-            let drive = amount * excitation(x);
+            let drive = frames.min(512.) / 512. * excitation(x);
             x = (x * self.factor + self.bias).floor() / self.factor * drive;
         }
         self.second.process(x, channel) * self.level
@@ -89,14 +99,12 @@ impl Band {
 #[derive(Debug)]
 pub struct Bank<const N: usize> {
     bands: [Band; N],
-    remaining: [f64; 2],
 }
 
 impl<const N: usize> Default for Bank<N> {
     fn default() -> Self {
         Self {
             bands: std::array::from_fn(|_| Band::default()),
-            remaining: [0.; 2],
         }
     }
 }
@@ -111,8 +119,8 @@ impl<const N: usize> Bank<N> {
                 continue;
             }
             let gain = crate::stages::release_gain(frames);
-            self.remaining[ch] = (self.remaining[ch] - frames as f64).max(0.);
             for band in &mut self.bands {
+                band.remaining[ch] = (band.remaining[ch] - frames as f64).max(0.);
                 band.first.channels[ch].decay(gain);
                 band.second.channels[ch].decay(gain);
             }
@@ -133,14 +141,12 @@ impl<const N: usize> Bank<N> {
 
     /// The positive Crush range turns a negative rounding error into a
     /// whole step. Key the quantizer from real samples, before the input
-    /// guard. Let each channel ring for 256 frames, then fade the drive
-    /// over 512 more. The second resonator continues its natural decay.
+    /// guard. After a band falls quiet hold 256 frames, then fade the
+    /// drive over 512 more. The second resonator decays naturally.
     #[inline]
     pub fn process(&mut self, input: [f64; 2], dry: [f64; 2]) -> [f64; 2] {
         std::array::from_fn(|ch| {
-            let frames = &mut self.remaining[ch];
-            *frames = (*frames - 1.).max(768. * excitation(dry[ch]));
-            let amount = frames.min(512.) / 512.;
+            let amount = excitation(dry[ch]);
             self.bands
                 .iter_mut()
                 .fold(0.0, |sum, band| sum + band.process(input[ch], ch, amount))

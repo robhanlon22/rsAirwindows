@@ -41,7 +41,8 @@ fn pitch_delay_needs_an_input_to_start_regenerating() {
 
 #[test]
 fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
-    check_formats("BrightAmbience2", |host| {
+    let rates = [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.];
+    check_rates("BrightAmbience2", &rates, |host| {
         for impulse_amplitude in [0., 1e-6] {
             for (step, length, blocks) in [(1, 0.185, 4096), (16, 0.3, 4096)] {
                 host.reset();
@@ -50,7 +51,7 @@ fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
                     let mut l = [0.; 16];
                     let mut r = l;
                     if i == 0 {
-                        // Give the room the same impulse area at both rates.
+                        // Hold the impulse area constant across rates.
                         l[0] = impulse_amplitude * host.rate / 44100.;
                     }
                     let size = if i == 0 || i % 2 == 1 { length } else { 0. };
@@ -151,8 +152,11 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
     let rate = host.rate as usize;
     // A control at the frame immediately preceding a design tick
     // governs that tick. Rounding up can add a whole tick to a gap.
-    let frames = |ticks: usize| ticks * rate / 44_100;
-    let scale = host.rate / 44_100.;
+    let clock = if host.desc.name == "MV" { rate } else { 44_100 };
+    let frames = |ticks: usize| ticks * rate / clock;
+    let scale = host.rate / clock as f64;
+    // A partially audible line still writes during its 2 ms fade.
+    let fade = clock / 500;
     // Evaluate the continuous Blackman-windowed sinc independently of
     // the converter's lookup tables. A single impulse centered at tick
     // zero is orthogonal to every other integer design tick. Normalize
@@ -178,10 +182,9 @@ fn check_mv_bypass(host: &mut Offline<'_>) {
     for gap in [2047, 2048] {
         host.reset();
         excite(host, &enabled);
-        // The fading stage is still writing for 88 ticks.
-        mv_peak(host, &bypass, frames(1 + 88 + gap) - frames(1));
+        mv_peak(host, &bypass, frames(1 + fade + gap) - frames(1));
         let (peak, index) = mv_peak_at(host, &enabled, frames(4096));
-        let frame = frames(1 + 88 + gap) + index;
+        let frame = frames(1 + fade + gap) + index;
         if gap == 2047 {
             // The first stage returns (1-g²) sin(input), g=1/2, at
             // 2088 active ticks. Only the return filter has a fractional
@@ -307,19 +310,29 @@ fn console5_releases_the_offset_after_an_overload() {
 
 #[test]
 fn echojam_needs_a_source_for_a_sustained_return() {
+    // At full Speed the tank advances on frames 0, 2, 4, ... at either rate.
+    // Pattern 1's shortest left path is A–E–I–M and its longest is D–H–L–O.
+    // The quadratic return of each tank impulse spans offsets 1 through 5.
+    const FIRST: usize = 2 * (17 + 19 + 47 + 67) + 1;
+    const LAST: usize = 2 * (29 + 6361 + 61 + 6257) + 5;
+    const LAST_BLOCK: usize = LAST / 1024;
+
     check_formats("Echojam", |host| {
         let full = (64. * host.rate / 44100.).ceil() as usize;
-        // At 192 kHz the original 64-block pause ends before the last
-        // taps (block 108). Reopening can still sustain that impulse.
+        // Reopening at the start of the final block leaves time for the
+        // feedback ramp to catch the last taps. One block later it cannot.
         for (amplitude, pause, live) in [
             (0., 0, false),
             (0.25, 0, true),
+            (0.25, LAST_BLOCK, true),
+            (0.25, LAST_BLOCK + 1, false),
             (0., 64, false),
-            (0.25, 64, host.rate == 192000.),
+            (0.25, 64, false),
             (0.25, full, false),
         ] {
             host.reset();
             let mut peak = 0_f64;
+            let mut first = None;
             let mut last = None;
             let end = 128.max(pause + 64);
             for block in 0..end {
@@ -330,21 +343,24 @@ fn echojam_needs_a_source_for_a_sustained_return() {
                 }
                 let regen = if block < pause { 0. } else { 1. };
                 host.render(&[0., regen, 1., 1.], &mut l, &mut r);
-                let level = l.into_iter().chain(r).map(f64::abs).fold(0., f64::max);
-                if level > 1e-6 {
-                    last = Some(block);
-                }
-                if block >= end - 8 {
-                    peak = peak.max(level);
+                for (i, (x, y)) in l.into_iter().zip(r).enumerate() {
+                    let level = x.abs().max(y.abs());
+                    if level > 1e-6 {
+                        let frame = block * 1024 + i;
+                        first.get_or_insert(frame);
+                        last = Some(frame);
+                    }
+                    if amplitude == 0. || block >= end - 8 {
+                        peak = peak.max(level);
+                    }
                 }
             }
+            assert_eq!(first, (amplitude != 0.).then_some(FIRST));
             if live {
-                assert!(peak > 1e-5);
+                assert!(peak > 1e-5, "{} Hz, pause {pause}, peak {peak}", host.rate);
             } else {
-                assert!(peak < 1e-7);
-                if amplitude != 0. {
-                    assert_eq!(last, Some(if host.rate == 44100. { 24 } else { 108 }));
-                }
+                assert!(peak < 1e-7, "{} Hz, pause {pause}, peak {peak}", host.rate);
+                assert_eq!(last, (amplitude != 0.).then_some(LAST));
             }
         }
     });
@@ -353,45 +369,24 @@ fn echojam_needs_a_source_for_a_sustained_return() {
 fn shortening_a_cluster_preserves_the_polarity_of_the_first_echo(host: &mut Offline<'_>) {
     for input_level in [0.75, 0.875, -0.875, 1.25] {
         host.reset();
-        // The first left tap arrives on tick six. Use a single pulse with
-        // the same angle as the sum of 17 equal contributions, so we can
-        // observe the first return with the feedback already fully open.
-        let stride = host.rate / 44100.;
-        let lag = f64::from(host.desc.latency_at(host.rate));
-        let edit = (6. * stride).floor() as usize;
-        let mut left = vec![0.; (lag + 15. * stride).ceil() as usize + 8];
-        let mut right = vec![0.; left.len()];
-        // An impulse on the first sampling instant excites exactly one
-        // design tick. Read its actual angle to include the DC normalization
-        // of the input filter before taking the sine.
-        left[0] = input_level * 17. * stride;
-        host.render(&[0., 0.185, 1., 1.], &mut left[..edit], &mut right[..edit]);
-        host.render(&[0., 0., 1., 1.], &mut left[edit..], &mut right[edit..]);
-        let at = |output: &[f64], tick: f64| {
-            let t = lag + tick * stride;
-            if t.fract() == 0. {
-                return output[t as usize];
-            }
-            // Reconstruct the fractional 192 kHz position, rather than
-            // measuring an adjacent host sample on the skirt of the pulse.
-            let start = t as usize - 7;
-            let at = t - start as f64;
-            (0..16)
-                .map(|i| {
-                    let w = (0..16)
-                        .filter(|&j| j != i)
-                        .map(|j| (at - j as f64) / (i as f64 - j as f64))
-                        .product::<f64>();
-                    output[start + i] * w
-                })
-                .sum()
-        };
-        let angle = at(&left, 5.);
-        assert!((angle - input_level * 17_f64.sqrt()).abs() < 1e-4);
-        let mix = 8. * 500. / 44100.;
+        // A pulse with the weight of 17 equal contributions reaches the
+        // first left tap at frame 5. Shorten the room on the next frame.
+        let mut left = [0.; 14];
+        let mut right = [0.; 14];
+        left[0] = input_level * 17.;
+        host.render(&[0., 0.185, 1., 1.], &mut left[..6], &mut right[..6]);
+        host.render(&[0., 0., 1., 1.], &mut left[6..], &mut right[6..]);
+        let angle = input_level * 17_f64.sqrt();
+        assert!((left[5] - angle).abs() < 1e-6);
+        assert!(right[..13].iter().all(|x| x.abs() < 1e-7));
+
+        // The opposite channel returns that angle eight samples later.
+        // Only the 2 ms crossfade scales with the sample rate. Keep the
+        // original return divisor outside the sine to preserve polarity.
+        let mix = 8. * 500. / host.rate;
         let echo = angle.sin() / 18_f64.sqrt();
         let expected = echo * ((1. - mix) / 17_f64.sqrt() + mix);
-        let actual = at(&right, 13.);
+        let actual = right[13];
         assert!(
             (actual - expected).abs() < 1e-7,
             "{input_level} at {} Hz produced {actual} vs {expected}",

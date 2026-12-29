@@ -436,41 +436,30 @@ fn check_adt_delays(host: &mut Offline<'_>) {
 #[test]
 fn creature_stays_quiet_after_full_depth_resumes() {
     super::check_formats("Creature", |host| {
-        for cycles in [2, 3, 6, 64] {
+        // A near-zero residue must retire skipped stages just as silence does.
+        for (cycles, residue) in [(2, 0.), (3, 0.), (6, 0.), (64, 0.), (2, 1e-21), (6, -1e-16)] {
             host.reset();
             let full = [1.; 3];
             host.render(&full, &mut [0.125; 1024], &mut [-0.125; 1024]);
-            // Hold for 1024 design ticks per visit, allowing the
-            // incoming edge to leave the interpolation window.
-            let stride = host.rate / 44100.;
-            let lag = host.desc.latency_at(host.rate) as usize;
-            let hold = (1024. * stride).ceil() as usize + lag / 2;
+            assert_eq!(host.desc.latency_at(host.rate), 0);
             for _ in 0..cycles {
-                for step in (0..hold).step_by(1024) {
-                    let n = (hold - step).min(1024);
-                    host.render(
-                        &[1., 0., 1.],
-                        &mut [0.; 1024][..n],
-                        &mut [-0.125; 1024][..n],
-                    );
-                }
-                let tick = stride.ceil() as usize;
-                host.render(&full, &mut [0.; 5][..tick], &mut [-0.125; 5][..tick]);
+                host.render(&[1., 0., 1.], &mut [residue; 1024], &mut [-0.125; 1024]);
+                host.render(&full, &mut [residue], &mut [-0.125]);
             }
-            // A tiny first sample can still grow through all 33 stages.
-            let mut left = [0.; 1024];
+            // A tiny first sample can still grow through up to 67 stages.
+            let mut left = [residue; 1024];
             let mut right = [-0.125; 1024];
             host.render(&full, &mut left, &mut right);
             let peak = left.into_iter().map(f64::abs).fold(0., f64::max);
             assert!(
                 peak < 1e-7,
-                "Creature at {} Hz after {cycles} cycles returned {peak}",
+                "Creature at {} Hz after {cycles} cycles with {residue} returned {peak}",
                 host.rate
             );
             // A one-frame return has just started the transition from
             // one pole to the fully driven stack. The live channel must
             // remain audible throughout and reach full level on time.
-            let fade = lag + (host.rate * 0.002).ceil() as usize;
+            let fade = (host.rate * 0.002).ceil() as usize;
             assert!(right[..fade].iter().all(|sample| sample.abs() > 0.1));
             assert!(right[fade..].iter().all(|sample| sample.abs() > 0.9));
         }

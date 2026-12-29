@@ -3,16 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise};
 
-airwindows_dsp::plugin!(
-    stereo,
-    airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Return<State, 2, 1, false, 96000>,
-        2,
-    >,
-    metadata::METADATA
-);
+// Each rising crossing restarts a fixed sequence of host samples.
+// In particular, doubling the session rate doubles the discharge pitch.
+airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 2>, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
@@ -67,7 +62,7 @@ impl Kernel<2> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let &[voltage, _] = params;
+        let &[voltage, wet] = params;
         let decay = f64::from(voltage).powf(3.0) * 32767.0;
         let start = 16 - (f64::from(voltage).powf(2.0) * 16.0) as i32;
         for (l, r) in left.iter_mut().zip(right) {
@@ -76,7 +71,9 @@ impl Kernel<2> for State {
                 self.channels[0].process(dry[0], decay, start),
                 self.channels[1].process(dry[1], decay, start),
             ];
-            [*l, *r] = self.noise.output(shaped, precision);
+            [*l, *r] = self
+                .noise
+                .output(math::mix(dry, shaped, f64::from(wet)), precision);
         }
     }
 }

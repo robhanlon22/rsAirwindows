@@ -94,7 +94,7 @@ fn speaker_tail_rings_then_decays_in_the_same_time() {
 }
 
 #[test]
-fn capacitor_banks_keep_their_230_hz_response() {
+fn capacitor_banks_keep_their_230_hz_response_on_their_own_clock() {
     for (name, low) in [
         ("Capacitor", 0),
         ("Capacitor2", 0),
@@ -112,19 +112,89 @@ fn capacitor_banks_keep_their_230_hz_response() {
             let mut reference = None;
             for rate in RATES {
                 fx.reset();
-                let mut left: Vec<_> = (0..rate / 5)
-                    .map(|i| 0.0625 * (TAU * 230. * i as f64 / rate as f64).sin())
+                let clock = match name {
+                    "Capacitor" | "Capacitor2" => 44_100,
+                    _ => rate,
+                };
+                let mut left: Vec<_> = (0..clock / 5)
+                    .map(|i| 0.0625 * (TAU * 230. * i as f64 / clock as f64).sin())
                     .collect();
                 let mut right = left.clone();
                 for (l, r) in left.chunks_mut(513).zip(right.chunks_mut(513)) {
                     process(&mut fx, rate as f64, &params, l, r);
                 }
-                let db = level(&left[rate / 10..]);
+                let db = level(&left[clock / 10..]);
                 let expected = *reference.get_or_insert(db);
                 assert!(
                     (db - expected).abs() < 0.01 && db > -65.,
                     "{name} at {rate} Hz gave {db} dB vs {expected}"
                 );
+            }
+        }
+    }
+}
+
+#[test]
+fn capacitor_notch_tracks_one_third_of_the_host_rate() {
+    for (name, params) in [
+        ("Capacitor", &[1., 0.5, 1.][..]),
+        ("Capacitor2", &[1., 0.5, 0.75, 1.][..]),
+    ] {
+        let mut fx = load(find(name));
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                // The last high-pass pair sees the same value on every
+                // visit at Fs/3. Fs/4 must still pass on the other side.
+                let mut left = [0.; 2048];
+                let mut right = left;
+                for i in 0..left.len() {
+                    left[i] = if i % 3 == 0 { 0.25 } else { -0.125 };
+                    right[i] = if i % 4 < 2 { 0.1875 } else { -0.1875 };
+                }
+                for (l, r) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
+                    process(&mut fx, rate as f64, params, l, r);
+                }
+                assert_eq!(fx.latency(), 0);
+                assert!((0.09..0.11).contains(&left[0]), "{name} at {rate}");
+                assert!(
+                    left[1024..].iter().all(|x| x.abs() < 1e-7),
+                    "{name} at {rate}"
+                );
+                let db = level(&right[1024..]);
+                let reference = if name == "Capacitor" {
+                    -18.7323
+                } else {
+                    -17.9920
+                };
+                assert!((db - reference).abs() < 0.01, "{name} at {rate}: {db}");
+            }
+        }
+    }
+}
+
+#[test]
+fn capacitor2_limits_modulated_feedback_on_negative_peaks() {
+    let mut fx = load(find("Capacitor2"));
+    for rate in RATES {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = [-2.; 2048];
+            let mut right = [-4.; 2048];
+            for i in (1..left.len()).step_by(2) {
+                left[i] = -4.;
+                right[i] = -2.;
+            }
+            for (l, r) in left.chunks_mut(127).zip(right.chunks_mut(127)) {
+                process(&mut fx, rate as f64, &[1.; 4], l, r);
+            }
+            // Without the 1.5 limit these coefficients would be 3 and 5.
+            // Three high/low pairs, followed by the full Nonlinearity trim.
+            let first = ((1. - 1.5) * 1.5_f64).powi(3) * 1.5;
+            for (samples, input) in [(&left, -2.), (&right, -4.)] {
+                assert!((samples[0] - input * first).abs() < 1e-6);
+                assert!(samples.iter().all(|x| x.abs() < 9.), "{rate} Hz");
+                assert!(samples[1024..].iter().all(|x| x.abs() < 1e-7), "{rate} Hz");
             }
         }
     }
@@ -161,6 +231,17 @@ fn allpass_echoes_keep_their_spacing_and_accept_every_input_phase() {
                     }
                     assert!(right.iter().all(|x| x.abs() < 1e-7));
                     for echo in [1, 2] {
+                        if name == "MV" {
+                            assert_eq!(fx.latency(), 0);
+                            let frame = phase + 2088 * echo;
+                            let expected = [0.367806125, -0.180767456][echo - 1];
+                            assert!(
+                                (left[frame] - expected).abs() < 1e-7,
+                                "MV at {rate}, phase {phase}, echo {echo} was {}",
+                                left[frame]
+                            );
+                            continue;
+                        }
                         let center = phase + fx.latency() as usize + (2088 * echo * rate) / 44100;
                         let radius = rate / 50;
                         let (i, x) = left[center - radius..center + radius]
@@ -244,13 +325,27 @@ fn echo_doubling_and_strip_delays_keep_their_time_in_seconds() {
 }
 
 #[test]
-fn bright_ambience_delays_keep_their_time_in_seconds() {
-    check_tap(
-        "BrightAmbience2",
-        &[0., 0., 0., 1.],
-        5. / 44100.,
-        2. / 44100.,
-    );
+fn only_the_third_bright_ambience_keeps_its_time_in_seconds() {
+    let mut fx = load(find("BrightAmbience2"));
+    for rate in RATES {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut l = [0.; 32];
+            l[0] = 0.25;
+            let mut r = l;
+            process(&mut fx, rate as f64, &[0., 0., 0., 1.], &mut l, &mut r);
+            assert_eq!(fx.latency(), 0);
+            for (channel, tap) in [(l, 5), (r, 7)] {
+                for (i, value) in channel.into_iter().enumerate() {
+                    let expected = if i == tap { 0.25 } else { 0. };
+                    assert!(
+                        (value - expected).abs() < 1e-7,
+                        "{rate} frame {i} tap {tap}"
+                    );
+                }
+            }
+        }
+    }
     check_tap(
         "BrightAmbience3",
         &[1., 0., 0., 1.],
@@ -260,12 +355,12 @@ fn bright_ambience_delays_keep_their_time_in_seconds() {
 }
 
 #[test]
-fn bright_ambience_keeps_the_mixed_treble_response() {
+fn bright_ambience2_keeps_the_mixed_treble_response_relative_to_nyquist() {
     let mut fx = load(find("BrightAmbience2"));
     for rate in RATES {
         let hz = rate as f64;
         let input: Vec<_> = (0..rate / 5)
-            .map(|i| 0.125 * (TAU * 11030. * i as f64 / hz).sin())
+            .map(|i| 0.125 * (TAU * 11030. * i as f64 / 44100.).sin())
             .collect();
         for process in [Vst3::process, Vst3::process_f32] {
             fx.reset();
@@ -537,8 +632,12 @@ fn pitch_nasty_preserves_level_dependent_wraps_at_the_design_clock() {
 }
 
 pub(super) fn check_response(name: &str, params: &[f32], expected: f64, tolerance: f64) {
+    check_rate_response(name, params, [expected; RATES.len()], tolerance);
+}
+
+fn check_rate_response(name: &str, params: &[f32], expected: [f64; RATES.len()], tolerance: f64) {
     let mut fx = load(find(name));
-    for rate in RATES {
+    for (rate, expected) in RATES.into_iter().zip(expected) {
         let input = tones(rate);
         let start = rate / 5;
         for process in [Vst3::process, Vst3::process_f32] {
@@ -569,17 +668,101 @@ fn wide_rooms_keep_their_reflections_and_level_through_two_clock_conversions() {
 #[test]
 fn a_room_keeps_its_predelay_and_first_echo_in_seconds() {
     for (name, controls, ms) in [
-        ("Infinity", &[0.68, 0.68, 0.68, 1.][..], 55.011),
-        ("Infinity2", &[0.68, 0.68, 0.68, 0.68, 0.68, 1.], 49.819),
-        ("NonlinearSpace", &[0.3, 0.68, 0.68, 0.68, 0.68, 1.], 47.937),
         (
             "MatrixVerb",
-            &[0.68, 0.68, 0.68, 0.68, 0.68, 0.68, 1.],
+            &[0.68, 0.68, 0.68, 0.68, 0.68, 0.68, 1.][..],
             86.961,
         ),
         ("Reverb", &[0.68, 1.], 102.789),
     ] {
         check_first_reflection(name, controls, ms);
+    }
+}
+
+#[test]
+fn echojam_does_not_lose_a_frame_to_reciprocal_rounding() {
+    // Repeatedly adding 1/9 or 1/11 can put n terms one ulp above
+    // unity. The intended strict crossing still takes n + 1 frames.
+    // Pattern 8's earliest left path is 19 + 31 + 47 + 67 updates.
+    const PULSE: usize = 128;
+    for n in [9, 11] {
+        let period = n + 1;
+        let capture = PULSE.div_ceil(period) * period;
+        let first = capture + (19 + 31 + 47 + 67) * period + 1;
+        for rate in [44_100., 96_000., 192_000.] {
+            let speed = (1. / (n as f64 + 0.25)).powf(44_100. / rate) as f32;
+            for single in [false, true] {
+                let mut l = vec![0.; first + 64];
+                let mut r = l.clone();
+                l[PULSE] = 0.25;
+                super::render_in_blocks(
+                    find("Echojam"),
+                    &[0.5, 0.6, speed, 1.],
+                    single,
+                    rate,
+                    73,
+                    &mut l,
+                    &mut r,
+                );
+                let actual = l.iter().position(|x| x.abs() > 1e-8);
+                assert_eq!(actual, Some(first), "{rate} Hz, divisor {n}");
+            }
+        }
+    }
+}
+
+#[test]
+fn native_rooms_count_host_frames_and_echojam_subdivides_them() {
+    // First return relative to frame 128. At Slow speed Echojam takes
+    // larger steps as the rate increases, changing both delay and tone.
+    for (name, params, frames) in [
+        // Both versions use a 47-sample multiplier on the shortest path.
+        // The minimum room size fell from ten to one in version two.
+        ("Infinity", &[1., 0., 0., 1.][..], [470; 6]),
+        ("Infinity", &[1., 0.68, 0.68, 1.], [2425; 6]),
+        ("Infinity", &[1., 0., 1., 1.], [4700; 6]),
+        ("Infinity2", &[1., 0., 0., 0., 0., 1.], [47; 6]),
+        ("Infinity2", &[1., 1., 0., 0., 0., 1.], [4700; 6]),
+        ("Infinity2", &[0.68, 0.68, 0.68, 0.68, 0.68, 1.], [2197; 6]),
+        (
+            "NonlinearSpace",
+            &[0.3, 0.68, 0.68, 0.68, 0.68, 1.],
+            [2114; 6],
+        ),
+        ("NonlinearSpace", &[1., 0.5, 0.5, 0.5, 0.5, 1.], [4605; 6]),
+        (
+            "Echojam",
+            &[0.5, 0.68, 0.68, 1.],
+            [329, 329, 494, 494, 823, 989],
+        ),
+        (
+            "Echojam",
+            &[0.5, 0.32, 0.32, 1.],
+            [657, 657, 1643, 1973, 15810, 23470],
+        ),
+    ] {
+        let mut fx = load(find(name));
+        for (rate, first) in RATES.into_iter().zip(frames) {
+            for render in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut left = vec![1e-12; 128 + first + 16];
+                let mut right = left.clone();
+                left[128] = 0.5;
+                right[128] = 0.25;
+                for (l, r) in left.chunks_mut(512).zip(right.chunks_mut(512)) {
+                    render(&mut fx, rate as f64, params, l, r);
+                }
+                assert_eq!(fx.latency(), 0);
+                let actual = left[128..].iter().position(|x| x.abs() > 1e-8);
+                assert_eq!(actual, Some(first), "{name} at {rate}, {params:?}");
+            }
+        }
+    }
+    for (speed, db) in [
+        (0.68, [-9.523, -6.225, -11.474, -7.601, -9.121, -9.555]),
+        (0.32, [-11.241, -12.071, -11.728, -13.614, -20.327, -24.946]),
+    ] {
+        check_rate_response("Echojam", &[0.5, speed, speed, 1.], db, 0.1);
     }
 }
 
@@ -597,8 +780,6 @@ fn pattern_reverbs_keep_their_first_reflection_and_level() {
     for (name, p, ms, db, tol) in [
         ("WoodenBox", &[0.5, 0.68, 1.][..], 1.451, -1.281, 0.1),
         ("WoodenChest", &[0., 0.68, 1.], 2.857, -2.377, 0.3),
-        ("Echojam", &[0.5, 0.68, 0.68, 1.], 7.483, -9.523, 0.1),
-        ("Echojam", &[0.5, 0.32, 0.32, 1.], 14.966, -11.241, 0.1),
         ("Cans", &[0.5, 0.32, 0.32, 0.32, 1.], 6.304, -4.381, 0.02),
         ("Cans", &[0.5, 0.68, 0.68, 0.68, 1.], 0.045, 0.185, 0.1),
     ] {
@@ -830,7 +1011,7 @@ pub(super) fn sine_gain(name: &str, params: &[f32], rate: usize, hz: f64, single
 }
 
 #[test]
-fn nyquist_filters_hold_both_sides_of_the_response_in_hertz() {
+fn nyquist_filters_hold_both_sides_of_the_response_in_host_samples() {
     for name in [
         "Biquad",
         "BiquadDouble",
@@ -846,7 +1027,16 @@ fn nyquist_filters_hold_both_sides_of_the_response_in_hertz() {
         } else {
             0.625
         };
-        controls[1] = d.parse_display(1, "5250 Hz").unwrap() as f32;
+        assert_eq!(d.unit(1), "% Nyquist");
+        let frequency = |hz: f64, rate: usize| {
+            let text = format!("{} % Nyquist", 200. * hz / rate as f64);
+            d.parse_display(1, &text).unwrap() as f32
+        };
+        controls[1] = frequency(5250., 44100);
+        // Nonlinear displays have always used a normalized port. Preserve
+        // the numeric values of existing CLAP and LV2 automation.
+        assert_eq!(d.params[1].host_value(0.25), 0.25);
+        assert_eq!(d.params[1].lv2_range(), None);
         *controls.last_mut().unwrap() = 1.;
         for hz in [4650., 5250., 6000., 16800.] {
             let design = sine_gain(name, &controls, 44100, hz, false);
@@ -857,16 +1047,20 @@ fn nyquist_filters_hold_both_sides_of_the_response_in_hertz() {
                 );
             }
             for rate in RATES {
-                let measured = sine_gain(name, &controls, rate, hz, true);
+                assert_eq!(d.latency_at(rate as f64), 0, "{name} at {rate}");
+                let scaled = hz * rate as f64 / 44100.;
+                let measured = sine_gain(name, &controls, rate, scaled, true);
                 assert!(
                     (design - measured).abs() < 0.04,
                     "{name} {rate} {hz}: {measured} vs {design}"
                 );
             }
         }
-        // The dry and high-pass outputs must still carry native treble.
+        // The dry path stays flat. The high-pass still filters the
+        // ultrasonic signal, including OneHalf’s reflected low-pass.
         controls[0] = if name == "BiquadOneHalf" { 0. } else { 0.35 };
         for rate in [96000, 192000] {
+            controls[1] = frequency(5250., rate);
             for mix in if name == "BiquadNonLin" {
                 &[0.5][..]
             } else {
@@ -874,7 +1068,15 @@ fn nyquist_filters_hold_both_sides_of_the_response_in_hertz() {
             } {
                 *controls.last_mut().unwrap() = *mix;
                 let db = sine_gain(name, &controls, rate, 30200., false);
-                assert!(db.abs() < 0.01, "{name} at {rate}, mix {mix}: {db}");
+                let expected = if *mix == 0.5 {
+                    0.
+                } else {
+                    sine_gain(name, &controls, 44100, 30200. * 44100. / rate as f64, false)
+                };
+                assert!(
+                    (db - expected).abs() < 0.01,
+                    "{name} at {rate}, mix {mix}: {db} vs {expected}"
+                );
             }
         }
     }
@@ -1031,9 +1233,6 @@ fn a_one_hz_change_does_not_switch_filter_histories() {
             "ConsoleX2Pre",
             "ConsoleX2Channel",
             "ConsoleX2Buss",
-            "TapeHack2",
-            "ToTape9",
-            "ToTape9Mono",
         ],
         &[88200, 176400],
         0.16,
@@ -1068,7 +1267,7 @@ fn peak_detectors_and_triggered_oscillators_keep_their_design_clock() {
 }
 
 #[test]
-fn slew_monitors_report_the_same_slope_per_second() {
+fn slew_monitors_differentiate_at_their_own_rate() {
     for (name, mode) in [
         ("SlewOnly", 0),
         ("Ditherbox", 22),
@@ -1091,8 +1290,11 @@ fn slew_monitors_report_the_same_slope_per_second() {
                     std::array::from_fn::<_, 512, _>(|i| i as f64 * 0.001 * 44100. / rate as f64);
                 let mut r = l.map(|x| -x);
                 process(&mut fx, rate as f64, &controls, &mut l, &mut r);
-                // Each monitor differentiates consecutive design ticks.
-                let reference = if name == "SlewSonic" { 96000. } else { 44100. };
+                let reference = match name {
+                    "SlewOnly" => rate as f64,
+                    "SlewSonic" => 96000.,
+                    _ => 44100.,
+                };
                 let expected = 0.001 * std::f64::consts::LN_10 * 44100. / reference;
                 for i in 384..512 {
                     assert!(
@@ -1323,7 +1525,6 @@ fn sparse_filters_and_alignment_offsets_keep_their_physical_ages() {
     for (name, gain, limit) in [
         ("PrimeFIR", -8.782, 0.21),
         ("Silken", 1.175, 0.06),
-        ("SampleDelay", -3.832, 0.008),
         ("SampleUndelay", -2.510, 0.02),
         ("Golem", -2.725, 0.008),
     ] {
@@ -1348,49 +1549,186 @@ fn console_strips_and_tape_keep_their_design_levels() {
         ("ConsoleXPre", -4.722856, 0.004),
         ("ConsoleX3", 0.076653, 0.02),
         ("ConsoleX3Mono", 4.372337, 0.02),
-        ("TapeHack2", 9.884234, 0.03),
     ] {
         check_response(name, &rate_controls(name), gain, tolerance);
     }
 }
 
 #[test]
+fn console_latency_switches_with_the_ultrasonic_section() {
+    // The last unfiltered integer rate is 49 kHz for Console8 and
+    // floor(30000 / 0.49999) for PurestConsole2. The two output limiters
+    // need one further frame on either side of the change.
+    for (name, last, limiter) in [
+        ("Console8ChannelIn", 49_000, 0),
+        ("Console8ChannelOut", 49_000, 0),
+        ("Console8ChannelHype", 49_000, 0),
+        ("Console8SubIn", 49_000, 0),
+        ("Console8SubOut", 49_000, 0),
+        ("Console8SubHype", 49_000, 0),
+        ("Console8BussIn", 49_000, 0),
+        ("Console8BussOut", 49_000, 1),
+        ("Console8BussHype", 49_000, 0),
+        ("Console8LiteChannel", 49_000, 0),
+        ("Console8LiteBuss", 49_000, 1),
+        ("PurestConsole2Channel", 60_001, 0),
+        ("PurestConsole2Buss", 60_001, 0),
+    ] {
+        let d = find(name);
+        let mut fx = load(d);
+        let controls = rate_controls(name);
+        for (rate, delay) in [(last, limiter), (last + 1, 47 + limiter)] {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut left = [0.; 128];
+                let mut right = left;
+                left[16] = 0.125;
+                right[16] = -0.125;
+                process(&mut fx, f64::from(rate), &controls, &mut left, &mut right);
+                assert_eq!(fx.latency(), delay, "{name} at {rate}");
+                assert_eq!(d.latency_at(f64::from(rate)), delay);
+                for channel in [left, right] {
+                    let center = 16 + delay as usize;
+                    if rate == last {
+                        // Hype peaks two samples later, but its first
+                        // curvature term responds to the input immediately.
+                        let first = channel.iter().position(|x| x.abs() > 1e-3);
+                        assert_eq!(first, Some(center), "{name} at {rate}");
+                    } else {
+                        // The 96 kHz round trip adds 47 frames. Allow
+                        // another three for the filter and curvature peak.
+                        let peak = channel
+                            .iter()
+                            .enumerate()
+                            .max_by(|(_, a), (_, b)| a.abs().total_cmp(&b.abs()))
+                            .unwrap()
+                            .0;
+                        assert!(
+                            (center..=center + 3).contains(&peak),
+                            "{name} at {rate}, peak {peak}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
 fn distributed_console_stages_retain_their_reference_levels() {
+    // CD and DAT rates run without the ultrasonic section. At higher
+    // rates the filtered stages retain their 96 kHz calibration.
+    for (name, cd, dat, high) in [
+        ("Console8BussHype", 0.952148, 0.497620, 0.116896),
+        ("Console8BussIn", 0.072945, 0.074859, -0.168445),
+        ("Console8BussOut", 5.253174, 5.253174, 5.025574),
+        ("Console8ChannelHype", 0.893783, 0.444177, 0.494602),
+        ("Console8ChannelIn", 0.023755, 0.025646, 0.067613),
+        ("Console8ChannelOut", 5.096375, 5.096373, 5.417704),
+        ("Console8LiteBuss", 5.323593, 5.325469, 4.936501),
+        ("Console8LiteChannel", 5.118841, 5.120628, 5.478975),
+        ("Console8SubHype", 0.952148, 0.497620, 0.314316),
+        ("Console8SubIn", 0.072945, 0.074859, -0.037021),
+        ("Console8SubOut", 5.096375, 5.096373, 5.292100),
+        ("PurestConsole2Buss", 0.048920, 0.048921, 0.163049),
+        ("PurestConsole2Channel", -0.047829, -0.047829, -0.090917),
+    ] {
+        check_rate_response(
+            name,
+            &rate_controls(name),
+            [cd, dat, high, high, high, high],
+            0.003,
+        );
+    }
     for (name, gain, tolerance) in [
-        ("Console0Buss", -3.278183, 0.02),
-        ("Console0Channel", 2.219639, 0.02),
         ("Console7Buss", -3.623766, 0.003),
         ("Console7Cascade", 10.660329, 0.007),
         ("Console7Channel", -2.044049, 0.003),
         ("Console7Crunch", 10.815243, 0.007),
-        ("Console8BussHype", 0.116896, 0.003),
-        ("Console8BussIn", -0.168445, 0.003),
-        ("Console8BussOut", 5.025574, 0.003),
-        ("Console8ChannelHype", 0.494602, 0.003),
-        ("Console8ChannelIn", 0.067613, 0.003),
-        ("Console8ChannelOut", 5.417704, 0.003),
-        ("Console8LiteBuss", 4.936501, 0.003),
-        ("Console8LiteChannel", 5.478975, 0.003),
-        ("Console8SubHype", 0.314316, 0.003),
-        ("Console8SubIn", -0.037021, 0.003),
-        ("Console8SubOut", 5.292100, 0.003),
         ("Hype", 0.420925, 0.05),
-        ("PurestConsole2Buss", 0.163049, 0.003),
-        ("PurestConsole2Channel", -0.090917, 0.003),
     ] {
         check_response(name, &rate_controls(name), gain, tolerance);
     }
+}
+
+#[test]
+fn nikola_retriggers_a_fixed_468_sample_discharge_at_every_rate() {
+    let mut fx = load(find("Nikola"));
+    for rate in RATES {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let mut left = [0.5; 1024];
+            left[0] = -0.5;
+            left[511] = -0.5;
+            let mut right = left;
+            for (l, r) in left.chunks_mut(131).zip(right.chunks_mut(131)) {
+                process(&mut fx, rate as f64, &[1., 1.], l, r);
+            }
+            assert_eq!(fx.latency(), 0);
+            for trigger in [1, 512] {
+                for (i, value) in [
+                    (0, 0.5),
+                    (1, 0.04339791654),
+                    (468, -0.00128189661),
+                    (469, 0.5),
+                ] {
+                    assert!(
+                        (left[trigger + i] - 0.5 * value).abs() < 1e-7,
+                        "{rate} Hz, offset {i}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn distortion_adds_averages_on_both_sides_of_the_curve() {
+    let mut fx = load(find("Distortion"));
+    // Density on the first frame is a sine between two cascades.
+    // Every active two-sample average halves its own initial input.
+    for (start, end, before, after) in [
+        (44_100., 49_999., 1, 0),
+        (50_000., 74_999., 2, 0),
+        (75_000., 99_999., 3, 0),
+        (100_000., 124_999., 4, 1),
+        (125_000., 149_999., 5, 1),
+        (150_000., 174_999., 6, 2),
+        (175_000., 192_000., 7, 2),
+    ] {
+        for rate in [start, end] {
+            for process in [Vst3::process, Vst3::process_f32] {
+                for wet in [0., 0.375, 1.] {
+                    fx.reset();
+                    let (mut l, mut r) = ([0.75], [-0.625]);
+                    process(&mut fx, rate, &[0.5, 0., 0.5, wet], &mut l, &mut r);
+                    assert_eq!(fx.latency(), 0);
+                    for (x, y) in [(0.75_f64, l[0]), (-0.625, r[0])] {
+                        let shaped = (x / 2_f64.powi(before)).sin() / 2_f64.powi(after);
+                        let expected = x + (shaped - x) * f64::from(wet);
+                        assert!((y - expected).abs() < 1e-7, "{rate} Hz, wet {wet}: {y}");
+                    }
+                }
+            }
+        }
+    }
+    // The same five tones at each rate through Spiral, using the
+    // corresponding binomial impulse responses before and after it.
+    check_rate_response(
+        "Distortion",
+        &rate_controls("Distortion"),
+        [8.038228, 8.120207, 8.188983, 8.249643, 8.290189, 8.337658],
+        0.003,
+    );
 }
 
 #[test]
 fn speaker_filters_averages_and_high_band_stages_keep_their_gain() {
     for (name, gain, tolerance) in [
         ("Cabs2", -3.369644, 0.003),
-        ("Distortion", 8.249643, 0.003),
         ("Hull", -0.298246, 0.003),
         ("HypersonX", -0.013914, 0.003),
         ("Hypersonic", 0.000000, 0.003),
-        ("Nikola", 5.693765, 0.065),
         ("PurestWarm2", -0.050878, 0.003),
         ("Shape", 0.156172, 0.003),
         ("SlewSonic", 2.238434, 0.003),
@@ -1407,6 +1745,18 @@ fn speaker_filters_averages_and_high_band_stages_keep_their_gain() {
 
 #[test]
 fn ultrasonic_sections_keep_the_same_treble_and_stop_band() {
+    for (name, cd, dat, high) in [
+        ("PurestConsole2Channel", -0.00068, -0.00068, -0.40006),
+        ("Console8ChannelHype", 8.27437, 7.24075, 7.23544),
+    ] {
+        let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+        for (rate, expected) in RATES.into_iter().zip([cd, dat, high, high, high, high]) {
+            for single in [false, true] {
+                let db = sine_gain(name, &p, rate, 15070., single);
+                assert!((db - expected).abs() < 0.01, "{name} at {rate} Hz: {db}");
+            }
+        }
+    }
     // The named 20 and 25 kHz filters are ten- and fourteen-pole
     // Butterworth cascades, both down 3.01 dB at the design corner.
     for (name, cutoff) in [("Ultrasonic", 20000.), ("Hypersonic", 25000.)] {
@@ -1424,8 +1774,6 @@ fn ultrasonic_sections_keep_the_same_treble_and_stop_band() {
         ("UltrasonicMed", -0.92118),
         ("UltrasonX", -0.73332),
         ("HypersonX", -0.27027),
-        ("PurestConsole2Channel", -0.40006),
-        ("Console8ChannelHype", 7.23544),
     ] {
         let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
         for rate in RATES {

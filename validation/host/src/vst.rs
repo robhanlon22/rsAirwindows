@@ -195,6 +195,18 @@ fn render(
         assert_eq!(processor.setupProcessing(&raw mut setup), kResultFalse);
     }
 
+    if desc.name == "Meltdown" {
+        crate::check_meltdown(|[l, r], edits| {
+            let wet = changes(0, edits.into());
+            process_block(&processor, format, Some(&wet), l, r).expect("Meltdown automation")
+        });
+        // SAFETY: The active processor stays live through stop and restart.
+        // The final event restored the default control before this reset.
+        unsafe {
+            assert_eq!(processor.setProcessing(0), kResultOk);
+            assert_eq!(processor.setProcessing(1), kResultOk);
+        }
+    }
     compare(&processor, desc, rate, format, &params, latency as usize);
 
     // SAFETY: The processor is still active and owned by this component.

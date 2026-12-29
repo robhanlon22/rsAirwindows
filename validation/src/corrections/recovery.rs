@@ -42,12 +42,30 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             for stage in 1..=5 {
                 for (ch, input) in [('L', 1), ('R', 2)] {
                     let gain = format!("c{stage}{ch}");
+                    let chain = (1..=stage)
+                        .map(|i| format!("c{i}{ch}"))
+                        .collect::<Vec<_>>()
+                        .join("*");
                     let delta = format!("trigger/speed{}", 6 - stage);
                     let marker = format!("{gain} += {delta};");
-                    replace(name,source,&marker,1,&format!(
-                        "{gain} = {gain} + {delta} <= 0. ? {gain}*0.5 : {gain} + {delta};
-                         if (fabs(*in{input}) < 1e-6 && {gain} < 1.) {gain} += (1. - {gain}) * (5. / getSampleRate());"
-                    ))?;
+                    replace(
+                        name,
+                        source,
+                        &marker,
+                        1,
+                        &format!(
+                            r"{gain} = {gain} + {delta} <= 0. ? {gain}*0.5 : {gain} + {delta};
+                            {{
+                                static double recovery=0.;
+                                if (fabs(*in{input})>=1e-6) {{
+                                    double t=std::clamp((.25-std::max({gain},2.*({chain})))*8.,0.,1.);
+                                    recovery=t*t*(3.-2.*t);
+                                }} else if ({gain}<1.) {{
+                                    {gain} += (1.-{gain}) * (5. / getSampleRate()) * recovery;
+                                }}
+                            }}"
+                        ),
+                    )?;
                 }
             }
         }

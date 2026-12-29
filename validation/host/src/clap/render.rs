@@ -153,6 +153,16 @@ pub(super) fn check(
         let mut processor = processor.start_processing()?;
         let defaults: Vec<_> = desc.params.iter().map(|p| p.default).collect();
         for precision in [SampleFormat::Single, SampleFormat::Double] {
+            if desc.name == "Meltdown" {
+                crate::check_meltdown(|input, edits| {
+                    let events = edits.map(|(at, value)| {
+                        change(at as u32, ClapId::new(0), desc.params[0].host_value(value))
+                    });
+                    process(&mut processor, precision, input, N, &events)
+                        .expect("Meltdown automation")
+                });
+                processor.reset();
+            }
             compare(
                 &mut processor,
                 desc,
@@ -280,6 +290,11 @@ fn compare(
             std::array::from_fn(|c| std::array::from_fn(|i| source(start + i)[c]));
         let actual = process(processor, precision, expected, N, &events)?;
         let [left, right] = &mut expected;
+        if split < N {
+            effect.scan_block(
+                &mut (0..N).map(|i| [left[i], right[i]].map(|x| precision.host_sample(x))),
+            );
+        }
         let mut wet = |params: &[f32], range: std::ops::Range<usize>| {
             let l = &mut left[range.clone()];
             let r = &mut right[range];

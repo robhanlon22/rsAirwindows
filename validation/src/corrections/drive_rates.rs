@@ -95,7 +95,29 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             &format!("static PhaseDelay priorL,priorR;{anchor}"),
         )?;
     }
-    if !matches!(name, "Drive" | "Density" | "Spiral2" | "DrumSlam") {
+    if name == "Spiral2" {
+        // Keep the native alternating banks and one-sample Presence
+        // history. Only a practically closed filter needs extra damping.
+        for bank in ["AL", "AR", "BL", "BR"] {
+            let cell = format!("iirSample{bank}");
+            let update = format!("{cell} = ({cell} * (1 - iirAmount))");
+            replace(
+                name,
+                source,
+                &update,
+                1,
+                &format!(
+                    r"if(iirAmount < .00002) {{
+                    double d=1.-iirAmount/.00002;
+                    {cell}=fabs({cell})<1.e-30 ? 0. : {cell}*(1.-d*d/128.);
+                }}
+                {update}"
+                ),
+            )?;
+        }
+        return Ok(());
+    }
+    if !matches!(name, "Drive" | "Density" | "DrumSlam") {
         return Ok(());
     }
     if drum {
@@ -109,35 +131,12 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             )?;
         }
     } else {
-        let coeff = if name == "Spiral2" {
-            "pow(B,3.0)"
-        } else {
-            "pow(B,3)"
-        };
-        replace(name, source, &format!("{coeff}/overallscale"), 1, coeff)?;
-    }
-    if name == "Spiral2" {
-        for ch in ['L', 'R'] {
-            let marker = format!("double drySample{ch} = inputSample{ch};");
-            replace(
-                name,
-                source,
-                &marker,
-                1,
-                &format!(
-                    "{marker}static PhaseDelay presence{ch};prevSample{ch}=presence{ch}.update(inputSample{ch},1.,getSampleRate(),1);"
-                ),
-            )?;
-        }
+        replace(name, source, "pow(B,3)/overallscale", 1, "pow(B,3)")?;
     }
     // In the original each update visits just one bank. Give the two
     // branches a common sequence of completed filter states and read
     // the update two design ticks back, including fractional host ages.
-    let marker = if name == "Spiral2" {
-        "if (flip)"
-    } else {
-        "if (fpFlip)"
-    };
+    let marker = "if (fpFlip)";
     let stages = &["AC", "BD", "EG", "FH"][..];
     for (stage, pair) in if drum { stages } else { &["AB"] }.iter().enumerate() {
         for ch in ['L', 'R'] {

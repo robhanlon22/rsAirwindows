@@ -11,7 +11,7 @@ use airwindows_dsp::{
     Kernel, Precision,
     delay::{FractionalTap, History},
     filters::angle::{Pole, Tuning},
-    math, noise, ramp,
+    math, noise,
 };
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
@@ -148,11 +148,11 @@ impl State {
     fn process(&mut self, raw: [f64; 2], settings: &Settings, rate: f64) -> [f64; 2] {
         // The normal Surface path follows the full repair behind the
         // click monitor. Advance both controls through the lookahead.
-        let listen = 1. - ramp::engagement(settings.wet);
-        let monitor = self.monitor.toward(listen, rate);
+        let listen = settings.wet == 0.;
+        let monitor = self.monitor.advance(listen, rate);
         let wet = self
             .mix
-            .at_rate(listen + (1. - listen) * settings.wet, rate);
+            .at_rate(if listen { 1. } else { settings.wet }, rate);
         let filtered = std::array::from_fn(|i| {
             self.channels[i]
                 .poles
@@ -235,6 +235,22 @@ impl Kernel<5> for State {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_zero_monitors_removed_clicks() {
+        for precision in [Precision::Single, Precision::Double] {
+            let mut state = State::default();
+            for wet in [0., f32::MIN_POSITIVE, 0.001, 0., 0.001] {
+                let mut l = [0.125; 256];
+                let mut r = [-0.125; 256];
+                state.render(precision, 44_100., &[0.5, 1., 1., 0., wet], &mut l, &mut r);
+                let expected = if wet == 0. { 0. } else { 0.125 };
+                assert!((l[255] - expected).abs() < 1e-7, "wet {wet}: {}", l[255]);
+                assert!((r[255] + expected).abs() < 1e-7);
+                assert!(l.windows(2).all(|w| (w[1] - w[0]).abs() < 0.002));
+            }
+        }
+    }
 
     #[test]
     fn each_tap_stays_in_the_recorded_window_at_every_span() {

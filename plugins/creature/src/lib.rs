@@ -3,15 +3,14 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, stages::StereoDepth};
+use airwindows_dsp::{Kernel, Precision, math, noise, stages::StereoDepth};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Driven<State, 3, 2, true>, 3, 0b100>;
+type Effect = airwindows_dsp::ramp::Continuous<State, 3, 0b100>;
 
-// The original has one base stage plus 32 at its unity ratio.
-// Rate conversion must not add nonlinear stages or change parity.
-const MAX_STAGES: usize = 33;
+// One base stage plus floor(32 * sqrt(192000 / 44100)) at maximum
+// Depth and the highest supported rate.
+const MAX_STAGES: usize = 67;
 
 struct State {
     depth: StereoDepth<MAX_STAGES>,
@@ -33,6 +32,17 @@ impl Default for State {
     }
 }
 
+// At full drive each pole can double DC. With 67 poles even a
+// 1e-21 residue can become audible. Fade in the wet excitation over
+// one rounding interval near unity, leaving dry audio and tails alone.
+fn excitation(x: f64) -> f64 {
+    if x.abs() >= f64::EPSILON {
+        x
+    } else {
+        x * math::smoothstep(x.abs() * (2. / f64::EPSILON) - 1.)
+    }
+}
+
 impl Kernel<3> for State {
     fn render(
         &mut self,
@@ -42,38 +52,48 @@ impl Kernel<3> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
+        const BLOCK: usize = 64;
         let [drive, depth, mix] = params.map(f64::from);
         let drive = 1.0 - (1.0 - drive).powf(5.0);
-        let stages = airwindows_dsp::stages::floor_depth(depth.powf(2.0) * 32.0 + 1.0);
+        let requested = depth.powf(2.0) * 32.0 * math::scale(rate).sqrt() + 1.0;
+        let stages = airwindows_dsp::stages::floor_depth(requested.min(MAX_STAGES as f64));
         let wet = mix * 2.0 - 1.0;
         let dry = (2.0 - mix * 2.0).min(1.0);
-        // At high Drive even a tiny value can grow through the remaining
-        // stages. After the silence hold, clear skipped stages on that side.
-        self.depth.active(
-            &mut self.history,
-            stages.ceil() as usize,
-            [left, right],
-            |sample, _| {
-                *sample = 0.;
-            },
-        );
-        for (l, r) in left.iter_mut().zip(right) {
-            let input = [*l, *r].map(noise::flush_tiny);
-            let drive = self.drive.at_rate(drive, rate);
-            // Store each stage with its output polarity. The odd sine
-            // then adds the previous tap instead of subtracting it.
-            // This lets complete neighbouring taps fade without a sign flip.
-            let signal =
-                self.selection
-                    .process_fractional(stages, rate, input, |i, mut frame, _| {
-                        for (sample, state) in frame.iter_mut().zip(&mut self.history[i]) {
-                            *sample = (*state + (*state + *sample).sin() * 0.5) * drive;
-                            *state = noise::flush_tiny(*sample * 0.5);
-                        }
-                        frame
-                    });
-            let frame = std::array::from_fn(|i| signal[i] * wet + input[i] * dry);
-            [*l, *r] = self.noise.output(frame, precision);
+        // The silence tracker must see the same signal as the cascade.
+        // Keep a short copy so the signed dry mix uses the original input.
+        let mut excited = [[0.; BLOCK]; 2];
+        for (left, right) in left.chunks_mut(BLOCK).zip(right.chunks_mut(BLOCK)) {
+            let frames = left.len();
+            for (dst, src) in excited.iter_mut().zip([&*left, &*right]) {
+                for (out, &x) in dst.iter_mut().zip(src) {
+                    *out = excitation(x);
+                }
+            }
+            self.depth.active(
+                &mut self.history,
+                stages.ceil() as usize,
+                [&excited[0][..frames], &excited[1][..frames]],
+                |sample, _| *sample = 0.,
+            );
+            for (j, (l, r)) in left.iter_mut().zip(right).enumerate() {
+                let input = [*l, *r].map(noise::flush_tiny);
+                let source = [excited[0][j], excited[1][j]];
+                let drive = self.drive.at_rate(drive, rate);
+                // Store each stage with its output polarity. The odd sine
+                // then adds the previous tap instead of subtracting it.
+                // This lets complete neighbouring taps fade without a sign flip.
+                let signal =
+                    self.selection
+                        .process_fractional(stages, rate, source, |i, mut frame, _| {
+                            for (sample, state) in frame.iter_mut().zip(&mut self.history[i]) {
+                                *sample = (*state + (*state + *sample).sin() * 0.5) * drive;
+                                *state = noise::flush_tiny(*sample * 0.5);
+                            }
+                            frame
+                        });
+                let frame = std::array::from_fn(|i| signal[i] * wet + input[i] * dry);
+                [*l, *r] = self.noise.output(frame, precision);
+            }
         }
     }
 }
@@ -94,7 +114,7 @@ fn brief_depth_returns_release_only_the_silent_channel() {
         let peak = [left, right]
             .map(|samples| samples[..frames].iter().fold(0_f64, |x, y| x.max(y.abs())));
         // The final tap stores half the output before parity correction.
-        (peak, state.history[MAX_STAGES - 1].map(|x| 2. * x.abs()))
+        (peak, state.history[32].map(|x| 2. * x.abs()))
     };
     for _ in 0..8 {
         render(1., 0.125, 1024);

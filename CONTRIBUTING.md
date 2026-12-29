@@ -592,12 +592,13 @@ image match. VST3 uses optimization level 1 for long tests with debug
 assertions and overflow checks. Workspace, native, recovery, and the
 two C++ comparison jobs run separately.
 
-For code changes and every push to `main`, native jobs build eight
+For code changes and every push to `main`, native jobs build nine
 effects per individual format. Linux and Windows exercise x86-64 and i686
 plug-ins in matching hosts, including the ConsoleX2Pre editor. Linux
 and 32-bit Windows compare the selection with Rust. macOS renders four
-plug-ins per individual format. These checks also run on a package cache
-hit. The AUv3, LV2, and Rack jobs check complete catalogs.
+plug-ins per individual format and compares Meltdown’s Audio Unit with
+its Rust kernel across automation edits. These checks also run on a
+package cache hit. The AUv3, LV2, and Rack jobs check complete catalogs.
 
 Merging and publishing require CodeQL and `verify`. Verification covers
 workflow pins, lint, release rehearsal, Rustdoc, the shared guide parser,

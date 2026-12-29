@@ -92,7 +92,15 @@
       "U011"
     ],
     "effects": [
-      "BezEQ2",
+      "BezEQ2"
+    ],
+    "note": "Mid at zero still cuts the treble. The original also cut it at very small positive settings. Here any positive Mid setting restores Treble without amplifying audio already in the delay."
+  },
+  {
+    "records": [
+      "U011"
+    ],
+    "effects": [
       "ConsoleHChannel",
       "ConsoleHPre",
       "ConsoleX2Channel",
@@ -1656,7 +1664,7 @@
     "effects": [
       "Point"
     ],
-    "note": "The effect softens an expanded attack if it would exceed half scale and more than double its level after Input Trim. Quiet attacks keep the original gain. The output can still exceed full scale."
+    "note": "An expanded attack keeps its original level through full scale. Above that, the guard limits boosts greater than 2× to protect against extreme peaks. The output can still exceed full scale."
   },
   {
     "records": [
@@ -1885,14 +1893,14 @@
     "effects": [
       "Slew4"
     ],
-    "note": "The plug-in reports its lookahead to the host and keeps the same delay in bypass. The delay is two samples at 44.1 kHz, rounded up to three at 48 kHz."
+    "note": "The plug-in reports its two samples of lookahead to the host and keeps the same delay in bypass."
   },
   {
     "records": [],
     "effects": [
       "SampleDelay"
     ],
-    "note": "You can type zero or a fractional offset. Coarse Delay and Fine Delay add together, then round down in steps of one sample at 44.1 kHz (about 0.02268 ms). Fractional Delay blends toward the next step."
+    "note": "You can type zero or a fractional offset. Coarse Delay uses milliseconds. Fine Delay and Fractional Delay use samples at the project rate."
   },
   {
     "records": [],
@@ -1936,17 +1944,25 @@
   {
     "records": [],
     "effects": [
+      "ClipOnly",
+      "DitherMeDiskers",
+      "DitherMeTimbers",
+      "RawGlitters",
+      "RawTimbers"
+    ],
+    "note": "The plug-in reports one sample of lookahead to the host. Bypass keeps that one-sample delay."
+  },
+  {
+    "records": [],
+    "effects": [
       "ADClip9",
       "BeziComp",
       "BeziCompMono",
-      "ClipOnly",
       "ClipOnly2",
       "ClipOnly3",
       "ClipSoftly",
       "Console8BussOut",
       "Console8LiteBuss",
-      "DitherMeDiskers",
-      "DitherMeTimbers",
       "FatEQ",
       "FinalClip",
       "Isolator3",
@@ -1956,15 +1972,11 @@
       "PointyDeluxe",
       "Pressure5",
       "PunchyDeluxe2",
-      "RawGlitters",
-      "RawTimbers",
       "StudioTan",
       "ToTape7",
       "ToTape7Mono",
       "ToTape8",
       "ToTape8Mono",
-      "ToTape9",
-      "ToTape9Mono",
       "X2Buss"
     ],
     "note": "The plug-in reports its fixed latency to the host, including one sample of lookahead at its internal rate. The number of samples depends on your session rate. Bypass keeps that fixed delay."
@@ -2314,13 +2326,14 @@
   },
   {
     "records": [
+      "U045",
       "U073",
       "I014"
     ],
     "effects": [
       "Creature"
     ],
-    "note": "At high Drive, moving Depth up and down in silence could cause a loud burst even after the last move. Each channel clears unused stages after about 46 ms of quiet (2,048 samples at 44.1 kHz)."
+    "note": "At high Drive, moving Depth up and down in silence could cause a loud burst even after the last move. Each channel clears unused stages after 2,048 quiet project samples. Tiny rounding errors near silence no longer excite the cascade. The dry signal and existing tails pass through."
   },
   {
     "records": [
@@ -2958,7 +2971,7 @@
     "effects": [
       "Channel5"
     ],
-    "note": "In single precision, a repeating signal could build up a DC offset that survived a mute. Each rounding error carries over just once. Turning Output to minimum clears it."
+    "note": "In single precision, a repeating signal could build up a DC offset that survived a mute. The accumulated correction is limited to −100 dBFS and clears on mute or sustained silence. A run of rounding errors in one direction can no longer build up indefinitely."
   },
   {
     "records": [
@@ -3094,7 +3107,16 @@
       "I014"
     ],
     "effects": [
-      "Beam",
+      "Beam"
+    ],
+    "note": "A fading note can keep its grain even below half an output step. To stop a stuck step on silence, each channel clears its history after about 46.4 ms below half a step at −120 dBFS or quieter."
+  },
+  {
+    "records": [
+      "U150",
+      "I014"
+    ],
+    "effects": [
       "Dark"
     ],
     "note": "A fading signal or low background noise could leave a single step repeating, especially at high Resolution Loss. Each channel returns to zero after about 46.4 ms below half an output step (2,048 consecutive samples at 44.1 kHz)."
@@ -3507,7 +3529,7 @@
       "PurestConsole2Buss",
       "PurestConsole2Channel"
     ],
-    "note": "The 30 kHz filter stays active at an internal rate of 96 kHz. Changing the project rate no longer switches the filter in and out or brings back a fragment of earlier audio."
+    "note": "At high session rates the 30 kHz filter runs at 96 kHz. Switching to a lower rate that skips the filter clears its history so earlier audio cannot return."
   },
   {
     "records": [
@@ -3537,7 +3559,7 @@
       "Console8SubIn",
       "Console8SubOut"
     ],
-    "note": "The original switched off its 24 kHz filter at 49 kHz and below. Running the filter at 96 kHz keeps it active across project rates, so a transient can fade without leaving audio to resurface later."
+    "note": "The 24 kHz filter switches off at 49 kHz and below. It drops the old filter history so the next high-rate passage starts cleanly."
   },
   {
     "records": [
@@ -3776,7 +3798,7 @@
       "ConsoleX2Channel",
       "ConsoleX2Buss"
     ],
-    "note": "In direct Rust use, returning to a higher rate without a reset could replay old samples. The averages use recent audio through rate changes. AU and VST3 already reset on a rate change."
+    "note": "In direct Rust use, returning to a higher rate without a reset could replay old samples. The averages no longer recall audio left over from the previous rate. AU and VST3 already reset on a rate change."
   },
   {
     "records": [
@@ -4518,7 +4540,7 @@
       "Energy",
       "Energy2"
     ],
-    "note": "With Hiss (2 samples at 44.1 kHz) set to −1, 32-bit dither adds no noise to silent output samples at startup."
+    "note": "With Hiss set to −1, 32-bit dither adds no noise to silent output samples at startup."
   },
   {
     "records": [
@@ -5217,7 +5239,7 @@
     "effects": [
       "Slew4Mod"
     ],
-    "note": "Each channel has its own detector. Both measure changes over the same time as rsSlew4 and use the same sensitivity at high frequencies."
+    "note": "Each channel has its own detector. The detector and smoothing stages keep their 44.1 kHz timing as the project rate changes."
   },
   {
     "records": [],
@@ -5230,7 +5252,6 @@
     "records": [],
     "effects": [
       "XRegion",
-      "ZRegion",
       "ZRegion2"
     ],
     "note": "Filter Depth starts at one stage. At that setting, the first band stays active while the other four fade all the way to silence. Those bands could previously cut out just before the fade ended."
@@ -5301,7 +5322,7 @@
     "effects": [
       "Podcast"
     ],
-    "note": "After an overload, a pause releases the gain reduction so the next passage stays audible."
+    "note": "Pauses hold the gain reached on ordinary speech. If an overload drives a stage close to silence, the pause lets that stage recover so the next passage stays audible."
   },
   {
     "records": [
@@ -5362,7 +5383,6 @@
       "U187"
     ],
     "effects": [
-      "Fracture2",
       "Zoom",
       "Hypersoft",
       "Tube",
@@ -5438,9 +5458,6 @@
     ],
     "effects": [
       "Balanced",
-      "BitShiftGain",
-      "BitShiftPan",
-      "BitDualPan",
       "Console0Channel",
       "Console0Buss",
       "ConsoleLAChannel",
@@ -5558,7 +5575,7 @@
       "Gatelope",
       "Gatelinked"
     ],
-    "note": "A new attack starts on the sample that triggers the gate. It briefly overlaps the preceding release so the old tail can finish fading."
+    "note": "An isolated attack opens the gate immediately. If the filters still hold sound from a previous stroke, the new attack briefly overlaps its release."
   },
   {
     "records": [
@@ -5619,8 +5636,6 @@
       "CStrip2",
       "EQ",
       "Density3",
-      "Capacitor",
-      "Capacitor2",
       "VoiceTrick",
       "Gatelope",
       "Gatelinked"
@@ -5655,9 +5670,7 @@
       "U207"
     ],
     "effects": [
-      "MV",
       "MV2",
-      "BrightAmbience2",
       "BrightAmbience3"
     ],
     "note": "Changing the project rate keeps the echoes the same distance apart in time. A short transient between two room updates still reaches the reverb."
@@ -5670,7 +5683,7 @@
       "MV",
       "MV2"
     ],
-    "note": "Moving Depth blends the change into both the sound you hear immediately and the next echo. Brightness and Feedback also ease into their new settings."
+    "note": "Moving Depth blends the change into both the sound you hear immediately and the next echo. Brightness eases into its new setting. Feedback still switches in exact steps."
   },
   {
     "records": [
@@ -5741,10 +5754,7 @@
       "U207"
     ],
     "effects": [
-      "Infinity",
-      "Infinity2",
       "MatrixVerb",
-      "NonlinearSpace",
       "Reverb"
     ],
     "note": "The first reflections keep their timing across project rates. Predelay and modulation also follow the room’s 44.1 kHz timing wherever they’re part of the effect."
@@ -5777,7 +5787,15 @@
       "U212"
     ],
     "effects": [
-      "Echojam",
+      "Echojam"
+    ],
+    "note": "Speed still offers different echo spacings at higher sample rates. When you change Speed between repeats, the delay carries the unused fraction of a sample into the next interval."
+  },
+  {
+    "records": [
+      "U212"
+    ],
+    "effects": [
       "WoodenChest",
       "WoodenBox"
     ],
@@ -6057,10 +6075,7 @@
       "ConsoleHPre",
       "ConsoleX2Buss",
       "ConsoleX2Channel",
-      "ConsoleX2Pre",
-      "TapeHack2",
-      "ToTape9",
-      "ToTape9Mono"
+      "ConsoleX2Pre"
     ],
     "note": "At 88.2 and 176.4 kHz, extra averaging stages could suddenly darken the sound. Crossing those rates no longer switches in extra smoothing."
   },
@@ -6298,20 +6313,11 @@
       "XHighpass",
       "XLowpass",
       "XBandpass",
-      "ZLowpass",
-      "ZHighpass",
-      "ZNotch",
-      "ZBandpass",
-      "YNotBandpass",
-      "YNotLowpass",
-      "YNotHighpass",
-      "YNotNotch",
       "Biquad",
       "BiquadOneHalf",
       "BiquadDouble",
       "BiquadTriple",
-      "BiquadStereo",
-      "Isolator"
+      "BiquadStereo"
     ],
     "note": "A short fade smooths sudden changes in blend or level, reducing the risk of clicks."
   },
@@ -6398,7 +6404,6 @@
       "U238"
     ],
     "effects": [
-      "SlewOnly",
       "SlewSonic",
       "Ditherbox",
       "Monitoring",
@@ -6447,12 +6452,7 @@
       "XHighpass",
       "XBandpass",
       "XNotch",
-      "ZLowpass",
-      "ZHighpass",
-      "ZBandpass",
-      "ZNotch",
-      "XRegion",
-      "ZRegion"
+      "XRegion"
     ],
     "note": "Small cutoff changes blend together during a sweep. When you lower the cutoff quickly, the filter still damps the previous note."
   },
@@ -6506,7 +6506,6 @@
       "U194"
     ],
     "effects": [
-      "BitShiftGain",
       "Balanced"
     ],
     "note": "Large boosts with Bit Shift start more gently. The gain reaches the selected power of two in about 2 ms."
@@ -6537,7 +6536,6 @@
     ],
     "effects": [
       "CStrip",
-      "PurestEcho",
       "ADT",
       "Vibrato"
     ],
@@ -6640,11 +6638,10 @@
       "I021"
     ],
     "effects": [
-      "SampleDelay",
       "SampleUndelay",
       "Golem"
     ],
-    "note": "Delays keep their 44.1 kHz duration. rsSampleDelay and rsSampleUndelay show Fine Delay and Fractional Delay in milliseconds. rsGolem keeps recording both mics as you switch sides."
+    "note": "Delays keep their 44.1 kHz duration. rsSampleUndelay shows Fine Delay and Fractional Delay in milliseconds. rsGolem keeps recording both mics as you switch sides."
   },
   {
     "records": [
@@ -6670,7 +6667,7 @@
       "BiquadOneHalf",
       "BiquadNonLin"
     ],
-    "note": "Frequency reads in Hz and keeps its 44.1 kHz tuning. At higher rates the plug-in reports about 1.1 ms of latency. In rsBiquadOneHalf, the second peak still mirrors the first across 11.025 kHz."
+    "note": "Frequency shows the cutoff as a percentage of Nyquist. In rsBiquadOneHalf it shows the lower peak. The second peak mirrors it across half of Nyquist."
   },
   {
     "records": [
@@ -6687,8 +6684,6 @@
     ],
     "effects": [
       "NodeDither",
-      "TapeDither",
-      "PaulDither",
       "PaulWide",
       "BuildATPDF",
       "DoublePaul",
@@ -6720,8 +6715,7 @@
       "ConsoleX2Pre",
       "ConsoleXBuss",
       "ConsoleXChannel",
-      "ConsoleXPre",
-      "TapeHack2"
+      "ConsoleXPre"
     ],
     "note": "Drive and filtering follow the 96 kHz response. In rsConsoleXChannel, rsConsoleXPre and rsConsoleXBuss, stereo linking can reduce the higher compressor gain only as far as the lower one."
   },
@@ -6769,16 +6763,6 @@
   },
   {
     "records": [
-      "I024"
-    ],
-    "effects": [
-      "Console0Buss",
-      "Console0Channel"
-    ],
-    "note": "The two averaging stages keep their 96 kHz spacing. Their notch stays at 48 kHz, so it no longer moves down toward the audible treble in a 44.1 or 48 kHz project."
-  },
-  {
-    "records": [
       "U258"
     ],
     "effects": [
@@ -6808,7 +6792,7 @@
       "PurestConsole2Buss",
       "PurestConsole2Channel"
     ],
-    "note": "Moving a session between 48 and 96 kHz used to switch the high-frequency filters on or off, changing the brightness even below the cutoff. The filters stay active at both rates."
+    "note": "When the ultrasonic filters are active, they and the curves around them run together at 96 kHz. At 44.1 and 48 kHz you hear the original unfiltered circuit."
   },
   {
     "records": [
@@ -6829,8 +6813,6 @@
       "U261"
     ],
     "effects": [
-      "Distortion",
-      "Nikola",
       "Shape",
       "PurestWarm2",
       "Tube",
@@ -6933,7 +6915,6 @@
       "U207"
     ],
     "effects": [
-      "BrightAmbience2",
       "BrightAmbience3",
       "StarChild",
       "StarChild2"
@@ -7020,8 +7001,7 @@
       "I027"
     ],
     "effects": [
-      "DeBez",
-      "Pockey2"
+      "DeBez"
     ],
     "note": "The reduction ratio uses a 44.1 kHz clock. Raising the project rate no longer transposes the pattern of alias tones at a given setting."
   },
@@ -7030,8 +7010,6 @@
       "I028"
     ],
     "effects": [
-      "Average",
-      "AverMatrix",
       "GrooveWear",
       "CrunchyGrooveWear"
     ],
@@ -7091,7 +7069,7 @@
       "ZRegion",
       "ZRegion2"
     ],
-    "note": "Drive and decay follow the 44.1 kHz response at other rates, including the strength of any resonant peak. The buffer size no longer sets how long a control change takes."
+    "note": "Drive and decay follow the 44.1 kHz response at other rates, including the strength of any resonant peak. The second-generation filters smooth their controls for the same length of time at any buffer size."
   },
   {
     "records": [
@@ -7138,11 +7116,10 @@
       "I031"
     ],
     "effects": [
-      "Isolator",
       "Isolator2",
       "Isolator3"
     ],
-    "note": "Sweeps keep their 44.1 kHz range. Frequency fades into bypass in rsIsolator and rsIsolator2. In rsIsolator3, lowering Isolation releases stored energy gradually to prevent a burst."
+    "note": "Sweeps keep their 44.1 kHz range. In rsIsolator2, Frequency fades into bypass. In rsIsolator3, lowering Isolation releases stored energy gradually to prevent a burst."
   },
   {
     "records": [
@@ -7210,8 +7187,6 @@
       "I034"
     ],
     "effects": [
-      "Lowpass2",
-      "Highpass2",
       "Holt",
       "Holt2",
       "Kalman"
@@ -7266,14 +7241,13 @@
       "U280"
     ],
     "effects": [
-      "ClipOnly",
       "ClipOnly2",
       "ClipOnly3",
       "ClipSoftly",
       "FinalClip",
       "ADClip9"
     ],
-    "note": "Latency is one 44.1 kHz sample rounded up at the project rate. In rsClipOnly and rsClipOnly2, unclipped samples cancel against the delayed input. Peak gain and release stay consistent even in rsADClip9’s monitor modes."
+    "note": "Latency is one 44.1 kHz sample rounded up at the project rate. In rsClipOnly2, unclipped samples cancel against the delayed input. Peak gain and release stay consistent even in rsADClip9’s monitor modes."
   },
   {
     "records": [
@@ -7332,15 +7306,6 @@
   },
   {
     "records": [
-      "U286"
-    ],
-    "effects": [
-      "ElectroHat"
-    ],
-    "note": "Crossing 64 kHz used to double each step’s duration, dropping the hat’s pitch. Rhythm, pitch and brightness follow the 44.1 kHz pattern at higher rates."
-  },
-  {
-    "records": [
       "I037"
     ],
     "effects": [
@@ -7357,17 +7322,16 @@
     "effects": [
       "BrightAmbience"
     ],
-    "note": "All 657 reflections keep their 96 kHz spacing at other rates, from the first cluster to the tail. Sweeping Sustain fades reflections in and out."
+    "note": "Sweeping Sustain fades between complete groups of reflections. Each group keeps its own output limit during the fade."
   },
   {
     "records": [
       "U287"
     ],
     "effects": [
-      "Creature",
       "Disintegrate"
     ],
-    "note": "Depth in rsCreature and Layers in rsDisintegrate give more consistent breakup across rates. New stages fade in at a controlled level. Changing rates no longer flips rsCreature’s output polarity."
+    "note": "Layers gives more consistent breakup across rates. New layers fade in at a controlled level."
   },
   {
     "records": [
@@ -7481,22 +7445,12 @@
       "U238"
     ],
     "effects": [
-      "SlewOnly",
       "Ditherbox",
       "Monitoring",
       "Monitoring2",
       "Monitoring3"
     ],
     "note": "Doubling the project rate used to halve the level of a steady slope. Consonants keep their brightness across rates, including in the Monitoring series’ Slew mode and rsDitherbox’s Slew Only."
-  },
-  {
-    "records": [
-      "U298"
-    ],
-    "effects": [
-      "Bite"
-    ],
-    "note": "Bite reports four samples of delay at 44.1 kHz and nine at 96 kHz. With bypass compensation, switching it in changes the attack without shifting it in time."
   },
   {
     "records": [
@@ -7522,24 +7476,6 @@
   },
   {
     "records": [
-      "U299"
-    ],
-    "effects": [
-      "Slew4"
-    ],
-    "note": "The smoothing still rejects 22.05 kHz at higher rates. At Slew Reduction 0%, the delay is two samples at 44.1 kHz, three at 48 kHz, five at 96 kHz and nine at 192 kHz."
-  },
-  {
-    "records": [
-      "U300"
-    ],
-    "effects": [
-      "Aura"
-    ],
-    "note": "Voicing responds to sharp edges consistently across rates. At partial Dry/Wet settings, the dry signal stays aligned and retains its full bandwidth."
-  },
-  {
-    "records": [
       "U301"
     ],
     "effects": [
@@ -7554,7 +7490,6 @@
       "U302"
     ],
     "effects": [
-      "Slew2",
       "EverySlew"
     ],
     "note": "At higher rates, the plug-in delays the dry signal to match the limited one. In rsEverySlew, Invert/Dry/Wet at −100% lets you hear the difference."
@@ -7609,7 +7544,7 @@
   },
   {
     "records": [
-      "U305"
+      "U126"
     ],
     "effects": [
       "Podcast"
@@ -7750,10 +7685,9 @@
       "U311"
     ],
     "effects": [
-      "Air",
-      "Energy"
+      "Air"
     ],
-    "note": "The bands keep their 44.1 kHz tuning. Stereo cymbals retain the full treble of the dry signal even when you subtract the processed sound in rsEnergy."
+    "note": "The bands keep their 44.1 kHz tuning. The dry signal retains the full treble of the input."
   },
   {
     "records": [
@@ -7859,10 +7793,9 @@
       "U207"
     ],
     "effects": [
-      "MV",
       "MV2"
     ],
-    "note": "In rsMV and rsMV2, echoes at Depth 4%, Brightness 100% and Feedback 0% stay about 47.35 ms apart, or 2,088 samples at 44.1 kHz. Moving Depth fades stages in or out without skipping the attack."
+    "note": "In rsMV2, echoes at Depth 4%, Brightness 100% and Feedback 0% stay about 47.35 ms apart, or 2,088 samples at 44.1 kHz. Moving Depth fades stages in or out without skipping the attack."
   },
   {
     "records": [
@@ -7918,13 +7851,10 @@
       "U207"
     ],
     "effects": [
-      "Infinity",
-      "Infinity2",
       "MatrixVerb",
-      "Reverb",
-      "NonlinearSpace"
+      "Reverb"
     ],
-    "note": "Delay and damping keep their 44.1 kHz timing. Dry/Wet 0% in rsMatrixVerb and Wet 0% in rsReverb stop the send while reflections ring out. In rsInfinity, Dry/Wet also turns down the return."
+    "note": "Delay and damping keep their 44.1 kHz timing. Dry/Wet 0% in rsMatrixVerb and Wet 0% in rsReverb stop the send while reflections ring out."
   },
   {
     "records": [
@@ -7933,7 +7863,6 @@
     "effects": [
       "Cans",
       "CansAW",
-      "Echojam",
       "WoodenBox",
       "WoodenChest",
       "Galactic2"
@@ -8055,8 +7984,6 @@
       "U205"
     ],
     "effects": [
-      "Capacitor",
-      "Capacitor2",
       "VoiceTrick"
     ],
     "note": "Even fully open or nearly closed, the filters keep their 44.1 kHz response. rsVoiceTrick still sends opposite polarities of the same filtered mono signal to the two ears."
@@ -8426,8 +8353,7 @@
     ],
     "effects": [
       "Density",
-      "Drive",
-      "Spiral2"
+      "Drive"
     ],
     "note": "Highpass gives a consistent bass cut across rates. In rsDensity, the next stage fades in near Density 1.414, or (1 + √2) / 5 of the knob’s travel."
   },
@@ -8572,15 +8498,6 @@
   },
   {
     "records": [
-      "U355"
-    ],
-    "effects": [
-      "Sweeten"
-    ],
-    "note": "The 12.02 kHz harmonic of a 6.01 kHz sine holds its level across rates. Each Sweeten step doubles the harmonic contribution smoothly, including the final step."
-  },
-  {
-    "records": [
       "U356"
     ],
     "effects": [
@@ -8660,11 +8577,19 @@
       "ToTape7",
       "ToTape7Mono",
       "ToTape8",
-      "ToTape8Mono",
+      "ToTape8Mono"
+    ],
+    "note": "Head Bump changes smoothly on a sustained bass line. Tape and limiter timing stay at 44.1 kHz. The reported delay includes lookahead for an aligned bypass."
+  },
+  {
+    "records": [
+      "U362"
+    ],
+    "effects": [
       "ToTape9",
       "ToTape9Mono"
     ],
-    "note": "Head Bump changes smoothly on a sustained bass line. Tape and limiter timing stay at 44.1 kHz. The reported delay includes lookahead for an aligned bypass."
+    "note": "Head Bump changes smoothly on sustained notes. The limiter looks ahead one sample at every session rate. Bypass keeps that one-sample delay."
   },
   {
     "records": [
@@ -8685,15 +8610,6 @@
       "MSFlipTimer"
     ],
     "note": "Changing Interval halfway through a turn keeps you halfway through the new one. The timer carries fractions of a sample forward. Every fade lasts 100 ms, including the opening fade to normal stereo."
-  },
-  {
-    "records": [
-      "I043"
-    ],
-    "effects": [
-      "Meltdown"
-    ],
-    "note": "A peak affects nearby notes over a scan of about 5.8 ms regardless of buffer size. Reported latency rounds that time up to a whole sample, even at Dry/Wet 0%."
   },
   {
     "records": [
@@ -8753,8 +8669,6 @@
       "U368"
     ],
     "effects": [
-      "Console0Buss",
-      "Console0Channel",
       "ConsoleMCChannel",
       "ConsoleMDChannel",
       "ResEQ2",
@@ -8768,21 +8682,9 @@
       "U369"
     ],
     "effects": [
-      "RawGlitters",
-      "RawTimbers",
       "StudioTan"
     ],
     "note": "Only samples about 22.7 microseconds before and after the center need interpolation. Reported latency rises from one sample at 44.1 kHz to five at 192 kHz."
-  },
-  {
-    "records": [
-      "U369"
-    ],
-    "effects": [
-      "DitherMeDiskers",
-      "DitherMeTimbers"
-    ],
-    "note": "Rounding keeps its timing on a sharp attack or rising sine. Both plug-ins report their lookahead. Each sample lands on a 16-bit step in rsDitherMeDiskers or a 24-bit step in rsDitherMeTimbers."
   },
   {
     "records": [
@@ -8909,7 +8811,6 @@
       "U238"
     ],
     "effects": [
-      "SlewOnly",
       "Ditherbox",
       "Monitoring",
       "Monitoring2",
@@ -9029,15 +8930,6 @@
   },
   {
     "records": [
-      "U299"
-    ],
-    "effects": [
-      "Slew4"
-    ],
-    "note": "Lookahead stays aligned on sharp treble bursts across rates. The smoothing stages keep tracking the signal even as Slew Reduction returns to zero."
-  },
-  {
-    "records": [
       "U384"
     ],
     "effects": [
@@ -9132,7 +9024,7 @@
       "DeCrackle",
       "DeNoise"
     ],
-    "note": "Dry/Wet at 0% still solos the removed signal. The regular mix fades in over the first 1/127 of travel, avoiding a jump just above zero."
+    "note": "Only Dry/Wet at exactly 0% solos the removed signal. Moving away from zero fades back to the regular mix over 2 ms, even at very low settings."
   },
   {
     "records": [
@@ -9610,7 +9502,7 @@
     "effects": [
       "Fracture2"
     ],
-    "note": "Drive and Fracture blend the old and new waveforms. At high Fracture settings, nearby Drive values can still sound very different once the fade ends."
+    "note": "Drive blends the old and new waveforms. At high Fracture settings, nearby Drive values can still sound very different once the fade ends. Fracture switches stages immediately."
   },
   {
     "records": [
@@ -9750,7 +9642,7 @@
     "effects": [
       "Distortion"
     ],
-    "note": "Switching Mode blends the two distortion curves before smoothing the result. A brief switch back keeps the processed and direct signals aligned."
+    "note": "Switching Mode blends the two distortion curves over 2 ms to prevent a click. At 100 kHz and above, the output averages follow the blend."
   },
   {
     "records": [
@@ -9958,7 +9850,7 @@
       "Isolator",
       "Isolator2"
     ],
-    "note": "The crossover fades to dry over the last 1/127 of travel toward bypass. For bypass, set Frequency and Low to 100% and High to 0%. In rsIsolator2, set Resonance to 0% as well."
+    "note": "The crossover fades to dry over the last 1/127 of travel toward bypass. For bypass, set Frequency and Low to 100% and High to 0%. In rsIsolator2 also set Resonance to 0%."
   },
   {
     "records": [
@@ -10140,7 +10032,7 @@
       "ConsoleHChannel",
       "ConsoleHPre"
     ],
-    "note": "As a hit fades out, tiny rounding errors no longer restart the crush noise. The noise remains part of the sound while audio is playing."
+    "note": "A resonant band can keep its grain after the input stops. As the band dies away, the crush fades out and tiny rounding errors can’t restart it."
   },
   {
     "records": [
@@ -10164,8 +10056,7 @@
   {
     "records": [],
     "effects": [
-      "Edge",
-      "Creature"
+      "Edge"
     ],
     "note": "Conversion filters suppress extra tones before high gain can amplify them. Latency is 61 samples at 48 kHz and 121 at 96 kHz. At 44.1 kHz there’s no conversion or delay."
   },
@@ -10174,7 +10065,7 @@
     "effects": [
       "Creature"
     ],
-    "note": "Test extreme settings offline with monitoring muted. Start with Drive low on sustained notes. At maximum Depth, 33 stages can turn 32-bit floating-point rounding noise into audible bass."
+    "note": "Test extreme settings offline with monitoring muted. Start with Drive low on sustained notes. At maximum Depth, the cascade can turn 32-bit floating-point rounding noise into audible bass."
   },
   {
     "records": [],

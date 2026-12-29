@@ -14,13 +14,69 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
-| Upstream (U) | 453 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port (P) | 189 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Upstream | 447 | The failure mechanism appears in the inherited algorithm or implementation. |
+| Port | 190 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 156 | Intermediate revisions introduced 128 processor errors, 10 API errors, 3 host errors and 15 tooling errors. |
-| Intentional (I, U027 and U203) | 46 | Selected behavior retained or changed for sound, timing, identity or compatibility. |
+| Intentional | 51 | Selected behavior retained or changed for sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **798 defect families**. The 345 port findings span 223 processor changes, 36 shared API issues, 47 host integration issues and 39 build or validation issues. The upstream and fork counts cover different kinds of work.
+The audit attributes **793 defect families**. The 346 port findings span 224 processor changes, 36 shared API issues, 47 host integration issues and 39 build or validation issues. The upstream and fork counts cover different kinds of work.
+
+## Restoring documented behavior
+
+The [unmodified-source comparisons](README.md#compare-intentional-behavior-with-unmodified-upstream)
+cover 89 processors. Each comparison starts with Chris Johnson’s code at
+[`2b01569`](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89).
+The [reference rates](design-rates.csv) identify useful comparison points.
+When the description calls for consecutive samples, changing the host rate
+can change the sound. The older measurements below still describe the
+revisions that produced them.
+
+**High confidence from Chris’s descriptions.** The articles specify a
+control response, a timing relationship or a difference between versions.
+The links point to the evidence in Airwindopedia.
+
+| Behavior and evidence | Restored behavior | Protection retained |
+| --- | --- | --- |
+| [Isolator](../Airwindopedia.txt#L3478-L3486), [Highpass2](../Airwindopedia.txt#L3151-L3153), [Lowpass2](../Airwindopedia.txt#L3973-L3975) | Follow host Nyquist. The first Isolator takes High and Low edits immediately, including complementary gain changes. | Pole retuning, cutoff limits, the narrow Isolator endpoint guard and partial-depth fades in the other two filters. |
+| [Biquad](../Airwindopedia.txt#L492), [Double](../Airwindopedia.txt#L524), [Triple](../Airwindopedia.txt#L598), [OneHalf](../Airwindopedia.txt#L566), [NonLin](../Airwindopedia.txt#L550) and BiquadStereo | Display Frequency as a percentage of Nyquist and track it across rates. The two OneHalf banks reflect the lower peak around a quarter of the sample rate. | Keep the normalized automation values, cutoff floor, pole transfers and independent filter states through a mode change. |
+| [Capacitor and Capacitor2](../Airwindopedia.txt#L910-L932), [Distortion](../Airwindopedia.txt#L2142-L2146) | Rotate the six capacitor banks in host samples so the characteristic notch follows one third of the sample rate. Change the pre- and post-distortion averaging stages at the original rates. | Keep the chase timing, modulation ceiling, cleared inactive stages and shaper crossfade. |
+| [BrightAmbience](../Airwindopedia.txt#L708) and [BrightAmbience2](../Airwindopedia.txt#L712-L726) | A higher rate shortens the reflections. The third version adds undersampling and retains its calibration. | Keep the wider accumulator, corrected wrap, moving cluster fades and feedback protection. |
+| [RawTimbers and RawGlitters](../Airwindopedia.txt#L5123-L5138), [DitherMeTimbers and DitherMeDiskers](../Airwindopedia.txt#L2269-L2292) | Round the middle of three consecutive samples with one frame of latency. | Keep the upper code limit, silence handling, resolution changes and overload discharge. StudioTan keeps its aligned modes. |
+| [YNot](../Airwindopedia.txt#L7062-L7110), [original Z filters](../Airwindopedia.txt#L7190), [ZRegion](../Airwindopedia.txt#L7260-L7262) | Step all four YNot filters, ZLowpass, ZHighpass, ZBandpass, ZNotch and ZRegion. Match the wet switch to the arriving audio. The smoother successors stay separate. | Frequency floors, filter-state bounds, band-limited conversion and dry alignment. |
+| [PurestEcho](../Airwindopedia.txt#L5005), [Fracture2](../Airwindopedia.txt#L2899), [Slew and GoldenSlew](../Airwindopedia.txt#L3003) | Switch delay time, fracture order and the voltage hold on the edited sample. | Correct tap wrapping, smoothing on the other Fracture2 controls and the existing slew processing rates. |
+| [Meltdown](../Airwindopedia.txt#L4131-L4153) | Scan both channels of the supplied buffer before writing any output. Each peak can change gain earlier in that buffer. No extra latency or tail. | Fractional interpolation to the peak (U088), quiet-input handling (U089) and one read-only scan across automation edits and oversized LV2 blocks. |
+| [MV and MV2](../Airwindopedia.txt#L4232-L4252), [Infinity and Infinity2](../Airwindopedia.txt#L3382-L3388), [NonlinearSpace](../Airwindopedia.txt#L4343), [Echojam](../Airwindopedia.txt#L2590-L2594) | Count host frames in MV, both versions of Infinity and NonlinearSpace. Keep MV2 calibrated and switch Feedback in steps in both MVs. Apply Echojam’s rate exponent before selecting the speed subdivision. | Keep moving-tap and stage transitions, stable feedback and quiet returns. Echojam still carries partial intervals (U212), including at subdivisions where repeated floating-point addition crosses the boundary early. |
+| [PurestConsole2](../Airwindopedia.txt#L4938), [Console8](../Airwindopedia.txt#L1413), [Console0](../Airwindopedia.txt#L1291) | Skip the ultrasonic section when the original disables it. The 11 Console8 stages run directly through 49 kHz. Both PurestConsole2 stages use the original 30 kHz guard. The two Console0 stages average neighbors at host Nyquist. | Keep the 96 kHz calibration when filtering, ceiling protection and the buss limiter’s extra frame. |
+| [Average](../Airwindopedia.txt#L260-L266), [AverMatrix](../Airwindopedia.txt#L274), [Bite](../Airwindopedia.txt#L624), [Energy](../Airwindopedia.txt#L2649-L2663), [Aura](../Airwindopedia.txt#L244) | Restore consecutive taps and the original Energy resonances. Aura’s velocity window is causal again. | Keep bounded moving windows, Aura’s retune damping and quiet recovery. Energy2 retains its own timing. |
+| [SampleDelay](../Airwindopedia.txt#L5278-L5284), [SlewOnly](../Airwindopedia.txt#L5480), [Slew2](../Airwindopedia.txt#L5444-L5456), [Slew4](../Airwindopedia.txt#L5472), [Spiral2](../Airwindopedia.txt#L5705-L5713), [ClipOnly](../Airwindopedia.txt#L1176-L1180) | Fine and Fractional count host samples. Recover adjacent slopes, one-sample memory and the original lookahead lengths. | Coarse remains in milliseconds. Saved CLAP and LV2 values retain their old scaling. ClipOnly2 and embedded monitors keep their separate designs. |
+| [ElectroHat](../Airwindopedia.txt#L2633), [Nikola](../Airwindopedia.txt#L4315), [Pockey2](../Airwindopedia.txt#L4627), [PaulDither and TapeDither](../Airwindopedia.txt#L6122-L6126) | Advance generators, holds, the 468-frame discharge and dither differences in host samples. | Keep safe arithmetic, index limits and deterministic random draws. |
+| [Podcast](../Airwindopedia.txt#L4635), [Gatelope and Gatelinked](../Airwindopedia.txt#L2975-L2979), [Point](../Airwindopedia.txt#L4659-L4665) | Hold compression over ordinary pauses, let fresh attacks through immediately and retain strong expansion up to full scale. | Podcast keeps positive gains and an emergency release for a near-collapsed chain. Gate threshold edits still overlap the release. Point bounds excessive peaks. |
+| [DeCrackle](../Airwindopedia.txt#L1852-L1856), [DeNoise](../Airwindopedia.txt#L1874-L1876), [BezEQ2](../Airwindopedia.txt#L406), [Channel5](../Airwindopedia.txt#L994-L998) | Select the removed signal only at exactly zero Wet. At exactly zero Mid, BezEQ2 mutes Treble too. Channel5 accumulates float rounding error and bleeds it once per buffer. | Fade mode changes, keep unscaled EQ histories and bound persistent rounding bias. Channel5 clears the error on mute or sustained quiet. |
+
+**High confidence in the algorithm, less certainty about its side effects.**
+These decisions follow the original operations and version differences.
+The exact safety thresholds are port choices. The comparisons establish the
+behavior on specific signals, without attributing every audible side effect
+to Chris.
+
+| Evidence | Decision |
+| --- | --- |
+| [BitDualPan, BitShiftGain and BitShiftPan](../Airwindopedia.txt#L608-L672) | Switch directly between exact powers of two, including mute. Interpolating creates gains the tools cannot select. A large edit can click. |
+| [TapeHack2](../Airwindopedia.txt#L6226-L6230), [ToTape9 and ToTape9Mono](../Airwindopedia.txt#L6374), [Sweeten](../Airwindopedia.txt#L5994), [Creature](../Airwindopedia.txt#L1624) | Follow the original host-rate stage counts. Keep independent mono histories and the existing tape head safeguards. Creature rejects numerical residue on the wet input before it can excite the longer cascade. |
+| [Beam](../Airwindopedia.txt#L364-L370), [HipCrush](../Airwindopedia.txt#L3171-L3185), ConsoleHChannel and ConsoleHPre | Let coarse codes and struck resonators continue through real fades. Retire quiet Beam histories and keep noise alone from starting a crushed resonance. |
+
+The IDs stay stable. U259, U286, U299, U300 and U355 now describe
+intentional behavior. U305 belongs to the port because the original
+Podcast never applied a quiet release. The [ledger](provenance.csv)
+narrows shared findings to the effects that still need each correction.
+
+**Safety takes precedence where the hazard is the behavior.**
+The [C5Raw](../Airwindopedia.txt#L794-L812) processors still allow drift
+during a signal and drain excess DC after prolonged quiet (U443).
+[Verbity](../Airwindopedia.txt#L6710) keeps its protection against trapped DC
+(U029). The evidence for restoring TapeDelay’s divisor or Recurve’s
+overload lockout was weaker, so both corrections remain.
 
 ## Standalone Audio Unit builds in 0.10.1
 
@@ -200,12 +256,12 @@ An inherited algorithm and a new host trigger can both contribute to a failure. 
 
 ### Choosing a reference rate
 
-The [design-rate register](design-rates.csv) covers all 568 current effects. The reference is the **sound to keep** when a preset travels between projects. It may differ from a reverb update rate, the divisor used to normalize time, or the clock used by a converter. Independent paths have no assigned frequency. Quantizers still select one code per host word. Time constants, error-feedback ages and any oscillator phases have separate calibration.
+The [design-rate register](design-rates.csv) covers all 568 current effects. The reference identifies the calibration point. For deliberately sample-relative effects it gives the comparison rate, and the rationale describes what moves with the host rate. It may differ from a reverb update rate, the divisor used to normalize time, or the clock used by a converter. Independent paths have no assigned frequency. Quantizers still select one code per host word. Time constants, error-feedback ages and any oscillator phases have separate calibration.
 
 **Documented** means the author identifies the operating point. **Inferred** ties a reference to code, the author's context or a related design. **Fork choice** fixes a behavior the original left relative or ambiguous. **Independent** means there is no sample-relative musical parameter to calibrate. Measured marks a focused comparison. The three Rust-only variations have no matching original binary. Their rows identify the parent and leave the numerical comparison blank.
 
 - [ConsoleMC](https://www.airwindows.com/consolemc-redux/) and ConsoleMD select their second crossover bank at 96 kHz. [ResEQ2](https://www.airwindows.com/reseq2/) shares the two-read midrange kernel. A [PurestConsole3 session](https://www.airwindows.com/purestconsole3/) at the same rate gives context but does not create a filter clock in its static curves.
-- The legacy [BussColors4 impulses](https://www.airwindows.com/busscolors-4/) and [MV2 timing](https://www.airwindows.com/mv2/) illustrate why high-rate support can preserve a slower original interval. In the opposite direction, [Biquad](https://www.airwindows.com/biquad/) deliberately tracked Nyquist. The fork fixes Biquad’s frequency range at 4.41–22,005.9 Hz. BiquadOneHalf keeps the lower tuning and the second peak reflected about 11,025 Hz. At higher host rates the reported delay is about 1.1 ms. Dry audio and the direct contribution to pass bands retain native bandwidth.
+- The legacy [BussColors4 impulses](https://www.airwindows.com/busscolors-4/) and [MV2 timing](https://www.airwindows.com/mv2/) illustrate why high-rate support can preserve a slower original interval. In the opposite direction, [Biquad](https://www.airwindows.com/biquad/) deliberately tracked Nyquist. The earlier fork fixed Biquad’s frequency range at 4.41–22,005.9 Hz. The [restored behavior](#restoring-documented-behavior) carries the whole response with the sample rate, including BiquadOneHalf’s reflected peak.
 
 The two measurement columns preserve the 0.2.0 baseline and report the largest absolute difference from the **original** profile over defaults and normalized settings 0.32 and 0.68. Compare 200 ms of 50, 230, 1290, 5070 and 11030 Hz tones in 256-frame calls at the stated reference (44.1 kHz for independent paths). Measure stereo RMS in dB and peak same-frame sample error in the last 100 ms. There is no latency alignment in this comparison. Reported zero means below the displayed precision. The source profile retains the [test host's storage guards](README.md). The three fork-only effects lack separate originals. Intentional differences such as Silken's aligned center, SampleUndelay's corrected delay and NodeDither's wrap are expected to show up here. The separate corrected comparisons and physical timing tests exercise the repairs.
 
@@ -607,7 +663,7 @@ The two measurement columns preserve the 0.2.0 baseline and report the largest a
 | RATE-114, POP-50 | [U362](https://github.com/robhanlon22/rsAirwindows/blob/59b7ea1782464e1f99ae61c360cf052cdf63d3a5/validation/host/tests/native/delay_rates.rs#L660) | ToTape7, ToTape7Mono, ToTape8, ToTape8Mono, ToTape9, ToTape9Mono | The record and playback loops changed spectral balance together. A Head Bump move from full to zero could step by 0.13 on a sustained 92 Hz and 440 Hz pair. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/ToTape7/ToTape7Proc.cpp) |
 | RATE-114 | [U363](https://github.com/robhanlon22/rsAirwindows/blob/59b7ea1782464e1f99ae61c360cf052cdf63d3a5/validation/host/tests/native/delay_rates.rs#L606) | Discontinuity, Discontapeity | The level-sensitive read head and pressure branch differed by up to 11.81 dB on loud 18 kHz input even when quiet tests agreed. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Discontinuity/DiscontinuityProc.cpp) |
 | RATE-115, POP-51 | [U364](https://github.com/robhanlon22/rsAirwindows/blob/191c91fd5cd24c5c8e085306d13ee5965d411b21/dsp/src/routing.rs#L165) | LRFlipTimer, MSFlipTimer | After two intervals the timer discarded the overrun and inserted a frame. A shorter interval could put the current channel pair on the opposite side of the fade. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/LRFlipTimer/LRFlipTimerProc.cpp) |
-| RATE-116, POP-51 | [I043](https://github.com/robhanlon22/rsAirwindows/blob/191c91fd5cd24c5c8e085306d13ee5965d411b21/plugins/meltdown/src/lib.rs#L257) | Meltdown | Lookahead was the size of a callback by design. Rendering at another rate, splitting a buffer or sending one automation point could change the peak and the gain of earlier audio. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Meltdown/MeltdownProc.cpp) |
+| RATE-116, POP-51 | [I043](https://github.com/robhanlon22/rsAirwindows/blob/191c91fd5cd24c5c8e085306d13ee5965d411b21/plugins/meltdown/src/lib.rs#L257) | Meltdown | The host callback defines the lookahead. A different buffer length can change the gain of earlier audio. Edits inside a callback share the same peak scan. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Meltdown/MeltdownProc.cpp) |
 | POP-52 | [U365](https://github.com/robhanlon22/rsAirwindows/blob/191c91fd5cd24c5c8e085306d13ee5965d411b21/validation/host/tests/native/delay_history.rs#L335) | Golem | Mode reversed polarity on a single frame and Balance was written into history. A repeated switch produced a 0.2499 jump on a quarter-scale tone. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Golem/GolemProc.cpp) |
 | RATE-117 | [D090](https://github.com/robhanlon22/rsAirwindows/blob/191c91fd5cd24c5c8e085306d13ee5965d411b21/validation/host/tests/native/delay_rates.rs#L713) | SampleDelay, SampleUndelay, Golem, Flutter, Flutter2, Hombre, GalacticVibe, ADT, PurestEcho, StereoEnsemble, Vibrato, Doublelay, StereoDoubler, PitchNasty | The first fractional timing pass reproduced low frequencies but changed the treble of moving and static delays. At 19.65 kHz the carrier in StereoDoubler varied by 5.95 dB. |
 | RATE-118, POP-52 | [U366](https://github.com/robhanlon22/rsAirwindows/blob/191c91fd5cd24c5c8e085306d13ee5965d411b21/validation/host/tests/native/channel_rates.rs#L431) | Channel4, Channel5, Channel6, Channel7, Channel8, Channel9, ChannelX, AtmosphereBuss, AtmosphereChannel, Desk4, Huge | The original nonlinear comparisons feed the next sample. Rescaling one limit at a time left up to 12.88 dB of fundamental variation in ChannelX at 19.65 kHz. [Original](https://github.com/robhanlon22/rsAirwindows/blob/6d87013e5091dbc907af7d62ab9451c0afb44b6e/plugins/LinuxVST/src/Channel4/Channel4Proc.cpp) |
@@ -826,7 +882,7 @@ Each ID groups one mechanism across effects. For example, twelve reverbs advance
 - **Original** links to representative files at the C++ baseline. The reference uses Linux VST processing where available and Mac AU for [27 additional effects](au-only.txt).
 - **Evidence** distinguishes corrected references, source and history, development notes and design decisions. For development findings, the linked merge may preserve only the corrected code.
 
-Of the 453 upstream findings, 431 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
+Of the 447 upstream findings, 425 map to a C++ correction. The other 22 rely on original source and historical records. A corrected reference documents a difference but cannot by itself prove an original binary failed. Some judgments depend on the expected range of input levels or automation. See [how to compare with unmodified upstream](README.md#auditing-behavior-changes).
 
 Keep these IDs stable. If a later investigation changes an attribution, record the supporting revision and explain the change.
 

@@ -6,7 +6,7 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, slew};
+use airwindows_dsp::{Kernel, Precision, math, noise, slew};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 1>, metadata::METADATA);
 
@@ -76,8 +76,10 @@ impl Kernel<1> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.timing.prepare(sample_rate);
-        let amount = slew::depth_scale(params[0]);
+        // The original scales detector depth, never the tap spacing.
+        // Unity spacing also keeps the detector two host samples ahead.
+        self.timing.prepare(44_100.);
+        let amount = slew::depth_scale(params[0]) * math::scale(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = self.noise.input(*l, *r);
             let frame =
@@ -112,7 +114,8 @@ mod tests {
     #[test]
     fn lookahead_matches_host_latency_across_buffers() {
         let desc = &DESCRIPTOR;
-        for (rate, delay) in [(44100., 2), (48000., 3), (96000., 5), (192000., 9)] {
+        let delay = 2;
+        for rate in [44100., 48000., 96000., 192000.] {
             assert_eq!(desc.latency_at(rate), delay as u32);
             for precision in [
                 airwindows_dsp::Precision::Double,

@@ -291,6 +291,21 @@ pub struct Isolator {
 }
 
 impl Isolator {
+    /// Ease the last 1/127 of travel to the equivalent dry mix.
+    /// This depends only on the current settings. Isolator can still
+    /// switch on every sample, while Isolator2 ramps the result.
+    pub fn crossover<const N: usize>(mut settings: [f32; N]) -> [f32; N] {
+        const { assert!(N == 3 || N == 4) }
+        let high = f64::from(settings[N - 2]);
+        let resonance = if N == 4 { f64::from(settings[1]) } else { 0. };
+        let distance = (1. - f64::from(settings[0]))
+            .max(resonance)
+            .max(high)
+            .max(1. - f64::from(settings[N - 1]));
+        settings[N - 2] = (high + (1. - high) * (1. - ramp::engagement(distance))) as f32;
+        settings
+    }
+
     pub fn render(
         &mut self,
         precision: Precision,
@@ -353,18 +368,7 @@ impl<T: crate::Kernel<N> + crate::resample::Direct<N>, const N: usize> crate::Ke
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        const { assert!(N == 3 || N == 4) }
-        let mut settings = *params;
-        // One float below full bypass must not cut the entire native
-        // upper band. Measure the distance before ramping, in control
-        // space, so the host and the filtered path see the same mix.
-        let high = f64::from(params[N - 2]);
-        let resonance = if N == 4 { f64::from(params[1]) } else { 0. };
-        let distance = (1. - f64::from(params[0]))
-            .max(resonance)
-            .max(high)
-            .max(1. - f64::from(params[N - 1]));
-        settings[N - 2] = (high + (1. - high) * (1. - ramp::engagement(distance))) as f32;
+        let settings = Isolator::crossover(*params);
         self.0.render(precision, rate, &settings, left, right);
     }
 }

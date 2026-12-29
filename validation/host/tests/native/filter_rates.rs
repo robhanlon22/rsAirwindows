@@ -39,12 +39,18 @@ fn check_at(cases: &[(&str, Preset, f64, f64)], level: [f64; 2]) {
             })
             .collect();
         for rate in RATES {
-            let n = rate / 10;
+            // The Capacitor pair deliberately measures frequency as a
+            // fraction of Fs. Keep 1,507 cycles on a 4,410-frame window.
+            let clock = match name {
+                "Capacitor" | "Capacitor2" => 44_100,
+                _ => rate,
+            };
+            let n = clock / 10;
             // A ten-pole subsonic high-pass ringing near its cutoff
             // needs a longer warm-up than two 100 ms windows.
             let warm = if hz < 100. { 10 * n } else { 2 * n };
             let phase: Vec<_> = (0..n)
-                .map(|i| (TAU * hz * i as f64 / rate as f64).sin_cos())
+                .map(|i| (TAU * hz * i as f64 / clock as f64).sin_cos())
                 .collect();
             for process in [Vst3::process, Vst3::process_f32] {
                 fx.reset();
@@ -131,9 +137,6 @@ fn driven_treble_follows_the_design_level_through_the_upper_octave() {
             // phases of the first tone and eight of the second.
             ("StoneFireComp", Uniform(0.32), 12000., -17.81568),
             ("StoneFireComp", Uniform(0.32), 18000., -17.80293),
-            ("Average", Uniform(0.32), 19650., -16.33631),
-            ("Console0Buss", Uniform(0.68), 19650., -6.34306),
-            ("Console0Channel", Split, 19650., -13.16926),
             ("ConsoleMCBuss", Default, 19650., -6.53532),
             ("ConsoleMCChannel", Uniform(0.32), 19650., -12.53936),
             ("ConsoleMDBuss", Default, 19650., -6.53533),
@@ -145,7 +148,6 @@ fn driven_treble_follows_the_design_level_through_the_upper_octave() {
             ("Smooth", Uniform(0.68), 6010., -0.09657),
             ("ToVinyl4", Uniform(0.32), 15070., -27.12007),
             ("GrooveWear", Split, 19650., -66.06642),
-            ("AverMatrix", Split, 1390., -5.68583),
             ("Noise", Split, 19650., -33.45440),
         ],
         [0.5, 0.41],
@@ -209,7 +211,6 @@ fn crossovers_keep_their_gain_at_fixed_frequencies() {
         ("Biquad2", Default, 6010., -31.793),
         ("BiquadPlus", Uniform(0.68), 6010., -1.563),
         ("SmoothEQ", Split, 1390., 2.820),
-        ("Isolator", Split, 6010., -0.478),
         ("Isolator2", Split, 9870., -14.796),
         ("Isolator3", Split, 9870., -13.069),
         ("AngleFilter", Split, 1390., -9.306),
@@ -232,15 +233,79 @@ fn console_bands_and_exciter_keep_their_bandwidth() {
 fn forecast_and_adaptive_filters_keep_physical_time() {
     check(&[
         ("Lowpass", Default, 15070., -0.000),
-        ("Lowpass2", Split, 1390., -24.293),
         ("Highpass", Uniform(0.68), 170., -17.795),
-        ("Highpass2", Split, 170., -35.649),
         ("Holt", Split, 6010., -37.832),
         ("Holt2", Uniform(0.68), 9870., -35.245),
         ("Kalman", Default, 15070., -32.806),
         ("Weight", Uniform(0.68), 170., -0.692),
         ("Wolfbot", Default, 170., 1.815),
     ]);
+}
+
+#[test]
+fn second_generation_filters_open_and_close_across_the_entire_host_band() {
+    for name in ["Lowpass2", "Highpass2"] {
+        let mut fx = load_small(find(name));
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                for cutoff in [0., 1.] {
+                    fx.reset();
+                    // Each alternating lane sees DC. This also probes
+                    // frequencies far beyond the old 44.1 kHz clock.
+                    let samples: [f64; 257] =
+                        std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
+                    let (mut l, mut r) = (samples, samples.map(|x| -2. * x));
+                    process(&mut fx, rate as f64, &[cutoff, 0.5, 1., 1.], &mut l, &mut r);
+                    assert_eq!(fx.latency(), 0);
+                    let pass = (name == "Lowpass2") == (cutoff == 1.);
+                    for (i, x) in samples.into_iter().enumerate() {
+                        let expected = if pass { x } else { 0. };
+                        assert!(
+                            (l[i] - expected).abs() < 1e-7,
+                            "{name} {rate} {cutoff} L[{i}]"
+                        );
+                        assert!(
+                            (r[i] + 2. * expected).abs() < 1e-7,
+                            "{name} {rate} {cutoff} R[{i}]"
+                        );
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn second_generation_filters_advance_each_bank_every_two_host_frames() {
+    for name in ["Lowpass2", "Highpass2"] {
+        let mut fx = load_small(find(name));
+        for rate in RATES {
+            // One low pole at neutral tone and half cutoff has response
+            // .5/(1-.5 z^-2). One high pole subtracts that from unity.
+            let twice_phase = 2. * TAU * 20_000. / rate as f64;
+            let c = twice_phase.cos();
+            let numerator = if name == "Lowpass2" {
+                0.25
+            } else {
+                0.5 * (1. - c)
+            };
+            let four_poles_db = 40. * (numerator / (1.25 - c)).log10();
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let n = rate / 100;
+                let mut l: Vec<_> = (0..2 * n)
+                    .map(|i| 0.125 * (0.5 * twice_phase * i as f64 + 0.12).sin())
+                    .collect();
+                let mut r = l.clone();
+                for (a, b) in l.chunks_mut(113).zip(r.chunks_mut(113)) {
+                    process(&mut fx, rate as f64, &[0.5, 0.5, 1., 1.], a, b);
+                }
+                let energy = l[n..].iter().map(|x| x * x).sum::<f64>();
+                let db = 10. * (128. * energy / n as f64).log10();
+                assert!((db - four_poles_db).abs() < 0.001, "{name} {rate}: {db} dB");
+            }
+        }
+    }
 }
 
 #[test]
@@ -580,6 +645,39 @@ fn character_direct_paths_keep_the_host_bandwidth_and_declared_latency() {
     }
 }
 
+// Creature's low-frequency gain can amplify even input rounding into
+// audible tones. Compute the signed cascade from the same native samples
+// to separate those tones from any added by a sample-rate converter.
+fn creature_image_reference(input: &[f64], params: &[f32], single: bool, rate: usize) -> Vec<f64> {
+    let count = match rate {
+        48_000 => 26,          // Depth 0.87
+        53_970 | 54_000 => 36, // Full Depth
+        _ => unreachable!(),
+    };
+    let mut slew = vec![0.; count];
+    let gain = 1. - (1. - f64::from(params[0])).powf(5.);
+    let wet = 2. * f64::from(params[2]) - 1.;
+    input
+        .iter()
+        .map(|&x| {
+            let x = if single { f64::from(x as f32) } else { x };
+            let dry = if x.abs() < 1.18e-23 { 0. } else { x };
+            let t = (dry.abs() * (2. / f64::EPSILON) - 1.).clamp(0., 1.);
+            let mut sample = dry * (t * t * (3. - 2. * t));
+            for stage in &mut slew {
+                sample = (*stage + (*stage - sample).sin() * 0.5) * gain;
+                *stage = if (sample * 0.5).abs() < 1.18e-23 {
+                    0.
+                } else {
+                    sample * 0.5
+                };
+            }
+            // All three probes have even stage counts and use positive Wet.
+            dry * (1. - wet) + sample * wet
+        })
+        .collect()
+}
+
 #[test]
 fn gain_cascades_do_not_amplify_conversion_images_into_new_notes() {
     // The carrier level alone can hide an image. At 48 kHz a 19.65 kHz
@@ -602,7 +700,14 @@ fn gain_cascades_do_not_amplify_conversion_images_into_new_notes() {
         let hz = rate as f64;
         let n = rate / 10;
         let delay = d.latency_at(hz) as usize;
-        assert_eq!(delay, 2 * (28_usize * rate).div_ceil(44_100) - 1);
+        assert_eq!(
+            delay,
+            if name == "Creature" {
+                0
+            } else {
+                2 * (28_usize * rate).div_ceil(44_100) - 1
+            }
+        );
         for single in [false, true] {
             let (mut left, mut right): (Vec<_>, Vec<_>) = (0..3 * n + delay)
                 .map(|i| {
@@ -614,14 +719,21 @@ fn gain_cascades_do_not_amplify_conversion_images_into_new_notes() {
                     (0.5 * w * a, 0.41 * w * b)
                 })
                 .unzip();
-            // At full depth Creature has 2^33 small-signal gain near DC.
-            // Even a cast to f32 encodes audible sidebands. Compare both
-            // paths on the very same waveform before inspecting the bins.
+            let reference = (name == "Creature").then(|| {
+                [&left, &right].map(|input| creature_image_reference(input, params, single, rate))
+            });
             let rounded = if single {
                 let quantized =
                     |v: &[f64]| v.iter().map(|&x| f64::from(x as f32)).collect::<Vec<_>>();
                 let (mut l, mut r) = (quantized(&left), quantized(&right));
                 super::render_in_blocks(d, params, false, hz, 127, &mut l, &mut r);
+                if name == "Creature" {
+                    // The native path dithers after the last stage.
+                    let mut noise = airwindows_dsp::noise::Stereo::default();
+                    for (a, b) in l.iter_mut().zip(&mut r) {
+                        [*a, *b] = noise.output([*a, *b], airwindows_dsp::Precision::Single);
+                    }
+                }
                 Some([l, r])
             } else {
                 None
@@ -636,24 +748,17 @@ fn gain_cascades_do_not_amplify_conversion_images_into_new_notes() {
                 let (mut sine, mut cosine, mut power) = (0., 0., 0.);
                 for (i, &v) in x[2 * n + delay..].iter().enumerate() {
                     let (a, b) = (TAU * i as f64 * f64::from(image) / hz).sin_cos();
-                    sine += v * a;
-                    cosine += v * b;
+                    let residual = v - reference
+                        .as_ref()
+                        .map_or(0., |samples| samples[channel][2 * n + i]);
+                    sine += residual * a;
+                    cosine += residual * b;
                     power += v * v;
                 }
                 let scale = if image == 0 { 1. } else { 2. };
                 let level = scale * sine.hypot(cosine) / n as f64;
-                // Project the Float32 input onto the 44.1 kHz grid by
-                // direct convolution with the fitted window (no phase
-                // table), then run the unmodified C++ at 44.1 kHz.
-                // Its last two full-depth bins amplify input roundoff.
-                let expected = match (single, name, rate) {
-                    (true, "Creature", 48000) => [0.00417063, 0.00077380][channel],
-                    (true, "Creature", 53970) => [0.00658708, 0.38621396][channel],
-                    (true, "Creature", 54000) => [0.56866091, 0.03828801][channel],
-                    _ => 0.,
-                };
                 assert!(
-                    (level - expected).abs() < limit && power > 1e-6 * n as f64,
+                    level < limit && power > 1e-6 * n as f64,
                     "{name} {rate} Hz channel {channel}, single={single}, {image} Hz {level}, power {power}"
                 );
             }

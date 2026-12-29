@@ -101,8 +101,8 @@ A cached or failed pull discards its schedule, including frame-zero events.
 Direct parameter writes survive a cached pull. The unit does not advertise
 ramps.
 
-BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono and RightoMono
-advertise zero tail. Meltdown, SampleDelay and SampleUndelay report a
+BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono, Meltdown and
+RightoMono advertise zero tail. SampleDelay and SampleUndelay report a
 rate-dependent bound in seconds. Effects without a bound omit the Tail Time
 property.
 

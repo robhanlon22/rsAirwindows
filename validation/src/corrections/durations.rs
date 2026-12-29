@@ -13,7 +13,6 @@ pub(super) fn applies(name: &str) -> bool {
             | "OrbitKick"
             | "OrbitKickMono"
             | "BrassRider"
-            | "SlewOnly"
             | "Ditherbox"
             | "Monitoring"
             | "Monitoring2"
@@ -114,7 +113,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 "speed /= (drop+(speed*zone*start)); if(speed < std::numeric_limits<double>::min()) speed=0.;",
             )
         }
-        "SlewOnly" | "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => {
+        "Ditherbox" | "Monitoring" | "Monitoring2" | "Monitoring3" => {
             // Preserve the whole design interval. Merely scaling a one-frame
             // difference matches a ramp but shifts the treble response.
             for ch in ['L', 'R'] {

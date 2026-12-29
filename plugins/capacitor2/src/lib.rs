@@ -11,7 +11,7 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::capacitor::Calibrated<State, 4>, 4, 0b100>,
+    airwindows_dsp::ramp::Continuous<State, 4, 0b100>,
     metadata::METADATA
 );
 
@@ -43,7 +43,7 @@ impl Kernel<4> for State {
             // Negative peaks can push either coefficient above two. Bound
             // the overshoot so each stage still loses at least half its history.
             let cutoff = |base: f64| scale.map(|s| (base * s).min(1.5));
-            let filtered = self.bank.process_at(input, cutoff(low), cutoff(high), rate);
+            let filtered = self.bank.process(input, cutoff(low), cutoff(high));
             let frame = std::array::from_fn(|i| input[i] * (1.0 - wet) + filtered[i] * trim * wet);
 
             [*l, *r] = self.noise.output(frame, precision);

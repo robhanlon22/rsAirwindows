@@ -166,13 +166,13 @@ fn reselecting_a_monitoring_mode_does_not_replay_stored_audio() {
 }
 
 #[test]
-fn physical_slope_shaping_still_emits_exact_native_codes() {
+fn adjacent_slope_shaping_emits_exact_codes_and_tracks_normalized_frequency() {
     for (name, steps) in [("DitherMeDiskers", 32768.), ("DitherMeTimbers", 8388608.)] {
         let d = find(name);
         for single in [false, true] {
             for hz in [170., 1390., 6010., 15070., 19650.] {
-                let mut baseline = None;
                 for rate in [44100_usize, 48000, 88200, 96000, 176400, 192000] {
+                    assert_eq!(d.latency_at(rate as f64), 1);
                     let mut fx = load_small(d);
                     let mut power = 0.;
                     let warm = rate / 20;
@@ -196,7 +196,13 @@ fn physical_slope_shaping_still_emits_exact_native_codes() {
                         }
                     }
                     let level = 10. * (power / warm as f64).log10();
-                    let expected = *baseline.get_or_insert(level);
+                    // The accumulator adds the rounded middle and subtracts
+                    // the next input. Ignoring sub-code rounding, the ideal
+                    // transfer is z^-1 (1.125 - z^-1) / (1 - 0.875 z^-1).
+                    // The pair of opposite half-amplitude sines has power 1/4.
+                    let c = phase.cos();
+                    let gain_sq = (1.125 * 1.125 + 1. - 2.25 * c) / (1. + 0.875 * 0.875 - 1.75 * c);
+                    let expected = 10. * (0.25 * gain_sq).log10();
                     assert!(
                         (level - expected).abs() < 0.005,
                         "{name} at {rate}, {hz} Hz: {level} vs {expected}"

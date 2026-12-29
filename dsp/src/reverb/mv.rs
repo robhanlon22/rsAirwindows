@@ -1,10 +1,9 @@
 //! MV and MV2 use the same delays, damping and feedback at 44.1 kHz.
-//! Keep their tuning and decay tied to that clock, including at 48 kHz.
+//! MV counts host samples. MV2 preserves that tuning at faster rates.
 
 use super::{ReverseAllpass, STAGE_DELAYS};
 use crate::{
     Kernel, Precision, math, noise, ramp,
-    resample::WetClock,
     stages::{Depth, HISTORY_FRAMES, Selection},
 };
 use std::array;
@@ -52,6 +51,10 @@ fn feedback_level(regen: f64) -> f64 {
     }
 }
 
+/// The original MV runs the cascade once per host sample.
+pub type Original = super::NativeReturn<Tank, crate::resample::Linear<4>>;
+
+/// MV2 keeps the original delays at their 44.1 kHz durations.
 #[derive(Debug, Default)]
 pub struct Reverb {
     started: bool,
@@ -95,10 +98,10 @@ impl Kernel<5> for Reverb {
 }
 
 #[derive(Debug, Default)]
-struct Tank {
+pub struct Tank {
     cascade: Cascade,
     excited: bool,
-    gains: ramp::Controls<2>,
+    gain: ramp::Control,
     noise: noise::Stereo,
 }
 
@@ -106,14 +109,14 @@ impl Kernel<5> for Tank {
     fn reset(&mut self) {
         self.cascade.reset();
         self.excited = false;
-        self.gains = ramp::Controls::default();
+        self.gain = ramp::Control::default();
         self.noise = noise::Stereo::default();
     }
 
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 5],
         left: &mut [f64],
         right: &mut [f64],
@@ -123,10 +126,10 @@ impl Kernel<5> for Tank {
             let input = [*l, *r].map(noise::flush_tiny);
             let output = if self.excited || input != [0.; 2] {
                 self.excited = true;
-                let mut audible = self.cascade.select(settings, 1, WetClock::BASE);
-                [audible.feedback, audible.gain] = self
-                    .gains
-                    .follow([settings.feedback, settings.gain], WetClock::BASE);
+                let mut audible = self.cascade.select(settings, 1, rate);
+                // Feedback switches between exact powers of two. Only
+                // Output is a continuous gain after the loop.
+                audible.gain = self.gain.at_rate(settings.gain, rate);
                 self.cascade.process(input, &audible)
             } else {
                 [0.; 2]

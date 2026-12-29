@@ -6,14 +6,13 @@ mod metadata;
 use airwindows_dsp::{
     Kernel, Precision, math, noise,
     ramp::{Controls, Crossfade},
-    resample::WetClock,
     reverb::STAGE_DELAYS,
 };
 use metadata::MODES;
 use std::array;
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
+type Effect = airwindows_dsp::reverb::NativeReturn<State, airwindows_dsp::resample::Linear<5>>;
 
 // Only SmpRate changes the delay lengths. Reserve enough for its
 // largest setting, regardless of the host's processing rate.
@@ -54,8 +53,8 @@ impl Delay {
         self.head = Default::default();
     }
     #[inline]
-    fn read<const N: usize>(&mut self) -> [f64; N] {
-        let (a, b, weight) = self.head.advance(self.end, WetClock::BASE);
+    fn read<const N: usize>(&mut self, rate: f64) -> [f64; N] {
+        let (a, b, weight) = self.head.advance(self.end, rate);
         let taps = |delay: usize| -> [f64; N] {
             // Read ages d-2, d-1, d for the combs, just d otherwise.
             let first = delay + 1 - N;
@@ -91,14 +90,14 @@ impl Delay {
             self.cursor = 0;
         }
     }
-    fn push(&mut self, input: f64) -> f64 {
-        let [output] = self.read();
+    fn push(&mut self, input: f64, rate: f64) -> f64 {
+        let [output] = self.read(rate);
         self.write(input);
         output
     }
-    fn allpass(&mut self, input: f64) -> (f64, f64) {
+    fn allpass(&mut self, input: f64, rate: f64) -> (f64, f64) {
         const GAIN: f64 = 0.6180339887498949;
-        let [delayed] = self.read();
+        let [delayed] = self.read(rate);
         let send = input - delayed * GAIN;
         self.write(send);
         (send * GAIN + delayed, delayed)
@@ -133,7 +132,7 @@ impl Comb {
         self.taps[0] * self.phase + self.taps[2] * (1. - self.phase)
     }
 
-    fn process(&mut self, input: f64, feedback: f64) -> f64 {
+    fn process(&mut self, input: f64, feedback: f64, rate: f64) -> f64 {
         self.phase += self.speed * 0.145;
         if self.phase > 1. || self.phase < 0. {
             self.speed = -self.speed;
@@ -142,7 +141,7 @@ impl Comb {
         // The last return still feeds this write when SmpRate changes.
         // Bound only the send, before the two nonlinear gain stages.
         let combined = self.interpolate() + self.taps[1];
-        self.taps = self.delay.read();
+        self.taps = self.delay.read(rate);
         self.delay
             .write((combined * feedback + input).clamp(-8., 8.));
         self.interpolate() * (0.875 + 0.125 * self.taps[1].abs())
@@ -243,13 +242,13 @@ impl State {
         }
     }
 
-    fn diffuse(&mut self, input: [f64; 2]) -> ([f64; 2], [f64; 2]) {
+    fn diffuse(&mut self, input: [f64; 2], rate: f64) -> ([f64; 2], [f64; 2]) {
         let [l, r] = array::from_fn(|ch| {
-            self.predelay[ch].push(input[ch]) + self.feedback[1 - ch].clamp(-1., 1.)
+            self.predelay[ch].push(input[ch], rate) + self.feedback[1 - ch].clamp(-1., 1.)
         });
         let [mid, side] = &mut self.diffusion;
-        let (mid, m) = mid.allpass(l + r);
-        let (side, s) = side.allpass(l - r);
+        let (mid, m) = mid.allpass(l + r, rate);
+        let (side, s) = side.allpass(l - r, rate);
         // The original left/right lines receive cleared feedback and
         // contribute only their direct gain.
         (
@@ -266,6 +265,7 @@ impl State {
         precision: Precision,
         params: &[f32; 6],
         scale: f64,
+        rate: f64,
         [left, right]: [&mut [f64]; 2],
     ) {
         let &[_, liveness, treble, bass, nonlinear, _] = params;
@@ -276,18 +276,18 @@ impl State {
         let bass = ((1.0 - f64::from(bass).powf(2.0)) * 0.09 / scale + 0.001).clamp(0.001, 1.0);
         for (l, r) in left.iter_mut().zip(right) {
             let input = [*l, *r].map(noise::flush_tiny);
-            let [bass, treble] = self.cutoff.follow([bass, treble], WetClock::BASE);
+            let [bass, treble] = self.cutoff.follow([bass, treble], rate);
             let feedback = self.detector.feedback(nonlinearity, liveness);
 
             // At unity regeneration the combs retain even a small
             // positive DC input. Keep the dry path's noise outside.
-            let (input, energy) = self.diffuse(input);
+            let (input, energy) = self.diffuse(input, rate);
             let mut sum = [0.0; 2];
             // A/C/E feed the left sum, B/D/F the right. Preserve the
             // addition order on each channel as the two advance together.
             for pair in self.combs.as_chunks_mut::<2>().0 {
                 for ch in 0..2 {
-                    sum[ch] += pair[ch].process(input[ch], feedback);
+                    sum[ch] += pair[ch].process(input[ch], feedback, rate);
                 }
             }
             let frame = array::from_fn(|ch| {
@@ -320,7 +320,7 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -342,7 +342,9 @@ impl Kernel<6> for State {
             self.tune(scale);
             self.last_scale = Some(scale);
         }
-        self.process_room(precision, params, scale, [left, right]);
+        // Only the edit fades track wall time. The selected room counts
+        // host frames regardless of the project's sample rate.
+        self.process_room(precision, params, scale, rate, [left, right]);
     }
 }
 
@@ -370,8 +372,9 @@ mod tests {
             comb.delay.end = length;
             let head = comb.delay.cursor;
             let input = f64::from(seed) / f64::from(u32::MAX) - 0.5;
-            comb.process(input, 0.48);
-            let (a, b, weight) = heads.advance(length, WetClock::BASE);
+            let rate = [44_100., 96_000., 192_000.][(frame / SPAN) % 3];
+            comb.process(input, 0.48, rate);
+            let (a, b, weight) = heads.advance(length, rate);
             let weight = weight * weight * (3. - 2. * weight);
             for (i, tap) in comb.taps.into_iter().rev().enumerate() {
                 let read = |n: usize| {
@@ -484,25 +487,27 @@ mod tests {
 
     #[test]
     fn a_short_change_preserves_the_previous_lap() {
-        let mut line = Delay::new(5);
-        let storage = line.line.as_ptr();
-        assert_eq!(line.push(1.), 0.);
-        assert_eq!(line.push(2.), 0.);
-        line.end = 2;
-        let step = 500. / 44100.;
-        let fade = |x: f64| x * x * (3. - 2. * x);
-        assert_eq!(line.push(3.), fade(step));
-        assert_eq!(line.push(4.), 2. * fade(step * 2.));
-        line.end = 5;
-        assert_eq!(line.push(5.), 3. * fade(step));
-        assert_eq!(line.push(6.), 1.);
-        line.reset();
-        assert_eq!(storage, line.line.as_ptr());
-        assert_eq!(line.push(1.), 0.);
-        for _ in 0..4 {
-            assert_eq!(line.push(0.), 0.);
+        for rate in [44_100., 96_000., 192_000.] {
+            let mut line = Delay::new(5);
+            let storage = line.line.as_ptr();
+            assert_eq!(line.push(1., rate), 0.);
+            assert_eq!(line.push(2., rate), 0.);
+            line.end = 2;
+            let step = 500. / rate;
+            let fade = |x: f64| x * x * (3. - 2. * x);
+            assert_eq!(line.push(3., rate), fade(step));
+            assert_eq!(line.push(4., rate), 2. * fade(step * 2.));
+            line.end = 5;
+            assert_eq!(line.push(5., rate), 3. * fade(step));
+            assert_eq!(line.push(6., rate), 1.);
+            line.reset();
+            assert_eq!(storage, line.line.as_ptr());
+            assert_eq!(line.push(1., rate), 0.);
+            for _ in 0..4 {
+                assert_eq!(line.push(0., rate), 0.);
+            }
+            assert_eq!(line.push(0., rate), 1.);
         }
-        assert_eq!(line.push(0.), 1.);
     }
 
     #[test]

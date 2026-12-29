@@ -101,51 +101,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
         let input = format!("inputSample{c}");
         let last = format!("lastSample{c}");
         let shaped = format!("shapedSample{c}");
-        if matches!(name, "DitherMeDiskers" | "DitherMeTimbers") {
-            let stage = format!("{last} -= (noiseShaping{c}*0.125);");
-            replace(
-                name,
-                source,
-                &stage,
-                1,
-                &format!(
-                    "{input}=tap{c}.push({input},getSampleRate());
-                {last}=tap{c}.center; lastSample2{c}=tap{c}.older;
-                {stage}"
-                ),
-            )?;
-            let capture = format!("lastSample2{c} = {last};");
-            replace(
-                name,
-                source,
-                &capture,
-                1,
-                &format!(
-                    "tap{c}.feedback({last},outputSample{c},getSampleRate(),noiseShaping{c}); {capture}"
-                ),
-            )?;
-            replace(
-                name,
-                source,
-                &format!("noiseShaping{c} += outputSample{c};"),
-                1,
-                "",
-            )?;
-            replace(
-                name,
-                source,
-                &format!("noiseShaping{c} -= lastSample{c};"),
-                1,
-                "",
-            )?;
-            replace(
-                name,
-                source,
-                &format!("noiseShaping{c} *= 0.5;"),
-                2,
-                &format!("noiseShaping{c} *= pow(.5,44100./getSampleRate());"),
-            )?;
-        }
         if matches!(name, "Dark" | "Beam" | "Monitoring2") || mastering {
             next_step(name, source, &input, 1)?;
         }
@@ -208,6 +163,18 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
 // is no random dither in these three processors. Only run the second
 // bank while intentionally degrading the word length during a switch.
 fn word_histories(name: &str, source: &mut String) -> io::Result<()> {
+    if name == "Beam" {
+        for i in 1..=2 {
+            let half = format!("float(fabs(*in{i}) * double(outScale)) >= 0.5f");
+            replace(
+                name,
+                source,
+                &half,
+                1,
+                &format!("fabs(*in{i})>1.e-6 || {half}"),
+            )?;
+        }
+    }
     let begin = unique_offset(name, source, "float scaleFactor;")?;
     let open = unique_offset(name, source, "while (--sampleFrames >= 0)")?;
     let tick = unique_offset(name, source, "double inputSampleL = *in1;")?;

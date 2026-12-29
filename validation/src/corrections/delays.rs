@@ -234,7 +234,7 @@ fn infinity(source: &mut String, name: &str, lines: &str) -> io::Result<()> {
             1,
             &format!(
                 "static InfinityHead head{n};
-        auto tap{n}=head{n}.tick(count{n},delay{n},{fraction},a{n}L,a{n}R);"
+        auto tap{n}=head{n}.tick(count{n},delay{n},{fraction},a{n}L,a{n}R,getSampleRate());"
             ),
         )?;
         for (ch, side) in ['L', 'R'].into_iter().enumerate() {
@@ -277,8 +277,13 @@ fn room_heads(
 ) -> io::Result<()> {
     // Advance the physical recording independently of the selected
     // delay. Both modulation neighbors read the same two room sizes.
+    let rate = if matches!(name, "Infinity" | "Infinity2") {
+        "getSampleRate()"
+    } else {
+        "44100."
+    };
     for n in lines {
-        let control = format!("static RoomHeads head{n}; head{n}.follow(delay{n},44100.);");
+        let control = format!("static RoomHeads head{n}; head{n}.follow(delay{n},{rate});");
         let advance =
             format!("count{n}++; if (count{n} < 0 || count{n} > delay{n}) {{count{n} = 0;}}");
         let next = format!("count{n}=(count{n}+1)%(sizeof(a{n}L)/sizeof(a{n}L[0]));");

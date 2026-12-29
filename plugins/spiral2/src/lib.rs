@@ -3,15 +3,16 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, console::curve, delay::PhaseDelay, math, noise};
+use airwindows_dsp::{Kernel, Precision, console::curve, math, noise};
 
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State, 5>, metadata::METADATA);
 
 #[derive(Default)]
 struct State {
     noise: noise::Stereo,
-    bass: [PhaseDelay<2>; 2],
-    previous: [PhaseDelay<1>; 2],
+    bass: [[f64; 2]; 2],
+    bank: usize,
+    previous: [f64; 2],
 }
 
 fn presence_curve(sample: f64, previous: f64) -> f64 {
@@ -30,15 +31,19 @@ impl Kernel<5> for State {
     ) {
         let &[drive, cutoff, presence, trim, wet] = params;
         let gain = (f64::from(drive) * 2.0).powf(2.0);
-        let amount = f64::from(cutoff).powf(3.0);
+        let amount = f64::from(cutoff).powf(3.0) / math::scale(rate);
         let presence = f64::from(presence);
         let trim = f64::from(trim);
         for (l, r) in left.iter_mut().zip(right) {
             let input = self.noise.input(*l, *r);
             let shaped = std::array::from_fn(|i| {
                 let driven = input[i] * gain;
-                let high = driven - self.bass[i].lowpass(driven, amount, rate);
-                let previous = self.previous[i].delay(input[i], rate);
+                let low = &mut self.bass[self.bank][i];
+                *low = math::one_pole(*low, driven, amount);
+                let high = driven - *low;
+                // Presence senses the immediately preceding dry sample
+                // even though the highpass alternates between two banks.
+                let previous = self.previous[i];
                 let body = curve::spiral(high) * trim;
                 if presence > 0.0 {
                     let bright = presence_curve(high, previous * gain) * trim;
@@ -47,6 +52,8 @@ impl Kernel<5> for State {
                     body
                 }
             });
+            self.previous = input;
+            self.bank ^= 1;
             let output = math::mix(input, shaped, f64::from(wet));
             [*l, *r] = self.noise.output(output, precision);
         }

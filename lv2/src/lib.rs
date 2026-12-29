@@ -26,7 +26,9 @@ pub const PREFIX: &str = concat!(env!("CARGO_PKG_REPOSITORY"), "#");
 pub fn plain(desc: &Metadata, i: usize, value: f32) -> f32 {
     let p = &desc.params[i];
     let x = value.clamp(0., 1.);
-    if p.linear_range().is_some() || desc.menu(i).is_some() {
+    if let Some((lo, hi, _)) = p.lv2_range() {
+        (f64::from(x) * (hi - lo) + lo) as f32
+    } else if desc.menu(i).is_some() {
         p.plain(f64::from(x)) as f32
     } else {
         x
@@ -48,7 +50,7 @@ pub fn normalized(desc: &Metadata, i: usize, value: f32) -> Option<f32> {
         }
         return desc.menu_value(i, choice).map(|v| v as f32);
     }
-    if let Some((lo, hi)) = p.linear_range() {
+    if let Some((lo, hi, _)) = p.lv2_range() {
         return Some(if value == plain(desc, i, p.default) {
             p.default
         } else if value <= lo as f32 {
@@ -56,7 +58,7 @@ pub fn normalized(desc: &Metadata, i: usize, value: f32) -> Option<f32> {
         } else if value >= hi as f32 {
             1.
         } else {
-            p.normalize_numeric(f64::from(value)) as f32
+            ((f64::from(value) - lo) / (hi - lo)) as f32
         });
     }
     Some(value.clamp(0., 1.))

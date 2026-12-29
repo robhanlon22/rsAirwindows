@@ -244,9 +244,9 @@ fn averaging_and_velocity_windows_keep_their_gain_and_phase() {
         ("CrunchyGrooveWear", &[0.49, 0.87]),
     ] {
         let d = find(name);
-        // Keep all former test frequencies as off-grid checks. Different
-        // hosts use different stencil sizes but all share the 19.62 kHz
-        // endpoint. Check its complex response to double precision.
+        // Average and AverMatrix move their combs with the sample rate.
+        // The two velocity filters retain the original physical frequencies.
+        let adjacent = matches!(name, "Average" | "AverMatrix");
         for hz in [4410., 5120., 10240., 14700., 15360., 19620.] {
             let response = |rate: usize| {
                 assert_eq!(d.latency_at(rate as f64), 0);
@@ -256,7 +256,8 @@ fn averaging_and_velocity_windows_keep_their_gain_and_phase() {
                 render_in_blocks(d, params, false, rate as f64, 37, &mut l, &mut r);
                 let mut gain = [0.; 2];
                 for (i, (a, b)) in l.into_iter().zip(r).enumerate() {
-                    let (s, c) = (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin_cos();
+                    let basis = if adjacent { 44100. } else { rate as f64 };
+                    let (s, c) = (std::f64::consts::TAU * hz * i as f64 / basis).sin_cos();
                     gain[0] += (a - b) * c;
                     gain[1] += (a - b) * s;
                 }
@@ -269,7 +270,11 @@ fn averaging_and_velocity_windows_keep_their_gain_and_phase() {
             for &rate in &RATES[1..] {
                 let [a, b] = response(rate);
                 let error = (x - a).hypot(y - b);
-                let limit = if hz == 19620. { 1e-10 } else { 0.015 };
+                let limit = if adjacent || hz == 19620. {
+                    1e-10
+                } else {
+                    0.015
+                };
                 assert!(error < limit, "{name} {rate} {hz}: error {error}");
             }
         }
@@ -309,18 +314,16 @@ fn neutral_returns_keep_the_native_foreground() {
                 let mut expected = a.clone();
                 render_in_blocks(d, p, single, rate as f64, 71, &mut a, &mut b);
                 if name == "Noise" {
-                    // Distance filters the dry input too. It has Average's
-                    // window and must retain its native bandwidth and phase.
-                    let mut right = expected.clone();
-                    render_in_blocks(
-                        find("Average"),
-                        &[p[4], 1.],
-                        single,
+                    // Noise keeps its own time-calibrated Distance window.
+                    let weights = airwindows_dsp::delay::Weights::audio(
                         rate as f64,
-                        137,
-                        &mut expected,
-                        &mut right,
+                        44100.,
+                        airwindows_dsp::noise::smoothing_weights(f64::from(p[4])),
                     );
+                    let mut window = airwindows_dsp::delay::Fir::<64, 1>::default();
+                    for x in &mut expected {
+                        *x = window.process([*x], &weights)[0];
+                    }
                 }
                 for (x, y) in a[lag..].iter().zip(expected) {
                     assert!((x - y).abs() < 2e-7, "{name} {rate} gave {x} expected {y}");
@@ -331,35 +334,28 @@ fn neutral_returns_keep_the_native_foreground() {
 }
 
 #[test]
-fn generator_sequences_meet_at_common_instants() {
-    for (name, p) in [
-        ("VoiceOfTheStarship", &[0.4, 0.75][..]),
-        ("ElectroHat", &[0.25, 0.5, 1., 0.1, 1.]),
-    ] {
-        let d = find(name);
-        for single in [false, true] {
-            let run = |rate: usize| {
-                let lag = if name == "VoiceOfTheStarship" {
-                    // No input or monitor, just the synthesis filter.
-                    airwindows_dsp::resample::full_window_latency(rate as f64) as usize / 2
-                } else {
-                    d.latency_at(rate as f64) as usize
-                };
-                let mut a = vec![0.125; lag + rate / 3];
-                let mut b = a.clone();
-                render_in_blocks(d, p, single, rate as f64, 223, &mut a, &mut b);
-                a.into_iter()
-                    .skip(lag)
-                    .step_by(rate / 300)
-                    .skip(2)
-                    .collect::<Vec<_>>()
-            };
-            let expected = run(44100);
-            assert!(expected.iter().any(|x| x.abs() > 1e-4));
-            for &rate in &RATES[1..] {
-                for (x, y) in run(rate).into_iter().zip(&expected) {
-                    assert!((x - y).abs() < 1e-6, "{name} {rate} gave {x} expected {y}");
-                }
+fn starship_sequences_meet_at_common_instants() {
+    let name = "VoiceOfTheStarship";
+    let p = &[0.4, 0.75];
+    let d = find(name);
+    for single in [false, true] {
+        let run = |rate: usize| {
+            // No input or monitor, just the synthesis filter.
+            let lag = airwindows_dsp::resample::full_window_latency(rate as f64) as usize / 2;
+            let mut a = vec![0.125; lag + rate / 3];
+            let mut b = a.clone();
+            render_in_blocks(d, p, single, rate as f64, 223, &mut a, &mut b);
+            a.into_iter()
+                .skip(lag)
+                .step_by(rate / 300)
+                .skip(2)
+                .collect::<Vec<_>>()
+        };
+        let expected = run(44100);
+        assert!(expected.iter().any(|x| x.abs() > 1e-4));
+        for &rate in &RATES[1..] {
+            for (x, y) in run(rate).into_iter().zip(&expected) {
+                assert!((x - y).abs() < 1e-6, "{name} {rate} gave {x} expected {y}");
             }
         }
     }
@@ -381,16 +377,18 @@ fn bright_ambience_preserves_its_first_seventeen_reflections() {
                 (area - 17. * 0.25 / 4.).abs() < 1e-3,
                 "{rate} gave area {area}"
             );
-            let end = start + lag + (313. * rate as f64 / 96000.).round() as usize;
-            let peak = a[end - 4..=end + 4]
-                .iter()
-                .enumerate()
-                .max_by(|a, b| a.1.total_cmp(b.1))
-                .unwrap();
-            assert!(
-                peak.0.abs_diff(4) <= 1 && *peak.1 > 0.014,
-                "{rate} gave {peak:?}"
-            );
+            assert_eq!(lag, 0);
+            for channel in [a, b] {
+                let mut expected = vec![0.; channel.len()];
+                for tap in [
+                    11, 19, 41, 47, 73, 109, 121, 143, 151, 181, 191, 209, 223, 239, 271, 289, 313,
+                ] {
+                    expected[start + tap] = 0.25 / 4.;
+                }
+                for (i, (&got, want)) in channel.iter().zip(expected).enumerate() {
+                    assert!((got - want).abs() < 1e-7, "{rate} frame {i} gave {got}");
+                }
+            }
         }
     }
 }
@@ -664,14 +662,7 @@ pub(super) fn check_tape_pulse(name: &str, rate: f64, offset: usize, single: boo
 
 #[test]
 fn tape_clip_lookahead_and_bypass_span_host_blocks() {
-    for name in [
-        "ToTape7",
-        "ToTape7Mono",
-        "ToTape8",
-        "ToTape8Mono",
-        "ToTape9",
-        "ToTape9Mono",
-    ] {
+    for name in ["ToTape7", "ToTape7Mono", "ToTape8", "ToTape8Mono"] {
         for rate in RATES {
             for single in [false, true] {
                 check_tape_pulse(name, rate as f64, 31, single, true);
@@ -901,26 +892,10 @@ fn tape_motion_and_driven_heads_keep_their_spectrum() {
         ("ToTape7Mono", &[0.32; 10], 1390., 0.025, 0.05),
         ("ToTape8", &[0.32; 9], 1390., 0.025, 0.05),
         ("ToTape8Mono", &[0.32; 9], 1390., 0.025, 0.05),
-        ("ToTape9", &[0.32; 9], 1390., 0.025, 0.05),
-        ("ToTape9Mono", &[0.32; 9], 1390., 0.025, 0.05),
     ] {
         let mut reference = 0.;
         for rate in RATES {
-            let n = rate / 10;
-            let mut left: Vec<_> = (0..3 * n)
-                .map(|i| amplitude * (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin())
-                .collect();
-            let mut right = left.clone();
-            render_in_blocks(
-                find(name),
-                controls,
-                false,
-                rate as f64,
-                239,
-                &mut left,
-                &mut right,
-            );
-            let level = 10. * (left[2 * n..].iter().map(|x| x * x).sum::<f64>() / n as f64).log10();
+            let level = tape_level(name, controls, hz, amplitude, rate);
             if rate == 44100 {
                 reference = level;
             }
@@ -930,6 +905,45 @@ fn tape_motion_and_driven_heads_keep_their_spectrum() {
             );
         }
     }
+}
+
+#[test]
+fn native_tape_motion_and_emphasis_follow_the_host_rate() {
+    // With Flutter, Bias and Head Bump engaged the native pre-emphasis
+    // and averaging stages change the level. Mono applies drive twice.
+    for (name, levels) in [
+        (
+            "ToTape9",
+            [-53.871, -52.928, -49.136, -48.853, -47.635, -47.540],
+        ),
+        (
+            "ToTape9Mono",
+            [-61.606, -60.657, -56.842, -56.556, -55.322, -55.226],
+        ),
+    ] {
+        for (rate, expected) in RATES.into_iter().zip(levels) {
+            let level = tape_level(name, &[0.32; 9], 1390., 0.025, rate);
+            assert!((level - expected).abs() < 0.05, "{name} {rate} {level} dB");
+        }
+    }
+}
+
+fn tape_level(name: &str, controls: &[f32], hz: f64, amplitude: f64, rate: usize) -> f64 {
+    let n = rate / 10;
+    let mut left: Vec<_> = (0..3 * n)
+        .map(|i| amplitude * (std::f64::consts::TAU * hz * i as f64 / rate as f64).sin())
+        .collect();
+    let mut right = left.clone();
+    render_in_blocks(
+        find(name),
+        controls,
+        false,
+        rate as f64,
+        239,
+        &mut left,
+        &mut right,
+    );
+    10. * (left[2 * n..].iter().map(|x| x * x).sum::<f64>() / n as f64).log10()
 }
 
 #[test]
@@ -999,7 +1013,6 @@ fn native_delay_heads_hold_upper_treble_level_and_phase() {
         ("Doublelay", &[0.5, 0.02, 0.02, 0., 1.]),
         ("StereoDoubler", &[0.5, 1.]),
         ("PitchNasty", &[0.5, 0.5, 0.5, 0., 1., 1.]),
-        ("SampleDelay", &[0.57, 0.87, 0.75, 0.24]),
         ("SampleUndelay", &[0.57, 0.87, 0.75, 0.24]),
         ("Flutter", &[0.68]),
         ("Flutter2", &[0.68, 0.68, 1.]),

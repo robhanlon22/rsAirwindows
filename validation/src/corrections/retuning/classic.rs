@@ -63,18 +63,19 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     if !interleaved && banks.len() > 1 {
         setup.push_str(
             r"
-        struct Opening { int frames=44; double amount[2]{}; };
+        struct Opening { int frames=0,span=0; double amount[2]{}; };
         static FilterHistory<Opening> onset;
         auto& gate=onset.get();
-        if(previous.mode && previous.mode!=type) gate={0,{}};
+        if(previous.mode && previous.mode!=type)
+            gate={0,std::max(1,int(getSampleRate()*.001)),{}};
         ",
         );
         let marker = "inputSampleR = sin(inputSampleR);";
         let pos = unique_offset(name, source, marker)? + marker.len();
         let code = format!(
             r"
-        if(gate.frames<44) {{
-            double t=(++gate.frames)/44.;
+        if(gate.frames<gate.span) {{
+            double t=double(++gate.frames)/gate.span;
             for(int ch : {{0,1}}) {{
                 if(gate.frames<=2) {{
                     double p=fmin(1.,fabs(ch ? *in2 : *in1)*32768.);

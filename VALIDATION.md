@@ -16,6 +16,75 @@ and [original AU settings](#original-au-settings) have separate checks.
 Historical counts and measurements describe the revisions tested.
 For current build commands, see [Contributing](CONTRIBUTING.md#build-a-format).
 
+## Comparing documented behavior
+
+The [character regressions](validation/README.md#compare-intentional-behavior-with-unmodified-upstream)
+compare Linux x86-64 VST3 builds with the unmodified Airwindows sources at
+[`2b01569`](https://github.com/airwindows/airwindows/tree/2b01569fde968f0ff7cd6c8caa0cbb5bea7eff89).
+The C++ test host supplies deterministic random seeds and emulates the
+Audio Unit API for BiquadStereo, Gatelinked and ToTape9Mono. All three
+use float sample boundaries. Native macOS hosting is a separate check.
+
+The baseline used the same signals and controls against Rust revision
+[`de71485`](https://github.com/robhanlon22/rsAirwindows/commit/de714850e3161960cc59b0e36ce574217e330a28).
+The two runs use the same tolerance of `1e-7` on every sample of each
+channel, including startup. Every one of the 89 processors differed in
+at least one case before restoration. Channel5’s double path already
+matched. Its rounding history affects the float bus.
+
+The reference files, including callback lengths, settings, inputs and
+C++ outputs, were byte-identical across the two runs. A case counts
+as different if any sample exceeds the tolerance.
+
+| Reference | Processors | Stereo frames | Cases different before | Cases different after | Largest error after |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| VST double and AU | 89 | 777,674 | 180 of 185 | 0 of 185 | 5.4469e−8 |
+| VST float | 86 | 693,122 | 173 of 177 | 0 of 177 | 5.4469e−8 |
+
+These are selected **left-channel samples** from the double comparison.
+Frame numbers start at zero. There is no time alignment or gain matching.
+
+| Test signal | Frame | Before | Original |
+| --- | ---: | ---: | ---: |
+| [BitShiftGain](validation/src/character/switches.rs) at 48 kHz, one frame at maximum gain with input 1/131,072 | 17 | 0.00000763 | 0.5 |
+| [Gatelope](validation/src/character/dynamics.rs) at 44.1 kHz, 0.25 after a second at 0.001 | 44,100 | 0.011338 | 0.25 |
+| [Podcast](validation/src/character/dynamics.rs) at 44.1 kHz, 0.125 after a burst and a one-second pause | 48,510 | 0.116561 | 0.090215 |
+| [DeNoise](validation/src/character/dynamics.rs) at 44.1 kHz, 997 Hz with Wet at 0.1% | 0 | 0.005289 | 0.119417 |
+| [Spiral2](validation/src/character/clocks.rs) at 88.2 kHz, 0.5 following one quiet sample | 2 | −0.094600 | 0.5 |
+| [Meltdown](validation/src/character/rooms.rs) at 48 kHz, 0.25 at the head of a 64-frame buffer | 0 | 0 | 0.988281 |
+
+The host also checked [filter changes](validation/host/tests/native/filter_motion.rs)
+and [quiet tails](validation/host/tests/native/retuning.rs) through 192 kHz.
+At 48 kHz the right output of the smallest Infinity2 room changed by
+0.02527 in a single sample before the first 32-frame Size edit. The
+[room sweep](validation/host/tests/native/sweep_steps.rs) checks the slope
+change over the whole render and bounds steps from the second sweep
+onward to 0.015 in both generations.
+
+The [decision record](validation/PROVENANCE.md#restoring-documented-behavior)
+separates the behaviors tested here from retained corrections. For
+example, [Echojam](validation/host/tests/native/rates.rs) keeps the
+rate-dependent Speed curve but avoids an early update at divisors 9
+and 11. [Meltdown](lv2/src/plugin/tests.rs) must find a peak in frame
+8,193 before writing the first LV2 sample. That check compares crossed
+in-place buffers to an unsplit render and counts allocations.
+
+The [native CLAP and VST3 check](validation/host/src/lib.rs) sends
+small Dry/Wet edits ahead of different peaks on the left and right.
+Treating each edit as a separate block gave 1.0 for the first left
+sample in both formats. With one scan over the full callback, the
+first sample is 0.21875 to within 2e−7 in both precisions.
+
+The separate [corrected references](validation/README.md#compare-with-c)
+matched all 565 double or AU processors and all 538 float processors.
+All 6,618 cases stayed within 1e−7, with a maximum error of 6.7297e−8.
+
+The [format test](validation/host/tests/formats.rs)
+compared the float outputs of both formats bit for bit across all 568
+processors at six rates. The headless LV2 host checked 568 processors
+and 13 UI descriptors. These checks cover the adapters separately from
+the comparisons with the original C++.
+
 ## LV2 on Linux
 
 Install the Lilv command-line tools (`lilv-utils` on Debian and Ubuntu).

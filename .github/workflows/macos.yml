@@ -55,11 +55,14 @@ jobs:
           FORMAT: ${{ matrix.format }}
         run: |
           if [[ "$FORMAT" == all ]]; then
-            cargo xtask package all --out ci-dist BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono
+            cargo xtask package all --out ci-dist BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy Meltdown PurestGain Slew4 ToTape9Mono
             formats=(au clap vst3)
           else
             cargo xtask package "$FORMAT" --out ci-dist
             formats=("$FORMAT")
+          fi
+          if [[ "$FORMAT" == all || "$FORMAT" == au ]]; then
+            cargo xtask verify au --out ci-dist Meltdown
           fi
           export RSAIRWINDOWS_BUNDLES="$GITHUB_WORKSPACE/ci-dist"
           for adapter in "${formats[@]}"; do

@@ -3,12 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, math, noise};
 use metadata::MODES;
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect =
-    airwindows_dsp::ramp::Continuous<airwindows_dsp::resample::Return<State, 5, 4>, 5, 0b11100>;
+type Effect = airwindows_dsp::ramp::Continuous<State, 5, 0b11100>;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Pattern {
@@ -102,6 +101,7 @@ impl Channel {
 struct Voice {
     clock: Clock,
     channels: [Channel; 2],
+    hold: bool,
 }
 
 #[derive(Debug, Default)]
@@ -120,7 +120,7 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let [mode, trim, brightness, output, _] = *params;
+        let [mode, trim, brightness, output, wet] = *params;
         let pattern = Pattern::new(mode, trim);
         for (l, r) in left.iter_mut().zip(right) {
             let dry = [*l, *r];
@@ -129,16 +129,25 @@ impl Kernel<5> for State {
             let frame =
                 self.pattern
                     .render_with(pattern, sample_rate, &mut self.voices, |p, voice| {
-                        let (pulse, reverse) = voice.clock.advance(&p);
+                        // Above 64 kHz alternate an excitation with a held
+                        // unfiltered pulse. The final sum runs every frame.
+                        let pulse = (!voice.hold).then(|| voice.clock.advance(&p));
+                        voice.hold = sample_rate > 64_000. && !voice.hold;
                         let bright = p.preset_brightness.unwrap_or(f64::from(brightness));
                         std::array::from_fn(|ch| {
-                            let driven = dry[ch].abs() * f64::from(output);
                             let channel = &mut voice.channels[ch];
-                            let excited = channel.excite(driven, pulse, reverse, bright);
+                            let excited = if let Some((pulse, reverse)) = pulse {
+                                let driven = dry[ch].abs() * f64::from(output);
+                                channel.excite(driven, pulse, reverse, bright)
+                            } else {
+                                channel.unfiltered
+                            };
                             channel.smooth(excited)
                         })
                     });
-            [*l, *r] = self.noise.output(frame, precision);
+            [*l, *r] = self
+                .noise
+                .output(math::mix(dry, frame, f64::from(wet)), precision);
         }
     }
 }

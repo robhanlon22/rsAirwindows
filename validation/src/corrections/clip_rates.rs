@@ -7,7 +7,6 @@ pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
         "PeaksOnly"
-            | "ClipOnly"
             | "ClipOnly2"
             | "ClipOnly3"
             | "ClipSoftly"
@@ -56,38 +55,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                 false,
                 "if (inputSampleL > posTargetL)",
                 "if (wet !=1.0)",
-            )
-        }
-        "ClipOnly" => {
-            replace(
-                name,
-                source,
-                "*out1 = lastSampleL;",
-                1,
-                "auto correctedL = lastSampleL;",
-            )?;
-            replace(
-                name,
-                source,
-                "*out2 = lastSampleR;",
-                1,
-                "auto correctedR = lastSampleR;",
-            )?;
-            replace(
-                name,
-                source,
-                "lastSampleR = inputSampleR;",
-                1,
-                "lastSampleR = inputSampleR;
-            inputSampleL=correctedL; inputSampleR=correctedR;
-            *out1 = inputSampleL; *out2 = inputSampleR;",
-            )?;
-            timed(
-                name,
-                source,
-                false,
-                "if (inputSampleL > 4.0)",
-                "*out1 = inputSampleL;",
             )
         }
         "ClipOnly2" => clip_only2(name, source, false),

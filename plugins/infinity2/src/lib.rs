@@ -3,12 +3,10 @@
 
 mod metadata;
 
-use airwindows_dsp::{
-    Kernel, Precision, math, noise, resample::WetClock, reverb::infinity::Network,
-};
+use airwindows_dsp::{Kernel, Precision, math, noise, reverb::infinity::Network};
 
 airwindows_dsp::plugin!(stereo, Effect, metadata::METADATA);
-type Effect = airwindows_dsp::resample::Ramped<State, 6, airwindows_dsp::resample::Linear<5>>;
+type Effect = airwindows_dsp::reverb::NativeReturn<State, airwindows_dsp::resample::Linear<5>>;
 
 #[derive(Debug, Default)]
 struct State {
@@ -25,7 +23,7 @@ impl Kernel<6> for State {
     fn render(
         &mut self,
         precision: Precision,
-        _rate: f64,
+        rate: f64,
         params: &[f32; 6],
         left: &mut [f64],
         right: &mut [f64],
@@ -34,7 +32,7 @@ impl Kernel<6> for State {
         let damping = damping.powf(2.0) * 0.5;
         let feedback = 1.0 - (1.0 - feedback).powf(4.0);
         self.network.tune(
-            WetClock::BASE,
+            rate,
             filter,
             size.powf(2.0) * 99.0 + 1.0,
             [damping; 8],

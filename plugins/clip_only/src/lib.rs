@@ -5,7 +5,7 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision,
-    clip::{Curve, Lookahead, Timed},
+    clip::{Curve, Lookahead},
 };
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
@@ -21,30 +21,23 @@ const CURVE: Curve = Curve {
     softness: 1.0 - HARDNESS,
 };
 
-type Clipper = Timed<[Lookahead; 2], 2>;
-
 #[derive(Debug, Default)]
 struct State {
-    clips: Clipper,
+    clips: [Lookahead; 2],
 }
 
 impl Kernel<0> for State {
     fn render(
         &mut self,
         precision: Precision,
-        sample_rate: f64,
+        _sample_rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.clips.prepare(sample_rate);
         for (l, r) in left.iter_mut().zip(right) {
-            [*l, *r] = self.clips.process_frame(|[a, b]| {
-                [
-                    a.soft_clip(l.clamp(-4.0, 4.0), CURVE, precision),
-                    b.soft_clip(r.clamp(-4.0, 4.0), CURVE, precision),
-                ]
-            });
+            *l = self.clips[0].soft_clip(l.clamp(-4.0, 4.0), CURVE, precision);
+            *r = self.clips[1].soft_clip(r.clamp(-4.0, 4.0), CURVE, precision);
         }
     }
 }

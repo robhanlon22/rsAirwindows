@@ -1,8 +1,8 @@
-//! Three-point rounding on a physical timeline. Only the two neighbors
-//! used to compare slopes can be fractional. The selected code belongs
-//! to an exact input sample, at the latency advertised to the host.
+//! Raw and Dither Me choose the middle of three consecutive host samples.
+//! StudioTan uses a separate calibrated neighborhood for its modes.
 use crate::{Kernel, noise, quantize::upper_step};
 
+/// StudioTan rounds its calibrated interval up to a whole frame.
 pub fn latency(rate: f64) -> u32 {
     (rate / 44_100.).ceil() as u32
 }
@@ -64,7 +64,7 @@ impl Neighborhood {
 #[derive(Debug, Default)]
 pub struct Quantizer<R> {
     resolution: crate::quantize::Resolution,
-    channels: [Neighborhood; 2],
+    channels: [[f64; 2]; 2],
     rounding: R,
 }
 
@@ -98,79 +98,55 @@ impl<R: Rounding> Kernel<2> for Quantizer<R> {
         right: &mut [f64],
     ) {
         let mut steps = self.resolution.steps(params[0], params[1], rate);
-        let space = Spacing::new(rate);
         for (l, r) in left.iter_mut().zip(right) {
             let scale = steps();
             let scaled = |x: f64| x * scale.input + 0.381966011250105;
             for (ch, sample) in self.channels.iter_mut().zip([l, r]) {
-                let frame = ch.push(noise::flush_tiny(*sample), space);
-                *sample = match frame {
-                    [old, middle, next] if !scale.should_quantize_as_zero(middle) => {
-                        let x = scaled(middle);
-                        let code = if self.rounding.round_down(x + x, scaled(next) + scaled(old)) {
-                            x.floor()
-                        } else {
-                            upper_step(x)
-                        };
-                        code / scale.output
-                    }
-                    _ => 0.,
+                // Store unscaled samples. A word-length edit must apply the
+                // current scale to all three points of the decision.
+                let [old, middle] = *ch;
+                let next = noise::flush_tiny(*sample);
+                *ch = [middle, next];
+                if scale.should_quantize_as_zero(middle) {
+                    *sample = 0.;
+                    continue;
+                }
+                let x = scaled(middle);
+                let code = if self.rounding.round_down(x + x, scaled(next) + scaled(old)) {
+                    x.floor()
+                } else {
+                    upper_step(x)
                 };
+                *sample = code / scale.output;
             }
-        }
-    }
-}
-
-// The source adds the rounded middle and subtracts the following
-// sample. Split that accumulator into its difference and code-error
-// terms. Map the 7/8 pole in seconds and keep the high shelf gain.
-#[derive(Clone, Copy)]
-struct Feedback {
-    retention: f64,
-    difference: f64,
-    error: f64,
-    overload: f64,
-}
-impl Feedback {
-    fn new(rate: f64) -> Self {
-        let step = 44100. / rate;
-        let retention = 0.875_f64.powf(step);
-        Self {
-            retention,
-            difference: (1. + retention) / 1.875,
-            error: (1. - retention) / 0.125,
-            overload: 0.5_f64.powf(step),
         }
     }
 }
 
 #[derive(Debug, Default)]
 struct ShapedChannel {
-    history: Neighborhood,
+    older: f64,
+    pending: f64,
     error: f64,
 }
 impl ShapedChannel {
-    fn quantize(&mut self, input: f64, scale: f64, space: Spacing, f: Feedback) -> f64 {
-        let [older, raw, next] = self.history.push(input * scale, space);
-        let middle = raw - self.error * 0.125;
-        let rounded = if Timbers.round_down(middle + middle, next + older) {
+    fn quantize(&mut self, input: f64, scale: f64) -> f64 {
+        let next = input * scale;
+        let middle = self.pending - self.error * 0.125;
+        let rounded = if Timbers.round_down(middle + middle, next + self.older) {
             middle.floor()
         } else {
             upper_step(middle)
         };
-        self.history.shape(middle);
-        let following = self.history.input[(self.history.head + 9 - space.delay) & 7];
-        if space.delay == 1 {
-            self.error += rounded;
-            self.error -= following;
-        } else {
-            self.error = f.retention * self.error
-                + f.difference * (raw - following)
-                + f.error * (rounded - middle);
-        }
+        // Retain the shaped middle for the next comparison. The accumulator
+        // subtracts the new input, so it also tracks the change in signal.
+        self.older = middle;
+        self.pending = next;
+        self.error += rounded;
+        self.error -= next;
         let limit = scale - 8.0;
         if rounded.abs() > limit {
-            self.error *= f.overload;
+            self.error *= 0.5;
         }
         rounded.clamp(-limit, limit) / scale
     }
@@ -182,17 +158,15 @@ impl<const BITS: u32> Kernel<0> for Shaped<BITS> {
     fn render(
         &mut self,
         _precision: crate::Precision,
-        rate: f64,
+        _rate: f64,
         _params: &[f32; 0],
         left: &mut [f64],
         right: &mut [f64],
     ) {
         let scale = f64::from(1 << (BITS - 1));
-        let space = Spacing::new(rate);
-        let f = Feedback::new(rate);
         for (l, r) in left.iter_mut().zip(right) {
-            *l = self.0[0].quantize(*l, scale, space, f);
-            *r = self.0[1].quantize(*r, scale, space, f);
+            *l = self.0[0].quantize(*l, scale);
+            *r = self.0[1].quantize(*r, scale);
         }
     }
 }
@@ -202,9 +176,82 @@ mod tests {
     use super::*;
 
     #[test]
+    fn shaped_rounding_carries_the_previous_code_across_callbacks() {
+        fn check<const BITS: u32>() {
+            let scale = f64::from(1 << (BITS - 1));
+            for rate in [44_100., 48_000., 88_200., 96_000., 192_000.] {
+                for precision in [crate::Precision::Double, crate::Precision::Single] {
+                    let mut state = Shaped::<BITS>::default();
+                    // In code units the first negative input leaves +8.5
+                    // in the accumulator. On the next frame subtract 1/8
+                    // of it before choosing the smoother of -10 and -9.
+                    let mut l =
+                        [-8.5, -7.75, 3.125, 1.25, 0.875, -0.25, -2.125, 0.].map(|x| x / scale);
+                    let mut r = l.map(|x| -x);
+                    for (a, b) in l.chunks_mut(3).zip(r.chunks_mut(3)) {
+                        state.render(precision, rate, &[], a, b);
+                    }
+                    assert_eq!(l.map(|x| x * scale), [0., -9., -8., 3., 2., 1., -1., -2.]);
+                    assert_eq!(r.map(|x| x * scale), [1., 9., 8., -3., -2., -1., 1., 2.]);
+                }
+            }
+        }
+        check::<16>();
+        check::<24>();
+    }
+
+    #[test]
+    fn overload_reserves_eight_codes_and_releases_to_silence() {
+        fn check<const BITS: u32>() {
+            let limit = 1. - 8. / f64::from(1 << (BITS - 1));
+            for rate in [44_100., 192_000.] {
+                let mut l = [0.; 512];
+                l[..8].fill(f64::from(f32::MAX));
+                let mut r = l.map(|x| -x);
+                Shaped::<BITS>::default().render(
+                    crate::Precision::Double,
+                    rate,
+                    &[],
+                    &mut l,
+                    &mut r,
+                );
+                assert!(l.iter().chain(&r).all(|x| x.abs() <= limit));
+                assert_eq!([l[1], r[1]], [limit, -limit]);
+                assert!(l[256..].iter().chain(&r[256..]).all(|&x| x == 0.));
+            }
+        }
+        check::<16>();
+        check::<24>();
+    }
+
+    #[test]
     fn automation_requantizes_both_taps_without_a_spike() {
         check_transitions::<Glitters>();
         check_transitions::<Timbers>();
+    }
+
+    #[test]
+    fn opposite_rounding_decisions_use_both_immediate_neighbors() {
+        fn check<R: Rounding>(expected: [f64; 8]) {
+            for (word, scale) in [(0., 32_768.), (1., 8_388_608.)] {
+                for rate in [44_100., 48_000., 96_000., 192_000.] {
+                    let mut l =
+                        [-8.5, -7.75, 3.125, 1.25, 0.875, -0.25, -2.125, 0.].map(|x| x / scale);
+                    let mut r = [0.; 8];
+                    Quantizer::<R>::default().render(
+                        crate::Precision::Double,
+                        rate,
+                        &[word, 0.],
+                        &mut l,
+                        &mut r,
+                    );
+                    assert_eq!(l.map(|x| x * scale), expected);
+                    assert_eq!(r, [0.; 8]);
+                }
+            }
+        }
+        check::<Timbers>([0., -8., -7., 3., 2., 1., 0., -1.]);
+        check::<Glitters>([0., -9., -8., 4., 1., 2., 1., -2.]);
     }
 
     #[test]

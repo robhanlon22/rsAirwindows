@@ -240,6 +240,7 @@ fn check_render(
         });
         let [left, right] = &mut expected;
         if automate {
+            direct.scan_block(&mut (0..frames).map(|i| [left[i], right[i]]));
             direct.process_f32(rate, &params, &mut left[..13], &mut right[..13]);
             params[0] = first_edit;
             direct.process_f32(rate, &params, &mut left[13..64], &mut right[13..64]);

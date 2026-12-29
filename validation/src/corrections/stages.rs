@@ -407,12 +407,19 @@ fn variable_depth(name: &str, source: &mut String) -> io::Result<()> {
         1,
         |_, body| {
             Ok(format!(
-                "static StageFade<33> depth;
-         depth.select(floorDepth(pow(B,2)*32.+1.),getSampleRate());
+                "static StageFade<67> depth;
+         depth.select(floorDepth(pow(B,2)*32.*sqrt(overallscale)+1.),getSampleRate());
          static ControlRamp gain;
          int length = int(getSampleRate()*0.002);
          double driveTarget = source;
          double source = gain.follow(driveTarget,length);
+         // Protect the wet cascade only. The original dry copy is still live.
+         const auto excite=[](double x){{
+             const double f=std::clamp(fabs(x)*0x1p53-1.,0.,1.);
+             return x*(f*f*(3.-2.*f));
+         }};
+         inputSampleL=excite(inputSampleL);
+         inputSampleR=excite(inputSampleR);
          double mixedL = 0., mixedR = 0.;
          for (int x=0; x<depth.end; ++x) {{{body}
              double weight = (x%2 ? 1. : -1.) * depth.tap(x+1);

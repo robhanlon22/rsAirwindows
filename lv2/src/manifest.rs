@@ -80,8 +80,8 @@ fn ports(out: &mut impl Write, desc: &Metadata) -> io::Result<()> {
             lo.max(hi),
             plain(desc, i, p.default)
         )?;
-        if p.linear_range().is_some() {
-            unit(out, desc.unit(i))?;
+        if let Some((_, _, label)) = p.lv2_range() {
+            unit(out, label)?;
         }
         if let Some(menu) = desc.menu(i) {
             write!(
@@ -195,9 +195,9 @@ mod tests {
                 );
                 assert!((a.min(b)..=a.max(b)).contains(&value));
                 assert!(normalized(d, i, f32::NAN).is_none());
-                if p.linear_range().is_some() {
-                    assert_eq!(a, p.numeric(0.) as f32);
-                    assert_eq!(b, p.numeric(1.) as f32);
+                if let Some((lo, hi, _)) = p.lv2_range() {
+                    assert_eq!(a, lo as f32);
+                    assert_eq!(b, hi as f32);
                     assert_eq!(normalized(d, i, a), Some(0.));
                     assert_eq!(normalized(d, i, b), Some(1.));
                 } else if d.menu(i).is_none() {
@@ -213,6 +213,38 @@ mod tests {
             }
         }
         assert_eq!(count, 2204);
+    }
+
+    #[test]
+    fn sample_delay_keeps_saved_port_values_while_the_editor_displays_samples() -> io::Result<()> {
+        let d = entries()
+            .find(|entry| entry.metadata.name == "SampleDelay")
+            .unwrap()
+            .metadata;
+        for (i, samples) in [(1, 10.), (2, 1.)] {
+            let old = airwindows_dsp::Parameter::new("Delay", 0.).linear(0., samples / 44.1);
+            // An LV2 port stores a float. Preserve the old conversion down
+            // to the last bit, including values just below a tap boundary.
+            for step in 0..=128 {
+                let x = step as f32 / 128.;
+                let saved = old.plain(f64::from(x)) as f32;
+                assert_eq!(plain(d, i, x), saved);
+                let expected = if step == 128 {
+                    1.
+                } else {
+                    old.normalize_numeric(f64::from(saved)) as f32
+                };
+                assert_eq!(normalized(d, i, saved), Some(expected));
+            }
+            assert_eq!(d.params[i].numeric(1.), samples);
+            assert_eq!(d.unit(i), "samples");
+        }
+        let mut data = Vec::new();
+        ports(&mut data, d)?;
+        let table = String::from_utf8(data).unwrap();
+        assert_eq!(table.matches("units:unit units:ms").count(), 1);
+        assert_eq!(table.matches("units:symbol \"ms at 44.1 kHz\"").count(), 2);
+        Ok(())
     }
 
     #[test]

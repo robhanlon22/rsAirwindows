@@ -4,6 +4,74 @@ use airwindows_catalog::CATALOG;
 use airwindows_dsp::Metadata;
 use airwindows_host::Vst3;
 
+#[test]
+fn tape_hack_opens_the_original_averages_at_the_host_rate_boundaries() {
+    let mut fx = load_small(find("TapeHack2"));
+    // A first sample of .625 has average .625/2, .625/8 or .625/64
+    // at the three rates. Apply the same slew mix on both sides of
+    // the polynomial. Input .125 times the selected drive gives .625.
+    for (rate, expected) in [
+        (44_100., 0.4673405350),
+        (48_000., 0.4610280783),
+        (88_199., 0.3980539326),
+        (88_200., 0.3031546858),
+        (96_000., 0.2849937234),
+        (176_399., 0.1283867896),
+        (176_400., 0.0957216900),
+        (192_000., 0.0730437687),
+    ] {
+        for process in [Vst3::process, Vst3::process_f32] {
+            fx.reset();
+            let (mut l, mut r) = ([0.125], [-0.125]);
+            process(&mut fx, rate, &[0.5, 1., 1.], &mut l, &mut r);
+            assert_eq!(fx.latency(), 0);
+            assert!((l[0] - expected).abs() < 1e-7, "{rate}: {}", l[0]);
+            assert!((r[0] + expected).abs() < 1e-7, "{rate}: {}", r[0]);
+        }
+    }
+}
+
+#[test]
+fn the_ninth_tape_deck_looks_ahead_one_host_frame_and_limits_hard_edges() {
+    let params = [0.5, 0.5, 0.5, 0., 0.5, 0.5, 0., 0.5, 1.];
+    for name in ["ToTape9", "ToTape9Mono"] {
+        let mut fx = load_small(find(name));
+        for rate in [
+            44_100., 48_000., 88_199., 88_200., 96_000., 176_399., 176_400., 192_000.,
+        ] {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let (mut l, mut r) = ([0.125], [-0.0625]);
+                let mut bypass = airwindows_dsp::bypass::DryDelay::new(find(name).latency_at(rate));
+                bypass.advance(&l, &r);
+                process(&mut fx, rate, &params, &mut l, &mut r);
+                assert_eq!(fx.latency(), 1);
+                assert!(l[0].abs().max(r[0].abs()) < 1e-7);
+                let mut left: [f64; 513] =
+                    std::array::from_fn(|i| if i % 11 < 4 { 1. } else { -1. });
+                let mut right = left.map(|x| -x);
+                bypass.capture(&left[..1], &right[..1], |_, pair| {
+                    assert_eq!(pair, [0.125, -0.0625]);
+                });
+                process(&mut fx, rate, &params, &mut left, &mut right);
+                // Playback emphasis can invert the first transient.
+                assert!(
+                    left[0].abs() > 0.01 && right[0].abs() > 0.01,
+                    "{name} {rate}"
+                );
+                assert!(left[0] * right[0] < 0., "{name} {rate}");
+                for samples in [left, right] {
+                    assert!(
+                        samples.iter().all(|x| x.abs() <= 0.9400001),
+                        "{name} {rate}"
+                    );
+                    assert!(samples.iter().any(|x| x.abs() > 0.25), "{name} {rate}");
+                }
+            }
+        }
+    }
+}
+
 fn pause_peak(
     desc: &Metadata,
     (name, active, paused): (&str, f32, f32),

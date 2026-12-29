@@ -63,7 +63,7 @@ fn menu_reversals_keep_the_preceding_response_live() {
         "HypersonX",
         "UltrasonX",
     ] {
-        for rate in [44_100., 48_000., 96_000.] {
+        for rate in [44_100., 48_000., 96_000., 192_000.] {
             for from in [0., 1.] {
                 let [start, delayed, peak] = pulse(name, 0, rate, from, true);
                 assert!(
@@ -83,7 +83,7 @@ fn changing_the_response_does_not_excite_a_resonant_cascade() {
         let mut p = load(d);
         let mut values: Vec<_> = d.params.iter().map(|v| v.default).collect();
         for render in [Vst3::process, Vst3::process_f32] {
-            for rate in [44_100., 48_000., 96_000.] {
+            for rate in [44_100., 48_000., 96_000., 192_000.] {
                 for reverse in [false, true] {
                     p.reset();
                     let mut block = |start: usize, index: usize| {
@@ -319,7 +319,7 @@ fn a_one_frame_filter_edit_at_note_off_keeps_the_tail() {
 }
 
 #[test]
-fn hull_means_and_open_crossovers_meet_at_their_limits() {
+fn hull_means_meet_at_their_limits() {
     use super::adjacent::neighbor_at;
     for rate in [44_100., 96_000., 192_000.] {
         for count in [1., 2., 4., 9., 250., 2000.] {
@@ -329,6 +329,13 @@ fn hull_means_and_open_crossovers_meet_at_their_limits() {
                 neighbor_at("Hull", 0, edge, edge.next_up(), true, rate);
             }
         }
+    }
+}
+
+#[test]
+fn open_crossovers_meet_at_their_limits() {
+    use super::adjacent::neighbor_at;
+    for rate in [44_100., 96_000., 192_000.] {
         for name in ["Isolator", "Isolator2"] {
             let low = if name == "Isolator" { 2 } else { 3 };
             for idx in 0..=low {

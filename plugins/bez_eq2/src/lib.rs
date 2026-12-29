@@ -8,7 +8,42 @@ use airwindows_dsp::{
     resample::Parallel,
 };
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<State, 5, 0b10101>, metadata::METADATA);
+airwindows_dsp::plugin!(stereo, Processor, metadata::METADATA);
+
+#[derive(Default)]
+struct Processor(airwindows_dsp::ramp::Retraced<State, 5, 0b10101>);
+
+impl Kernel<5> for Processor {
+    fn prepared(c: airwindows_dsp::Preparation) -> Self {
+        Self(Kernel::prepared(c))
+    }
+
+    fn reset(&mut self) {
+        self.0.reset();
+    }
+
+    fn set_block_tail(&mut self, frames: usize) {
+        self.0.set_block_tail(frames);
+    }
+
+    fn render(
+        &mut self,
+        precision: Precision,
+        rate: f64,
+        params: &[f32; 5],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        // Airwindopedia describes Mid at zero cutting out the highs.
+        // Couple the targets before smoothing, leaving the histories
+        // unscaled and avoiding the original division by Mid.
+        let mut gains = *params;
+        if gains[2] == 0. {
+            gains[0] = 0.;
+        }
+        self.0.render(precision, rate, &gains, left, right);
+    }
+}
 
 // Each crossover delays by strictly less than half a period.
 const MAX_PERIOD: usize = 4096;

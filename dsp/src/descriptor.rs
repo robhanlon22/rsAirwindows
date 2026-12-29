@@ -194,6 +194,7 @@ pub struct Parameter {
     pub(crate) unit: &'static str,
     pub(crate) scale: Scale,
     clap_range: Option<(f64, f64)>,
+    legacy_port_unit: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -319,6 +320,7 @@ impl Parameter {
             unit: "",
             scale: Scale::Normalized,
             clap_range: None,
+            legacy_port_unit: None,
         }
     }
 
@@ -435,6 +437,28 @@ impl Parameter {
         assert!((max - min).is_finite() && max > min);
         self.clap_range = Some((min, max - min));
         self
+    }
+
+    /// Keep the saved CLAP event and LV2 port ranges together when the
+    /// displayed units change. The LV2 manifest labels the legacy scale.
+    ///
+    /// # Panics
+    /// Panics for an invalid span or a nonlinear display.
+    pub const fn with_port_range(mut self, min: f64, max: f64, unit: &'static str) -> Self {
+        assert!(self.linear_range().is_some());
+        self.legacy_port_unit = Some(unit);
+        self.with_clap_range(min, max)
+    }
+
+    /// Linear control port endpoints and unit, including any saved LV2 scale.
+    pub const fn lv2_range(&self) -> Option<(f64, f64, &'static str)> {
+        if let (Some((min, span)), Some(unit)) = (self.clap_range, self.legacy_port_unit) {
+            return Some((min, min + span, unit));
+        }
+        match self.linear_range() {
+            Some((min, max)) => Some((min, max, self.unit)),
+            None => None,
+        }
     }
 
     /// Plain automation value for CLAP. Linear

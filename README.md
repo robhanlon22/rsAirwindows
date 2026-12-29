@@ -79,9 +79,11 @@ separately.
 
 The [Rust library](processors/README.md) runs the same processors without
 a plug-in host. See the [porting notes](PORTING.md) for timing and
-control ranges, the [validation record](VALIDATION.md) for comparisons
-with the original C++, and [Contributing](CONTRIBUTING.md) for host
-tests and [bug reports](https://github.com/robhanlon22/rsAirwindows/issues).
+control ranges. The [validation record](VALIDATION.md) covers the C++
+comparisons. The [unmodified source tests](validation/README.md#compare-intentional-behavior-with-unmodified-upstream)
+check specific timing and control responses against the originals.
+See [Contributing](CONTRIBUTING.md) for host tests and
+[bug reports](https://github.com/robhanlon22/rsAirwindows/issues).
 
 [rsMeter](https://github.com/robhanlon22/rsMeter) shows how effects change
 peaks and attacks.

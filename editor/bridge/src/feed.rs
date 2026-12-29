@@ -153,6 +153,10 @@ impl Observed {
 }
 
 impl Effect for Observed {
+    fn scan_block(&mut self, input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {
+        self.effect.scan_block(input);
+    }
+
     fn set_block_tail(&mut self, frames: usize) {
         self.effect.set_block_tail(frames);
     }
