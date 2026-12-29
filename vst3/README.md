@@ -88,8 +88,8 @@ independent comparisons with upstream.
   a little-endian `u32` parameter count and one little-endian normalized
   `f32` per parameter including bypass. Loading validates every field before
   updating parameters. Delay lines and other signal history remain transient.
-- BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono and RightoMono
-  report zero tail. Meltdown, SampleDelay and SampleUndelay report a bound
+- BitDualPan, BitShiftGain, BitShiftPan, Flipity, LeftoMono, Meltdown and
+  RightoMono report zero tail. SampleDelay and SampleUndelay report a bound
   in frames at the current sample rate. Effects without a bound report
   `kInfiniteTail`. Choose an explicit export end time if the host waits
   for automatic tail detection.

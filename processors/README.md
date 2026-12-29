@@ -127,7 +127,10 @@ normalized `f32` values held for that call. Split at each edit or use
 - Clean and seeded renders give identical results across block splits
   for the same control timeline. A kernel may still smooth, quantize, or
   read settings on internal ticks. In plug-in mode, a one-frame call
-  counts as a separate callback.
+  counts as a separate callback. For Meltdown, use `Mode::Plugin`
+  and supply whole buffers to get the original peak scan. In clean
+  mode Meltdown sees one frame at a time. At full Wet it can bring
+  every individual sample above its noise floor to full scale.
 - `reset()` clears history and restores the initial seed without
   reallocating. Seed zero selects the original sequence. Some processors
   use only part of a seed or draw at phase wraps.

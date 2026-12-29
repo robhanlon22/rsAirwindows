@@ -5,6 +5,40 @@ the [release page](https://github.com/robhanlon22/rsAirwindows/releases)
 and [build locally](README.md#build). Each project numbers its own
 builds. The earlier 0.x entries use the versions from those checkouts.
 
+## Unreleased
+
+- Restored timing and control behavior in [89 processors](validation/PROVENANCE.md#restoring-documented-behavior).
+  Some saved sessions will sound different, especially above 48 kHz.
+  Allow your host to refresh delay compensation.
+- Meltdown looks ahead inside each buffer again, with no added delay.
+  Changing the buffer size can change the gain. At full Wet even a
+  quiet isolated peak can reach full scale.
+- The original Isolator, YNot and Z filters respond to abrupt edits.
+  PurestEcho switches time immediately. Fracture2 steps between orders
+  and the three dedicated bit shift tools select exact gains. Large
+  changes can click.
+- MV, Infinity, Infinity2 and NonlinearSpace use the project’s sample clock again.
+  MV2 keeps its room timing in seconds. SampleDelay’s Fine and Fractional
+  controls count project samples. Existing CLAP and LV2 automation keeps
+  its saved values.
+- The six original Biquad variants listed in the decision record now
+  show Frequency as a percentage of Nyquist. The two Capacitors recover
+  their notch at one third of the project rate. Distortion changes its
+  averaging stages with the project rate.
+- BrightAmbience and BrightAmbience2 get shorter at higher rates.
+  DitherMeTimbers, DitherMeDiskers, RawTimbers and RawGlitters have one
+  sample of latency at every rate.
+- Console8 and PurestConsole2 skip ultrasonic filtering at low rates.
+  Aura responds without pre-ringing. The original tap counts are back in
+  the tape, slew and averaging effects listed in the decision record.
+- Podcast holds gain through ordinary pauses. Gatelope and Gatelinked
+  pass the start of an attack. Point retains its strong expansion.
+  Persistent bias, numerical noise and overload still have separate
+  safeguards.
+- The [new regression suite](validation/README.md#compare-intentional-behavior-with-unmodified-upstream)
+  compares the native plug-ins with unmodified Airwindows sources
+  alongside the corrected references.
+
 ## [v688] — 2026-12-28
 
 - Console editors skip redraws when the highlight and meter stay

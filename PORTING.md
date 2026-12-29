@@ -57,6 +57,11 @@ use a 96 kHz reference. A blank rate marked **Independent** can describe
 a static operation like reversing polarity. The transition into a setting
 can still take time.
 
+Some effects deliberately count host samples. For example, MV shortens
+its echoes at higher rates and MV2 keeps their spacing in seconds. The
+[character comparisons](validation/README.md#compare-intentional-behavior-with-unmodified-upstream)
+check these choices directly against the original implementations.
+
 Some stages rescale coefficients or delays. Others convert a part of the
 signal, or the whole effect, to a fixed clock and back. Conversion can
 cost CPU time, limit wet bandwidth, and add delay. Use the reported
@@ -67,7 +72,7 @@ latency to align parallel paths. In a Rust graph, ask for
 Bypass can play aligned dry samples while the wet processor keeps running.
 A reverb can therefore still have a tail when you re-enable it.
 
-- Six routing or gain effects declare zero tail. Meltdown, SampleDelay,
+- Six routing or gain effects and Meltdown declare zero tail. SampleDelay
   and SampleUndelay declare a rate-dependent bound.
 - For the other effects, VST3 reports an infinite tail, AUv2 omits the
   property, and [AUv3](auv3/src/unit.rs) returns zero for an unknown bound.
@@ -94,7 +99,12 @@ saves the chosen effect inside a single plug-in instance.
 Mono processors in stereo layouts keep separate left and right histories.
 Block timing can matter even at the same sample rate. A host callback can
 start an internal ramp. Splitting it into several calls can change that
-ramp. For repeatable offline graphs, [clean and seeded modes](processors/README.md#choosing-a-path)
+ramp. Meltdown scans for peaks in each supplied block, so a new buffer
+size or an automation split can change earlier gain in that block. For
+long LV2 callbacks, Meltdown scans the entire input before the adapter
+writes the first 8,192-frame chunk. Channel5 bleeds a small part of its
+float rounding history at the end of the buffer.
+For repeatable offline graphs, [clean and seeded modes](processors/README.md#choosing-a-path)
 keep the result stable across splits for the same control timeline.
 
 ### LV2 control ports
@@ -103,6 +113,11 @@ The [manifest](lv2/src/manifest.rs) puts left and right inputs on ports
 0 and 1 and outputs on 2 and 3. Controls follow in declaration order as
 `p1`, `p2`, and so on. [Linear values](lv2/src/lib.rs) use physical units,
 menus use zero-based choices, and nonlinear values keep normalized travel.
+SampleDelay preserves its original fine and fractional port ranges in
+both LV2 and CLAP. A port value of 1/44.1 millisecond at the original
+44.1 kHz calibration selects one project sample at any rate. The editor
+displays samples.
+
 The final ports are `enabled` and `latency`. A zero-frame call can update
 the delay without consuming audio. Switching bypass crossfades against
 the delayed input over two milliseconds.
