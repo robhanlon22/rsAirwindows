@@ -3,50 +3,26 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise};
+use airwindows_dsp::{Kernel, Precision, noise, ramp};
 
-airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Continuous<State,1,1>, metadata::METADATA);
-
-use metadata::{HZ, WINDOW, latency};
-const CAPACITY: usize = (WINDOW as usize * 192_000).div_ceil(44_100);
-
-#[derive(Clone, Copy, Default)]
-struct Frame {
-    samples: [f64; 2],
-    wet: f64,
-}
+airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 struct State {
-    history: Box<[Frame]>,
-    stream: Stream,
+    previous: [f64; 2],
+    scan: Option<Scan>,
+    mix: ramp::Gains<1>,
+    noise: noise::Stereo,
 }
 
 impl Default for State {
     fn default() -> Self {
         Self {
-            history: vec![Frame::default(); CAPACITY].into_boxed_slice(),
-            stream: Stream::default(),
+            previous: [1.; 2],
+            scan: None,
+            mix: Default::default(),
+            noise: Default::default(),
         }
     }
-}
-
-#[derive(Default)]
-struct Stream {
-    period: f64,
-    head: usize,
-    ready: bool,
-    remainder: f64,
-    writing: Window,
-    queued: Window,
-    playing: Window,
-    noise: noise::Stereo,
-}
-
-#[derive(Default)]
-struct Window {
-    width: usize,
-    frame: usize,
-    channels: [Peak; 2],
 }
 
 struct Peak {
@@ -87,8 +63,6 @@ impl Peak {
         }
     }
     fn apply(&mut self, sample: f64, seed: u32, frame: usize, wet: f64) -> f64 {
-        // Mix travels with the audio. A later edit must never change the
-        // gain applied to a sample that entered the lookahead before it.
         self.target = inverse(self.maximum.max(1.0 - wet));
         if sample.abs() < noise::DENORMAL_THRESHOLD {
             return noise::denormal(sample, seed) * (1.0 - wet);
@@ -102,86 +76,71 @@ impl Peak {
     }
 }
 
-impl Stream {
-    fn collect(&mut self, samples: [f64; 2]) {
-        let w = &mut self.writing;
-        if w.frame == 0 {
-            // Carry the fractional boundary across windows. Audio delay is
-            // always ceil(period / HZ), even for the shorter windows.
-            let span = self.period - self.remainder;
-            w.width = (span / HZ).ceil() as usize;
-            self.remainder = w.width as f64 * HZ - span;
+// The peak and tail belong to the callback, even if the host adapter
+// needs several passes through its scratch buffer to write the output.
+struct Scan {
+    peaks: [Peak; 2],
+    position: usize,
+    frames: usize,
+}
+
+impl Scan {
+    fn new(input: impl ExactSizeIterator<Item = [f64; 2]>, previous: [f64; 2]) -> Self {
+        let frames = input.len();
+        let tail = (0.16180339887498948 * frames as f64) as usize;
+        let mut peaks = [Peak::default(), Peak::default()];
+        for (i, [l, r]) in input.enumerate() {
+            let in_tail = i >= frames - tail;
+            peaks[0].observe(l.abs(), i + 1, in_tail);
+            peaks[1].observe(r.abs(), i + 1, in_tail);
         }
-        w.frame += 1;
-        let tail = (0.16180339887498948 * w.width as f64) as usize;
-        for (ch, x) in w.channels.iter_mut().zip(samples) {
-            ch.observe(x.abs(), w.frame, w.frame > w.width - tail);
+        for (peak, last) in peaks.iter_mut().zip(previous) {
+            peak.start = inverse(inverse(last).max(peak.tail));
         }
-        if w.frame == w.width {
-            // A completed window waits at most one frame for playback.
-            debug_assert_eq!(self.queued.width, 0);
-            w.frame = 0;
-            self.queued = std::mem::take(w);
+        Self {
+            peaks,
+            position: 0,
+            frames,
         }
-    }
-    fn emit(&mut self, frame: Frame, precision: Precision) -> [f64; 2] {
-        if self.playing.frame == self.playing.width {
-            debug_assert_ne!(self.queued.width, 0);
-            for (ch, prev) in self.queued.channels.iter_mut().zip(&self.playing.channels) {
-                ch.start = inverse(inverse(prev.target).max(ch.tail));
-            }
-            self.playing = std::mem::take(&mut self.queued);
-        }
-        let w = &mut self.playing;
-        w.frame += 1;
-        let out = [
-            w.channels[0].apply(frame.samples[0], self.noise.left, w.frame, frame.wet),
-            w.channels[1].apply(frame.samples[1], self.noise.right, w.frame, frame.wet),
-        ];
-        self.noise.output_decorrelated(out, precision)
     }
 }
 
 impl Kernel<1> for State {
-    fn reset(&mut self) {
-        // Read the delay only once every slot has been overwritten.
-        self.stream = Stream::default();
+    fn scan_block(&mut self, input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {
+        self.scan = Some(Scan::new(input, self.previous));
     }
+
     fn render(
         &mut self,
         precision: Precision,
         rate: f64,
-        params: &[f32; 1],
+        &[control]: &[f32; 1],
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        let wet = 1.0 - (1.0 - f64::from(params[0])).powf(3.0);
-        let period = f64::from(WINDOW) * rate;
-        let delay = latency(rate) as usize;
-        let s = &mut self.stream;
-        if period != s.period {
-            *s = Stream {
-                period,
-                ..Stream::default()
-            };
+        if left.is_empty() {
+            return;
         }
+        let mut scan = self.scan.take().unwrap_or_else(|| {
+            let input = left.iter().zip(&*right).map(|(&l, &r)| [l, r]);
+            Scan::new(input, self.previous)
+        });
+        // Smooth inside the second pass. Splitting the scan into
+        // one-frame calls during an edit would change the compressor.
+        let mut mix = self.mix.block([f64::from(control)], rate);
         for (l, r) in left.iter_mut().zip(right) {
-            let input = Frame {
-                samples: [*l, *r],
-                wet,
-            };
-            [*l, *r] = if s.ready {
-                s.emit(self.history[s.head], precision)
-            } else {
-                [0.; 2]
-            };
-            s.collect(input.samples);
-            self.history[s.head] = input;
-            s.head += 1;
-            if s.head == delay {
-                s.head = 0;
-                s.ready = true;
-            }
+            scan.position += 1;
+            let wet = 1. - (1. - f64::from(mix()[0] as f32)).powf(3.);
+            let frame = [
+                scan.peaks[0].apply(*l, self.noise.left, scan.position, wet),
+                scan.peaks[1].apply(*r, self.noise.right, scan.position, wet),
+            ];
+            [*l, *r] = self.noise.output_decorrelated(frame, precision);
+        }
+        if scan.position < scan.frames {
+            self.scan = Some(scan);
+        } else {
+            self.previous = scan.peaks.map(|peak| peak.target);
         }
     }
 }
@@ -189,9 +148,9 @@ impl Kernel<1> for State {
 #[cfg(test)]
 mod tests {
     use super::{Kernel, State};
-    const N: usize = super::WINDOW as usize;
-    fn window(prefix: [f64; 5]) -> [f64; 2 * N] {
-        let mut audio = [0.0; 2 * N];
+    const N: usize = 256;
+    fn window(prefix: [f64; 5]) -> [f64; N] {
+        let mut audio = [0.0; N];
         audio[..5].copy_from_slice(&prefix);
         audio
     }
@@ -206,8 +165,8 @@ mod tests {
             &mut left,
             &mut right,
         );
-        assert_eq!(left[N..N + 5], [0.21875, 0.1875, 0.15625, 1.0, 0.125]);
-        assert_eq!(right[N..N + 5], [0.1875, 1.0, 0.125, 0.125, 0.125]);
+        assert_eq!(left[..5], [0.21875, 0.1875, 0.15625, 1.0, 0.125]);
+        assert_eq!(right[..5], [0.1875, 1.0, 0.125, 0.125, 0.125]);
     }
 
     #[test]
@@ -222,7 +181,6 @@ mod tests {
                 } else {
                     processor.process(44100.0, &[1.0], &mut left, &mut right);
                 }
-                let (left, right) = (&left[N..], &right[N..]);
                 assert!(left[..4].iter().chain(&right[1..]).all(|x| x.abs() < 1e-7));
                 assert!((left[4] - 1.0).abs() < 1e-6);
                 assert!((right[0] + 1.0).abs() < 1e-6);
@@ -254,72 +212,56 @@ mod tests {
     }
 
     #[test]
-    fn lookahead_tracks_seconds_across_splits_and_wet_edits() {
-        for rate in [44100., 47999.75, 48000., 88200., 96000., 176400., 192000.] {
-            let d = super::latency(rate) as usize;
-            let n = 41 * d + 7;
-            let signal = (0..n)
-                .map(|j| (j as f64 * 0.183).sin() * 0.25 + 0.26)
-                .collect::<Vec<_>>();
-            let render = |chunk: usize, edit: usize| {
-                let mut processor = (super::DESCRIPTOR.create)();
-                let (mut left, mut right) = (signal.clone(), signal.clone());
-                for (l, r, wet) in {
-                    let (a, b) = left.split_at_mut(edit);
-                    let (c, e) = right.split_at_mut(edit);
-                    [(a, c, 0.), (b, e, 1.)]
-                } {
-                    for (x, y) in l.chunks_mut(chunk).zip(r.chunks_mut(chunk)) {
-                        processor.process(rate, &[wet], x, y);
-                    }
+    fn callback_size_selects_the_peak_without_delaying_dry_or_wet_audio() {
+        for rate in [44_100., 47_999.75, 48_000., 96_000., 192_000.] {
+            for single in [false, true] {
+                for n in [1, 17, 64, 257, 1024] {
+                    let mut processor = (super::DESCRIPTOR.create)();
+                    let mut run = |wet, level, width| {
+                        let mut l = vec![level; width];
+                        let mut r = vec![-level; width];
+                        if single {
+                            processor.process_f32(rate, &[wet], &mut l, &mut r);
+                        } else {
+                            processor.process(rate, &[wet], &mut l, &mut r);
+                        }
+                        (l, r)
+                    };
+                    let (l, r) = run(1., 0.25, n);
+                    assert!(l.iter().all(|x| (x - 1.).abs() < 2e-7));
+                    assert!(r.iter().all(|x| (x + 1.).abs() < 2e-7));
+                    let (l, _) = run(1., 0.125, n + 1);
+                    assert!((l[0] - 1.).abs() < 2e-7);
+                    let (l, _) = run(0., 0.125, 1024);
+                    assert!(l[0] > 0.9 && (l[1023] - 0.125).abs() < 1e-7);
+                    processor.reset();
+                    let mut l = [0.5; 1];
+                    processor.process(rate, &[0.], &mut l, &mut [-0.25]);
+                    assert_eq!(l, [0.5]);
                 }
-                assert_eq!(left, right);
-                left
-            };
-            let edit = 2 * d + 61;
-            let out = render(n, edit);
-            assert_eq!(out, render(53, edit));
-            assert_eq!(out, render(1, edit));
-            assert!(out[..d].iter().all(|x| *x == 0.));
-            assert_eq!(&out[d..d + edit], &signal[..edit]);
-            assert!(out[d + edit..].contains(&1.0));
-            // Window boundaries may only round up once, even after many
-            // passes through the fractional phase.
-            let mut state = super::Stream {
-                period: rate * N as f64,
-                ..Default::default()
-            };
-            let mut elapsed = 0;
-            for i in 1..=500 {
-                loop {
-                    state.collect([0.25, -0.25]);
-                    elapsed += 1;
-                    if state.queued.width != 0 {
-                        break;
-                    }
-                }
-                state.queued = Default::default();
-                assert_eq!(
-                    elapsed,
-                    (f64::from(i) * state.period / super::HZ).ceil() as usize
-                );
             }
         }
     }
 
     #[test]
-    fn changing_rate_or_resetting_discards_the_entire_lookahead() {
-        let mut processor = (super::DESCRIPTOR.create)();
-        for rate in [192000., 44100., 44100.] {
-            let d = super::latency(rate) as usize;
-            let mut left = vec![1.; 2 * d - 1];
-            let mut right = left.clone();
-            processor.process(rate, &[0.], &mut left, &mut right);
-            assert!(left[..d].iter().all(|x| *x == 0.));
-            assert_eq!(left[d], 1.);
-            if rate == 44100. {
-                processor.reset();
-            }
-        }
+    fn a_later_peak_only_shapes_samples_in_its_own_block() {
+        let mut state = State::default();
+        let mut out = [0.25, 0.25, 0.25, 2.];
+        let mut split = out;
+        let render = |s: &mut State, x: &mut [f64]| {
+            s.render(
+                airwindows_dsp::Precision::Double,
+                96_000.,
+                &[1.],
+                x,
+                &mut [0.; 4][..x.len()],
+            );
+        };
+        render(&mut state, &mut out);
+        state.reset();
+        render(&mut state, &mut split[..2]);
+        render(&mut state, &mut split[2..]);
+        assert_eq!(out, [0.21875, 0.1875, 0.15625, 1.]);
+        assert_eq!(split, [1., 1., 0.5625, 1.]);
     }
 }

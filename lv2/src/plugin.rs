@@ -114,6 +114,9 @@ impl Plugin {
         // SAFETY: Each connected plane spans frames floats. Stereo stages
         // both inputs before writing either output, including in-place.
         unsafe {
+            if frames > Stereo::CAPACITY {
+                Stereo::scan(planes, frames, |input| engine.effect.scan_block(input));
+            }
             audio.render(planes, frames, |left, right, tail| {
                 engine.process(left, right, tail, params, enabled);
             });

@@ -59,7 +59,7 @@ pub(super) fn run() -> Result<()> {
         test(48_000., 257)?;
         if matches!(
             d.name,
-            "PurestGain" | "Madoggy" | "ToTape6" | "ConsoleX2Pre" | "ClipOnly3"
+            "PurestGain" | "Madoggy" | "ToTape6" | "ConsoleX2Pre" | "ClipOnly3" | "Meltdown"
         ) {
             for rate in [44_100., 47_999.5, 88_200., 96_000., 192_000.] {
                 test(rate, 16_387)?;
@@ -130,7 +130,9 @@ fn render(api: &LV2_Descriptor, path: &CStr, d: &Descriptor, rate: f64, n: usize
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            if p.linear_range().is_some() || d.menu(i).is_some() {
+            if let Some((lo, hi, _)) = p.lv2_range() {
+                (f64::from(p.default) * (hi - lo) + lo) as f32
+            } else if d.menu(i).is_some() {
                 p.numeric(f64::from(p.default)) as f32
             } else {
                 p.default
@@ -179,8 +181,8 @@ fn render(api: &LV2_Descriptor, path: &CStr, d: &Descriptor, rate: f64, n: usize
                 } else {
                     let x = if param.default >= 0.5 { 0.25 } else { 0.75 };
                     let x = x + (i % 8) as f64 / 64.;
-                    if param.linear_range().is_some() {
-                        param.numeric(x) as f32
+                    if let Some((lo, hi, _)) = param.lv2_range() {
+                        (x * (hi - lo) + lo) as f32
                     } else {
                         x as f32
                     }
@@ -188,7 +190,7 @@ fn render(api: &LV2_Descriptor, path: &CStr, d: &Descriptor, rate: f64, n: usize
                 controls[i] = value;
                 params[i] = if d.menu(i).is_some() {
                     d.menu_value(i, value as usize).context("menu index")? as f32
-                } else if let Some((lo, hi)) = param.linear_range() {
+                } else if let Some((lo, hi, _)) = param.lv2_range() {
                     ((f64::from(value) - lo) / (hi - lo)) as f32
                 } else {
                     value

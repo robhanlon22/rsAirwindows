@@ -36,6 +36,11 @@ impl Preparation {
 /// Effects with single-precision feedback may also reject magnitudes
 /// above `f32::MAX / 65536` to leave room for intermediate sums.
 pub trait Effect: Send {
+    /// When scratch capacity splits a block with fixed controls, offer
+    /// its complete, sanitized input before rendering the parts in order.
+    /// Only processors with within-block lookahead consume the iterator.
+    fn scan_block(&mut self, _input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {}
+
     /// Before rendering a partial block, supply the number of samples that
     /// follow this segment in the same host callback. Block ramps use this
     /// to retain their time base across unrelated automation boundaries.
@@ -219,6 +224,11 @@ pub trait Kernel<const N: usize>: Default + Send {
         unreachable!("opt-in only")
     }
 
+    /// When scratch capacity splits a block with fixed controls, offer
+    /// its complete, sanitized input before rendering the parts in order.
+    /// Only processors with within-block lookahead consume the iterator.
+    fn scan_block(&mut self, _input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {}
+
     /// Before rendering a partial block, supply the number of samples that
     /// follow this segment in the same host callback. Block ramps use this
     /// to retain their time base across unrelated automation boundaries.
@@ -383,6 +393,10 @@ pub(crate) fn make<T: Kernel<N> + 'static, const N: usize>() -> Box<dyn Effect> 
 }
 
 impl<T: Kernel<N>, const N: usize> Effect for Processor<T, N> {
+    fn scan_block(&mut self, input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {
+        self.0.scan_block(input);
+    }
+
     fn set_block_tail(&mut self, frames: usize) {
         self.0.set_block_tail(frames);
     }

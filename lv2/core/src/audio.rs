@@ -22,10 +22,38 @@ fn normal(x: f32) -> f32 {
     if x.is_normal() { x } else { 0. }
 }
 
+/// # Safety
+/// Both inputs must contain a readable float at this index.
+unsafe fn input_frame(inputs: [*mut f32; 2], i: usize) -> [f64; 2] {
+    // SAFETY: The caller checked the ports. LV2 does not guarantee alignment.
+    inputs.map(|p| f64::from(normal(unsafe { p.add(i).read_unaligned() })))
+}
+
 impl Stereo {
     /// Maximum number of frames in one render callback. Additional delay
     /// or mixing scratch can be allocated once at instantiation.
     pub const CAPACITY: usize = CHUNK;
+
+    /// Offer a read-only pass before rendering an oversized block. Supply
+    /// the same planes as [`Self::render`]. A missing port skips both passes.
+    ///
+    /// # Safety
+    /// Both connected inputs must hold `frames` readable floats for this call.
+    pub unsafe fn scan(
+        ports: [*mut f32; 4],
+        frames: usize,
+        scan: impl FnOnce(&mut dyn ExactSizeIterator<Item = [f64; 2]>),
+    ) {
+        if ports.iter().any(|p| p.is_null()) {
+            return;
+        }
+        let mut input = (0..frames).map(|i| {
+            // SAFETY: Both inputs span the complete block and neither output
+            // has been written. Only sample values reach the callback.
+            unsafe { input_frame([ports[0], ports[1]], i) }
+        });
+        scan(&mut input);
+    }
 
     /// Port order is left in, right in, left out, right out. A missing port
     /// skips the block. Invalid and subnormal samples are replaced with zero.
@@ -52,10 +80,7 @@ impl Stereo {
             for (i, (l, r)) in left.iter_mut().zip(&mut *right).enumerate() {
                 // SAFETY: Both inputs span this chunk. Read before either
                 // output is touched, including crossed in-place connections.
-                unsafe {
-                    *l = f64::from(normal(in_l.add(start + i).read_unaligned()));
-                    *r = f64::from(normal(in_r.add(start + i).read_unaligned()));
-                }
+                [*l, *r] = unsafe { input_frame([in_l, in_r], start + i) };
             }
             render(left, right, frames - start - count);
             for (i, (&l, &r)) in left.iter().zip(right.iter()).enumerate() {
@@ -108,6 +133,13 @@ mod tests {
         let r = b.as_mut_ptr();
         // SAFETY: The connected ports have space for two frames.
         unsafe {
+            Stereo::scan([l, r, std::ptr::null_mut(), r], 2, |_| panic!());
+            Stereo::scan([l, r, l, r], 2, |input| {
+                assert_eq!(input.len(), 2);
+                assert_eq!(input.next(), Some([0., 0.]));
+                assert_eq!(input.next(), Some([0., 0.5]));
+                assert_eq!(input.next(), None);
+            });
             scratch.render([l, r, std::ptr::null_mut(), r], 2, |_, _, _| panic!());
             scratch.render([l, r, l, r], 0, |_, _, _| panic!());
             scratch.render([l, r, l, r], 2, |left, right, _| {

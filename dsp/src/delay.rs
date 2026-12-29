@@ -19,8 +19,7 @@ pub use history::{History, Recording};
 
 use crate::{noise, ramp};
 
-// The fine and fractional controls retain the duration of one frame
-// on the original 44.1 kHz calibration, even at 192 kHz.
+// SampleUndelay calibrates its advance and fine offset to this clock.
 pub const ALIGNMENT_HZ: f64 = 44_100.;
 // The longest compensated read at 192 kHz needs three frames of
 // support on either side. Hosts below 70 kHz use twelve but read
@@ -108,6 +107,13 @@ impl Tap {
         self.fraction = fraction;
         self.wet = wet;
         self.dry_delay = (dry_delay as usize).min(CAPACITY - 1);
+    }
+
+    /// SampleDelay counts actual host frames. Use the unity grid and
+    /// reserve the next slot for the fractional blend at maximum delay.
+    pub fn tune_native(&mut self, samples: f64, fraction: f64, wet: f64) {
+        self.tune(samples, fraction, wet, ALIGNMENT_HZ, 0);
+        self.position = (samples as usize).min(CAPACITY - 2);
     }
 
     /// Place the 2205-tick zero setting at the exact host compensation.

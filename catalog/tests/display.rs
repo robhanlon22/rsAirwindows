@@ -69,10 +69,18 @@ fn units_curves_and_menus() {
 fn delay_edits_preserve_zero_and_fractional_offsets() {
     let delay = lookup("SampleDelay");
     assert_eq!(delay.parse_display(0, "0 ms"), Some(0.0));
-    assert_eq!(delay.parse_display(1, "0 ms"), Some(0.0));
+    assert_eq!(delay.parse_display(1, "0 samples"), Some(0.0));
     assert_eq!(delay.parse_display(0, "12.5 ms"), Some(0.125));
     let text = delay.display(1, 0.125);
-    assert!((text.parse::<f64>().unwrap() * 44.1 - 1.25).abs() < 1e-7);
+    assert_eq!(text, "1.25");
+    assert_eq!(delay.unit(2), "samples");
+    assert_eq!(delay.display(2, 1.), "1");
+    for (i, span) in [(1, 10.), (2, 1.)] {
+        let p = &delay.params[i];
+        assert_eq!(p.host_value(1.), span / 44.1);
+        assert_eq!(p.normalize_host_value(0.5 * span / 44.1), Some(0.5));
+        assert_eq!(p.plain(0.5), span * 0.5);
+    }
     assert_eq!(delay.parse_display(1, &text).unwrap() as f32, 0.125);
     let undelay = lookup("SampleUndelay");
     assert_eq!(undelay.display(0, f64::from(0.005_f32)), "-49");
@@ -339,7 +347,7 @@ fn routing_and_delay_tail_bounds_follow_the_rate() {
         } else {
             3
         };
-        let delay = (4421. * rate / 44100.) as u32 + support;
+        let delay = (rate / 10.) as u32 + 11;
         assert_eq!(lookup("SampleDelay").tail_at(rate), Some(delay), "{rate}");
         // The positive end of SampleUndelay is +50 ms + 101 design
         // samples after the reported dry frame. For a fractional 50 ms
@@ -349,9 +357,8 @@ fn routing_and_delay_tail_bounds_follow_the_rate() {
         let last = latency + (2306. * rate / 44100.) as u32 + support;
         assert_eq!(undelay.latency_at(rate), latency, "{rate}");
         assert_eq!(undelay.tail_at(rate), Some(last), "{rate}");
-        let window = (256. * rate / 44100.).ceil() as u32;
-        assert_eq!(lookup("Meltdown").latency_at(rate), window);
-        assert_eq!(lookup("Meltdown").tail_at(rate), Some(window));
+        assert_eq!(lookup("Meltdown").latency_at(rate), 0);
+        assert_eq!(lookup("Meltdown").tail_at(rate), Some(0));
         assert_eq!(lookup("SoftClock3").tail_at(rate), None);
     }
 }
@@ -365,12 +372,9 @@ fn calibrated_controls_report_physical_units_and_actual_lower_limits() {
         let parsed = room.parse_display(4, text).unwrap();
         assert_eq!(room.display(4, f64::from(parsed as f32)), text);
     }
-    for name in ["Energy", "Energy2"] {
+    for (name, basis) in [("Energy", ""), ("Energy2", " at 44.1 kHz")] {
         for (i, band) in lookup(name).params[..8].iter().enumerate() {
-            assert!(
-                band.name
-                    .contains(&format!("{} samples at 44.1 kHz", i + 2))
-            );
+            assert!(band.name.contains(&format!("{} samples{basis})", i + 2)));
         }
     }
     for (name, floor) in [
