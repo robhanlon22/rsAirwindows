@@ -75,8 +75,11 @@ Treating each edit as a separate block gave 1.0 for the first left
 sample in both formats. With one scan over the full callback, the
 first sample is 0.21875 to within 2e−7 in both precisions.
 
-The Linux CLAP and VST3 libraries for the first 73 processors tested also passed
-their kernel comparisons. The [format test](validation/host/tests/formats.rs)
+The separate [corrected references](validation/README.md#compare-with-c)
+matched all 565 double or AU processors and all 538 float processors.
+All 6,618 cases stayed within 1e−7, with a maximum error of 6.7297e−8.
+
+The [format test](validation/host/tests/formats.rs)
 compared the float outputs of both formats bit for bit across all 568
 processors at six rates. The headless LV2 host checked 568 processors
 and 13 UI descriptors. These checks cover the adapters separately from

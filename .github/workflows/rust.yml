@@ -341,7 +341,7 @@ jobs:
           fi
           effects=()
           if [[ "$FORMAT" != lv2 && "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            effects=(BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy PurestGain Slew4 ToTape9Mono)
+            effects=(BitShiftGain ClipOnly3 ClipOnly3Mod ConsoleX2Pre Madoggy Meltdown PurestGain Slew4 ToTape9Mono)
           fi
           if [[ "$CACHED" != true ]]; then
             cargo xtask package "$FORMAT" "${flags[@]}" --out ci-dist "${effects[@]}"
