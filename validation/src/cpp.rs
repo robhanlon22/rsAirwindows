@@ -32,7 +32,8 @@ pub(super) fn render(
             "-Wno-multichar",
             "-Wno-deprecated-enum-float-conversion",
             "-Wno-unused-value",
-            "-I.",
+            "-iquote",
+            ".",
             "-I",
         ])
         .arg(src)

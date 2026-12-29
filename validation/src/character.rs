@@ -232,12 +232,14 @@ pub(super) fn run(root: &Path, single: bool, names: &[String]) -> io::Result<Exi
                 code,
                 "namespace ref_{name} {{ using reference_random::rand;"
             )?;
-            writeln!(code, "#include \"{name}/{name}.cpp\"")?;
+            // Only the supplied checkout is on the angle-include path.
+            // A stale copy under target/character cannot shadow the source.
+            writeln!(code, "#include <{name}/{name}.cpp>")?;
             let ty = if unit {
                 let adapter = cpp::audio_unit(name, effect.mono, false);
                 format!("{adapter}, ref_{name}::kNumberOfParameters")
             } else {
-                writeln!(code, "#include \"{name}/{name}Proc.cpp\"")?;
+                writeln!(code, "#include <{name}/{name}Proc.cpp>")?;
                 format!("ref_{name}::{name}, ref_{name}::kNumParameters, {single}")
             };
             writeln!(code, "}}")?;
