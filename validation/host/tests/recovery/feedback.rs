@@ -41,7 +41,8 @@ fn pitch_delay_needs_an_input_to_start_regenerating() {
 
 #[test]
 fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
-    check_formats("BrightAmbience2", |host| {
+    let rates = [44_100., 48_000., 88_200., 96_000., 132_300., 192_000.];
+    check_rates("BrightAmbience2", &rates, |host| {
         for impulse_amplitude in [0., 1e-6] {
             for (step, length, blocks) in [(1, 0.185, 4096), (16, 0.3, 4096)] {
                 host.reset();
@@ -50,7 +51,7 @@ fn shortening_bright_ambience2_cannot_amplify_the_previous_cluster() {
                     let mut l = [0.; 16];
                     let mut r = l;
                     if i == 0 {
-                        // Give the room the same impulse area at both rates.
+                        // Hold the impulse area constant across rates.
                         l[0] = impulse_amplitude * host.rate / 44100.;
                     }
                     let size = if i == 0 || i % 2 == 1 { length } else { 0. };
@@ -368,45 +369,24 @@ fn echojam_needs_a_source_for_a_sustained_return() {
 fn shortening_a_cluster_preserves_the_polarity_of_the_first_echo(host: &mut Offline<'_>) {
     for input_level in [0.75, 0.875, -0.875, 1.25] {
         host.reset();
-        // The first left tap arrives on tick six. Use a single pulse with
-        // the same angle as the sum of 17 equal contributions, so we can
-        // observe the first return with the feedback already fully open.
-        let stride = host.rate / 44100.;
-        let lag = f64::from(host.desc.latency_at(host.rate));
-        let edit = (6. * stride).floor() as usize;
-        let mut left = vec![0.; (lag + 15. * stride).ceil() as usize + 8];
-        let mut right = vec![0.; left.len()];
-        // An impulse on the first sampling instant excites exactly one
-        // design tick. Read its actual angle to include the DC normalization
-        // of the input filter before taking the sine.
-        left[0] = input_level * 17. * stride;
-        host.render(&[0., 0.185, 1., 1.], &mut left[..edit], &mut right[..edit]);
-        host.render(&[0., 0., 1., 1.], &mut left[edit..], &mut right[edit..]);
-        let at = |output: &[f64], tick: f64| {
-            let t = lag + tick * stride;
-            if t.fract() == 0. {
-                return output[t as usize];
-            }
-            // Reconstruct the fractional 192 kHz position, rather than
-            // measuring an adjacent host sample on the skirt of the pulse.
-            let start = t as usize - 7;
-            let at = t - start as f64;
-            (0..16)
-                .map(|i| {
-                    let w = (0..16)
-                        .filter(|&j| j != i)
-                        .map(|j| (at - j as f64) / (i as f64 - j as f64))
-                        .product::<f64>();
-                    output[start + i] * w
-                })
-                .sum()
-        };
-        let angle = at(&left, 5.);
-        assert!((angle - input_level * 17_f64.sqrt()).abs() < 1e-4);
-        let mix = 8. * 500. / 44100.;
+        // A pulse with the weight of 17 equal contributions reaches the
+        // first left tap at frame 5. Shorten the room on the next frame.
+        let mut left = [0.; 14];
+        let mut right = [0.; 14];
+        left[0] = input_level * 17.;
+        host.render(&[0., 0.185, 1., 1.], &mut left[..6], &mut right[..6]);
+        host.render(&[0., 0., 1., 1.], &mut left[6..], &mut right[6..]);
+        let angle = input_level * 17_f64.sqrt();
+        assert!((left[5] - angle).abs() < 1e-6);
+        assert!(right[..13].iter().all(|x| x.abs() < 1e-7));
+
+        // The opposite channel returns that angle eight samples later.
+        // Only the 2 ms crossfade scales with the sample rate. Keep the
+        // original return divisor outside the sine to preserve polarity.
+        let mix = 8. * 500. / host.rate;
         let echo = angle.sin() / 18_f64.sqrt();
         let expected = echo * ((1. - mix) / 17_f64.sqrt() + mix);
-        let actual = at(&right, 13.);
+        let actual = right[13];
         assert!(
             (actual - expected).abs() < 1e-7,
             "{input_level} at {} Hz produced {actual} vs {expected}",
