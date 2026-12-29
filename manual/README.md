@@ -39,6 +39,15 @@ known name. Save canonical names or metadata keys. Array positions are
 local to a build. See [Entry](https://robhanlon22.github.io/rsAirwindows/api/airwindows_manual/struct.Entry.html)
 for the fields available without an audio engine.
 
+## Extend a directory
+
+A host with extra processors can append static pages made with
+`Entry::extension`. Number them from zero in the same order as the extra
+processors. Pass `entries().chain(extra.iter())` to `Browser::results_in` and
+`Browser::neighbor_in` to include those pages in search and navigation.
+The built-in `entries`, `at` and `find` functions keep the suite catalog.
+Persist names or metadata keys even when saving choices from an extension.
+
 ## Sources and updates
 
 | Data | Source |

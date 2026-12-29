@@ -91,9 +91,18 @@ pub struct Browser {
 impl Browser {
     /// Return the visible list in jog order. Call on the UI thread.
     pub fn results(&self) -> Vec<&'static Entry> {
+        self.results_in(entries())
+    }
+    /// Search a caller's directory, for example the suite chained with
+    /// [extension entries](Entry::extension). Call on the UI thread.
+    pub fn results_in(
+        &self,
+        directory: impl IntoIterator<Item = &'static Entry>,
+    ) -> Vec<&'static Entry> {
         let query = self.query.to_ascii_lowercase();
         let terms: Vec<_> = query.split_whitespace().collect();
-        let mut list: Vec<_> = entries()
+        let mut list: Vec<_> = directory
+            .into_iter()
             .filter(|e| {
                 if (self.mono_only && !e.mono) || self.category.is_some_and(|cat| e.category != cat)
                 {
@@ -124,6 +133,8 @@ impl Browser {
         list.sort_by_key(|e| {
             (
                 e.category,
+                // Unranked built-ins already use u16::MAX.
+                self.order == Order::Chris && e.index >= crate::ENTRIES.len(),
                 if self.order == Order::Chris {
                     e.order
                 } else {
@@ -136,7 +147,17 @@ impl Browser {
     }
     /// Move one step, wrapping inside the filter. Empty results keep the current sound.
     pub fn neighbor(&self, current: &Entry, direction: Direction) -> Option<&'static Entry> {
-        let list = self.results();
+        self.neighbor_in(current, direction, entries())
+    }
+    /// Move within the same directory and filters as [results_in](Self::results_in).
+    /// Entries must have distinct [indices](Entry::index).
+    pub fn neighbor_in(
+        &self,
+        current: &Entry,
+        direction: Direction,
+        directory: impl IntoIterator<Item = &'static Entry>,
+    ) -> Option<&'static Entry> {
+        let list = self.results_in(directory);
         let pos = list.iter().position(|e| e.index == current.index);
         let index = match (direction, pos) {
             (Direction::Previous, Some(i)) if i > 0 => i - 1,
