@@ -137,6 +137,12 @@ impl Engine {
                 continue;
             }
             if start < at {
+                if start == 0 {
+                    // Offer the complete sanitized callback before the
+                    // first automation split overwrites either plane.
+                    self.effect
+                        .scan_block(&mut a.iter().zip(&*b).map(|(&x, &y)| [x, y]));
+                }
                 self.effect.set_block_tail(n - at);
                 self.effect.process_widened_f32(
                     self.rate,

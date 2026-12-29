@@ -69,6 +69,12 @@ and 11. [Meltdown](lv2/src/plugin/tests.rs) must find a peak in frame
 8,193 before writing the first LV2 sample. That check compares crossed
 in-place buffers to an unsplit render and counts allocations.
 
+The [native CLAP and VST3 check](validation/host/src/lib.rs) sends
+small Dry/Wet edits ahead of different peaks on the left and right.
+Treating each edit as a separate block gave 1.0 for the first left
+sample in both formats. With one scan over the full callback, the
+first sample is 0.21875 to within 2e−7 in both precisions.
+
 The Linux CLAP and VST3 libraries for the first 73 processors tested also passed
 their kernel comparisons. The [format test](validation/host/tests/formats.rs)
 compared the float outputs of both formats bit for bit across all 568

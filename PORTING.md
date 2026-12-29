@@ -99,11 +99,12 @@ saves the chosen effect inside a single plug-in instance.
 Mono processors in stereo layouts keep separate left and right histories.
 Block timing can matter even at the same sample rate. A host callback can
 start an internal ramp. Splitting it into several calls can change that
-ramp. Meltdown scans for peaks in each supplied block, so a new buffer
-size or an automation split can change earlier gain in that block. For
-long LV2 callbacks, Meltdown scans the entire input before the adapter
-writes the first 8,192-frame chunk. Channel5 bleeds a small part of its
-float rounding history at the end of the buffer.
+ramp. Meltdown scans for peaks in each host callback, so a change in
+buffer size can change earlier gain in that block. Before splitting a
+callback for automation, offer the complete sanitized input to
+[`scan_block`](dsp/src/processor.rs) once. LV2 uses the same hook before
+writing the first 8,192-frame chunk of a long callback. Channel5 bleeds
+a small part of its float rounding history at the end of the buffer.
 For repeatable offline graphs, [clean and seeded modes](processors/README.md#choosing-a-path)
 keep the result stable across splits for the same control timeline.
 

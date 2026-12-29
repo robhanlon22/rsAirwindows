@@ -385,6 +385,12 @@ impl Kernel {
                 continue;
             }
             if start < offset {
+                if start == 0 {
+                    // Meltdown needs the entire pull before the first edit
+                    // splits the already sanitized, in-place audio.
+                    let mut input = left.iter().zip(&*right).map(|(&l, &r)| [l, r]);
+                    self.effect.scan_block(&mut input);
+                }
                 self.effect.set_block_tail(frames - offset);
                 self.effect.process_widened_f32(
                     rate,
@@ -487,6 +493,51 @@ mod tests {
     fn delayed() -> (Controls, Kernel) {
         let desc = &airwindows_validation::fixtures::DELAY;
         (Controls::new(desc), Kernel::new(desc, 8, 48_000.0))
+    }
+
+    #[test]
+    fn scheduled_edits_share_one_stereo_scan_even_in_bypass() -> Status {
+        use airwindows_dsp::{Metadata, Parameter, Precision};
+        #[derive(Default)]
+        struct Lookahead(Option<[f64; 2]>);
+        impl airwindows_dsp::Kernel<1> for Lookahead {
+            fn scan_block(&mut self, input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {
+                assert!(self.0.is_none());
+                assert_eq!(input.len(), 4);
+                self.0 = input.last();
+            }
+            fn render(
+                &mut self,
+                _: Precision,
+                _: f64,
+                &[gain]: &[f32; 1],
+                left: &mut [f64],
+                right: &mut [f64],
+            ) {
+                let [l, r] = self.0.expect("scan before the first segment");
+                left.fill(l * f64::from(gain));
+                right.fill(r * f64::from(gain));
+            }
+        }
+        const UNIT: Descriptor = Descriptor::stereo::<Lookahead, _>(Metadata::stereo(
+            "Test",
+            &[Parameter::new("Gain", 1.)],
+        ));
+        for bypass in [false, true] {
+            let controls = Controls::new(&UNIT);
+            let mut kernel = Kernel::new(&UNIT, 8, 48_000.);
+            kernel.audio[0][3] = 2.;
+            kernel.audio[1][3] = -1.;
+            controls.set_bypass(bypass)?;
+            controls.schedule([(0, 3, 0.25), (0, 1, 1.), (0, 2, 0.5)].into_iter())?;
+            let stats =
+                allocation_counter::measure(|| kernel.process(&controls, 48_000., 4).unwrap());
+            assert_eq!(stats, allocation_counter::AllocationInfo::default());
+            assert_eq!(kernel.audio[0][..4], [2., 2., 1., 0.5]);
+            assert_eq!(kernel.audio[1][..4], [-1., -1., -0.5, -0.25]);
+            assert_eq!(kernel.output[0][0], if bypass { 0. } else { 2. });
+        }
+        Ok(())
     }
 
     #[test]

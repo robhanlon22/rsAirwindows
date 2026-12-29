@@ -214,10 +214,21 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
         unit.allocateRenderResourcesAndReturnError()
             .map_err(|e| anyhow!("allocation {e:?}"))?;
     }
+    let meltdown = desc.name == "Meltdown";
     let input: [[f32; N]; 2] = std::array::from_fn(|ch| {
         std::array::from_fn(|i| {
             if ch >= channels as usize {
                 return 0.;
+            }
+            if meltdown {
+                // The left peak follows the first ramp edit. The right
+                // peak precedes it and must still govern the last samples.
+                return match ch {
+                    0 if i == N - 1 => 2.,
+                    0 => 0.25,
+                    _ if i == N / 2 => -4.,
+                    _ => -0.125,
+                };
             }
             ((i * (29 + 12 * ch) % 251) as f32 - 125.) / 256.
         })
@@ -268,7 +279,7 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
                 ensure!((unit.latency() * rate - f64::from(frames)).abs() < 1e-6);
             }
         }
-        let ramp = desc.name == "PurestGain";
+        let ramp = desc.name == "PurestGain" || meltdown;
         let menus = || {
             (0..desc.params.len())
                 .filter(|&i| desc.menu(i).is_some() && Some(i) != desc.setup_parameter())
@@ -279,6 +290,10 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
                 .scheduleParameterBlock()
                 .as_ref()
                 .context("parameter scheduling")?;
+            if meltdown {
+                schedule.call((0, 0, 0, 1.));
+                params[0] = 1.;
+            }
             if ramp {
                 schedule.call((N as i64 - 4, 8, 0, 0.75));
                 // Start a second ramp on the final frame. Its destination
@@ -331,9 +346,12 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
             let mut dry = [[0.; N]; 2];
             delay.capture(&l, &r, |i, frame| [dry[0][i], dry[1][i]] = frame);
             let mut start = 0;
+            if meltdown {
+                expected.scan_block(&mut l.iter().zip(&r).map(|(&x, &y)| [x, y]));
+            }
             if ramp {
-                // Eight frames from the default 0.5 to 0.75, straddling
-                // the end of the first block. Compare every sample.
+                // Eight frames to 0.75, straddling the first two blocks.
+                let from = if meltdown { 1. } else { 0.5 };
                 for frame in 1..=8 {
                     let t = N - 4 + frame;
                     if t / N == turn {
@@ -347,7 +365,7 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
                                 &mut r[start..at],
                             );
                         }
-                        params[0] = 0.5 + frame as f32 / 32.;
+                        params[0] = from + (0.75 - from) * frame as f32 / 8.;
                         start = at;
                     }
                 }
@@ -367,6 +385,10 @@ fn render(unit: &AUAudioUnit, desc: &Descriptor, rate: f64, channels: u32) -> Re
             }
             expected.set_block_tail(0);
             expected.process_f32(rate, &params, &mut l[start..], &mut r[start..]);
+            if meltdown && turn == 0 {
+                // A final peak of 2 halves the very first 0.25 sample.
+                ensure!((l[0] - 0.125).abs() < 1e-7, "missing callback lookahead");
+            }
             let reference = if bypass { dry } else { [l, r] };
             for (out, want) in list.buffers.iter().zip(&reference).take(channels as usize) {
                 let samples = NonNull::new(out.mData.cast::<f32>()).context("missing output")?;

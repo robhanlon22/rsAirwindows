@@ -86,6 +86,38 @@ impl SampleFormat {
     }
 }
 
+// A Dry/Wet edit must not turn one host callback into several peak scans.
+// The tiny edits at frames 2 and 3 split the audio before either peak,
+// while changing the cubic wet mix by at most 1e-9.
+fn check_meltdown<const N: usize>(
+    render: impl FnOnce([[f64; N]; 2], [(usize, f64); 4]) -> [[f64; N]; 2],
+) {
+    let mut input = [[0.25; N], [-0.25; N]];
+    input[0][3] = 2.;
+    input[1][7] = -2.;
+    // The scan must use the same sanitized samples as the audio pass.
+    input[0][N - 1] = f64::INFINITY;
+    let [left, right] = render(input, [(0, 1.), (2, 0.999), (3, 1.), (8, 0.)]);
+    for (i, expected) in [0.21875, 0.1875, 0.15625, 1.].into_iter().enumerate() {
+        assert!(
+            (left[i] - expected).abs() < 2e-7,
+            "Meltdown L[{i}] = {}",
+            left[i]
+        );
+    }
+    for (i, &sample) in right[..8].iter().enumerate() {
+        let expected = if i == 7 {
+            -1.
+        } else {
+            -0.25 + (i + 1) as f64 / 64.
+        };
+        assert!(
+            (sample - expected).abs() < 2e-7,
+            "Meltdown R[{i}] = {sample}"
+        );
+    }
+}
+
 use airwindows_catalog::entries;
 use airwindows_dsp::Metadata;
 use std::{io, path::PathBuf};

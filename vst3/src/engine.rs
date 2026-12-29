@@ -182,15 +182,24 @@ impl Engine {
             return false;
         }
         let segment = self.wet_start..end;
-        let left = &mut self.left[segment.clone()];
-        let right = &mut self.right[segment.clone()];
         // Keep DSP history advancing even during bypass.
         // A failed render may have changed both buffers and the effect.
         // Stop it here and require a successful reset before using it again.
         let result = catch_unwind(AssertUnwindSafe(|| {
             if end < frames {
+                // At the first wet split both channels still hold the entire
+                // input. Match DSP entry for doubles and already widened floats.
+                if segment.start == 0 {
+                    let mut input = self.left[..frames]
+                        .iter()
+                        .zip(&self.right[..frames])
+                        .map(|(&l, &r)| [l, r].map(airwindows_dsp::Precision::double_input));
+                    active.effect.scan_block(&mut input);
+                }
                 active.effect.set_block_tail(frames - end);
             }
+            let left = &mut self.left[segment.clone()];
+            let right = &mut self.right[segment.clone()];
             match self.precision {
                 Precision::Single => {
                     active
@@ -207,6 +216,8 @@ impl Engine {
 
         // Select delayed dry samples only after the wet history has advanced.
         let dry = std::mem::take(&mut self.dry_frames);
+        let left = &mut self.left[segment.clone()];
+        let right = &mut self.right[segment.clone()];
         if dry == segment.len() {
             for ((l, r), &frame) in left.iter_mut().zip(right).zip(&self.dry[segment]) {
                 [*l, *r] = frame;
@@ -356,6 +367,65 @@ mod tests {
                     }
                 }
             }
+        }
+    }
+
+    #[test]
+    fn wet_splits_offer_one_scan_of_the_clean_callback() {
+        use airwindows_dsp::{Kernel, Metadata, Parameter};
+
+        #[derive(Default)]
+        struct Probe(u32);
+
+        impl Kernel<1> for Probe {
+            fn scan_block(&mut self, input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {
+                assert_eq!(input.len(), 4);
+                assert!(input.eq([[0.25, -0.125], [0.; 2], [0.; 2], [0.5, -0.75]]));
+                self.0 += 1;
+            }
+
+            fn render(
+                &mut self,
+                _: airwindows_dsp::Precision,
+                _: f64,
+                _: &[f32; 1],
+                left: &mut [f64],
+                _: &mut [f64],
+            ) {
+                left.fill(f64::from(self.0));
+            }
+        }
+
+        const PROBE: Descriptor = Descriptor::stereo::<Probe, _>(Metadata::stereo(
+            "Scan",
+            &[Parameter::new("Gain", 0.5)],
+        ));
+        for precision in [Precision::Single, Precision::Double] {
+            let state = State::new(&PROBE);
+            let mut engine = Engine::new(&PROBE);
+            assert!(engine.setup(48_000., 5, 0, precision));
+            assert!(engine.activate(&PROBE));
+            // The fifth sample belongs to a longer callback. Audio::read
+            // already cleans floats, but doubles reach DSP entry unchanged.
+            engine.left.copy_from_slice(&[0.25, 0., 0., 0.5, 9.]);
+            engine.right.copy_from_slice(&[-0.125, 0., 0., -0.75, 9.]);
+            if precision == Precision::Double {
+                engine.right[1] = f64::INFINITY;
+                engine.right[2] = f64::from_bits(1);
+                engine.left[2] = f64::MAX;
+            }
+            let activity = allocation_counter::measure(|| {
+                assert!(engine.render(&state, 0..1, 4));
+                state.set(state.bypass_id(), 1.);
+                assert!(engine.render(&state, 1..2, 4));
+                state.set(state.bypass_id(), 0.);
+                state.set(0, 0.25);
+                assert!(engine.render(&state, 2..3, 4));
+                state.set(0, 0.75);
+                assert!(engine.render(&state, 3..4, 4));
+            });
+            assert_eq!(activity, allocation_counter::AllocationInfo::default());
+            assert_eq!(engine.left, [1., 0., 1., 1., 9.]);
         }
     }
 

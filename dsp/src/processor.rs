@@ -28,6 +28,8 @@ impl Preparation {
 /// Supply one normalized value per control in [`crate::Metadata::params`] order.
 /// Values outside `0.0..=1.0` are clamped. To change a control partway through
 /// a block, split both channels at that frame and process each part in turn.
+/// To preserve within-block lookahead across these splits, call
+/// [`Effect::scan_block`] before processing the first part.
 ///
 /// Empty or mismatched buffers, an invalid rate, a wrong control count or a
 /// nonfinite control value leave the buffers and processor state unchanged.
@@ -36,9 +38,9 @@ impl Preparation {
 /// Effects with single-precision feedback may also reject magnitudes
 /// above `f32::MAX / 65536` to leave room for intermediate sums.
 pub trait Effect: Send {
-    /// When scratch capacity splits a block with fixed controls, offer
-    /// its complete, sanitized input before rendering the parts in order.
-    /// Only processors with within-block lookahead consume the iterator.
+    /// Before automation or scratch capacity splits a callback, offer its
+    /// entire sanitized input once at the host precision. Render all parts
+    /// in order. Only processors with within-block lookahead consume it.
     fn scan_block(&mut self, _input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {}
 
     /// Before rendering a partial block, supply the number of samples that
@@ -224,9 +226,9 @@ pub trait Kernel<const N: usize>: Default + Send {
         unreachable!("opt-in only")
     }
 
-    /// When scratch capacity splits a block with fixed controls, offer
-    /// its complete, sanitized input before rendering the parts in order.
-    /// Only processors with within-block lookahead consume the iterator.
+    /// Before automation or scratch capacity splits a callback, offer its
+    /// entire sanitized input once at the host precision. Render all parts
+    /// in order. Only processors with within-block lookahead consume it.
     fn scan_block(&mut self, _input: &mut dyn ExactSizeIterator<Item = [f64; 2]>) {}
 
     /// Before rendering a partial block, supply the number of samples that

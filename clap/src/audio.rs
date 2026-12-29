@@ -240,6 +240,12 @@ impl Processor<'_> {
                 let value = bank.staged(i);
                 if Some(i) != setup && self.params[i] != value {
                     if wet_start < at {
+                        if wet_start == 0 {
+                            // A later peak can shape audio before the first edit.
+                            self.effect.scan_block(
+                                &mut (0..frames).map(|i| [self.left[i], self.right[i]]),
+                            );
+                        }
                         self.effect.set_block_tail(frames - at);
                         self.wet(wet_start..at, single);
                         wet_start = at;
