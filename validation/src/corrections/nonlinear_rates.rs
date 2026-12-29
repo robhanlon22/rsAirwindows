@@ -51,13 +51,6 @@ fn sweeten(name: &str, source: &mut String) -> io::Result<()> {
     replace(
         name,
         source,
-        "int cycleEnd = floor(overallscale);",
-        1,
-        "int cycleEnd = 1;",
-    )?;
-    replace(
-        name,
-        source,
         "double sweetSample = inputSampleL;",
         1,
         "static GainRamp sweetRamp;
@@ -72,18 +65,6 @@ fn sweeten(name: &str, source: &mut String) -> io::Result<()> {
         "sweetSample = sweetSample*sweetSample*amount;
          if(sweetSample>8.)sweetSample=16.-64./sweetSample;",
     )?;
-    for n in [0, 4, 8, 12] {
-        let average = format!("sweetSample = (sweetSample + savg[{n}]) * 0.5;");
-        replace(
-            name,
-            source,
-            &average,
-            1,
-            &format!(
-                "static TimedHistory average{n}; savg[{n}]=average{n}.push(sweetSample,overallscale); {average}"
-            ),
-        )?;
-    }
     Ok(())
 }
 

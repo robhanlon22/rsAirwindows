@@ -233,8 +233,9 @@ jobs:
             target/${{ matrix.dir }}/*.bin
             target/${{ matrix.dir }}/*.txt
           key: cpp-${{ matrix.precision }}-${{ env.UPSTREAM }}-${{ steps.toolchain.outputs.digest }}-${{ hashFiles('validation/*.h', 'validation/*.hpp', 'validation/src/lib.rs', 'validation/src/reference.rs', 'validation/src/cpp.rs', 'validation/src/continuous.rs', 'validation/src/corrections*', 'validation/src/corrections/**', 'validation/au-only.txt') }}
+      # The character comparisons include original DSP sources directly,
+      # independently of the cached corrected reference audio.
       - uses: actions/checkout@v7.0.1
-        if: steps.fixtures.outputs.cache-hit != 'true'
         with:
           repository: airwindows/airwindows
           ref: ${{ env.UPSTREAM }}
@@ -258,6 +259,10 @@ jobs:
         env:
           RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
         run: cargo run --locked --release -p airwindows-validation -- ${{ matrix.flags }}
+      - name: Compare character regressions with unmodified Airwindows
+        env:
+          RSAIRWINDOWS_TEST_LIBS: ${{ runner.temp }}/native-tests
+        run: cargo run --locked --release -p airwindows-validation -- ${{ matrix.flags }} --character reference-source
 
   build:
     needs: changes

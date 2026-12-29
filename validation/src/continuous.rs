@@ -9,7 +9,7 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "LRConvolve3" | "Apicolypse" | "Calibre" | "Cider" | "Crystal" | "Luxor"
         | "Neverland" | "Precious" | "FastDistance2" | "TapeFat" | "Silhouette"
         | "VoiceOfTheStarship" | "PurestConsole4" | "PurestConsole4Mono" | "PurestWarm3"
-        | "Meltdown" | "ConsoleMCBuss" | "ConsoleMDBuss" | "SoftGate" | "SoftGateMono" => 0b1,
+        | "ConsoleMCBuss" | "ConsoleMDBuss" | "SoftGate" | "SoftGateMono" => 0b1,
         "ConsoleMCChannel" | "ConsoleMDChannel" => 0b101001,
         "CStrip2" => 0b1011011111,
         "ConsoleHChannel" => (1 << 26) - 2,
@@ -46,8 +46,6 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "SweetWide"
         | "Wider"
         | "Fracture"
-        | "GoldenSlew"
-        | "Slew"
         | "Sinew"
         | "C5RawChannel"
         | "C5RawBuss"
@@ -111,10 +109,6 @@ pub(super) fn control_mask(name: &str) -> u64 {
         | "ZHighpass2"
         | "ZBandpass2"
         | "ZNotch2"
-        | "YNotBandpass"
-        | "YNotLowpass"
-        | "YNotHighpass"
-        | "YNotNotch"
         | "CrickBass"
         | "Dubly"
         | "Dubly3"
@@ -226,13 +220,12 @@ pub(super) fn control_mask(name: &str) -> u64 {
         "ResEQ" | "ChimeyGuitar" | "ChimeyGuitar2" => 0b100000000,
         "ToTape7" | "ToTape7Mono" => 0b1101111111,
         "ToTape8" | "ToTape8Mono" | "ToTape9" | "ToTape9Mono" => 0b101111111,
-        "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "ZLowpass" | "ZHighpass" | "ZNotch"
-        | "ZBandpass" | "BezEQ3" | "BezEQ4" | "ADClip9" | "DeCrackle" | "Air4" | "ToVinyl4"
-        | "SingleEndedTriode" | "Melt" => 0b1111,
+        "XHighpass" | "XLowpass" | "XBandpass" | "XNotch" | "BezEQ3" | "BezEQ4" | "ADClip9"
+        | "DeCrackle" | "Air4" | "ToVinyl4" | "SingleEndedTriode" | "Melt" => 0b1111,
         "Density3" | "Distortion" | "BitGlitter" | "DeBess" | "Hypersoft" => 0b1101,
-        "Srsly" | "XRegion" | "ZRegion" | "Cojones" => 0b11111,
-        "Hull2" | "AngleFilter" | "Isolator" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix"
-        | "Dattorro" | "Suzan" | "Smooth" | "ADClip7" | "TapeDelay" => 0b111,
+        "Srsly" | "XRegion" | "Cojones" => 0b11111,
+        "Hull2" | "AngleFilter" | "DeRez3" | "DeBez" | "Pockey" | "AverMatrix" | "Dattorro"
+        | "Suzan" | "Smooth" | "ADClip7" | "TapeDelay" => 0b111,
         "EQ" => 0b10111111,
         "CStrip" => 0b100110110111,
         "BiquadOneHalf" | "Density" | "Density2" | "BiquadPlus" | "Verbity2" | "CrunchCoat"
@@ -279,5 +272,5 @@ fn continuous_control_selection_excludes_menus() {
             }
         }
     }
-    assert_eq!(selected, 1334);
+    assert_eq!(selected, 1283);
 }

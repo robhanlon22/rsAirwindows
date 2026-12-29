@@ -12,7 +12,6 @@ pub(super) fn applies(name: &str) -> bool {
             | "Hombre"
             | "Flutter"
             | "Flutter2"
-            | "Average"
             | "GrooveWear"
             | "CrunchyGrooveWear"
     )
@@ -28,7 +27,7 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
                decay += (.1-decay)*(1.-x)*(1.-x)*(1.+2.*x); }",
         ),
         "Dubly3" => emphasis(name, source),
-        "Average" | "AverMatrix" | "GrooveWear" | "CrunchyGrooveWear" => averages(name, source),
+        "GrooveWear" | "CrunchyGrooveWear" => averages(name, source),
         "Galactic" | "Galactic3" => replace(
             name,
             source,
@@ -351,37 +350,7 @@ fn hombre(source: &mut String) -> io::Result<()> {
 // samples. Rust can telescope their sum into the two oldest taps.
 fn averages(name: &str, source: &mut String) -> io::Result<()> {
     use super::unique_offset;
-    if name == "AverMatrix" {
-        let start = unique_offset(name, source, "for (int x = 8; x >= 0; x--) {")?;
-        let end = unique_offset(name, source, "bL[0][y] = previousPoleL")?;
-        source.replace_range(
-            start..end,
-            "static TimedHistory l[11],r[11];
-        l[y].data.push_back(inputSampleL);
-        r[y].data.push_back(inputSampleR);
-        for(int j=1;j<10;++j){
-            bL[j][y]=l[y].averageTap(j,getSampleRate());
-            bR[j][y]=r[y].averageTap(j,getSampleRate());
-        }
-        ",
-        );
-        return Ok(());
-    }
     for ch in ['L', 'R'] {
-        if name == "Average" {
-            let start = unique_offset(name, source, &format!("b{ch}[9] = b{ch}[8];"))?;
-            let end = unique_offset(name, source, &format!("b{ch}[0] = accumulatorSample{ch}"))?;
-            source.replace_range(
-                start..end,
-                &format!(
-                    "static TimedHistory track{ch};
-                track{ch}.data.push_back(inputSample{ch});
-                for(int i=1;i<10;++i)b{ch}[i]=track{ch}.averageTap(i,getSampleRate());
-                "
-                ),
-            );
-            continue;
-        }
         for stage in ['a', 'b', 'c', 'd'] {
             let tap = format!("{stage}Mid{ch}");
             let start = unique_offset(name, source, &format!("{tap}[19] = {tap}[18];"))?;

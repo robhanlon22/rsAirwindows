@@ -6,10 +6,7 @@ use std::{fmt::Write as _, io};
 pub(super) fn applies(name: &str) -> bool {
     matches!(
         name,
-        "BitShiftGain"
-            | "Balanced"
-            | "BitShiftPan"
-            | "BitDualPan"
+        "Balanced"
             | "Inflamer"
             | "Console0Channel"
             | "Console0Buss"
@@ -59,32 +56,18 @@ pub(super) fn applies(name: &str) -> bool {
 pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     let input = "double inputSampleL = *in1;";
     match name {
-        "BitShiftGain" | "Balanced" => {
-            let marker = if name == "Balanced" {
-                input
-            } else {
-                "*out1 = *in1 * gain;"
-            };
-            replace(
-                name,
-                source,
-                marker,
-                1,
-                &format!(
-                    "static ControlRamp shift[5];
+        "Balanced" => replace(
+            name,
+            source,
+            input,
+            1,
+            &format!(
+                "static ControlRamp shift[5];
                 double moving=log2(gain);
                 for(auto &stage:shift) moving=stage.follow(moving,int(getSampleRate()*0.0004));
                 double gain=exp2(moving);
-                {marker}"
-                ),
-            )
-        }
-        "BitShiftPan" => smooth(name, source, "*out1 = *in1 * gainL;", &["gainL", "gainR"]),
-        "BitDualPan" => smooth(
-            name,
-            source,
-            "double monoL = *in1;",
-            &["LgainL", "LgainR", "RgainL", "RgainR"],
+                {input}"
+            ),
         ),
         "Inflamer" => smooth(
             name,
@@ -185,7 +168,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
             emphasis(name, source)
         }
         "ToTape9" | "ToTape9Mono" => emphasis(name, source),
-        "Fracture2" | "Hypersoft" | "Zoom" | "Tube" | "Tube2" => distortion(name, source),
+        "Fracture2" => fracture_drive(source),
+        "Hypersoft" | "Zoom" | "Tube" | "Tube2" => distortion(name, source),
         "ConsoleX3" | "ConsoleX3Mono" | "Dynamics3" | "Dynamics3Mono" => compressor(name, source),
         "DeRez4" => derez(name, source, "Derez"),
         "DeRez5" => derez(name, source, "Bez"),
@@ -411,13 +395,12 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
     let (rate, state) = if mono {
         ("GetSampleRate()", "")
     } else {
-        replace(name, source, "(4410.0*overallscale)", 1, "4410.0")?;
         replace(
             name,
             source,
             "if (offset > 16380) offset = 16380;",
             1,
-            "if (offset>4510) offset=4510;",
+            "if (offset>19641) offset=19641;",
         )?;
         replace(
             name,
@@ -436,15 +419,12 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
     let original = source
         .get(start..end)
         .ok_or_else(|| source_changed(name, "reordered delay taps"))?;
-    let grid = if mono {
-        "(exact ? 20.*center : GetSampleRate())"
+    let lookup = if mono {
+        "const double scale=(1./44100.)*(exact ? 20.*center : GetSampleRate());
+         auto x=[&](int i){return p[(gcount+i)%(maxtime+1)];};
+         return TimedHistory::precise(exact ? at*scale : hostDelay+(at-2205)*scale,scale,x);"
     } else {
-        rate
-    };
-    let age = if mono {
-        "exact ? at*scale : hostDelay+(at-2205)*scale"
-    } else {
-        "at*scale"
+        "return p[(gcount+at)%(maxtime+1)];"
     };
     let lanes: &[&str] = if mono { &[""] } else { &["L", "R"] };
     let mut read = String::new();
@@ -470,11 +450,7 @@ fn sample_delay(name: &str, source: &mut String) -> io::Result<()> {
         double dryLevel=1.-fabs(phase);
         double subsample=fractionChange.follow(wantedFraction,int({rate}*0.002));
         taps.follow(offset,{rate});
-        auto sampleAt = [&](double *p, int at) {{
-            const double scale=(1./44100.)*{grid};
-            auto x=[&](int i){{return p[(gcount+i)%(maxtime+1)];}};
-            return TimedHistory::precise({age},scale,x);
-        }};
+        auto sampleAt = [&](double *p, int at) {{ {lookup} }};
         auto readTap = [&](int offset) {{ {read} }};
         readTap(taps.a);
         if (taps.a!=taps.b) {{"
@@ -677,9 +653,7 @@ pub(super) fn smooth(
     let mut setup = String::new();
     let ramp = if matches!(
         name,
-        "BitShiftPan"
-            | "BitDualPan"
-            | "Inflamer"
+        "Inflamer"
             | "Console0Channel"
             | "Console0Buss"
             | "ConsoleLAChannel"
@@ -723,6 +697,34 @@ pub(super) fn smooth(
     replace(name, source, marker, 1, &setup)
 }
 
+// Keep the original integer selector inside both waves during Drive edits.
+fn fracture_drive(source: &mut String) -> io::Result<()> {
+    let name = "Fracture2";
+    let begin = unique_offset(name, source, "inputSampleL *= density;")?;
+    let end = unique_offset(name, source, "if (wet !=1.0)")?;
+    let original = source
+        .get(begin..end)
+        .ok_or_else(|| source_changed(name, "reordered transfer function"))?;
+    source.replace_range(
+        begin..end,
+        &format!(
+            "static SettingBlend<double> drive;
+         drive.follow(density,getSampleRate());
+         double left=inputSampleL,right=inputSampleR;
+         auto wave=[&](double density) {{
+            double inputSampleL=left,inputSampleR=right;
+            {original}
+            return std::array<double,2>{{{{inputSampleL,inputSampleR}}}};
+         }};
+         auto a=wave(drive.a), b=wave(drive.b);
+         double mix=drive.mix*drive.mix*(3.-2.*drive.mix);
+         inputSampleL=a[0]*(1.-mix)+b[0]*mix;
+         inputSampleR=a[1]*(1.-mix)+b[1]*mix;\n"
+        ),
+    );
+    Ok(())
+}
+
 fn distortion(name: &str, source: &mut String) -> io::Result<()> {
     let frame = "double inputSampleL = *in1;";
     let dither = if source.contains("//begin 32 bit stereo floating point dither") {
@@ -731,12 +733,6 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
         "//begin 64 bit stereo floating point dither"
     };
     let (start, end, request, setup) = match name {
-        "Fracture2" => (
-            "inputSampleL *= density;",
-            "if (wet !=1.0)",
-            "stages",
-            "int stages = order;",
-        ),
         "Zoom" => {
             replace(
                 name,
@@ -820,34 +816,6 @@ fn distortion(name: &str, source: &mut String) -> io::Result<()> {
     let original = source
         .get(begin..end)
         .ok_or_else(|| source_changed(name, "reordered transfer function"))?;
-    if name == "Fracture2" {
-        source.replace_range(
-            begin..end,
-            &format!(
-                "static SettingFade orderFade;
-             static SettingBlend<double> drive;
-             orderFade.follow({request},getSampleRate());
-             drive.follow(density,getSampleRate());
-             double left=inputSampleL,right=inputSampleR;
-             auto shape=[&](int order) {{
-                {setup}
-                auto wave=[&](double density) {{
-                    double inputSampleL=left,inputSampleR=right;
-                    {original}
-                    return std::array<double,2>{{{{inputSampleL,inputSampleR}}}};
-                }};
-                auto a=wave(drive.a), b=wave(drive.b);
-                double mix=drive.mix*drive.mix*(3.-2.*drive.mix);
-                for(int j=0;j<2;++j) a[j]=a[j]*(1.-mix)+b[j]*mix;
-                return a;
-             }};
-             auto first=shape(orderFade.a),second=shape(orderFade.b);
-             inputSampleL=first[0]*(1.-orderFade.mix)+second[0]*orderFade.mix;
-             inputSampleR=first[1]*(1.-orderFade.mix)+second[1]*orderFade.mix;\n"
-            ),
-        );
-        return Ok(());
-    }
     if name == "Zoom" {
         let mixed = format!(
             "static StageFade<5> taps;
@@ -913,7 +881,7 @@ fn monitor(name: &str, source: &mut String) -> io::Result<()> {
         &format!(
             "static BypassFade listen;
          static ControlRamp blend;
-         double audition=1.-consoleEngagement(wet);
+         double audition=wet==0. ? 1. : 0.;
          double monitor = listen.follow(audition, getSampleRate());
          double target = {target};
          double wet = blend.follow(target,int(getSampleRate()*0.002));

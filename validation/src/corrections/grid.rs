@@ -18,24 +18,19 @@ const DRAWS: &[&str] = &[
     "VinylDither",
     "HighGlossDither",
     "SpatializeDither",
-    "PaulDither",
     "PaulWide",
-    "TapeDither",
     "DoublePaul",
     "BuildATPDF",
     "Ditherbox",
 ];
-const TAPE: &[&str] = &["ToTape9", "ToTape9Mono"];
 
 pub(super) fn applies(name: &str) -> bool {
     DRAWS.contains(&name)
         || CURVATURE.contains(&name)
-        || TAPE.contains(&name)
+        || name == "ToTape9"
         || matches!(
             name,
-            "Console0Channel"
-                | "Console0Buss"
-                | "Console7Buss"
+            "Console7Buss"
                 | "Console7Cascade"
                 | "Console7Channel"
                 | "Console7Crunch"
@@ -69,22 +64,6 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     ) {
         bass(name, source)?;
     }
-    if matches!(name, "Console0Buss" | "Console0Channel") {
-        for tap in ["AL", "AR", "BL", "BR"] {
-            let channel = &tap[1..];
-            let x = format!("inputSample{channel}");
-            replace(
-                name,
-                source,
-                &format!("{x} = ({x} + avg{tap}) * 0.5; avg{tap} = temp;"),
-                1,
-                &format!(
-                    "static MciHistory h{tap}; {x}=h{tap}.average({x},getSampleRate(),false);"
-                ),
-            )?;
-        }
-        return Ok(());
-    }
     if matches!(
         name,
         "Console7Buss" | "Console7Cascade" | "Console7Channel" | "Console7Crunch"
@@ -103,8 +82,8 @@ pub(super) fn apply(name: &str, source: &mut String) -> io::Result<()> {
     if CURVATURE.contains(&name) {
         return curvature(name, source);
     }
-    if TAPE.contains(&name) {
-        return tape(name, source);
+    if name == "ToTape9" {
+        return tape_clip_noise(name, source);
     }
     match name {
         "ConsoleMCChannel" | "ConsoleMDChannel" | "ConsoleLAChannel" => {
@@ -352,13 +331,8 @@ fn draws(name: &str, source: &mut String) -> io::Result<()> {
                 &format!("{last} wide{ch}.values.back()=currentDither;"),
             )?;
         }
-        if matches!(name, "PaulDither" | "TapeDither" | "Ditherbox") {
-            let delays: &[(&str, i32)] = match name {
-                "Ditherbox" => &[("lastSample@", 1), ("ns@[4]", 4)],
-                "TapeDither" => &[("previousDither4@", 4)],
-                _ => &[("previousDither@", 1)],
-            };
-            for &(position, lag) in delays {
+        if name == "Ditherbox" {
+            for (position, lag) in [("lastSample@", 1), ("ns@[4]", 4)] {
                 let previous = position.replace('@', ch);
                 let sequence = format!("draws{ch}{lag}");
                 replace(
@@ -482,22 +456,19 @@ fn echo(name: &str, source: &mut String) -> io::Result<()> {
         "if (gcount < 0 || gcount > loopLimit) gcount = loopLimit;",
         "gcount--;",
         "static TimedHistory echoL,echoR;
-         static TapFade heads;
-         heads.select(loopLimit*time,0.,getSampleRate());
+         const double span=loopLimit*time;
          const double taps[4]={tap1,tap2,tap3,tap4};
          const double scale=(1./44100.)*getSampleRate();
          auto echoes=[&](TimedHistory &history,double x) {
             history.data.push_back(x*tapsTrim);
-            return gainTrim*x+heads.blend([&](double span) {
-                double sum=0.;
-                for (int i=3; i>=0; --i) {
-                    double age=span*(i+1)/4., center=floor(age), f=age-center;
-                    double sides=history.preciseHead(fmax(0.,center-1)*scale,scale)*(1.-f)
-                                +history.preciseHead((center+1)*scale,scale)*f;
-                    sum += (history.preciseHead(center*scale,scale)+sides)*taps[i];
-                }
-                return sum;
-            });
+            double sum=0.;
+            for (int i=3; i>=0; --i) {
+                double age=span*(i+1)/4., center=floor(age), f=age-center;
+                double sides=history.preciseHead(fmax(0.,center-1)*scale,scale)*(1.-f)
+                            +history.preciseHead((center+1)*scale,scale)*f;
+                sum += (history.preciseHead(center*scale,scale)+sides)*taps[i];
+            }
+            return gainTrim*x+sum;
          };
          inputSampleL=echoes(echoL,inputSampleL);
          inputSampleR=echoes(echoR,inputSampleR);",
@@ -551,6 +522,12 @@ fn doubling(name: &str, source: &mut String) -> io::Result<()> {
 }
 
 fn curvature(name: &str, source: &mut String) -> io::Result<()> {
+    // Only Console8 switches clock when it disables its ultrasonic filter.
+    let interval = if name.starts_with("Console8") {
+        "getSampleRate()<=49000. ? 1. : getSampleRate()/48000."
+    } else {
+        "getSampleRate()/48000."
+    };
     for step in [4, 2, 1] {
         blocks(
             name,
@@ -564,105 +541,40 @@ fn curvature(name: &str, source: &mut String) -> io::Result<()> {
                 if step != 1 {
                     return Ok(String::new());
                 }
-                Ok("static TimedHistory curveL,curveR;
-                const double interval=getSampleRate()/48000.;
+                Ok(format!(
+                    "static TimedHistory curveL,curveR;
+                const double interval={interval};
                 softL[0]=inputSampleL; softR[0]=inputSampleR;
                 softL[4]=curveL.push(softL[0],interval);
                 softR[4]=curveR.push(softR[0],interval);
                 softL[8]=curveL.read(2.*interval);
                 softR[8]=curveR.read(2.*interval);"
-                    .into())
+                ))
             },
         )?;
     }
     Ok(())
 }
 
-fn tape(name: &str, source: &mut String) -> io::Result<()> {
-    if name == "ToTape9" {
-        // Preserve both speed sequences. A speed change must not
-        // consume a random draw belonging to the clipper.
-        let marker = "if (flutDepth > 0.0) {";
-        replace(
-            name,
-            source,
-            marker,
-            1,
-            &format!("static uint32_t clipL=fpdL,clipR=fpdR; {marker}"),
-        )?;
-        for ch in ['L', 'R'] {
-            let seed = format!("clip{ch}");
-            let marker = format!("noise = 1.0-((double(fpd{ch})/UINT32_MAX)*0.076);");
-            let update = format!(
-                "noise = 1.0-((double({seed})/UINT32_MAX)*0.076);
-                {seed} ^= {seed} << 13; {seed} ^= {seed} >> 17; {seed} ^= {seed} << 5;"
-            );
-            replace(name, source, &marker, 1, &update)?;
-        }
-    }
-    let spacing = if name.starts_with("ToTape9") {
-        "slewsing"
-    } else {
-        "spacing"
-    };
-    let lanes = if name.ends_with("Mono") { "L" } else { "LR" };
-    let stages = if name.ends_with("Buss") { 1 } else { 2 };
-    for size in [31, 15, 7, 3, 1] {
-        blocks(
-            name,
-            source,
-            &format!("if ({spacing} > {size}) {{"),
-            stages,
-            |index, body| {
-                if size != 1 {
-                    return Ok(String::new());
-                }
-                let bank = if index == 0 { "avg" } else { "post" };
-                let mut code = String::new();
-                // The reference AU has two instances of one kernel method.
-                // Each needs independent before, after and slew histories.
-                let (suffix, lane) = if lanes == "L" {
-                    if index == 0 {
-                        code.push_str("static const auto *firstKernel=this; const int channelIndex=int(this!=firstKernel);");
-                    }
-                    ("[2]", "[channelIndex]")
-                } else {
-                    ("", "")
-                };
-                for ch in lanes.chars() {
-                    let x = format!("darkSample{ch}");
-                    check_occurrences(name, body, &format!("{bank}2{ch}[avgPos%2] = {x};"), 1)?;
-                    let history = format!("delay{bank}{ch}");
-                    write!(
-                        code,
-                        "static TimedHistory {history}{suffix};
-                     {x}=({history}{lane}.push({x},overallscale)+{x})*0.5;"
-                    )
-                    .expect("write to string");
-                    if index == 0 && stages == 2 {
-                        write!(
-                            code,
-                            "static TimedHistory prior{ch}{suffix};
-                        lastDark{ch}=prior{ch}{lane}.push({x},overallscale);"
-                        )
-                        .expect("write to string");
-                    }
-                }
-                Ok(code)
-            },
-        )?;
-    }
-    if stages == 2 {
-        for ch in lanes.chars() {
-            let expression = format!("fabs(lastDark{ch}-inputSample{ch})*0.12");
-            replace(
-                name,
-                source,
-                &format!("{expression}*overallscale"),
-                1,
-                &expression,
-            )?;
-        }
+fn tape_clip_noise(name: &str, source: &mut String) -> io::Result<()> {
+    // Preserve both speed sequences. A speed change must not
+    // consume a random draw belonging to the clipper.
+    let marker = "if (flutDepth > 0.0) {";
+    replace(
+        name,
+        source,
+        marker,
+        1,
+        &format!("static uint32_t clipL=fpdL,clipR=fpdR; {marker}"),
+    )?;
+    for ch in ['L', 'R'] {
+        let seed = format!("clip{ch}");
+        let marker = format!("noise = 1.0-((double(fpd{ch})/UINT32_MAX)*0.076);");
+        let update = format!(
+            "noise = 1.0-((double({seed})/UINT32_MAX)*0.076);
+            {seed} ^= {seed} << 13; {seed} ^= {seed} >> 17; {seed} ^= {seed} << 5;"
+        );
+        replace(name, source, &marker, 1, &update)?;
     }
     Ok(())
 }

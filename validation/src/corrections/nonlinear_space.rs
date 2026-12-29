@@ -6,16 +6,6 @@ use std::io;
 const NAME: &str = "NonlinearSpace";
 
 pub(super) fn apply(source: &mut String) -> io::Result<()> {
-    replace(NAME, source, "flip = !flip;", 1, "")?;
-    replace(
-        NAME,
-        source,
-        "drySampleL *= dryness;",
-        1,
-        "flip = !flip; monitor.push(inputSampleL,inputSampleR); }
-        monitor.smooth(inputSampleL,inputSampleR);
-        drySampleL *= dryness;",
-    )?;
     replace(
         NAME,
         source,
@@ -25,12 +15,9 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
         drySampleR = inputSampleR;
         if (fabs(*in1)<1.18e-23) inputSampleL = 0.;
         if (fabs(*in2)<1.18e-23) inputSampleR = 0.;
-        static WetClock monitor;
-        static ControlRamp roomMix;
-        double w=roomMix.follow(wetness,int(getSampleRate()*0.002)),wetness=w,dryness=1.-w;
-        if (monitor.tick(inputSampleL,inputSampleR,getSampleRate())) {
         static ControlRamp lows, highs;
-        double bass=lows.follow(iirAmount,88),treble=highs.follow(iirAmountC,88);
+        int duration=int(getSampleRate()*0.002);
+        double bass=lows.follow(iirAmount,duration),treble=highs.follow(iirAmountC,duration);
         double iirAmount=bass,iirAmountC=treble;",
     )?;
     replace(
@@ -40,7 +27,7 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
         1,
         "dpreR[onepre] = inputSampleR;
          static ReverseHeads preL,preR;
-         preL.follow(delaypre,44100.); preR.follow(delaypre,44100.);
+         preL.follow(delaypre,getSampleRate()); preR.follow(delaypre,getSampleRate());
          double predL=preL.tap(),predR=preR.tap();
          preL.write(dpreL[onepre]); preR.write(dpreR[onepre]);",
     )?;
@@ -62,7 +49,7 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
             1,
             &format!(
                 "static ReverseHeads head{line};
-             head{line}.follow(delay{line},44100.);
+             head{line}.follow(delay{line},getSampleRate());
              d{line}[allpasstemp]=head{line}.tap(); {read}"
             ),
         )?;
@@ -84,7 +71,7 @@ pub(super) fn apply(source: &mut String) -> io::Result<()> {
             1,
             &format!(
                 "static ReverseHeads head{c};
-            head{c}.follow(delay{c},44100.);
+            head{c}.follow(delay{c},getSampleRate());
             double send{c}=std::min(8.,std::max(-8.,d{c}[tre{c}]));
             {marker}
             two{c}=tre{c} ? tre{c}-1 : delay{c};

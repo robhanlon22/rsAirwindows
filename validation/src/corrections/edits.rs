@@ -1164,41 +1164,14 @@ fn quantization(name: &str) -> &'static [Edit] {
              }",
             ),
         ],
-        "Channel5" => &[
-            (
-                "//highpass section",
-                r"if (fabs(iirSampleLA)<1.18e-23) iirSampleLA=0.;
+        // The float bus now follows rate conversion in reference.hpp.
+        "Channel5" => &[(
+            "//highpass section",
+            r"if (fabs(iirSampleLA)<1.18e-23) iirSampleLA=0.;
              if (fabs(iirSampleLB)<1.18e-23) iirSampleLB=0.;
              if (fabs(iirSampleRA)<1.18e-23) iirSampleRA=0.;
              if (fabs(iirSampleRB)<1.18e-23) iirSampleRB=0.;",
-            ),
-            (
-                "fpTemp = inputSampleL;",
-                "fpTemp = (inputSampleL += output == 0. ? 0. : fpNShapeL);",
-            ),
-            (
-                "fpTemp = inputSampleR;",
-                "fpTemp = (inputSampleR += output == 0. ? 0. : fpNShapeR);",
-            ),
-            (
-                "fpNShapeL += (inputSampleL-fpTemp);",
-                "fpNShapeL = inputSampleL-fpTemp;",
-            ),
-            (
-                "fpNShapeR += (inputSampleR-fpTemp);",
-                "fpNShapeR = inputSampleR-fpTemp;",
-            ),
-            (
-                "inputSampleL += fpNShapeL;",
-                "if (fabs(fpNShapeL)<1.18e-23) fpNShapeL=0.;",
-            ),
-            (
-                "inputSampleR += fpNShapeR;",
-                "if (fabs(fpNShapeR)<1.18e-23) fpNShapeR=0.;",
-            ),
-            ("fpNShapeL *= 0.999999;", ""),
-            ("fpNShapeR *= 0.999999;", ""),
-        ],
+        )],
         "Monitoring3" => &[
             (
                 "quantA = floor(shapedSampleL);",
@@ -1651,7 +1624,9 @@ fn timing(name: &str) -> &'static [Edit] {
             ),
             (
                 "double rampGainL = highestBufferGainL;",
-                r"meltdown = meltdownMix[inFramesToProcess - sampleFrames - 1];
+                r"static GainRamp mixControl;
+            const float setting=float(mixControl.follow(A,2*int(getSampleRate()*0.001)));
+            meltdown = 1.-pow(1.-setting,3.);
             highestBufferGainL = fmax(rawPeakL,1.-meltdown);
             highestBufferGainR = fmax(rawPeakR,1.-meltdown);
             if (highestBufferGainL > 0.) highestBufferGainL = 1./highestBufferGainL;
@@ -1706,11 +1681,8 @@ fn overload(name: &str) -> &'static [Edit] {
                 "inputSampleL *= nibnobFactor;",
                 r"auto expand = [](double x, double gain) {
                     const double y = x*gain;
-                    if (gain <= 2. || fabs(y) <= 0.5) return y;
-                    const double relative = 2.*fabs(x);
-                    const double overlap = fmax(0.,1.-gain*fabs(relative-0.5));
-                    const double knee = fmax(0.5,relative) + overlap*overlap/(4.*gain);
-                    return fabs(y) <= knee ? y : copysign(2.*knee-knee*knee/fabs(y), y);
+                    if (gain <= 2. || fabs(y) <= 1.) return y;
+                    return copysign(fmax(1.,fabs(x)*(4.-4./gain)), y);
                 };
                 if (B == 0.5f) {
                     nobAL = nibAL;
@@ -1931,11 +1903,7 @@ fn levels(name: &str) -> &'static [Edit] {
             (
                 "inputSampleL *= scaleFactor;",
                 r"const double rawL = inputSampleL, rawR = inputSampleR;
-                inputSampleL = tapL.push(rawL,getSampleRate());
-                inputSampleR = tapR.push(rawR,getSampleRate());
-                const double previousL = lastSampleL = tapL.center, previousR = lastSampleR = tapR.center;
-                lastSample2L = tapL.older;
-                lastSample2R = tapR.older;
+                const double previousL = lastSampleL, previousR = lastSampleR;
                 auto scaled = [scaleFactor](double x) {
                     return x * scaleFactor + 0.381966011250105;
                 };
