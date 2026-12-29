@@ -81,6 +81,14 @@ pub fn notices(root: &Path, dest: &Path) -> io::Result<()> {
     Ok(())
 }
 
+// Keep the product and its verification host on the same Cargo features.
+// An empty slice leaves Cargo's defaults and the existing command intact.
+fn cargo_features(command: &mut Command, features: &[&str]) {
+    for feature in features {
+        command.arg(format!("--features={feature}"));
+    }
+}
+
 fn run(command: &mut Command) -> io::Result<()> {
     let status = command.status()?;
     if status.success() {

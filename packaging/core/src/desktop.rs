@@ -98,12 +98,28 @@ pub fn verification(
     package: &str,
     args: &[String],
 ) -> io::Result<Verification> {
+    verification_with_features(root, target, package, args, &[])
+}
+
+/// Prepare a verification host with the same Cargo features as the product.
+/// Features apply to Cargo and do not become test host arguments.
+///
+/// # Errors
+/// Rejects the same options as [verification].
+pub fn verification_with_features(
+    root: &Path,
+    target: Target,
+    package: &str,
+    args: &[String],
+    features: &[&str],
+) -> io::Result<Verification> {
     let mut host = cargo();
     host.current_dir(root)
         .args(["run", "--locked", "-p", package]);
     if let Some(triple) = target.triple()? {
         host.args(["--target", triple]);
     }
+    crate::cargo_features(&mut host, features);
     host.arg("--");
     #[cfg(target_os = "linux")]
     let mut lv2 = None;
@@ -198,6 +214,32 @@ pub fn package(
     prefix: &str,
     #[cfg(target_os = "macos")] product: crate::macos::Desktop<'_>,
 ) -> io::Result<()> {
+    package_with_features(
+        root,
+        target,
+        args,
+        name,
+        prefix,
+        &[],
+        #[cfg(target_os = "macos")]
+        product,
+    )
+}
+
+/// Stage a desktop product with additional Cargo features on the selected formats.
+/// Supply the same features to [verification_with_features] when testing.
+///
+/// # Errors
+/// Propagates the build, target and staging errors of [package].
+pub fn package_with_features(
+    root: &Path,
+    target: Target,
+    args: &[String],
+    name: &str,
+    prefix: &str,
+    features: &[&str],
+    #[cfg(target_os = "macos")] product: crate::macos::Desktop<'_>,
+) -> io::Result<()> {
     component(name)?;
     component(prefix)?;
     #[cfg(target_os = "macos")]
@@ -229,6 +271,7 @@ pub fn package(
     if selected.contains(&Format::App) {
         build.arg("-p").arg(format!("{prefix}-auv3"));
     }
+    crate::cargo_features(&mut build, features);
     run(&mut build)?;
     for dir in dist.ancestors().take_while(|d| *d != root) {
         reject_link(dir)?;
@@ -307,6 +350,22 @@ mod tests {
         assert!(check.is_err());
         args.push("--lv2-info".into());
         assert!(verification(root, Target::Native, "probe", &args).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn optional_features_apply_to_cargo_before_verification_arguments() -> io::Result<()> {
+        let check = verification_with_features(
+            Path::new("root"),
+            Target::Native,
+            "probe",
+            &["--debug".into()],
+            &["extras", "meters"],
+        )?;
+        let mut args = check.host.get_args().skip(4);
+        for expected in ["--features=extras", "--features=meters", "--", "--debug"] {
+            assert_eq!(args.next(), Some(std::ffi::OsStr::new(expected)));
+        }
         Ok(())
     }
 

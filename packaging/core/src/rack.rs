@@ -31,7 +31,15 @@ impl Rack<'_> {
     /// Rejects the wrong platform, missing tools, invalid metadata, mismatched
     /// staged and archived files, and failures during build or verification.
     pub fn run(self, root: &Path, verify: bool) -> io::Result<()> {
-        self.run_in(root, &root.join("dist"), verify)
+        self.run_with_features(root, verify, &[])
+    }
+
+    /// Like [Self::run], enabling additional Cargo features in the static library.
+    ///
+    /// # Errors
+    /// Propagates platform, SDK and archive checks as in [Self::run].
+    pub fn run_with_features(self, root: &Path, verify: bool, features: &[&str]) -> io::Result<()> {
+        self.stage(root, &root.join("dist"), verify, features)
     }
 
     /// Like [Self::run], using the caller's output directory for the package.
@@ -39,6 +47,10 @@ impl Rack<'_> {
     /// # Errors
     /// Propagates platform, SDK and archive checks as in [Self::run].
     pub fn run_in(self, root: &Path, out: &Path, verify: bool) -> io::Result<()> {
+        self.stage(root, out, verify, &[])
+    }
+
+    fn stage(self, root: &Path, out: &Path, verify: bool, features: &[&str]) -> io::Result<()> {
         let (platform, binary) = match (env::consts::OS, env::consts::ARCH) {
             ("macos", "aarch64") => ("mac-arm64", "plugin.dylib"),
             ("linux", "x86_64") => ("lin-x64", "plugin.so"),
@@ -75,14 +87,17 @@ impl Rack<'_> {
             .env("RUST_LIB", library)
             .env("COPYFILE_DISABLE", "1");
         if !verify {
-            run(Command::new(env!("CARGO")).current_dir(root).args([
+            let mut build = Command::new(env!("CARGO"));
+            build.current_dir(root).args([
                 "build",
                 "--locked",
                 "--release",
                 "--lib",
                 "-p",
                 self.package,
-            ]))?;
+            ]);
+            crate::cargo_features(&mut build, features);
+            run(&mut build)?;
             // The SDK uses this generated manifest to name the archive.
             fs::write(&manifest, self.manifest)?;
             run(make.arg("dist"))?;
