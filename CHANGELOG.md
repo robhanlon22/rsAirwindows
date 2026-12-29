@@ -5,7 +5,7 @@ the [release page](https://github.com/robhanlon22/rsAirwindows/releases)
 and [build locally](README.md#build). Each project numbers its own
 builds. The earlier 0.x entries use the versions from those checkouts.
 
-## Unreleased
+## [v692] — 2026-12-29
 
 - Restored timing and control behavior in [89 processors](validation/PROVENANCE.md#restoring-documented-behavior).
   Some saved sessions will sound different, especially above 48 kHz.
@@ -150,6 +150,7 @@ builds. The earlier 0.x entries use the versions from those checkouts.
   CLAP and VST3 show the build number. Cargo and the macOS bundle
   short version use `N.0.0`. A Git checkout reports build `0`.
 
+[v692]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v692
 [v688]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v688
 [v687]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v687
 [v686]: https://github.com/robhanlon22/rsAirwindows/releases/tag/v686
