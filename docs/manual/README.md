@@ -17,6 +17,10 @@ Keep heading IDs, `sh` code fences, and standalone HTML comments.
 The site turns commands into copyable examples and uses the comments
 to insert shared sections such as the plug-in folders.
 
+## Editorial conventions
+
+Write for someone who already knows audio software. Start with the implementation, actual controls, routing, units, and limitations. No generic recording or mixing tutorials, sales language, audience-building copy, or upgrade announcements. Include a listening example only when it demonstrates a non-obvious property of the processor. Keep historical migration details in PORTING or the changelog, not introductory pages. Preserve upstream attribution and distinguish measured behavior from interpretation.
+
 ## Update a plug-in page
 
 Check the effect’s `src/lib.rs` under [plugins](../../plugins/) and the
@@ -30,8 +34,7 @@ behavior from listening suggestions.
    [descriptions.json](../../manual/data/descriptions.json), describe the
    sound or purpose in one sentence. It needs to stand alone in the
    directory and above the controls in Consolidated.
-2. Give the reader a source, a control move, and a specific sound to
-   listen for in [guides.json](../../manual/data/guides.json). Use the control
+2. Record a discriminating control setting or comparison in [guides.json](../../manual/data/guides.json). Use the control
    names, menu choices, and units the host displays. At the midpoint,
    Dattorro’s **Frequency** reads `50%` and Biquad’s **Invert/Dry/Wet**
    reads `0%`. Explain routing and unusual defaults. For offline

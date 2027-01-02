@@ -1,13 +1,6 @@
 # Console editors
 
-Thirteen console plug-ins have a custom editor called a desk. It groups
-the controls by function and rearranges them as you resize the window.
-The desk and your recording software’s parameter list use the same
-controls, defaults, and automation lanes.
-
-To try ConsoleX3, run `cargo xtask package all rsConsoleX3` from the
-workspace root, [install one format](../INSTALL.txt), and open the
-editor on a track.
+Custom resizable desks for thirteen console processors. The desk and host parameter list share IDs, defaults and automation.
 
 <picture>
   <source media="(prefers-color-scheme: light)" srcset="ConsoleX3-light.png">

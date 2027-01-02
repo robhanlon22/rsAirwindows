@@ -1,27 +1,10 @@
 # Individual plug-ins
 
-rsAirwindows is a collection of audio effects for recording and mixing.
-Each effect appears separately in your recording software. Put several
-on a track to build a chain, change their order, and automate each one
-independently.
+Each upstream Airwindows effect is a separate plug-in. CLAP, VST3 and AUv2 are packaged individually; AUv3, LV2 and Rack package the catalog.
 
-If an older session uses rsClipOnly3Mod, rsMadoggy, or rsSlew4Mod,
-[check your format](https://github.com/robhanlon22/rsAirwindows/blob/main/PORTING.md#fork-variants)
-before upgrading. These three effects have moved to
-[rsAirwindowsPlus](https://github.com/robhanlon22/rsAirwindowsPlus).
+<h2 id="choose">Effect selection</h2>
 
-<h2 id="choose">Choose an effect</h2>
-
-Start with [TapeDelay2](https://robhanlon22.github.io/rsAirwindows/plugins/tapedelay2/).
-It can put a quick slap behind a guitar note or leave a long pause before
-the echo. If you already have it, [skip to the echo](#check).
-
-To build a different effect, replace `rsTapeDelay2` in the command
-below. Find it by sound or control name in the
-[directory](https://robhanlon22.github.io/rsAirwindows/). Read its guide
-before listening. **DCVoltage** and **DitherFloat** are for offline
-measurements only. Choose **Read full entry** for Chris Johnson’s
-Airwindopedia article when one is available.
+Select an effect from the [directory](https://robhanlon22.github.io/rsAirwindows/) and use its `rs`-prefixed name in the package command. **DCVoltage** and **DitherFloat** are offline-only measurement tools.
 
 <!-- downloads -->
 
@@ -29,25 +12,11 @@ Airwindopedia article when one is available.
 cargo xtask package all rsTapeDelay2
 ```
 
-This builds TapeDelay2 and puts the plug-ins in `dist/`. The word `all`
-selects CLAP and VST3, plus AUv2 on macOS. For a single format, replace
-`all` with `clap`, `vst3`, or `au`. Keep the name at the end of the command.
-Without it, you’ll build all 565 effects in each selected format.
+The output is in `dist/`. Replace `all` with `clap`, `vst3`, or `au` for a single format. Omitting the effect name builds the full catalog.
 
 <h2 id="install">Install a plug-in</h2>
 
-1. Choose a format your recording software supports. For a
-   [32-bit x86 host](https://robhanlon22.github.io/rsAirwindows/start/#i686),
-   build the i686 version first.
-2. Quit your recording software.
-3. Look in `dist/` for a native build or `dist/i686/` for a 32-bit x86
-   build. Open the folder for the format you chose.
-4. Copy the whole file or bundle for the effect you built into the
-   matching folder below. Create the folder if needed.
-
-For TapeDelay2, copy `clap/rsTapeDelay2.clap` or `vst3/rsTapeDelay2.vst3`.
-On macOS you can also choose `au/rsTapeDelay2.component`.
-For a different effect, look for its name with the `rs` prefix.
+Copy the complete plug-in bundle from `dist/<format>/` (or `dist/i686/<format>/` for a 32-bit x86 host) to the appropriate directory:
 
 <!-- folders -->
 
@@ -57,28 +26,12 @@ To install all the effects at once as Audio Units, use the [AUv3 app](#auv3).
 
 For LV2, follow the [Linux bundle instructions](#lv2).
 
-<h2 id="check">Give a guitar note an echo</h2>
+<h2 id="check">TapeDelay2 reference</h2>
 
-Reopen your recording software and rescan for plug-ins. Look for
-**rsTapeDelay2** under **rsAirwindows**. You can install it alongside
-the original Airwindows version.
+The default is fully wet. At **Dry/Wet** 50%, both paths are at full gain. At **Time** 100%, the first repeat is approximately 77 ms; at 68%, approximately 315 ms. **Feedback** 0% produces one repeat.
+See [TapeDelay2](https://robhanlon22.github.io/rsAirwindows/plugins/tapedelay2/) for the signal path and controls.
 
-1. Insert **rsTapeDelay2** on a guitar track at 44.1–192 kHz. Play one
-   short note and leave a gap. At the default settings you hear only
-   the echo.
-2. Turn down the signal going into the plug-in. Set **Dry/Wet** to 50%.
-   The original note and the echo now both play at full level. The first
-   repeat comes about 77 milliseconds after the note.
-3. Lower **Time** from 100% to 68% and play the note again. The tape
-   slows down, so the repeat arrives later, about a third of a second
-   after the note.
-
-Leave **Feedback** at zero for a single echo. Raise it gradually to
-hear the repeats trail off.
-
-If a VST3 export keeps running after the music stops, set an end time
-for the export. Most effects tell the host that sound can continue
-indefinitely after the input stops.
+Most VST3 effects report an indefinite tail; set an explicit export end time.
 
 <h2 id="more">Build more effects</h2>
 

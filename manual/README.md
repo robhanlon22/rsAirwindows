@@ -1,10 +1,6 @@
 # airwindows-manual
 
-The `airwindows-manual` crate gives a Rust app a searchable copy of
-the [effect directory](https://robhanlon22.github.io/rsAirwindows/).
-It includes controls, listening notes, signal paths, and Chris Johnson’s
-Airwindopedia entries. You can browse the same material as the
-Consolidated editor without loading a processor or contacting a server.
+Static searchable catalog shared by the website and Consolidated's offline browser. Processor metadata, editorial notes, signal paths, and Chris Johnson's Airwindopedia; no audio engine or network dependency.
 
 ## Find an effect by its controls
 

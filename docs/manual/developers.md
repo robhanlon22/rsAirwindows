@@ -1,16 +1,8 @@
 # rsAirwindows for developers
 
-The [Rust processor API](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/)
-lets you run Airwindows effects on audio buffers in your own program.
-It uses the same [signal processing code](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/)
-as the six plug-in formats. You can render a file or build an effects
-chain without installing a plug-in or opening an editor.
+[Direct Rust API](https://robhanlon22.github.io/rsAirwindows/api/airwindows_processors/): shared DSP kernels, independent of host adapters and editors.
 
-<h2 id="signal-path">Why a lower Time setting makes a longer echo</h2>
-
-[TapeDelay2](https://robhanlon22.github.io/rsAirwindows/plugins/tapedelay2/)
-models the distance between two tape heads. The **Time** control changes
-the tape speed. Slower tape takes longer to cover the same distance.
+<h2 id="signal-path">TapeDelay2 timing and control mapping</h2>
 
 1. Open [TapeDelay2’s control declarations](https://github.com/robhanlon22/rsAirwindows/blob/main/plugins/tape_delay2/src/metadata.rs).
    The first control reads 0–100% and reaches the processor as a
@@ -25,10 +17,7 @@ the tape speed. Slower tape takes longer to cover the same distance.
    holds 88,200 positions. A trip around it takes `2 / speed` seconds.
    That’s about 77 ms at 100% and 315 ms at 68%.
 
-Keep one [Effect](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/trait.Effect.html)
-instance per plug-in so the recorded sound survives from one buffer to
-the next. Compensate only for the latency the processor reports. The
-echo belongs in the music.
+Preserve [Effect](https://robhanlon22.github.io/rsAirwindows/api/airwindows_dsp/trait.Effect.html) state across buffers. Compensate reported latency, not musical delay.
 
 <h2 id="rust">Use the processor in Rust</h2>
 
