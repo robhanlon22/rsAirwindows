@@ -19,7 +19,7 @@ to insert shared sections such as the plug-in folders.
 
 ## Editorial conventions
 
-Write for someone who already knows audio software. Start with the implementation, actual controls, routing, units, and limitations. No generic recording or mixing tutorials, sales language, audience-building copy, or upgrade announcements. Use operating notes for non-obvious controls, routing, safety, and comparison settings. A test signal may be a tone, impulse, transient or other stated signal class; do not invent a specific recording or musical passage the reader must have. Avoid narrating imaginary listening sessions. The implementation and measured behavior take priority over examples. Preserve the original Airwindopedia verbatim. Keep historical migration details in PORTING or the changelog, not introductory pages. Preserve upstream attribution and distinguish measured behavior from interpretation.
+Write for a musician or mixing engineer who knows audio software. Explain what the effect does, how the controls change its response, the signal path, and any important routing, boundary behavior or safety issue. Use calibrated frequencies, gain ranges or time values where they help someone operate the effect. Leave equations, coefficient values, pseudocode and derivations to the linked Rust source. Use a short paragraph in plain technical language; do not invent listening exercises, recordings, scenarios or subjective claims. Preserve the original Airwindopedia verbatim and fully visible. Keep historical migration details in PORTING or the changelog. Preserve upstream attribution and distinguish measured behavior from interpretation.
 
 ## Update a plug-in page
 
@@ -27,8 +27,8 @@ Check the effect’s `src/lib.rs` under [plugins](../../plugins/) and the
 [shared DSP helpers](../../dsp/src/). Use the
 [Airwindopedia](../../Airwindopedia.txt) and
 [Chris Johnson’s articles](https://www.airwindows.com/) for context.
-Resolve conflicting descriptions against the port. Separate measured
-behavior from listening suggestions.
+Resolve conflicting descriptions against the port. State the relevant
+behavior without prescribing imaginary listening tests.
 
 1. Use the exact catalog name without the `rs` prefix. In
    [descriptions.json](../../manual/data/descriptions.json), describe the
@@ -41,9 +41,11 @@ behavior from listening suggestions.
    its own note when needed. Use the exact displayed units and control names.
    Offline-only effects must retain an explicit warning and measurement
    procedure.
-3. Explain the signal path, control mapping, dry path, and channel
-   routing in [technical.json](../../manual/data/technical.json). Give every
-   processor its own entry, including mono versions.
+3. Explain the signal path and what the controls change in
+   [technical.json](../../manual/data/technical.json). Include dry routing,
+   channel behavior and meaningful timing when they matter. Leave exact DSP
+   formulas and implementation details in source. Give each processor its own
+   entry, including mono versions.
 4. Open the original Airwindows article and verify that it covers the
    effect. Add its title and canonical URL to [posts.json](posts.json).
    Related processors can share a post. Omit unconfirmed links.
@@ -98,8 +100,8 @@ Use the [local preview instructions](https://github.com/robhanlon22/rsAirwindows
 with `SUITE_SOURCE` set to the absolute path of this workspace. Check
 these pages at the local address Astro prints.
 
-1. Open `/rsAirwindows/plugins/galactic/`. Choose **Read full entry**
-   and compare Chris Johnson’s text with
+1. Open `/rsAirwindows/plugins/galactic/`. Compare the full Airwindopedia
+   entry with
    [Airwindopedia](../../Airwindopedia.txt). The shared control table
    should list **Bigness** fourth, with a default of `100%`.
 2. Check the CLAP IDs, `rsAirwindows.Galactic` and `rsAirwindows.Consolidated`.
