@@ -5,7 +5,6 @@ mod metadata;
 
 use airwindows_dsp::{
     Kernel, Precision, bez_eq::Interpolator, delay::History, noise, ramp::Crossfade,
-    resample::Parallel,
 };
 
 airwindows_dsp::plugin!(stereo, Processor, metadata::METADATA);
@@ -45,27 +44,32 @@ impl Kernel<5> for Processor {
     }
 }
 
-// Each crossover delays by strictly less than half a period.
+// The original crossover predelays are audible, setting-dependent delay
+// taps. Keeping them at their actual lengths avoids a permanent 93 ms
+// delay just to accommodate the least-used end of both controls.
 const MAX_PERIOD: usize = 4096;
-const LATENCY: usize = 2 * (MAX_PERIOD / 2 - 1);
-// The treble stays at host bandwidth. Size its delay for 192 kHz.
-const INPUT: usize = (LATENCY * 192_000).div_ceil(44_100) + 1;
 
 #[derive(Default)]
-struct Band {
-    history: History<[f64; 2], MAX_PERIOD>,
+struct Delay<const CHANNELS: usize>
+where
+    [f64; CHANNELS]: Default,
+{
+    history: History<[f64; CHANNELS], MAX_PERIOD>,
     tap: Crossfade<usize>,
 }
 
-impl Band {
+impl<const CHANNELS: usize> Delay<CHANNELS>
+where
+    [f64; CHANNELS]: Default,
+{
     fn reset(&mut self) {
         self.history.reset();
         self.tap = Crossfade::default();
     }
 
-    fn align(&mut self, frame: [f64; 2], delay: usize, rate: f64) -> [f64; 2] {
+    fn read(&mut self, frame: [f64; CHANNELS], delay: usize, rate: f64) -> [f64; CHANNELS] {
         self.history.push(frame);
-        let (a, b, mix) = self.tap.advance(LATENCY - delay, rate);
+        let (a, b, mix) = self.tap.advance(delay, rate);
         let first = self.history.at(a);
         if a == b {
             return first;
@@ -99,32 +103,17 @@ impl Timing {
 struct State {
     upper: Interpolator,
     lower: Interpolator,
-    input: airwindows_dsp::delay::PreparedHistory<[f64; 2], INPUT>,
-    clock: Parallel<[f32; 5]>,
-    low_mid: Band,
-    low: Band,
+    input: Delay<2>,
+    second: Delay<4>,
     noise: noise::Stereo,
 }
 
 impl Kernel<5> for State {
-    fn prepared(c: airwindows_dsp::Preparation) -> Self {
-        Self {
-            upper: Default::default(),
-            lower: Default::default(),
-            input: airwindows_dsp::delay::PreparedHistory::prepared(c),
-            clock: airwindows_dsp::resample::Parallel::prepared(c),
-            low_mid: Default::default(),
-            low: Default::default(),
-            noise: Default::default(),
-        }
-    }
     fn reset(&mut self) {
         self.upper = Interpolator::default();
         self.lower = Interpolator::default();
         self.input.reset();
-        self.clock.reset();
-        self.low_mid.reset();
-        self.low.reset();
+        self.second.reset();
         self.noise = Default::default();
     }
 
@@ -136,81 +125,74 @@ impl Kernel<5> for State {
         left: &mut [f64],
         right: &mut [f64],
     ) {
-        self.clock.start_at_zero(rate);
-        let delay = (LATENCY as f64 * rate / 44_100.).ceil() as usize;
-        let treble = f64::from(params[0]) * 2.;
+        let [high, upper, mid, lower, bass] = params.map(f64::from);
+        let scale = airwindows_dsp::math::scale(rate);
+        let upper = Timing::new(upper / scale);
+        let lower = Timing::new(lower.powi(2) / scale);
         for (l, r) in left.iter_mut().zip(right) {
             let raw = [*l, *r];
-            self.input.push(raw);
-            let dry = self.input.at(delay).map(|x| x * treble);
-            if let Some(([a, b], controls)) = self.clock.capture(raw, dry, *params) {
-                let [high, upper, mid, lower, bass] = controls.map(f64::from);
-                let upper = Timing::new(upper);
-                let lower = Timing::new(lower.powf(2.0));
-                let input = self.noise.input(a, b);
-                let low_mid = self.upper.sample::<true>(input, upper.step, upper.trim);
-                let low = self.lower.sample::<true>(low_mid, lower.step, lower.trim);
+            let input = self.noise.input(*l, *r);
+            let low_mid = self
+                .upper
+                .sample_at_rate::<true>(input, upper.step, upper.trim, rate);
+            let dry = self.input.read(raw, upper.delay, rate);
+            let low = self
+                .lower
+                .sample_at_rate::<true>(low_mid, lower.step, lower.trim, rate);
 
-                // Apply only the two differences to the cascaded bands.
-                // They cancel exactly for equal gains, even during a tap fade.
-                let body = self.low_mid.align(low_mid, upper.delay, 44_100.);
-                let base = self.low.align(low, upper.delay + lower.delay, 44_100.);
-                let direct = if rate == 44_100. { dry } else { [0.; 2] };
-                let frame = std::array::from_fn(|i| {
-                    direct[i] + body[i] * (2. * (mid - high)) + base[i] * (2. * (bass - mid))
-                });
-                if rate == 44_100. {
-                    [*l, *r] = self.noise.output(frame, precision);
-                    continue;
-                }
-                self.clock.push(self.noise.output(frame, Precision::Double));
-            }
-            let ([a, b], [dl, dr]) = self.clock.frame_with_lookahead::<LATENCY>();
-            [*l, *r] = [a + dl, b + dr];
+            // The second pre-delay carries both the original input and
+            // the first low band. Apply gains on read, avoiding the
+            // upstream division by Mid and gain-sensitive queued audio.
+            let [dl, dr, ml, mr] =
+                self.second
+                    .read([dry[0], dry[1], low_mid[0], low_mid[1]], lower.delay, rate);
+            let dry = [dl, dr];
+            let middle = [ml, mr];
+            let frame = std::array::from_fn(|i| {
+                2. * (dry[i] * high + middle[i] * (mid - high) + low[i] * (bass - mid))
+            });
+            [*l, *r] = self.noise.output(frame, precision);
         }
     }
 }
 
 #[test]
-fn equal_gains_are_one_fixed_delay_during_both_crossover_sweeps() {
+fn equal_gains_use_the_actual_crossover_predelays() {
     for rate in [44100., 48000., 96000., 192000.] {
-        let mut state = State::default();
-        let latency = DESCRIPTOR.latency_at(rate) as usize;
-        let signal = |i: usize| (i as f64 * 0.021).cos() * 0.25;
-        for i in 0..(latency + 8192) {
-            let a = i % 2048;
-            let x = a.min(2048 - a) as f32 / 1024.;
-            let mut left = [signal(i)];
-            let mut right = [-left[0]];
+        for (upper, lower) in [(1., 1.), (0.75, 0.25), (0., 0.)] {
+            let mut state = State::default();
+            let scale = airwindows_dsp::math::scale(rate);
+            let delay = Timing::new(upper / scale).delay + Timing::new(lower * lower / scale).delay;
+            let mut left = vec![0.; delay + 32];
+            let mut right = left.clone();
+            left[0] = 0.25;
+            right[0] = -0.125;
             state.render(
                 Precision::Double,
                 rate,
-                &[0.375, x, 0.375, 1. - x, 0.375],
+                &[0.5, upper as f32, 0.5, lower as f32, 0.5],
                 &mut left,
                 &mut right,
             );
-            let dry = i.checked_sub(latency).map_or(0., signal);
-            assert_eq!([left[0], right[0]], [dry * 0.75, -dry * 0.75]);
+            assert_eq!(DESCRIPTOR.latency_at(rate), 0);
+            for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+                let expected = if i == delay { 0.25 } else { 0. };
+                assert_eq!([l, r], [expected, -0.5 * expected]);
+            }
         }
     }
 }
 
 #[test]
-fn unequal_bands_crossfade_at_extreme_moves() {
-    let mut band = Band::default();
+fn delay_edits_use_live_history() {
+    let mut band = Delay::<2>::default();
     for i in 0..MAX_PERIOD {
-        band.align([if i % 2 == 0 { 0.25 } else { -0.25 }; 2], 0, 48000.);
+        band.read([if i % 2 == 0 { 0.25 } else { -0.25 }; 2], 0, 48000.);
     }
-    let first = band.align([0.25; 2], LATENCY - 1, 48000.);
+    let first = band.read([0.25; 2], 1, 48000.);
     assert!((first[0] - 0.25).abs() < 0.006);
-    for i in 1..=100 {
-        let next = band.align(
-            [if i % 2 == 0 { 0.25 } else { -0.25 }; 2],
-            LATENCY - 1,
-            48000.,
-        );
-        if i == 100 {
-            assert_eq!(next, [-0.25; 2]);
-        }
+    for _ in 0..100 {
+        let next = band.read([-0.25; 2], 1, 48000.);
+        assert!(next[0].abs() <= 0.25);
     }
 }

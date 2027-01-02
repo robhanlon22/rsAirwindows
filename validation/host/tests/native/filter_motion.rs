@@ -373,13 +373,11 @@ fn moving_mid_peak_taps_do_not_switch_at_quarter_pi() {
 fn neighboring_sparse_windows_and_centers_share_the_same_limit() {
     use super::adjacent::neighbor_at;
     for rate in [44_100., 48_000., 192_000.] {
-        // All three configurations exercise an audible return, including
-        // Silken's later dry alignment and both PrimeFIR tap families.
-        for (name, width, length, split) in [
-            ("Silken", 2, 146., true),
-            ("PrimeFIR", 1, 128., false),
-            ("PrimeFIR", 1, 222., true),
-        ] {
+        // Both PrimeFIR tap families have the calibrated continuous join.
+        // Silken retains the original discrete window and center choices.
+        for (name, width, length, split) in
+            [("PrimeFIR", 1, 128., false), ("PrimeFIR", 1, 222., true)]
+        {
             for edge in [0.0625_f32, 0.25, 0.5, 1.] {
                 neighbor_at(name, width, edge, edge.next_down(), split, rate);
             }

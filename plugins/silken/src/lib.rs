@@ -3,13 +3,13 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, sinc::Moving};
+use airwindows_dsp::{Kernel, Precision, noise, sinc::NativeSilken};
 
 airwindows_dsp::plugin!(stereo, State, metadata::METADATA);
 
 #[derive(Debug, Default)]
 struct State {
-    filter: Moving<true>,
+    filter: NativeSilken,
     wet: airwindows_dsp::ramp::Gains<1>,
     noise: noise::Stereo,
     previous: [f64; 2],
@@ -24,15 +24,6 @@ fn soften(previous: &mut f64, input: f64) -> f64 {
 }
 
 impl Kernel<3> for State {
-    fn prepared(c: airwindows_dsp::Preparation) -> Self {
-        Self {
-            filter: Moving::prepared(c),
-            wet: Default::default(),
-            noise: Default::default(),
-            previous: [0.; 2],
-        }
-    }
-
     fn reset(&mut self) {
         self.filter.reset();
         self.wet = Default::default();
@@ -50,8 +41,7 @@ impl Kernel<3> for State {
     ) {
         let &[silken, control, window] = params;
         let target = [f64::from(silken)];
-        let length = f64::from(window * window) * 256.0 + 2.0;
-        self.filter.tune_silken(length, control, sample_rate);
+        self.filter.tune(window, control, sample_rate);
         // Only the wet mix uses the continuous ramp. Keep its two stages and the
         // original f32 rounding, while tuning Frequency and Window once.
         let mut finish = |(sum, aligned): ([f64; 2], [f64; 2])| {
@@ -61,17 +51,31 @@ impl Kernel<3> for State {
             });
             self.noise.output(frame, precision)
         };
-        let (l, lt) = left.as_chunks_mut::<4>();
-        let (r, rt) = right.as_chunks_mut::<4>();
-        for (left, right) in l.iter_mut().zip(r) {
-            let frames = std::array::from_fn(|i| [left[i], right[i]]);
-            let aligned = self.filter.process_four(frames);
-            for (i, pair) in aligned.into_iter().enumerate() {
-                [left[i], right[i]] = finish(pair);
-            }
-        }
-        for (l, r) in lt.iter_mut().zip(rt) {
+        for (l, r) in left.iter_mut().zip(right) {
             [*l, *r] = finish(self.filter.process([*l, *r]));
+        }
+    }
+}
+
+#[test]
+fn zero_amount_uses_original_center_at_each_rate() {
+    for (rate, delay) in [(44100., 20), (48000., 21), (96000., 38), (192000., 74)] {
+        let mut state = State::default();
+        let mut left = [0.; 1024];
+        let mut right = left;
+        left[0] = 0.25;
+        right[0] = -0.125;
+        state.render(
+            Precision::Double,
+            rate,
+            &[0., 0.5, 0.5],
+            &mut left,
+            &mut right,
+        );
+        assert_eq!(DESCRIPTOR.latency_at(rate), 0);
+        for (i, (l, r)) in left.into_iter().zip(right).enumerate() {
+            let expected = if i == delay { 0.25 } else { 0. };
+            assert_eq!([l, r], [expected, -0.5 * expected]);
         }
     }
 }

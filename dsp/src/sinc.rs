@@ -207,6 +207,146 @@ impl Filter {
     }
 }
 
+/// Silken's original FIR window grows at the project rate. The dry
+/// sample is the center of that window, not a fixed maximum delay.
+/// Smooth the sparse wet and dry coefficients in their actual tap
+/// coordinates so tuning changes retain the live history.
+#[derive(Debug)]
+pub struct NativeSilken {
+    filter: Filter,
+    current: Box<[[f64; 2]]>,
+    target: Box<[[f64; 2]]>,
+    tuning: Option<Tuning>,
+    live: usize,
+    next: usize,
+    remaining: usize,
+}
+
+impl Default for NativeSilken {
+    fn default() -> Self {
+        Self {
+            filter: Filter::new(&UNPRIME),
+            current: vec![[0.; 2]; TAPS].into_boxed_slice(),
+            target: vec![[0.; 2]; TAPS].into_boxed_slice(),
+            tuning: None,
+            live: 0,
+            next: 0,
+            remaining: 0,
+        }
+    }
+}
+
+impl NativeSilken {
+    pub fn reset(&mut self) {
+        self.filter.reset();
+        self.tuning = None;
+        self.live = 0;
+        self.next = 0;
+        self.remaining = 0;
+        self.current.fill([0.; 2]);
+        self.target.fill([0.; 2]);
+    }
+
+    pub fn tune(&mut self, window: f32, control: f32, rate: f64) {
+        let scale = rate / 44100.;
+        let length = (f64::from(window * window) * 256. * scale + 2.) as usize;
+        let tuning = Tuning::new(length, control, scale, Spacing::Sparse);
+        let previous = self.tuning.replace(tuning);
+        if previous == self.tuning {
+            return;
+        }
+        self.target[..self.next].fill([0.; 2]);
+        self.filter.update_taps::<true>(tuning);
+        self.filter.tuning = Some(tuning);
+        let gain = (tuning.frequency * 0.6180339887498949).sqrt();
+        for (out, &tap) in self.target[1..tuning.length]
+            .iter_mut()
+            .zip(&self.filter.taps[1..tuning.length])
+        {
+            out[0] = tap * gain;
+        }
+        self.target[tuning.center][1] = 1.;
+        self.next = tuning.length;
+        if previous.is_none() {
+            self.current[..self.next].copy_from_slice(&self.target[..self.next]);
+            self.live = self.next;
+        } else {
+            self.live = self.live.max(self.next);
+            self.remaining = ((rate * 0.002) as usize).max(1);
+        }
+    }
+
+    pub fn process(&mut self, input: Frame) -> (Frame, Frame) {
+        let history = &mut self.filter.history;
+        let mask = history.frames.len() - 1;
+        let write = history.write;
+        history.frames[write] = input;
+        history.write = write.wrapping_sub(1) & mask;
+        if self.remaining > 0 {
+            if self.remaining == 1 {
+                self.current[..self.live].copy_from_slice(&self.target[..self.live]);
+                self.live = self.next;
+            } else {
+                let step = 1. / self.remaining as f64;
+                for (current, target) in self.current[..self.live]
+                    .iter_mut()
+                    .zip(&self.target[..self.live])
+                {
+                    for i in 0..2 {
+                        current[i] += (target[i] - current[i]) * step;
+                        if current[i].abs() < 1e-30 {
+                            current[i] = 0.;
+                        }
+                    }
+                }
+            }
+            self.remaining -= 1;
+        }
+        let mut wet = [0.; 2];
+        let mut dry = [0.; 2];
+        for (&offset, &[w, d]) in UNPRIME.iter().zip(&self.current[..self.live]) {
+            let x = history.frames[(write + usize::from(offset)) & mask];
+            for i in 0..2 {
+                wet[i] += x[i] * w;
+                dry[i] += x[i] * d;
+            }
+        }
+        (wet, dry)
+    }
+}
+
+#[test]
+fn native_silken_fades_the_actual_dry_tap_on_retune() {
+    let rate = 48_000.;
+    let scale = rate / 44_100.;
+    let delay = |window: f32, frequency| {
+        let length = (f64::from(window * window) * 256. * scale + 2.) as usize;
+        let tuning = Tuning::new(length, frequency, scale, Spacing::Sparse);
+        usize::from(UNPRIME[tuning.center])
+    };
+    let first = delay(0.5, 0.5);
+    let second = delay(0.8, 0.7);
+    assert_ne!(first, second);
+    let signal = |n: usize| [(n as f64 * 0.031).sin(), (n as f64 * 0.057).cos()];
+    let mut filter = NativeSilken::default();
+    filter.tune(0.5, 0.5, rate);
+    for i in 0..2048 {
+        filter.process(signal(i));
+    }
+    filter.tune(0.8, 0.7, rate);
+    for i in 2048..2200 {
+        let (wet, dry) = filter.process(signal(i));
+        let blend = ((i - 2048 + 1) as f64 / (rate * 0.002)).min(1.);
+        let a = signal(i - first);
+        let b = signal(i - second);
+        for ch in 0..2 {
+            let expected = a[ch] + (b[ch] - a[ch]) * blend;
+            assert!((dry[ch] - expected).abs() < 1e-12);
+            assert!(wet[ch].is_finite());
+        }
+    }
+}
+
 /// A block uses one frequency, alignment and set of coefficients.
 #[derive(Debug)]
 #[must_use]

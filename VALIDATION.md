@@ -16,6 +16,14 @@ and [original AU settings](#original-au-settings) have separate checks.
 Historical counts and measurements describe the revisions tested.
 For current build commands, see [Contributing](CONTRIBUTING.md#build-a-format).
 
+## BezEQ2 native crossover timing
+
+The default delay is seven host frames at 44.1 kHz and varies with the two crossover settings. Removed the 4,094 design-frame pad and rate conversion; no constant extra delay remains. The Rust kernel checks the actual impulse arrival and zero reported latency at four rates, including both minimum and maximum crossover values. Native VST3 tests exercise both sample precisions, the first input frame and Mid gain transitions. The corrected C++ comparison at six rates matched exactly in double precision and within 5.45e−8 in float (26,778 stereo frames each). Eight unmodified upstream character cases at six rates matched within 1.33e−8 double and 5.45e−8 float (81,920 stereo frames each); the ordinary-setting cases start at zero to isolate the deliberately corrected first-frame loss when the original upper predelay is zero. Earlier design-rate and latency figures describe the preceding implementation.
+
+## Silken native FIR timing
+
+At zero Amount the actual default dry-tap delays at 44.1, 48, 96 and 192 kHz are 20, 21, 38 and 74 frames, rather than 168, 183, 366 and 731. Frequency and Window change the delay; no fixed pad or reported constant latency remains. A kernel regression measures the impulse arrival at each rate; a shared DSP regression checks that a live retune crossfades both dry positions while retaining the wet response. The corrected C++ comparison at six rates matched within 5.56e−16 double and 5.45e−8 float (26,778 stereo frames each). Twelve original C++ character cases at six rates, including zero amount and nonzero wet settings, matched within 2.55e−9 double and 5.32e−8 float (49,152 stereo frames each).
+
 ## Variant migration
 
 Compared the [manual exporter](manual/src/bin/export_catalog.rs) output with

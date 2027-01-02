@@ -15,6 +15,19 @@ pub(super) fn cases(cases: &mut Vec<Case>) {
         );
     }
 
+    // Check native-rate crossover timing at ordinary settings as well
+    // as the long endpoint delays. The original can lose the first
+    // frame at a zero upper predelay; start at zero to compare the
+    // crossover behavior rather than this corrected startup defect.
+    for rate in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+        cases.push(
+            Case::new("BezEQ2", rate).block(8192, &[0.57, 0.75, 0.8, 0.25, 0.3], |i| {
+                let t = TAU * f64::from(i) / f64::from(rate);
+                [0.25 * (t * 997.).sin(), 0.125 * (t * 3711.).sin()]
+            }),
+        );
+    }
+
     // Let the VST constructor's Highpass chase settle on a quiet input.
     // The last pair sees DC on the left (Fs/3), a tone on the right
     // (Fs/4). Use different levels to exercise Capacitor2's modulation.
