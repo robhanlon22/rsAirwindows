@@ -4,12 +4,12 @@ Each upstream Airwindows effect is a separate plug-in. CLAP, VST3 and AUv2 are p
 
 <h2 id="choose">Effect selection</h2>
 
-Select an effect from the [directory](https://robhanlon22.github.io/rsAirwindows/) and use its `rs`-prefixed name in the package command. **DCVoltage** and **DitherFloat** are offline-only measurement tools.
+Select an effect from the [directory](https://robhanlon22.github.io/rsAirwindows/) and copy its build command from its reference page. The commands below use `rsPurestGain` as an example. **DCVoltage** and **DitherFloat** are offline-only measurement tools.
 
 <!-- downloads -->
 
 ```sh
-cargo xtask package all rsTapeDelay2
+cargo xtask package all rsPurestGain
 ```
 
 The output is in `dist/`. Replace `all` with `clap`, `vst3`, or `au` for a single format. Omitting the effect name builds the full catalog.
@@ -26,12 +26,9 @@ To install all the effects at once as Audio Units, use the [AUv3 app](#auv3).
 
 For LV2, follow the [Linux bundle instructions](#lv2).
 
-<h2 id="check">TapeDelay2 reference</h2>
+<h2 id="check">Host behavior</h2>
 
-The default is fully wet. At **Dry/Wet** 50%, both paths are at full gain. At **Time** 100%, the first repeat is approximately 77 ms; at 68%, approximately 315 ms. **Feedback** 0% produces one repeat.
-See [TapeDelay2](https://robhanlon22.github.io/rsAirwindows/plugins/tapedelay2/) for the signal path and controls.
-
-Most VST3 effects report an indefinite tail; set an explicit export end time.
+Rescan for plug-ins after installation. Most VST3 effects report an indefinite tail; set an explicit export end time.
 
 <h2 id="more">Build more effects</h2>
 
@@ -44,7 +41,7 @@ include the whole catalog.
 <!-- i686 -->
 
 ```sh
-cargo xtask package all --i686 rsTapeDelay2
+cargo xtask package all --i686 rsPurestGain
 ```
 
 <h3 id="lv2">All effects as LV2 on Linux</h3>
@@ -68,7 +65,7 @@ add `--i686` to the command and use the bundle in `dist/i686/lv2/`.
 On macOS 14 or later, one app provides 565 separately selectable Audio Units.
 Choose AUv3 if your host supports app extensions. To install just a few Audio
 Units, build individual AUv2 components with
-`cargo xtask package au rsTapeDelay2`.
+`cargo xtask package au rsPurestGain`.
 
 ```sh
 cargo xtask package auv3
