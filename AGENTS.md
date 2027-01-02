@@ -2,8 +2,7 @@
 
 Read CONTRIBUTING.md for architecture, conventions and validation.
 
-- Preserve the sound and character of the original Airwindows processors,
-  including intentional quirks.
+- Preserve Chris’s weirdness unless there’s a demonstrated problem.
 - Preserve physical calibration across sample rates. Check each processor's
   reference rate in validation/design-rates.csv.
 - Keep audio processing allocation-free and lock-free.
