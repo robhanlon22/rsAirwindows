@@ -16,11 +16,12 @@ fn every_entry_is_reachable_and_documented() {
         assert_eq!(find(meta.name).expect("effect").index(), index);
         assert_eq!(find(&meta.plugin_name()).expect("plug-in").index(), index);
         assert_ne!(entry.category, "Unclassified");
-        assert!(
-            !entry.summary.is_empty() && !entry.guide.is_empty() && !entry.signal_path.is_empty()
-        );
+        assert!(!entry.summary.is_empty() && !entry.signal_path.is_empty());
     }
     assert!(at(entries().len()).is_none());
+    for name in ["DCVoltage", "DitherFloat"] {
+        assert!(!find(name).expect("offline-only effect").guide.is_empty());
+    }
     assert_eq!(GALACTIC.category, "Reverb");
     assert!(GALACTIC.article.contains("super-reverb"));
     assert!(

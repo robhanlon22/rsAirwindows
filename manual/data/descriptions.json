@@ -172,7 +172,7 @@
   "Desk4": "Combines console overdrive, adjustable attack softening, and power supply sag after loud hits.",
   "DigitalBlack": "Gates the gaps between notes for tight, staccato drums or guitar riffs.",
   "Dirt": "Adds grit in stages with separate controls for bass going in and treble in the distortion.",
-  "Discontapeity": "Thickens drum hits with tape-like saturation and small timing shifts that follow the waveform.",
+  "Discontapeity": "Signal-dependent fractional delay followed by soft saturation, using a 44.1 kHz design clock.",
   "Discontinuity": "Blurs sharp attacks by delaying loud and quiet samples by different amounts.",
   "Disintegrate": "Blurs or breaks up loud attacks with a chain of up to 20 short delays.",
   "Distance": "Softens sharp attacks to move a close recording farther back in a mix.",
