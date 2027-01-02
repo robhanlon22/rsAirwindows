@@ -319,7 +319,7 @@ fn a_stuck_channel_cannot_hide_behind_an_intentional_mute_or_bypass() {
 fn every_stimulus_exercises_a_real_port_with_valid_controls() {
     let suite = stimuli(false);
     let single = stimuli(true);
-    assert_eq!((suite.len(), single.len()), (89, 86));
+    assert_eq!((suite.len(), single.len()), (90, 87));
     for (name, tests) in suite {
         let effect = airwindows_catalog::CATALOG
             .iter()
