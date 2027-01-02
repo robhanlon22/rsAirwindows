@@ -312,7 +312,8 @@ struct AlignedBand {
     double read(double* ring, int write) const {
         double x = ring[(write-a+4096)%4096];
         double y = ring[(write-b+4096)%4096];
-        return x+(y-x)*mix;
+        const double weight = mix*mix*(3.-2.*mix);
+        return x+(y-x)*weight;
     }
 };
 

@@ -75,6 +75,7 @@ where
             return first;
         }
         let second = self.history.at(b);
+        let mix = airwindows_dsp::math::smoothstep(mix);
         std::array::from_fn(|i| first[i] + (second[i] - first[i]) * mix)
     }
 }
