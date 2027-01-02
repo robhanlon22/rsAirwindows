@@ -19,7 +19,7 @@ to insert shared sections such as the plug-in folders.
 
 ## Editorial conventions
 
-Write for someone who already knows audio software. Start with the implementation, actual controls, routing, units, and limitations. No generic recording or mixing tutorials, sales language, audience-building copy, or upgrade announcements. Include a listening example only when it demonstrates a non-obvious property of the processor. Keep historical migration details in PORTING or the changelog, not introductory pages. Preserve upstream attribution and distinguish measured behavior from interpretation.
+Write for someone who already knows audio software. Start with the implementation, actual controls, routing, units, and limitations. No generic recording or mixing tutorials, sales language, audience-building copy, or upgrade announcements. Use operating notes for non-obvious controls, routing, safety, and comparison settings. A test signal may be a tone, impulse, transient or other stated signal class; do not invent a specific recording or musical passage the reader must have. Avoid narrating imaginary listening sessions. The implementation and measured behavior take priority over examples. Preserve the original Airwindopedia verbatim. Keep historical migration details in PORTING or the changelog, not introductory pages. Preserve upstream attribution and distinguish measured behavior from interpretation.
 
 ## Update a plug-in page
 
