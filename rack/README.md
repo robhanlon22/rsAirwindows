@@ -1,13 +1,6 @@
 # rsAirwindows for VCV Rack 2
 
-One package adds 565 separate effects to the Rack 2 module browser.
-Every effect parameter has a knob, a control voltage (CV) input, and a
-depth knob. You can process up to 16 stereo voices per module. To switch
-effects without repatching, use [Consolidated for Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/).
-
-The [Rack guide](https://robhanlon22.github.io/rsAirwindows/rack/#patch)
-starts with a filter sweep and covers polyphonic CV, six routing modes
-including MixMaster, and block size.
+565 VCV Rack 2 modules, one per effect. CV input and depth for every parameter; up to 16 stereo voices. [Routing, CV and timing reference](https://robhanlon22.github.io/rsAirwindows/rack/). [Consolidated for Rack](https://robhanlon22.github.io/rsAirwindows/consolidated/rack/) provides a single selectable module.
 
 ## Build
 

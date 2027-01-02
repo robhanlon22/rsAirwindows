@@ -2,20 +2,24 @@
 
 The [effect directory](https://robhanlon22.github.io/rsAirwindows/)
 and Consolidated’s [offline browser](../../manual/README.md) share
-one description, listening guide, and signal path per effect.
+one description and signal path per effect, with operating notes when warranted.
 
 | To change | Edit |
 | --- | --- |
 | Installation and first use | [Get started](start.md) |
 | How to trace or test a processor | [Developers](developers.md) |
 | The first VCV Rack patch | [Rack](rack.md) |
-| Effect descriptions, listening notes, and signal paths | [Editorial files](../../manual/data/) |
+| Effect descriptions, operating notes, and signal paths | [Editorial files](../../manual/data/) |
 | Names, controls, displayed values, and timing | [Processor metadata](../../plugins/) through the [catalog exporter](../../manual/src/bin/export_catalog.rs) |
 | Navigation, layout, search, and common setup steps | [rsAirwindowsDocs](https://github.com/robhanlon22/rsAirwindowsDocs) |
 
 Keep heading IDs, `sh` code fences, and standalone HTML comments.
 The site turns commands into copyable examples and uses the comments
 to insert shared sections such as the plug-in folders.
+
+## Editorial conventions
+
+Write for someone who already knows audio software. Start with the implementation, actual controls, routing, units, and limitations. No generic recording or mixing tutorials, sales language, audience-building copy, or upgrade announcements. Use operating notes for non-obvious controls, routing, safety, and comparison settings. A test signal may be a tone, impulse, transient or other stated signal class; do not invent a specific recording or musical passage the reader must have. Avoid narrating imaginary listening sessions. The implementation and measured behavior take priority over examples. Preserve the original Airwindopedia verbatim. Keep historical migration details in PORTING or the changelog, not introductory pages. Preserve upstream attribution and distinguish measured behavior from interpretation.
 
 ## Update a plug-in page
 
@@ -30,14 +34,13 @@ behavior from listening suggestions.
    [descriptions.json](../../manual/data/descriptions.json), describe the
    sound or purpose in one sentence. It needs to stand alone in the
    directory and above the controls in Consolidated.
-2. Give the reader a source, a control move, and a specific sound to
-   listen for in [guides.json](../../manual/data/guides.json). Use the control
-   names, menu choices, and units the host displays. At the midpoint,
-   Dattorro’s **Frequency** reads `50%` and Biquad’s **Invert/Dry/Wet**
-   reads `0%`. Explain routing and unusual defaults. For offline
-   measurements, put any warning before the first step and say
-   where to put the meter. Share a stereo guide with a mono version
-   only when both controls and advice apply.
+2. Add an entry to [guides.json](../../manual/data/guides.json) only for a
+   useful operating note not already in the signal path or controls table:
+   a non-obvious routing requirement, boundary behavior, meaningful test
+   setting, or safety issue. Omit the entry otherwise. A mono variant gets
+   its own note when needed. Use the exact displayed units and control names.
+   Offline-only effects must retain an explicit warning and measurement
+   procedure.
 3. Explain the signal path, control mapping, dry path, and channel
    routing in [technical.json](../../manual/data/technical.json). Give every
    processor its own entry, including mono versions.

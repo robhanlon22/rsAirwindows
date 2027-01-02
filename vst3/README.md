@@ -1,10 +1,6 @@
 # VST3 plug-ins
 
-Each VST3 plug-in in `dist/vst3/` gives your host one effect. Its
-processor handles the audio. Its edit controller describes the controls
-the host can display and automate. Both report the same effect name and
-the vendor `rsAirwindows`. Install the whole `.vst3` folder, including its
-platform directory. See the [installation paths](../INSTALL.txt).
+One effect per VST3 bundle. Processor and controller share effect name and vendor `rsAirwindows`. Install the complete `.vst3` directory; see [installation paths](../INSTALL.txt).
 
 ## Build and verify
 

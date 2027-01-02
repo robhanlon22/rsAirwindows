@@ -151,7 +151,7 @@ fn main() -> io::Result<()> {
                 })
             })
             .map_or("", String::as_str);
-        let guide = guides.get(name).unwrap_or_else(|| &guides[base]);
+        let guide = guides.get(name).map_or("", String::as_str);
         writeln!(
             file,
             "Entry {{ index: {index}, metadata: &airwindows_catalog::CATALOG[{index}], module: {:?}, category: {category:?}, order: {}, mono: {}, tags: {}, console: {}, summary: {:?}, guide: {guide:?}, signal_path: {:?}, article: {article:?} }},",
