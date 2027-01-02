@@ -28,7 +28,7 @@
   "Baxandall3": "Input-driven sine saturation surrounding two overlapping or separating tone bands.",
   "Beam": "16- or 24-bit quantizer whose rounding follows a target history slope rather than closest amplitude.",
   "BezEQ": "Three-band EQ using independent quadratic Bézier reconstructions of the input.",
-  "BezEQ2": "Time-aligned three-band EQ with cascaded Bézier interval averaging.",
+  "BezEQ2": "Three-band shelving EQ with cascaded Bézier interval averaging.",
   "BezEQ3": "Three cascaded passes of four-band Bézier EQ with coupled crossover controls.",
   "BezEQ4": "Three cascaded four-band Bézier EQ passes with short-cycle interpolation and crossover-dependent gain.",
   "BeziComp": "Stereo-linked peak-envelope compressor with Bézier-smoothed gain and output clipping.",

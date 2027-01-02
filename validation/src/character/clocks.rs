@@ -12,6 +12,17 @@ fn tone(period: f64) -> impl Fn(u32) -> [f64; 2] {
 }
 
 pub(super) fn cases(cases: &mut Vec<Case>) {
+    // Silken's asymmetric native FIR window deliberately changes the
+    // dry tap with both controls. Check actual dry timing and wet sound.
+    for rate in [44_100, 48_000, 88_200, 96_000, 176_400, 192_000] {
+        for settings in [[0., 0.5, 0.5], [0.75, 0.65, 0.7]] {
+            cases.push(Case::new("Silken", rate).block(4096, &settings, |i| {
+                let t = TAU * f64::from(i) / f64::from(rate);
+                [0.25 * (t * 997.).sin(), 0.125 * (t * 3711.).cos()]
+            }));
+        }
+    }
+
     // The nine-sample Bite window moves the same input's edge into the
     // treble at 88.2 kHz. Check the negative setting independently.
     cases.push(Case::new("Bite", 88_200).block(1764, &[0.75, 1.], tone(14.7)));

@@ -63,17 +63,13 @@ impl Split {
     fn render(
         &mut self,
         clock: Clock,
+        rate: f64,
         tick: impl FnMut(Clock, &mut Curve) -> [f64; 2],
     ) -> [f64; 2] {
         // Retain the original phase, pending sum and three points on
         // both sides of the change. Reversing restores the live clock.
-        self.selection.render_shaped(
-            clock,
-            WetClock::BASE,
-            &mut self.curves,
-            math::smoothstep,
-            tick,
-        )
+        self.selection
+            .render_shaped(clock, rate, &mut self.curves, math::smoothstep, tick)
     }
 }
 
@@ -136,7 +132,7 @@ impl Equalizer {
                 let mut sum = [0.0; 2];
                 for i in 0..3 {
                     let low = pass[i]
-                        .render(crossovers[i].clock, |clock, curve| {
+                        .render(crossovers[i].clock, WetClock::BASE, |clock, curve| {
                             curve.update(frame, clock)
                         })
                         .map(|x| x * widths[i]);
@@ -172,12 +168,23 @@ impl Interpolator {
         step: f64,
         trim: f64,
     ) -> [f64; 2] {
+        self.sample_at_rate::<ACCUMULATE>(input, step, trim, WetClock::BASE)
+    }
+
+    pub fn sample_at_rate<const ACCUMULATE: bool>(
+        &mut self,
+        input: [f64; 2],
+        step: f64,
+        trim: f64,
+        rate: f64,
+    ) -> [f64; 2] {
         self.0.render(
             Clock {
                 increment: step,
                 end: 1.,
                 phase_scale: trim,
             },
+            rate,
             |clock, curve| curve.sample::<ACCUMULATE>(input, clock.increment, clock.phase_scale),
         )
     }

@@ -205,7 +205,6 @@ fn crossovers_keep_their_gain_at_fixed_frequencies() {
         ("Baxandall2", Uniform(0.68), 1390., -4.399),
         ("Baxandall3", Split, 1390., 8.114),
         ("BezEQ", Split, 6010., 0.848),
-        ("BezEQ2", Split, 6010., -0.738),
         ("BezEQ3", Split, 170., -11.840),
         ("BezEQ4", Split, 1390., 10.873),
         ("Biquad2", Default, 6010., -31.793),

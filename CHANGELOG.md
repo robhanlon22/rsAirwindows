@@ -5,6 +5,11 @@ the [release page](https://github.com/robhanlon22/rsAirwindows/releases)
 and [build locally](README.md#build). Each project numbers its own
 builds. The earlier 0.x entries use the versions from those checkouts.
 
+## Unreleased
+
+- BezEQ2 again runs its crossovers at the host rate with their original, setting-dependent predelays. Removed roughly 93 ms of fixed padding. Gain and crossover edits retain their safety handling; the host no longer receives a fixed latency for this varying effect delay.
+- Silken restores the original asymmetric FIR window and variable dry tap. The zero-amount factory setting delays audio by 20 samples at 44.1 kHz rather than 168; live filter and dry-tap changes still crossfade.
+
 ## [v694] — 2026-12-29
 
 - Moved rsClipOnly3Mod, rsMadoggy, and rsSlew4Mod to

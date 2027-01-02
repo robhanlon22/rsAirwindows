@@ -1444,17 +1444,17 @@ fn timing(name: &str) -> &'static [Edit] {
                 "p[count] = inputSample; double drySample = p[(count+hostDelay)%(maxtime+1)];",
             ),
         ],
-        // Keep both upstream interpolators. Align the dry, low-mid and
-        // bass bands to the longest combined delay before applying gains.
+        // Retain both native-rate crossover delays at their actual taps.
+        // Keep unscaled histories and crossfade changes without a maximum pad.
         "BezEQ2" => &[
             ("aL[countA] = inputSampleL;", "aL[countA] = *in1;"),
             ("aR[countA] = inputSampleR;", "aR[countA] = *in2;"),
             (
                 "countA++; if (countA < 0 || countA > midDelay) countA = 0;",
-                "int dry = (countA + predelay - 4094) % predelay; countA = (countA+1) % predelay;",
+                "static AlignedBand first; first.advance(midDelay,getSampleRate());",
             ),
-            ("aL[countA-((countA > midDelay)?midDelay+1:0)]", "aL[dry]"),
-            ("aR[countA-((countA > midDelay)?midDelay+1:0)]", "aR[dry]"),
+            ("aL[countA-((countA > midDelay)?midDelay+1:0)]", "first.read(aL,countA)"),
+            ("aR[countA-((countA > midDelay)?midDelay+1:0)]", "first.read(aR,countA); countA = (countA+1) % predelay"),
             ("double trebleL = inputSampleL - midL;", ""),
             ("double trebleR = inputSampleR - midR;", ""),
             (
@@ -1463,22 +1463,15 @@ fn timing(name: &str) -> &'static [Edit] {
             ),
             (
                 "countB++; if (countB < 0 || countB > bassDelay) countB = 0;",
-                "static AlignedBand body, base;
-                 static double lowL[predelay] = {}, lowR[predelay] = {};
-                 lowL[countB] = bassL; lowR[countB] = bassR;
-                 body.advance(4094-midDelay,getSampleRate());
-                 base.advance(4094-midDelay-bassDelay,getSampleRate());
-                 bassL = base.read(lowL,countB);
-                 bassR = base.read(lowR,countB);",
+                "static AlignedBand second;
+                 static double rawL[predelay] = {}, rawR[predelay] = {};
+                 rawL[countB] = inputSampleL; rawR[countB] = inputSampleR;
+                 second.advance(bassDelay,getSampleRate());
+                 inputSampleL = second.read(rawL,countB);
+                 inputSampleR = second.read(rawR,countB);",
             ),
-            (
-                "bL[countB-((countB > bassDelay)?bassDelay+1:0)]",
-                "body.read(bL,countB)",
-            ),
-            (
-                "bR[countB-((countB > bassDelay)?bassDelay+1:0)]",
-                "body.read(bR,countB)",
-            ),
+            ("bL[countB-((countB > bassDelay)?bassDelay+1:0)]", "second.read(bL,countB)"),
+            ("bR[countB-((countB > bassDelay)?bassDelay+1:0)]", "second.read(bR,countB)"),
             ("midL -= bassL;", "countB = (countB+1) % predelay;"),
             ("midR -= bassR;", ""),
             (

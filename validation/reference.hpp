@@ -312,7 +312,8 @@ struct AlignedBand {
     double read(double* ring, int write) const {
         double x = ring[(write-a+4096)%4096];
         double y = ring[(write-b+4096)%4096];
-        return x+(y-x)*mix;
+        const double weight = mix*mix*(3.-2.*mix);
+        return x+(y-x)*weight;
     }
 };
 
@@ -2034,13 +2035,6 @@ struct DesignClock : ParallelCorrection<37> {
         }
     }
     double hostMix=1., filterMix=1.;
-    std::vector<Frame> treble;
-    static Frame delayedTreble(const std::vector<Frame> &history,size_t delay,double gain) {
-        if (history.size()<delay) return {};
-        auto previous=history[history.size()-delay];
-        return {previous[0]*gain,previous[1]*gain};
-    }
-
     static bool kalmanBand(std::string_view name) {
         return name=="Wolfbot";
     }
@@ -2219,7 +2213,7 @@ struct DesignClock : ParallelCorrection<37> {
         if (kalmanBand(name)) return 44100.;
         if (name=="Highpass" || name=="Lowpass" ||
             name=="Holt" || name=="Holt2" || name=="Kalman" || name=="Weight") return 44100.;
-        if (name=="BezEQ" || name=="BezEQ2" || name=="BezEQ3" || name=="BezEQ4") return 44100.;
+        if (name=="BezEQ" || name=="BezEQ3" || name=="BezEQ4") return 44100.;
         if (speakerStack(name)) return 44100.;
         if (yFilter(name) || zFilter(name) || region(name) || name=="XNotch" ||
             name=="ZAcidLowpass" || name=="ZOutputStage") return 44100.;
@@ -2497,7 +2491,6 @@ struct DesignClock : ParallelCorrection<37> {
             return {l*gain,r*gain};
         }
         if (effect=="BezEQ") return {l*pow(2.*p[0],2.),r*pow(2.*p[0],2.)};
-        if (effect=="BezEQ2") return delayedTreble(input,size_t(ceil(4094.*rate/hz)),2.*p[0]);
         if (effect=="BezEQ3" || effect=="BezEQ4") {
             double level=pow(p[0]+.5,3.);
             double gain=pow(effect=="BezEQ3" ? (level+3.)*.25 : (level+2.)*.3333333,3.);
@@ -2742,9 +2735,8 @@ struct DesignClock : ParallelCorrection<37> {
                     else sample=trigger;
                 }
             }
-            auto clean=effect=="DeRez5" ? openReduction(l,r,controls,liveDesign,hz) : mix>=0 ? Frame{} : effect=="BezEQ2" ? delayedTreble(treble,4094,2.*controls[0]) : direct(l,r,controls,designBypass,hz);
+            auto clean=effect=="DeRez5" ? openReduction(l,r,controls,liveDesign,hz) : mix>=0 ? Frame{} : direct(l,r,controls,designBypass,hz);
             if (effect=="FatEQ" || effect=="Pressure5") std::swap(clean,pendingDirect);
-            if (effect=="BezEQ2") treble.push_back({l,r});
             if (effect=="Biquad2") {
                 filterMix=(1000.*filterMix+(2.*controls[4]-1.))/1001.;
                 clean={l*(1.-fabs(filterMix)),r*(1.-fabs(filterMix))};
@@ -2768,8 +2760,7 @@ struct DesignClock : ParallelCorrection<37> {
         const bool clipped=ahead || effect=="Isolator3" || effect=="Console8BussOut" ||
             effect=="Console8LiteBuss" || effect=="X2Buss" || effect=="PointyDeluxe" ||
             effect=="PunchyDeluxe2";
-        if(effect=="BezEQ2")output(l,r,dl,dr,4094,true);
-        else output(l,r,dl,dr,clipped?1:0);
+        output(l,r,dl,dr,clipped?1:0);
         if(effect=="GoldenSlew"){auto frame=golden({l,r});*dst[0]=S(frame[0]);*dst[1]=S(frame[1]);return;}
         if(effect=="VariMu"){*dst[0]=S(dl*(1.+l));*dst[1]=S(dr*(1.+r));return;}
         if(mix>=0){

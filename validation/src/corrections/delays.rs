@@ -8,7 +8,7 @@ pub(super) type Correction = fn(&mut String) -> io::Result<()>;
 pub(super) fn for_processor(name: &str) -> Option<Correction> {
     match name {
         "PrimeFIR" => Some(|source| fir(source, "PrimeFIR")),
-        "Silken" => Some(|source| fir(source, "Silken")),
+        "Silken" => Some(silken_fir),
         "kCathedral5" => Some(|source| early_positions(source, "kCathedral5")),
         "kStation" => Some(|source| early_positions(source, "kStation")),
         "kAlienSpaceship" => Some(|source| early_positions(source, "kAlienSpaceship")),
@@ -359,7 +359,49 @@ fn fractional_taps(source: &mut String, name: &str, lines: &str) -> io::Result<(
     Ok(())
 }
 
-// Keep both original tap designers and Silken's softening delay.
+// Keep Silken's native tap offsets and the setting-dependent dry center.
+// Smooth the complete wet and dry responses at the same time.
+fn silken_fir(source: &mut String) -> io::Result<()> {
+    let name = "Silken";
+    let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
+    let tune = "
+        static FirFade fade, dryFade;
+        static int oldWindow=-1, oldMiddle=-1;
+        static double oldFreq=-1.;
+        std::array<double,8192> next={}, dryNext={};
+        int upper=0;
+        double gain=sqrt(freq*0.6180339887498949);
+        for(int i=1;i<window;++i) {
+            next[unprime[i]]=fir[i]*gain;
+            upper=std::max(upper,unprime[i]);
+        }
+        dryNext[unprime[middle]]=1.;
+        bool changed=window!=oldWindow || middle!=oldMiddle || freq!=oldFreq;
+        if(changed && oldWindow>=0) fade.remaining=dryFade.remaining=int(0.002*getSampleRate());
+        fade.tune(next,upper,getSampleRate());
+        dryFade.tune(dryNext,unprime[middle],getSampleRate());
+        oldWindow=window; oldMiddle=middle; oldFreq=freq;
+        ";
+    let dry = super::unique_offset(name, source, "if (firp+unprime[middle] < 32768)")?;
+    let after = super::unique_offset(name, source, "}//dry/wet must use a sample")? + 1;
+    source.replace_range(
+        dry..after,
+        "double dryL,dryR; dryFade.convolve(firBufferL,firBufferR,firp,dryL,dryR);
+         inputSampleL=dryL*(wet+1.)-inputSampleL*wet;
+         inputSampleR=dryR*(wet+1.)-inputSampleR*wet;",
+    );
+    let begin = super::unique_offset(name, source, "firBufferL[firp] = inputSampleL;")?;
+    let end = super::unique_offset(name, source, "firPosition--;")?;
+    source.replace_range(
+        begin..end,
+        "firBufferL[firp]=*in1; firBufferR[firp]=*in2;
+         fade.convolve(firBufferL,firBufferR,firp,inputSampleL,inputSampleR);",
+    );
+    source.insert_str(start, tune);
+    Ok(())
+}
+
+// Keep PrimeFIR on its calibrated sparse/regular design grids.
 fn fir(source: &mut String, name: &str) -> io::Result<()> {
     replace(
         name,
@@ -369,28 +411,15 @@ fn fir(source: &mut String, name: &str) -> io::Result<()> {
         "overallscale *= 44100.;",
     )?;
     let start = super::unique_offset(name, source, "while (--sampleFrames >= 0)")?;
-    let (marker, width, setup, scatter) = if name == "Silken" {
-        (
-            "const int middle = (int)((double)window*positionMiddle);",
-            "C*C*256.+2.",
-            "const int aligned = int(unprime[129]*(getSampleRate()/44100.)+0.5);",
-            "FirFade::add(next,upper,fir,unprime,window,unprime[middle],weight*sqrt(freq*0.6180339887498949),getSampleRate(),aligned);",
-        )
-    } else {
-        (
-            "bool nonPrime = (C < 0.5);",
-            "std::max(2.,B*256.)",
-            "",
-            "FirFade::add(next,upper,fir,nonPrime ? nullptr : prime,window,0,weight*sqrt(freq)*(nonPrime ? .25 : .5),getSampleRate());",
-        )
-    };
+    let marker = "bool nonPrime = (C < 0.5);";
+    let width = "std::max(2.,B*256.)";
+    let scatter = "FirFade::add(next,upper,fir,nonPrime ? nullptr : prime,window,0,weight*sqrt(freq)*(nonPrime ? .25 : .5),getSampleRate());";
     let design = super::unique_offset(name, source, marker)? + marker.len();
     // Blend complete neighboring rows at their own sparse offsets.
     // Keep the pinned window and lobe arithmetic inside each invocation.
     let row = &source[design..start];
     let tune = format!(
         "
-        {setup}
         static FirFade fade;
         std::array<double,8192> next={{}};
         int upper=0;
@@ -419,20 +448,7 @@ fn fir(source: &mut String, name: &str) -> io::Result<()> {
     );
     let begin = super::unique_offset(name, source, "firBufferL[firp] = inputSampleL;")?;
     let end = super::unique_offset(name, source, "firPosition--;")?;
-    if name == "Silken" {
-        let dry = super::unique_offset(name, source, "if (firp+unprime[middle] < 32768)")?;
-        let after = super::unique_offset(name, source, "}//dry/wet must use a sample")? + 1;
-        source.replace_range(
-            dry..after,
-            "inputSampleL = firBufferL[(firp+aligned)%32768]*(wet+1.) - inputSampleL*wet;
-             inputSampleR = firBufferR[(firp+aligned)%32768]*(wet+1.) - inputSampleR*wet;",
-        );
-    }
-    let input = if name == "Silken" {
-        "firBufferL[firp] = *in1; firBufferR[firp] = *in2;"
-    } else {
-        "firBufferL[firp] = inputSampleL; firBufferR[firp] = inputSampleR;"
-    };
+    let input = "firBufferL[firp] = inputSampleL; firBufferR[firp] = inputSampleR;";
     source.replace_range(
         begin..end,
         &format!("{input} fade.convolve(firBufferL,firBufferR,firp,inputSampleL,inputSampleR);"),

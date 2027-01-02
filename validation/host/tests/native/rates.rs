@@ -1524,7 +1524,6 @@ fn variable_speed_detectors_preserve_their_working_levels() {
 fn sparse_filters_and_alignment_offsets_keep_their_physical_ages() {
     for (name, gain, limit) in [
         ("PrimeFIR", -8.782, 0.21),
-        ("Silken", 1.175, 0.06),
         ("SampleUndelay", -2.510, 0.02),
         ("Golem", -2.725, 0.008),
     ] {

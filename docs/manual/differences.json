@@ -5213,7 +5213,7 @@
     "effects": [
       "BezEQ2"
     ],
-    "note": "With equal band gains, moving Upper Crossover or Lower Crossover no longer shifts the audio in time. The plug-in reports about 92.83 ms for the two filters at any project rate, plus any delay from rate conversion."
+    "note": "The two crossover predelays follow the original settings and sample rate. Changes fade between live delay taps rather than abruptly switching history positions."
   },
   {
     "records": [
@@ -5222,7 +5222,7 @@
     "effects": [
       "Silken"
     ],
-    "note": "Moving Window or Frequency no longer shifts the dry signal in time. The plug-in reports one fixed delay for each project rate."
+    "note": "The dry signal follows the selected window center as in Airwindows. Changes to Frequency or Window crossfade both the dry tap and filtered response."
   },
   {
     "records": [
@@ -6566,10 +6566,9 @@
       "U253"
     ],
     "effects": [
-      "PrimeFIR",
-      "Silken"
+      "PrimeFIR"
     ],
-    "note": "Changing the project rate preserves the filter’s 44.1 kHz tuning, shape, and gain. In rsSilken, changing Window keeps the dry signal at a fixed delay for that rate."
+    "note": "Changing the project rate preserves the filter’s 44.1 kHz tuning, shape, and gain."
   },
   {
     "records": [
@@ -7043,11 +7042,10 @@
     ],
     "effects": [
       "BezEQ",
-      "BezEQ2",
       "BezEQ3",
       "BezEQ4"
     ],
-    "note": "The crossovers keep their 44.1 kHz tuning as you move them, and the high band retains the project’s full bandwidth. In rsBezEQ2, the two delays total about 92.83 ms before any conversion delay."
+    "note": "The crossovers keep their 44.1 kHz tuning as you move them, and the high band retains the project’s full bandwidth."
   },
   {
     "records": [
@@ -9806,10 +9804,9 @@
       "U446"
     ],
     "effects": [
-      "Silken",
       "PrimeFIR"
     ],
-    "note": "Frequency and Window ease the outer taps in or out over the last 1/32 of each step. In rsPrimeFIR, Prime switches tap spacing separately."
+    "note": "Frequency and Window ease the outer taps in or out over the last 1/32 of each step. Prime switches tap spacing separately."
   },
   {
     "records": [

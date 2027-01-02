@@ -662,7 +662,7 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
                     std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
                 let signal = left;
                 let mut right = [0.; 1024];
-                let delay = airwindows_dsp::resample::latency_with_lookahead::<44100, 4094>(rate);
+                let delay = 0_u32;
                 for _ in 0..1 + delay.div_ceil(1024) {
                     left = signal;
                     right = left.map(|x| -x * 0.5);
@@ -705,18 +705,26 @@ fn bez_eq2_raising_mid_cannot_amplify_queued_highs() {
 #[test]
 fn bez_eq2_crossing_zero_mid_fades_treble_in_both_directions() {
     let mut effect = load_small(find("BezEQ2"));
+    let mut reference = load_small(find("BezEQ2"));
     for process in [Vst3::process, Vst3::process_f32] {
         for rate in [44_100., 48_000., 96_000., 192_000.] {
             effect.reset();
+            reference.reset();
             let signal: [f64; 1024] =
                 std::array::from_fn(|i| if i % 2 == 0 { 0.125 } else { -0.125 });
-            let delay = airwindows_dsp::resample::latency_with_lookahead::<44100, 4094>(rate);
             let mut previous = 0.;
-            for mid in std::iter::repeat_n(0., 1 + (delay as usize).div_ceil(1024))
-                .chain([f32::MIN_POSITIVE, 0.])
-            {
+            for mid in [0., 0., f32::MIN_POSITIVE, 0.] {
                 let mut left = signal;
                 let mut right = signal.map(|x| -x);
+                let mut high = signal;
+                let mut other = right;
+                process(
+                    &mut reference,
+                    rate,
+                    &[1., 0.75, f32::MIN_POSITIVE, 0.25, 0.],
+                    &mut high,
+                    &mut other,
+                );
                 process(
                     &mut effect,
                     rate,
@@ -724,17 +732,25 @@ fn bez_eq2_crossing_zero_mid_fades_treble_in_both_directions() {
                     &mut left,
                     &mut right,
                 );
-                for level in left.map(f64::abs) {
+                // Upstream's native-rate interval averaging varies the
+                // high band within the repeating waveform. Measure the
+                // gain edit relative to that waveform, not adjacent peaks.
+                for (level, full) in left.into_iter().zip(high) {
+                    if full.abs() < 0.01 {
+                        continue;
+                    }
+                    let gain = level / full;
+                    assert!((-1e-5..=1.00001).contains(&gain), "{rate} Hz, gain {gain}");
                     assert!(
-                        (level - previous).abs() < 0.01,
-                        "{rate} Hz, {mid}, {previous} -> {level}"
+                        (gain - previous).abs() < 0.06,
+                        "{rate} Hz, {mid}, {previous} -> {gain}"
                     );
-                    previous = level;
+                    previous = gain;
                 }
                 if mid == 0. {
-                    assert!(previous < 1e-7);
+                    assert!(previous.abs() < 1e-5);
                 } else {
-                    assert!(previous > 0.1);
+                    assert!((previous - 1.).abs() < 1e-5);
                 }
             }
         }
@@ -744,8 +760,7 @@ fn bez_eq2_crossing_zero_mid_fades_treble_in_both_directions() {
 #[test]
 fn bez_eq2_preserves_the_first_frame_at_equal_gains() {
     // At 44.1 kHz the two crossover delays span 0 through 2,047 frames each.
-    let delay = 4094;
-    for (upper, lower) in [(1., 1.), (0.75, 0.25), (0., 0.)] {
+    for (upper, lower, delay) in [(1., 1., 0), (0.75, 0.25, 7), (0., 0., 4094)] {
         for single in [false, true] {
             let mut left = vec![0.; 8192];
             let mut right = left.clone();
