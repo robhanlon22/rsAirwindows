@@ -17,6 +17,77 @@ pub type Encoded<T, const FIRST: usize> =
 /// DubPlate2 already limits the two bands in its cutter.
 pub type Cutter<T> = crate::resample::Calibrated<T, 3, (), 44100, ShelfBanks<1, false>>;
 
+/// Apply the two alternating shelf gain trajectories at the project
+/// rate. Each bank advances only on frames it processes, preserving the
+/// original interleaved topology without a round-trip converter.
+#[derive(Debug, Default)]
+pub struct NativeShelves<T, const FIRST: usize> {
+    kernel: T,
+    banks: ShelfBanks<FIRST, true>,
+}
+
+impl<T: crate::Kernel<N>, const N: usize, const FIRST: usize> crate::Kernel<N>
+    for NativeShelves<T, FIRST>
+{
+    fn prepared(clock: crate::Preparation) -> Self {
+        Self {
+            kernel: T::prepared(clock),
+            banks: ShelfBanks::default(),
+        }
+    }
+
+    fn reset(&mut self) {
+        self.kernel.reset();
+        self.banks = ShelfBanks::default();
+    }
+
+    fn render(
+        &mut self,
+        precision: crate::Precision,
+        rate: f64,
+        params: &[f32; N],
+        left: &mut [f64],
+        right: &mut [f64],
+    ) {
+        const { assert!(FIRST + 1 < N) }
+        let controls = |banks: &mut ShelfBanks<FIRST, true>, input| {
+            let mut p = *params;
+            [p[FIRST], p[FIRST + 1]] =
+                banks.follow([params[FIRST], params[FIRST + 1]], input, rate);
+            p
+        };
+        if left.is_empty() {
+            return;
+        }
+        let mut start = 0;
+        let mut current = controls(&mut self.banks, [left[0], right[0]]);
+        // The control trajectories observe the raw input, not the
+        // kernel's output. Group identical targets without retuning
+        // a settled biquad on every individual high-rate frame.
+        for i in 1..left.len() {
+            let next = controls(&mut self.banks, [left[i], right[i]]);
+            if next != current {
+                self.kernel.render(
+                    precision,
+                    rate,
+                    &current,
+                    &mut left[start..i],
+                    &mut right[start..i],
+                );
+                start = i;
+                current = next;
+            }
+        }
+        self.kernel.render(
+            precision,
+            rate,
+            &current,
+            &mut left[start..],
+            &mut right[start..],
+        );
+    }
+}
+
 #[derive(Debug, Default)]
 pub struct ShelfMotion {
     banks: ShelfBanks<0, true>,
@@ -31,7 +102,7 @@ pub struct ShelfBanks<const FIRST: usize, const LIMIT: bool> {
 }
 
 impl<const FIRST: usize, const LIMIT: bool> ShelfBanks<FIRST, LIMIT> {
-    fn follow(&mut self, p: [f32; 2], input: [f64; 2]) -> [f32; 2] {
+    fn follow(&mut self, p: [f32; 2], input: [f64; 2], rate: f64) -> [f32; 2] {
         let bank = &mut self.ramps[self.phase];
         self.phase ^= 1;
         let mut peak = crate::math::peak(input);
@@ -52,7 +123,7 @@ impl<const FIRST: usize, const LIMIT: bool> ShelfBanks<FIRST, LIMIT> {
             }
             self.recent = [b, c, input];
         }
-        bank.follow::<LIMIT>(p, peak, 22050.)
+        bank.follow::<LIMIT>(p, peak, rate * 0.5)
     }
 }
 
@@ -64,7 +135,7 @@ impl<const FIRST: usize, const LIMIT: bool> crate::resample::Routing<3>
         const {
             assert!(FIRST <= 1);
         }
-        [p[FIRST], p[FIRST + 1]] = self.follow([p[FIRST], p[FIRST + 1]], input);
+        [p[FIRST], p[FIRST + 1]] = self.follow([p[FIRST], p[FIRST + 1]], input, 44100.);
         p
     }
 }
@@ -102,7 +173,7 @@ impl ShelfRamp {
 impl crate::resample::Routing<2> for ShelfMotion {
     const PER_TICK: bool = true;
     fn controls(&mut self, p: [f32; 2], input: [f64; 2]) -> [f32; 2] {
-        self.banks.follow(p, input)
+        self.banks.follow(p, input, 44100.)
     }
     fn direct<R: crate::resample::Direct<2>>(
         &mut self,

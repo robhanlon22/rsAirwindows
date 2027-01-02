@@ -24,6 +24,14 @@ The default delay is seven host frames at 44.1 kHz and varies with the two cross
 
 At zero Amount the actual default dry-tap delays at 44.1, 48, 96 and 192 kHz are 20, 21, 38 and 74 frames, rather than 168, 183, 366 and 731. Frequency and Window change the delay; no fixed pad or reported constant latency remains. A kernel regression measures the impulse arrival at each rate; a shared DSP regression checks that a live retune crossfades both dry positions while retaining the wet response. The corrected C++ comparison at six rates matched within 5.56e−16 double and 5.45e−8 float (26,778 stereo frames each). Twelve original C++ character cases at six rates, including zero amount and nonzero wet settings, matched within 2.55e−9 double and 5.32e−8 float (49,152 stereo frames each).
 
+## Native biquad timing
+
+Biquad2, BiquadPlus, BiquadHiLo and BiquadStack now process directly at the project rate. A native VST3 impulse at every standard rate in both precisions has immediate output and zero reported delay. BiquadPlus matches its analytic bilinear response at each rate, including the native high band, and its reversible type edits settle correctly. BiquadHiLo retains its endpoint fade and short-tail recovery. The corrected C++ comparison (24 cases, 107,112 stereo frames per precision across all four effects) matched within 1.54e−13 double and 5.96e−8 float. Earlier fixed-grid response and latency checks describe the superseded implementation.
+
+## Native Baxandall timing
+
+Baxandall, Baxandall2 and Baxandall3 now run at the project rate and retain separate gain trajectories for the two alternating filter banks. At all six standard rates both precisions produce immediate impulse output and zero reported latency. The one-frame shelf edits, shared zero crossings and queued boost-tail regressions passed. Corrected C++ comparisons use native float processing with its original dither and native double processing; 18 cases per precision, 80,334 stereo frames each, matched within 1.21e−13 double and 5.44e−8 float.
+
 ## Variant migration
 
 Compared the [manual exporter](manual/src/bin/export_catalog.rs) output with

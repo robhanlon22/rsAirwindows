@@ -11,7 +11,7 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::filters::baxandall::Smoothed<State>,
+    airwindows_dsp::filters::baxandall::NativeShelves<State, 0>,
     metadata::METADATA
 );
 
@@ -19,14 +19,6 @@ airwindows_dsp::plugin!(
 struct State {
     tone: Tone,
     noise: noise::Stereo,
-}
-
-impl airwindows_dsp::resample::Direct<2> for State {
-    fn direct(input: [f64; 2], params: &[f32; 2]) -> [f64; 2] {
-        let [treble, bass] = params.map(f64::from);
-        let gain = Shelves::decibels(44_100., treble, bass, 48.).direct();
-        input.map(|x| x * gain)
-    }
 }
 
 impl Kernel<2> for State {

@@ -9,7 +9,7 @@ use airwindows_dsp::{
     noise,
 };
 
-type Clocked = airwindows_dsp::filters::baxandall::Encoded<State, 1>;
+type Clocked = airwindows_dsp::filters::baxandall::NativeShelves<State, 1>;
 airwindows_dsp::plugin!(stereo, airwindows_dsp::ramp::Retraced<Clocked, 3, 0b001>, metadata::METADATA);
 
 #[derive(Default)]

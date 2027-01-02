@@ -2203,12 +2203,10 @@ struct DesignClock : ParallelCorrection<37> {
         if (name=="EQ" || name=="CStrip2" || name=="CStrip") return 44100.;
         if (voiceClip(name)) return 44100.;
         if (name=="Dirt" || name=="Edge" || name=="Coils2" || name=="MackEQ" ||
-            name=="Mackity" || name=="Baxandall" || name=="Baxandall2" ||
-            name=="Baxandall3" || name=="Biquad2" || name=="BiquadPlus") return 44100.;
+            name=="Mackity") return 44100.;
         if (name=="AngleFilter" || name=="Preponderant" ||
             name=="Isolator2" || name=="Isolator3") return 44100.;
-        if (name=="Parametric" || name=="BiquadStack" || name=="BiquadHiLo" ||
-            name=="Exciter" || name=="HipCrush") return 96000.;
+        if (name=="Parametric" || name=="Exciter" || name=="HipCrush") return 96000.;
         if (kalmanBand(name)) return 44100.;
         if (name=="Highpass" || name=="Lowpass" ||
             name=="Holt" || name=="Holt2" || name=="Kalman" || name=="Weight") return 44100.;
@@ -2671,7 +2669,7 @@ struct DesignClock : ParallelCorrection<37> {
                         for(auto *r:{&pair.first,&pair.second})
                             if(r->current>ceiling) r->follow(ceiling+(r->current-ceiling)*live,0);
                     if(effect!="DubPlate2") pair.retrace(control);
-                    control=float(pair.follow(control,effect=="DubPlate2" ? 44 : 88));
+                    control=float(pair.follow(control,effect=="DubPlate2" ? 44 : 2*int(hz*.001)));
                 }
                 shelfPhase^=1;
             }
@@ -2683,6 +2681,19 @@ struct DesignClock : ParallelCorrection<37> {
                 float value=float(controls[j]);
                 if(int(j)==mix && !sendMix) value=zDepth ? std::max(.5f,value) : 1.f;
                 fx.setParameter(j,value);
+            }
+            // Native shelves no longer run the double-precision converter
+            // kernel for float hosts. Preserve the original float dither
+            // after the independent alternating control ramps.
+            if constexpr (std::is_same_v<S,float>) {
+                if (!half && (effect=="Baxandall" || effect=="Baxandall2" || effect=="Baxandall3")) {
+                    float a=float(l), b=float(r), x, y;
+                    float *in[2]={&a,&b}, *out[2]={&x,&y};
+                    fx.processReplacing(in,out,1);
+                    wet.push_back({x,y});
+                    *dst[0]=x; *dst[1]=y;
+                    return;
+                }
             }
             if (effect=="PointyGuitar" || effect=="PunchyGuitar") {
                 int center=int(input.size())-1-half-int(phase>0.);

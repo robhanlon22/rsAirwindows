@@ -9,6 +9,8 @@ builds. The earlier 0.x entries use the versions from those checkouts.
 
 - BezEQ2 again runs its crossovers at the host rate with their original, setting-dependent predelays. Removed roughly 93 ms of fixed padding. Gain and crossover edits retain their safety handling; the host no longer receives a fixed latency for this varying effect delay.
 - Silken restores the original asymmetric FIR window and variable dry tap. The zero-amount factory setting delays audio by 20 samples at 44.1 kHz rather than 168; live filter and dry-tap changes still crossfade.
+- Restore the native project-rate signal path in Biquad2, BiquadPlus, BiquadHiLo and BiquadStack. Their physical cutoff controls and existing safeguards remain; no resampling latency is added.
+- Baxandall, Baxandall2 and Baxandall3 again process their gain-dependent shelves and interleaved filter banks at the project rate. Independent gain ramps retain their timing and the plug-ins no longer require a resampling delay.
 
 ## [v694] — 2026-12-29
 
