@@ -11,10 +11,7 @@ use airwindows_dsp::{
 
 airwindows_dsp::plugin!(
     stereo,
-    airwindows_dsp::ramp::Continuous<
-        airwindows_dsp::resample::Calibrated<State, 3, airwindows_dsp::resample::Unity, 96000>,
-        3,
-    >,
+    airwindows_dsp::ramp::Continuous<State, 3>,
     metadata::METADATA
 );
 

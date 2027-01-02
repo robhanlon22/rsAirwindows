@@ -870,13 +870,16 @@ fn quiet_returns(
 }
 
 #[test]
-fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
-    // The independent full-history C++ filter produces both tails
-    // while following the cutoff down to 20 Hz during each fade.
-    // Its third returns are 4.35415e-5 and 1.12973e-4 respectively,
-    // including the 96-frame conversion delay in the latter case.
+fn native_hi_lo_preserves_the_short_tail_and_releases_the_quiet_side() {
+    // Native 96 kHz was already the former design grid. At 192 kHz
+    // the original cutoff law runs directly, so no delayed converter
+    // peak is expected. Retain audible short history and quiet recovery.
     pulsed_filter("BiquadHiLo", 96_000., &[0.01, 0.], 0, 4.35e-5..4.36e-5);
-    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 1.125e-4..1.135e-4);
+    pulsed_filter("BiquadHiLo", 192_000., &[0.01, 0.], 0, 1e-7..1e-3);
+}
+
+#[test]
+fn intermittent_bypass_preserves_the_short_tail_and_releases_the_quiet_side() {
     // The two millisecond brightness ramp keeps the 25 kHz stage
     // active long enough to drain its tail. Even the third pulse
     // should now be quiet. Check the short return separately in

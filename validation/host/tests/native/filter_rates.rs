@@ -201,14 +201,9 @@ fn saturated_filters_preserve_their_passbands() {
 #[test]
 fn crossovers_keep_their_gain_at_fixed_frequencies() {
     check(&[
-        ("Baxandall", Uniform(0.32), 1390., -5.246),
-        ("Baxandall2", Uniform(0.68), 1390., -4.399),
-        ("Baxandall3", Split, 1390., 8.114),
         ("BezEQ", Split, 6010., 0.848),
         ("BezEQ3", Split, 170., -11.840),
         ("BezEQ4", Split, 1390., 10.873),
-        ("Biquad2", Default, 6010., -31.793),
-        ("BiquadPlus", Uniform(0.68), 6010., -1.563),
         ("SmoothEQ", Split, 1390., 2.820),
         ("Isolator2", Split, 9870., -14.796),
         ("Isolator3", Split, 9870., -13.069),
@@ -221,8 +216,6 @@ fn crossovers_keep_their_gain_at_fixed_frequencies() {
 fn console_bands_and_exciter_keep_their_bandwidth() {
     check(&[
         ("Parametric", Split, 6010., 2.078),
-        ("BiquadStack", Split, 1390., 0.473),
-        ("BiquadHiLo", Uniform(0.32), 15070., -19.342),
         ("HipCrush", Uniform(0.68), 15070., -16.736),
         ("Exciter", Split, 15070., 21.905),
     ]);
@@ -420,38 +413,86 @@ fn master_limiters_report_the_combined_delay_and_dither_last() {
 }
 
 #[test]
-fn biquad_plus_preserves_the_design_skirts_and_the_open_high_band() {
+fn biquad_plus_follows_the_native_bilinear_response() {
     let name = "BiquadPlus";
     let d = find(name);
-    for (mode, hz, expected) in [
-        (0, 9_870., -26.53160),
-        (1, 170., -46.84582),
-        (2, 18_000., -36.92226),
-        (3, 1_390., -0.18944),
-    ] {
+    let magnitude = |mode: usize, hz: f64, rate: usize| {
+        let rate = rate as f64;
+        let cutoff = 2500.;
+        let q = 0.125 * 29.99 + 0.01;
+        let u =
+            (std::f64::consts::PI * hz / rate).tan() / (std::f64::consts::PI * cutoff / rate).tan();
+        let denominator = (1. - u * u).hypot(u / q);
+        let numerator = match mode {
+            0 => 1.,
+            1 => u * u,
+            2 => u / q,
+            _ => (1. - u * u).abs(),
+        };
+        20. * (numerator / denominator).log10()
+    };
+    for (mode, hz) in [(0, 9_870.), (1, 170.), (2, 18_000.), (3, 1_390.)] {
         let mut p = [d.menu_value(0, mode).unwrap() as f32, 0.5, 0.5, 1.];
         for single in [false, true] {
             p[3] = 1.;
             for rate in RATES {
                 let gain = super::rates::sine_gain(name, &p, rate, hz, single);
+                let expected = magnitude(mode, hz, rate);
                 assert!(
                     (gain - expected).abs() < 0.03,
-                    "{rate} mode {mode}: {gain} dB"
+                    "{rate} mode {mode}: {gain} dB, expected {expected}"
                 );
             }
             for rate in [96_000, 192_000] {
                 for mix in [0., 0.5, 1.] {
                     p[3] = mix;
                     let gain = super::rates::sine_gain(name, &p, rate, 35_000., single);
-                    if mix == 0.5 || matches!(mode, 1 | 3) {
-                        assert!(
-                            gain.abs() < 0.001,
-                            "{rate} mode {mode} mix {mix}: {gain} dB"
-                        );
+                    let expected = if mix == 0.5 {
+                        0.
                     } else {
-                        assert!(gain < -80., "{rate} mode {mode} mix {mix}: {gain} dB");
-                    }
+                        magnitude(mode, 35_000., rate)
+                    };
+                    assert!(
+                        (gain - expected).abs() < 0.03,
+                        "{rate} mode {mode} mix {mix}: {gain} dB, expected {expected}"
+                    );
                 }
+            }
+        }
+    }
+}
+
+#[test]
+fn native_equalizers_do_not_add_a_fixed_delay() {
+    for name in [
+        "Biquad2",
+        "BiquadPlus",
+        "BiquadHiLo",
+        "BiquadStack",
+        "Baxandall",
+        "Baxandall2",
+        "Baxandall3",
+    ] {
+        let d = find(name);
+        let mut fx = load_small(d);
+        let mut p: Vec<_> = d.params.iter().map(|p| p.default).collect();
+        if matches!(name, "Biquad2" | "BiquadPlus") {
+            p[0] = d.menu_value(0, 1).unwrap() as f32;
+        }
+        for rate in RATES {
+            for process in [Vst3::process, Vst3::process_f32] {
+                fx.reset();
+                let mut l = [0.; 512];
+                let mut r = l;
+                l[0] = 0.125;
+                r[0] = -0.25;
+                process(&mut fx, rate as f64, &p, &mut l, &mut r);
+                assert_eq!(fx.latency(), 0);
+                assert!(
+                    l[0].abs() > 1e-12 && r[0].abs() > 1e-12,
+                    "{name} at {rate}: first sample {:?}",
+                    [l[0], r[0]]
+                );
             }
         }
     }

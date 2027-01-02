@@ -3,11 +3,11 @@
 
 mod metadata;
 
-use airwindows_dsp::{Kernel, Precision, noise, ramp, resample};
+use airwindows_dsp::{Kernel, Precision, noise, ramp};
 
 airwindows_dsp::plugin!(
     stereo,
-    ramp::Continuous<resample::RampedSplit<State, 4>, 4, 0b1110>,
+    ramp::Continuous<State, 4, 0b1110>,
     metadata::METADATA
 );
 
@@ -19,20 +19,6 @@ struct State {
     transition: ramp::Control,
     filter: RampedSection,
     noise: noise::Stereo,
-}
-
-// Mapping Q at the corner alone changes the rest of the skirt when
-// the host Nyquist moves. Keep the complete response on its original
-// grid and extend the dry path and the two open responses beyond it.
-impl resample::Balance<4> for State {
-    fn gains(p: &[f32; 4]) -> [f64; 2] {
-        let wet = f64::from(p[3]) * 2. - 1.;
-        let through = matches!(
-            classic::Mode::from_control(p[0]),
-            classic::Mode::Highpass | classic::Mode::Notch
-        );
-        [if through { wet } else { 0. }, 1. - wet.abs()]
-    }
 }
 
 impl Kernel<4> for State {

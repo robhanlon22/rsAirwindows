@@ -5,7 +5,7 @@ Airwindows source. For a listening comparison, find the effect in the
 [manual](https://robhanlon22.github.io/rsAirwindows/) and read
 **Differences from Airwindows** when available.
 
-For the technical details, [browse the 846 records](provenance.csv) or
+For the technical details, [browse the 848 records](provenance.csv) or
 download the CSV to filter by effect, origin, or area. Each ID can cover
 several effects. The [field guide](#how-to-read-a-record) explains
 where to find the original code, corrections, and tests.
@@ -15,18 +15,22 @@ Coverage starts at [the original C++ tree](https://github.com/robhanlon22/rsAirw
 | Origin | Records | What the audit found |
 | --- | ---: | --- |
 | Upstream | 447 | The failure mechanism appears in the inherited algorithm or implementation. |
-| Port | 192 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
+| Port | 194 | Fork-specific issues in processors, shared APIs, native adapters, builds and checks. |
 | Port · development (D) | 156 | Intermediate revisions introduced 128 processor errors, 10 API errors, 3 host errors and 15 tooling errors. |
 | Intentional | 51 | Selected behavior retained or changed for sound, timing, identity or compatibility. |
 | Unresolved (X) | 0 | The five original questions are [resolved below](#resolved-attributions). |
 
-The audit attributes **793 defect families**. The 346 port findings span 224 processor changes, 36 shared API issues, 47 host integration issues and 39 build or validation issues. The upstream and fork counts cover different kinds of work.
+The original audit attributed **793 defect families**. Its 346 port findings span 224 processor changes, 36 shared API issues, 47 host integration issues and 39 build or validation issues. Four later port timing corrections are recorded below; historical findings and their superseded dispositions remain in the ledger.
 
 ## Restore native crossover delay
 
 **P190:** BezEQ2's previous fixed 4,094-frame design-clock pad (U183, U273) prevented a varying output delay during crossover edits, but added about 93 ms even at factory settings. Restore the original host-rate crossover periods and their setting-dependent predelays; the default is seven frames at 44.1 kHz. No additional fixed plug-in latency is reported. Preserve unscaled histories (U011), gain ramps (U407), the reversible crossover fades (U440), and the first input sample. These changes supersede the fixed-alignment decisions without reverting the gain-history and startup fixes. See the [new comparisons](../VALIDATION.md#bezeq2-native-crossover-timing).
 
 **P191:** Silken's fixed maximum center (U184, U253) likewise replaced the author's deliberately asymmetric, low-delay FIR with a 168-design-frame pad at all settings. Restore native window sizing, integer sparse tap positions, and the dry center selected by Frequency and Window. Crossfade both coefficient rows through a live retune (U189, U190, U407); retain the source's discrete stable window and center choices rather than interpolating neighboring static selections (U446 remains for PrimeFIR). The older fixed-center helper remains available to existing library callers, but Silken no longer uses it. See the [new comparisons](../VALIDATION.md#silken-native-fir-timing).
+
+**P192:** Biquad2, BiquadPlus, BiquadHiLo and BiquadStack already calculate cutoff against the project clock in the original source. Their fixed-rate wrappers (U274, I032, U276) imposed an extra round trip merely to match the entire low-rate or console-rate response, changing native Nyquist skirts and adding latency. Restore each standalone native filter while keeping bounded and smoothly retuned internal state (U049, U128, U156, U157, U186, U373, U386, U415, U416) and the physical minimum readout/frequency in BiquadPlus (P092). Specific converter-only alignment in D073 is superseded for BiquadHiLo. See [the native-rate comparisons](../VALIDATION.md#native-biquad-timing).
+
+**P193:** The Baxandall family also calculates its gain-dependent shelf cutoff at the native project rate. Restore that native behavior and alternating bank timing, rather than forcing the entire 44.1 kHz response (U272, I030). Keep the independent bank-specific gains and state transfers (P061, U411); the gain stages advance at the appropriate host-rate bank cadence, so no separate full-band conversion gain remains (D076). Preserve the original float precision dither. See [the native shelf comparisons](../VALIDATION.md#native-baxandall-timing).
 
 ## Restoring documented behavior
 

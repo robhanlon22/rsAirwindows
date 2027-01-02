@@ -1073,17 +1073,24 @@ fn overheads_measures_the_waveform_without_detecting_its_own_trim() {
 #[test]
 fn a_bypass_edit_cannot_splice_the_two_sides_of_a_rate_converter() {
     // At 48 kHz, a one-event excursion from zero would reappear on
-    // the far side of the interpolation window, after the next edit.
-    for (name, control, event) in [("AngleFilter", 3, 1), ("BiquadHiLo", 1, 2048)] {
-        let mut fx = load(find(name));
-        let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
-        fx.process(48000., &p, &mut [0.; 1], &mut [0.; 1]);
-        let delay = fx.latency() as usize;
-        assert!(delay > 0);
-        for lag in delay - 3..=delay + 3 {
-            compare(name, control, 1, event, [0., 0_f32.next_up()], lag, 0.009);
-        }
+    // the far side of AngleFilter's interpolation window.
+    let name = "AngleFilter";
+    let mut fx = load(find(name));
+    let p: Vec<_> = find(name).params.iter().map(|p| p.default).collect();
+    fx.process(48000., &p, &mut [0.; 1], &mut [0.; 1]);
+    let delay = fx.latency() as usize;
+    assert!(delay > 0);
+    for lag in delay - 3..=delay + 3 {
+        compare(name, 3, 1, 1, [0., 0_f32.next_up()], lag, 0.009);
     }
+}
+
+#[test]
+fn a_native_hi_lo_bypass_edit_cannot_splice_the_response() {
+    // The native HiLo still fades a one-frame endpoint edit, but no
+    // converter can replay it later.
+    assert_eq!(find("BiquadHiLo").latency_at(48_000.), 0);
+    compare("BiquadHiLo", 1, 1, 2048, [0., 0_f32.next_up()], 0, 0.009);
 }
 
 #[test]

@@ -7025,16 +7025,7 @@
       "Baxandall",
       "Baxandall2"
     ],
-    "note": "Treble and Bass keep their 44.1 kHz response at other rates. Each of the two alternating filters smooths its own changes. A quick Treble sweep from boost through flat to cut is less likely to ring."
-  },
-  {
-    "records": [
-      "I030"
-    ],
-    "effects": [
-      "Baxandall3"
-    ],
-    "note": "Boosting Bass or Treble shifts the shelf frequency as the gain rises. That relationship follows the 44.1 kHz response even at higher project rates."
+    "note": "Each of the two alternating filters smooths its own changes. A quick Treble sweep from boost through flat to cut is less likely to ring."
   },
   {
     "records": [
@@ -7062,10 +7053,9 @@
       "U274"
     ],
     "effects": [
-      "Biquad2",
       "Preponderant"
     ],
-    "note": "rsBiquad2’s moving average and mix changes keep their timing across rates. In rsPreponderant, the low band keeps its tuning and the gain tracks peaks at the same speed."
+    "note": "The low band keeps its tuning and the gain tracks peaks at the same speed."
   },
   {
     "records": [
@@ -7074,7 +7064,7 @@
     "effects": [
       "BiquadPlus"
     ],
-    "note": "Target Frequency bottoms out at 4.41 Hz at every project rate. A treble notch retains the width and slope it has at 44.1 kHz."
+    "note": "Target Frequency bottoms out at 4.41 Hz at every project rate, rather than moving upward with the sample rate."
   },
   {
     "records": [
@@ -7090,8 +7080,6 @@
       "U276"
     ],
     "effects": [
-      "BiquadStack",
-      "BiquadHiLo",
       "Parametric",
       "HipCrush"
     ],
@@ -8845,15 +8833,6 @@
       "Point"
     ],
     "note": "Each detector looks back two samples at 44.1 kHz. Fast expansion and compression attacks on bright percussion keep that timing at higher rates without delaying the audio."
-  },
-  {
-    "records": [
-      "I032"
-    ],
-    "effects": [
-      "BiquadPlus"
-    ],
-    "note": "All four modes keep their 44.1 kHz tuning and width. Highpass and Notch pass the extra treble at higher rates. The plug-in reports 53 samples of latency at 48 kHz."
   },
   {
     "records": [
