@@ -4,15 +4,15 @@ Each upstream Airwindows effect is a separate plug-in. CLAP, VST3 and AUv2 are p
 
 <h2 id="choose">Effect selection</h2>
 
-Select an effect from the [directory](https://robhanlon22.github.io/rsAirwindows/) and copy its build command from its reference page. The commands below use `rsPurestGain` as an example. **DCVoltage** and **DitherFloat** are offline-only measurement tools.
+Select an effect from the [directory](https://robhanlon22.github.io/rsAirwindows/). Each reference page has its own build command, controls, and operating notes. Check the reference for any offline-only restrictions.
 
 <!-- downloads -->
 
 ```sh
-cargo xtask package all rsPurestGain
+cargo xtask package all
 ```
 
-The output is in `dist/`. Replace `all` with `clap`, `vst3`, or `au` for a single format. Omitting the effect name builds the full catalog.
+The output is in `dist/`. Replace `all` with `clap`, `vst3`, or `au` for a single format. This command builds the full catalog. For a single effect or a saved selection, use the command from the directory.
 
 <h2 id="install">Install a plug-in</h2>
 
@@ -41,7 +41,7 @@ include the whole catalog.
 <!-- i686 -->
 
 ```sh
-cargo xtask package all --i686 rsPurestGain
+cargo xtask package all --i686
 ```
 
 <h3 id="lv2">All effects as LV2 on Linux</h3>
@@ -65,7 +65,7 @@ add `--i686` to the command and use the bundle in `dist/i686/lv2/`.
 On macOS 14 or later, one app provides 565 separately selectable Audio Units.
 Choose AUv3 if your host supports app extensions. To install just a few Audio
 Units, build individual AUv2 components with
-`cargo xtask package au rsPurestGain`.
+the AUv2 packaging command for your selection.
 
 ```sh
 cargo xtask package auv3
